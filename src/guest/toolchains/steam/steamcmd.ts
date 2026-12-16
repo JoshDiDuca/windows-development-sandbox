@@ -3,7 +3,7 @@
 // data disk). The work itself is in steamcmd-install.ts; this file gives it the sandbox's log and signer check.
 import { errMsg } from '../../../core/util/errors.js';
 import { log } from '../../runtime/log.js';
-import { SIGNERS, signedBy } from '../installers.js';
+import { SIGNERS, signedByAsync } from '../installers.js';
 import type { ToolEnv } from '../tool-env.js';
 import { prepareSteamCmd } from './steamcmd-install.js';
 
@@ -11,7 +11,7 @@ export { STEAMCMD_DIR } from './commands.js';
 
 /** steamcmd.exe ready to run; throws with the reason when it cannot be set up. */
 export function installSteamCmd(): Promise<string> {
-  return prepareSteamCmd({ signed: (file) => signedBy(file, SIGNERS.valve), log });
+  return prepareSteamCmd({ signed: (file) => signedByAsync(file, SIGNERS.valve), log });
 }
 
 /** steamcmd.exe ready to run, or null when it could not be set up (the reason is in the log and the summary). */

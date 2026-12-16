@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Toolchains } from '../../../core/types.js';
 import { downloader, fetchJson, fetchText } from '../../../shared/download/index.js';
 import { dryRun } from '../../runtime/paths.js';
-import { execOutput } from '../../runtime/process.js';
+import { execOutputAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
 import { downloadFile } from '../install.js';
@@ -83,7 +83,8 @@ const setupComposer = async (env: ToolEnv, php: string): Promise<void> => {
   env.prepend.push(path.join(composerHome, 'vendor', 'bin'));
   shim(env, 'composer', '"' + php + '" "' + phar + '"');
   env.summary.push(
-    'composer: ' + (/\d+\.\d+\.\d+/.exec(execOutput(php, [phar, '--version', '--no-ansi']))?.[0] ?? 'installed'),
+    'composer: ' +
+      (/\d+\.\d+\.\d+/.exec(await execOutputAsync(php, [phar, '--version', '--no-ansi']))?.[0] ?? 'installed'),
   );
 };
 

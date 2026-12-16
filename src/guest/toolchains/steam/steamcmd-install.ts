@@ -30,7 +30,7 @@ export interface RunResult {
 
 export interface SteamCmdDeps extends PersistedDeps {
   /** Whether a file is Valve-signed (required: the default needs the guest runtime). */
-  readonly signed: (file: string) => boolean;
+  readonly signed: (file: string) => boolean | Promise<boolean>;
   /** tools\steamcmd. */
   readonly storeDir?: string;
   /** C:\SteamCMD. */
@@ -77,7 +77,7 @@ export async function fetchSteamCmd(store: string, deps: SteamCmdDeps): Promise<
       await extract(part, unpacked);
       const exe = path.join(unpacked, 'steamcmd.exe');
       if (!fs.existsSync(exe)) throw new Error('steamcmd.zip has no steamcmd.exe');
-      if (!deps.signed(exe)) throw notSigned(exe);
+      if (!(await deps.signed(exe))) throw notSigned(exe);
     };
     const zip = path.join(work, 'steamcmd.zip');
     if (deps.download) await deps.download(STEAMCMD_URL, zip, verify);
@@ -150,7 +150,7 @@ export async function prepareSteamCmd(deps: SteamCmdDeps): Promise<string> {
   const exe = path.join(work, 'steamcmd.exe');
   // Set up already in this sandbox (a project that joins later): its files may be in use, so they are left alone.
   if (fs.existsSync(exe) && bootstrapped(work)) {
-    if (!deps.signed(exe)) throw notSigned(exe);
+    if (!(await deps.signed(exe))) throw notSigned(exe);
     return exe;
   }
   if (!fs.existsSync(path.join(store, 'steamcmd.exe'))) {
@@ -159,7 +159,7 @@ export async function prepareSteamCmd(deps: SteamCmdDeps): Promise<string> {
   }
   scrubStore(store);
   await copyBinaries(store, work);
-  if (!deps.signed(exe)) {
+  if (!(await deps.signed(exe))) {
     safeRemove(store, path.dirname(store));
     throw notSigned(exe);
   }
@@ -174,7 +174,7 @@ export async function prepareSteamCmd(deps: SteamCmdDeps): Promise<string> {
     if (bootstrapped(work)) break;
     if (attempt === 2) throw new Error('SteamCMD did not finish its first run (exit code ' + result.code + ')');
   }
-  if (!deps.signed(exe)) throw notSigned(exe);
+  if (!(await deps.signed(exe))) throw notSigned(exe);
   if (snapshot(work) !== before || !bootstrapped(store)) {
     const staging = stagingFolder(store);
     try {

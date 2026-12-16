@@ -11,7 +11,7 @@ import { SYSTEM } from '../../../shared/system.js';
 import { dryRun, isWin, logsDir } from '../../runtime/paths.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
-import { runScriptWithJson } from '../../runtime/process.js';
+import { runScriptWithJsonAsync } from '../../runtime/process.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { EXTENSION_ID, missingExtensions, vscodeExtensions, vscodeSettings } from './vscode-profile.js';
 
@@ -24,10 +24,10 @@ interface Release {
 /** Newer builds keep their files under a commit-hash folder, so the installed version is recorded here. */
 const VERSION_MARKER = '.agent-sandbox-version';
 
-const desktopShortcut = (exe: string): void => {
+const desktopShortcut = async (exe: string): Promise<void> => {
   if (!isWin) return;
   const link = path.join(os.homedir(), 'Desktop', 'Visual Studio Code.lnk');
-  runScriptWithJson('new-shortcuts.ps1', 'ListFile', [
+  await runScriptWithJsonAsync('new-shortcuts.ps1', 'ListFile', [
     { link, target: exe, arguments: '"' + (process.env.AGENT_WORKSPACE ?? '') + '"' },
   ]);
 };
@@ -188,7 +188,7 @@ export async function setupVscode(env: ToolEnv, refresh: boolean): Promise<void>
   }
   mkdirp(path.join(root, 'data'));
   env.prepend.push(path.join(root, 'bin'));
-  desktopShortcut(exe);
+  await desktopShortcut(exe);
   const version = exists(path.join(root, VERSION_MARKER))
     ? fs.readFileSync(path.join(root, VERSION_MARKER), 'utf8').trim()
     : 'installed';

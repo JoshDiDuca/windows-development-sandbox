@@ -3,7 +3,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { copyTreeTolerant, readJsonFile, robocopyErrors, robocopyFailed, robocopyMeaning } from '../shared/io/index.js';
+import {
+  copyTreeTolerant,
+  readJsonFile,
+  robocopyErrors,
+  robocopyExitCode,
+  robocopyFailed,
+  robocopyMeaning,
+} from '../shared/io/index.js';
 import { scriptArgs } from '../shared/scripts.js';
 import { SYSTEM } from '../shared/system.js';
 import type { Suite } from './support/suite.js';
@@ -194,6 +201,10 @@ export const guestBootSuite: Suite = {
         [8, 9, 16].every((c) => robocopyFailed(c)) &&
         robocopyFailed(null),
       'robocopy: exit codes below 8 are success, 8 and up (9 = some copied, some failed) are failures',
+    );
+    t.check(
+      robocopyFailed(robocopyExitCode(-1)) && robocopyExitCode(-1) === null && robocopyExitCode(3) === 3,
+      'robocopy: a negative status (never started or killed) is a failure, not success',
     );
     t.includes(robocopyMeaning(9), 'some files were copied and some could not be', 'robocopy: exit 9 is explained');
     t.equal(

@@ -6,11 +6,12 @@ import type { GitAccess } from '../../../core/types.js';
 import { downloader, githubAsset, moveIntoPlace, stagingFolder } from '../../../shared/download/index.js';
 import { safeRemove } from '../../../shared/io/safe-remove.js';
 import { dataDir, dryRun, hostToolsDir, launchDir, toolsDir } from '../../runtime/paths.js';
-import { execAsync, execOutput, robocopy } from '../../runtime/process.js';
+import { execAsync, execOutputAsync, robocopyAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
 import { errMsg } from '../../../core/util/errors.js';
-import { ensureCompiled } from '../../runtime/csc.js';
+import { heavy } from '../../runtime/pools.js';
+import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { duringSession } from '../../runtime/project-context.js';
 
@@ -44,7 +45,7 @@ const installPortableGit = async (root: string): Promise<void> => {
  * readonly / none: a `git` wrapper first on PATH and as a bash function (Git Bash would otherwise find the real
  * git.exe), plus git config from the environment (which repository config cannot override).
  */
-const installGuard = (env: ToolEnv, access: Exclude<GitAccess, 'full'>, realGit: string): void => {
+const installGuard = async (env: ToolEnv, access: Exclude<GitAccess, 'full'>, realGit: string): Promise<void> => {
   const dir = mkdirp(tool('gitguard'));
   const guard = path.join(launchDir, 'runtime', 'gitguard.js');
   // A real git.exe (programs like Claude Code only look for .exe); a .cmd only if the C# compiler is unavailable.
@@ -53,7 +54,7 @@ const installGuard = (env: ToolEnv, access: Exclude<GitAccess, 'full'>, realGit:
     /* keep it */
   } else
     try {
-      fs.copyFileSync(ensureCompiled('gitshim'), path.join(dir, 'git.exe'));
+      fs.copyFileSync(await ensureCompiledAsync('gitshim'), path.join(dir, 'git.exe'));
       fs.rmSync(path.join(dir, 'git.cmd'), { force: true });
     } catch (e) {
       warn('git guard: falling back to git.cmd (' + errMsg(e) + ')');
@@ -140,7 +141,7 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
     try {
       if (hostCopy && exists(path.join(hostGit, 'bin', 'bash.exe'))) {
         log('Copying Git for Windows from this PC ...');
-        robocopy(hostGit, work);
+        await heavy.run(() => robocopyAsync(hostGit, work));
       } else await installPortableGit(work);
       if (!exists(path.join(work, 'bin', 'bash.exe'))) throw new Error('bash.exe missing after installing Git');
       moveIntoPlace(work, root);
@@ -154,13 +155,13 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
   // usr\bin is on PATH for Git's tools in cmd and PowerShell, last (path-plan.ts keeps MSVC before it).
   hideCoreutilsLink(path.join(root, 'usr', 'bin'));
   env.append.push(path.join(root, 'usr', 'bin'));
-  const version = execOutput(gitExe, ['--version']).replace(/^git version /, '');
+  const version = (await execOutputAsync(gitExe, ['--version'])).replace(/^git version /, '');
   if (access === 'full') {
     env.prepend.push(path.join(root, 'cmd'));
     env.summary.push('git: ' + version);
     return;
   }
-  installGuard(env, access, gitExe);
+  await installGuard(env, access, gitExe);
   env.summary.push(
     access === 'readonly'
       ? 'git: ' + version + ' READ-ONLY (status/log/diff/show/blame; no commit, push, checkout, ...)'

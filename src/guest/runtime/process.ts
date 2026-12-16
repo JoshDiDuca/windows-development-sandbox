@@ -10,7 +10,7 @@ import {
   type SpawnAsyncOptions,
 } from '../../shared/download/index.js';
 import { safeRemove } from '../../shared/io/safe-remove.js';
-import { robocopyErrors, robocopyFailed, robocopyMeaning } from '../../shared/io/robocopy-result.js';
+import { robocopyErrors, robocopyExitCode, robocopyFailed, robocopyMeaning } from '../../shared/io/robocopy-result.js';
 import { SYSTEM } from '../../shared/system.js';
 import { scriptArgs } from '../../shared/scripts.js';
 import { isWin } from './paths.js';
@@ -301,7 +301,7 @@ export async function robocopyAsync(
   let output = '';
   for (const pass of ROBOCOPY_PASSES) {
     const result = await execResultAsync(SYSTEM.robocopy(), robocopyArgs(from, to, files, pass, o.mirror === true));
-    code = result.status;
+    code = robocopyExitCode(result.status);
     output = result.stdout + result.stderr;
     if (!robocopyFailed(code)) return;
   }
@@ -348,11 +348,11 @@ export async function execOutputAsync(
  * Copied into a staging folder and renamed into place: node.exe alone (an interrupted copy) must not look like a full
  * install.
  */
-export function copyNode(from: string, to: string): void {
+export async function copyNodeAsync(from: string, to: string): Promise<void> {
   const work = stagingFolder(to);
   try {
-    robocopy(from, work, ['node.exe', 'npm', 'npm.cmd', 'npx', 'npx.cmd']);
-    robocopy(path.join(from, 'node_modules', 'npm'), path.join(work, 'node_modules', 'npm'));
+    await robocopyAsync(from, work, { files: ['node.exe', 'npm', 'npm.cmd', 'npx', 'npx.cmd'] });
+    await robocopyAsync(path.join(from, 'node_modules', 'npm'), path.join(work, 'node_modules', 'npm'));
     moveIntoPlace(work, to);
   } finally {
     safeRemove(work, path.dirname(work));

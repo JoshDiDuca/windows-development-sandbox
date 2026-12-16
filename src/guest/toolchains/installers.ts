@@ -6,10 +6,10 @@ import { downloader } from '../../shared/download/index.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log } from '../runtime/log.js';
 import { SIGNERS, type AppSigner } from '../../shared/signer.js';
-import { signedBy, signedByAsync } from './signature.js';
+import { signedByAsync } from './signature.js';
 
 export { SIGNERS };
-export { signedBy, signedByAsync };
+export { signedByAsync };
 
 /** A downloader `verify` hook: refuses a file not signed by `signer` (it counts as integrity for requireChecksum). */
 export function signatureCheck(signer: AppSigner, what: string): (file: string) => Promise<void> {

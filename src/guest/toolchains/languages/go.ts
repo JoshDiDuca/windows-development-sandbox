@@ -8,7 +8,7 @@ import { dryRun } from '../../runtime/paths.js';
 import { execHeavy as execAsync } from '../../runtime/pools.js';
 import { exists } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
-import { arch, tool, versionOf, type ToolEnv } from '../tool-env.js';
+import { arch, tool, versionOfAsync, type ToolEnv } from '../tool-env.js';
 import { installOnce } from '../package-ledger.js';
 import { resolveCached } from '../version-cache.js';
 import { pickGoRelease, type GoRelease } from '../../../core/detect/versions.js';
@@ -51,7 +51,7 @@ export async function setupGo(env: ToolEnv, config: Toolchains['go']): Promise<v
   Object.assign(env.vars, vars);
   env.prepend.push(path.join(root, 'bin'), vars.GOBIN);
   const go = path.join(root, 'bin', 'go.exe');
-  env.summary.push('go: ' + versionOf(go, ['version']));
+  env.summary.push('go: ' + (await versionOfAsync(go, ['version'])));
   await installOnce(env, 'go', config.tools, (pkg) =>
     execAsync(go, ['install', pkg.includes('@') ? pkg : pkg + '@latest'], { env: { ...process.env, ...vars } }),
   );

@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { SYSTEM } from '../../../shared/system.js';
 import { runInstaller } from '../../runtime/pools.js';
-import { execOutput } from '../../runtime/process.js';
+import { execOutputAsync } from '../../runtime/process.js';
 import { exists } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
 import { SIGNERS, signedInstaller } from '../installers.js';
@@ -16,8 +16,8 @@ const SDK_SETUP_URL = 'https://go.microsoft.com/fwlink/?linkid=2311806';
 const SDK_SETUP = tool('visualstudio', 'winsdksetup-22621.exe');
 
 /** KitsRoot10 from the registry (64-bit view), or null. */
-export function kitsRoot(): string | null {
-  const out = execOutput(SYSTEM.reg(), [
+export async function kitsRoot(): Promise<string | null> {
+  const out = await execOutputAsync(SYSTEM.reg(), [
     'query',
     'HKLM\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots',
     '/v',
@@ -29,7 +29,7 @@ export function kitsRoot(): string | null {
 }
 
 /** The debuggers' x64 folder when cdb.exe is in it, else null. */
-export function debuggersDir(root = kitsRoot()): string | null {
+export function debuggersDir(root: string | null): string | null {
   if (!root) return null;
   const dir = path.join(root, 'Debuggers', 'x64');
   return exists(path.join(dir, 'cdb.exe')) ? dir : null;
@@ -37,7 +37,7 @@ export function debuggersDir(root = kitsRoot()): string | null {
 
 /** The debuggers' folder, installed with the SDK installer when missing; null when there is no SDK to add them to. */
 export async function ensureDebuggers(): Promise<string | null> {
-  const root = kitsRoot();
+  const root = await kitsRoot();
   if (!root) return null;
   const have = debuggersDir(root);
   if (have) return have;

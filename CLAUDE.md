@@ -38,6 +38,8 @@ User docs: README.md and docs/. Contributor summary: CONTRIBUTING.md. Releases: 
   reads session.json and `runtime/log.ts` creates the logs folder on import; inside a sandbox that file exists, so a bad
   import only fails on GitHub Actions — the `layout` suite catches it). Guest code imports from core only `core/types.ts`, `core/schema/**`,
   `core/detect/{toolchains,versions}.ts` and `core/util/errors.ts`. The `layout` suite checks this on the build output.
+- **Boot tasks and the daemon never block**: ESLint refuses spawnSync/execSync/cpSync and the sync wrappers in
+  src/guest (`BLOCKING_DEBT` in `eslint.config.mjs` only shrinks).
 - **Never spawn programs by bare name**: `SYSTEM.*` or absolute paths (the cwd is often the workspace).
 - **No PowerShell or C# inside TypeScript strings.** Scripts are `.ps1` files run by path with parameters (JSON via a
   temp file; `scriptArgs`), C# lives in `.cs` files.

@@ -5,7 +5,8 @@ import type { Toolchains } from '../../../core/types.js';
 import { downloader, fetchJson } from '../../../shared/download/index.js';
 import { SYSTEM } from '../../../shared/system.js';
 import { dryRun } from '../../runtime/paths.js';
-import { execAsync, scriptOutput } from '../../runtime/process.js';
+import { execAsync, execOutputAsync } from '../../runtime/process.js';
+import { scriptArgs } from '../../../shared/scripts.js';
 import { exists } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
 import { errMsg } from '../../../core/util/errors.js';
@@ -107,7 +108,7 @@ const setupLavapipe = async (env: ToolEnv, mesaDir: string): Promise<void> => {
   // sandbox.vGpu: the sandbox sees this PC's GPU through Direct3D 12, and Dozen runs Vulkan on it. Programs prefer it
   // over lavapipe (a GPU before a CPU device); lavapipe stays for the ones that need it.
   const dozen = path.join(mesaDir, arch === 'arm64' ? 'dzn_icd.aarch64.json' : 'dzn_icd.x86_64.json');
-  const gpu = hasGpu();
+  const gpu = await hasGpu();
   if (gpu && exists(dozen)) await register(dozen);
   env.prepend.push(dir);
   env.summary.push(
@@ -118,8 +119,8 @@ const setupLavapipe = async (env: ToolEnv, mesaDir: string): Promise<void> => {
 };
 
 /** A real display adapter (sandbox.vGpu on), not only the remote display or basic render driver. */
-const hasGpu = (): boolean =>
-  scriptOutput('get-gpu-names.ps1', [], { timeout: 30000 })
+const hasGpu = async (): Promise<boolean> =>
+  (await execOutputAsync(SYSTEM.powershell(), scriptArgs('get-gpu-names.ps1', []), { timeout: 30000 }))
     .split(/\r?\n/)
     .map((n) => n.trim())
     .some((n) => n && !/^Microsoft (Remote Display|Basic (Render|Display))/i.test(n));

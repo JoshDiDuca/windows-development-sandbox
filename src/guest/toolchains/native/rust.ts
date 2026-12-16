@@ -5,7 +5,7 @@ import { dryRun } from '../../runtime/paths.js';
 import { execHeavy as execAsync } from '../../runtime/pools.js';
 import { exists } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
-import { arch, tool, versionOf, type ToolEnv } from '../tool-env.js';
+import { arch, tool, versionOfAsync, type ToolEnv } from '../tool-env.js';
 import { downloadFile } from '../install.js';
 import { installOnce } from '../package-ledger.js';
 import { crateInstaller } from './binstall.js';
@@ -63,7 +63,11 @@ export async function setupRust(env: ToolEnv, config: Toolchains['rust'], refres
   Object.assign(env.vars, { RUSTUP_HOME, CARGO_HOME });
   env.prepend.push(path.join(CARGO_HOME, 'bin'));
   env.summary.push(
-    'rust: ' + versionOf(path.join(CARGO_HOME, 'bin', 'rustc.exe'), ['--version'], rustEnv) + ' [' + config.host + ']',
+    'rust: ' +
+      (await versionOfAsync(path.join(CARGO_HOME, 'bin', 'rustc.exe'), ['--version'], rustEnv)) +
+      ' [' +
+      config.host +
+      ']',
   );
   const toolchainKey = 'rustup@' + config.toolchain;
   await installOnce(env, toolchainKey + ' components', config.components, (c) =>

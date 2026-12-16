@@ -18,6 +18,17 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   (time spent asleep no longer counts towards giving up).
 - **Web terminal opens at its final size** (no second, corrected size), and WebGL is used only on a real GPU.
 
+- **Remote access stays up.** With LAN access on, the web server no longer exits after 20 minutes (5 without a
+  sandbox) with no browser on the PC, so a phone can come back hours later.
+- **A phone that only looks no longer resizes the session** for the desktop terminal: view-only devices never set its
+  size.
+- **The web app loads faster on slow Wi-Fi:** scripts and styles are sent compressed (about a quarter of the size), and
+  the blank page shows "Loading...".
+- **The web server no longer crashes when a second page opens a live page** (a subscription answered from the
+  cache at once hit "Cannot access 'stop' before initialization"). The allow-device address no longer breaks inside the
+  port on phones.
+- **The Sessions page lists running sessions first**, ended ones after them.
+
 ## 1.35.0
 
 - **Toolchain steps no longer freeze each other.** Version checks, signature checks, helper compiles, registry reads and

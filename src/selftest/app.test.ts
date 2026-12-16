@@ -29,6 +29,7 @@ import { DEFAULTS, loadConfig } from '../core/config/index.js';
 import { sandboxPage, type SandboxStatus } from '../app/features/sandbox/index.js';
 import {
   closeSession,
+  orderedSessions,
   sessionsPage,
   startShell,
   type SessionRow,
@@ -400,6 +401,17 @@ export const appSuite: Suite = {
         limited.sections.length === 0 &&
         limited.notice?.text === 'Running, started by bob (not shared)',
       "status: show or hide (whichever changes the window) and stop (marked dangerous) only while it runs; another user's unshared sandbox shows only whose it is",
+    );
+    const mixed = [
+      { ...running('gone', true), phase: 'exited' as const, startedAt: new Date(NOW).toISOString() },
+      running('there', false),
+      { ...running('here', true), startedAt: new Date(NOW - 9 * 60000).toISOString() },
+    ];
+    t.check(
+      orderedSessions(mixed)
+        .map((s) => s.id)
+        .join() === 'here,there,gone',
+      "sessions: running ones first, then this folder's project, then newest",
     );
     const list: SessionsList = {
       sandboxRunning: true,

@@ -61,10 +61,13 @@ export function viewerText(v: SessionRow['viewers']): string {
       : v.remote + ' here, ' + (v.viewers - v.remote) + ' in sandbox';
 }
 
-/** This folder's project first, newest first within each group. */
+/** Sessions that are running (or starting) first, then this folder's project, then newest. */
 export function orderedSessions(list: readonly SessionRow[]): SessionRow[] {
-  const newest = (a: SessionRow, b: SessionRow): number => (a.startedAt < b.startedAt ? 1 : -1);
-  return [...list.filter((s) => s.here).sort(newest), ...list.filter((s) => !s.here).sort(newest)];
+  const live = (s: SessionRow): number => (s.phase === 'running' || s.phase === 'starting' ? 0 : 1);
+  return [...list].sort(
+    (a, b) =>
+      live(a) - live(b) || Number(Boolean(b.here)) - Number(Boolean(a.here)) || (a.startedAt < b.startedAt ? 1 : -1),
+  );
 }
 
 export const listSessions = defineQuery({

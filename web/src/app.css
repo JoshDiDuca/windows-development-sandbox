@@ -725,6 +725,14 @@ h1.mantine-Title-root {
   min-width: 0;
 }
 
+/* An address (host:port) never breaks inside the port: it scrolls sideways instead. */
+.fact-value .machine {
+  display: block;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
 .fact-value .status-dot {
   align-self: flex-start;
   margin-top: 0.45em;

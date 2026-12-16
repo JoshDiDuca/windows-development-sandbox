@@ -8,6 +8,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Boot stays fast.** A lint rule now refuses blocking process and copy calls (`spawnSync`, `execSync`, `cpSync` and
+  the sync wrappers) in the sandbox's boot and daemon code. Existing ones sit on a list that only shrinks.
 - **Small boot saving.** An installed Unity Hub no longer downloads its installer first.
 - **Faster boot, part 2.** The session host, process audit, desktop look and browser policies no longer freeze the other
   boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   dartChannelOf,
+  godotVersionOf,
+  pickGodotAsset,
   javaMajorFrom,
   kotlinVersionOf,
   parseSha256Sum,
@@ -42,6 +44,7 @@ import {
   withAddonMcpServers,
 } from '../shared/apps/index.js';
 import { dartHints } from '../host/launch/hints/dart.js';
+import { engineHints } from '../host/launch/hints/engines.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
 import type { Suite } from './support/suite.js';
@@ -127,6 +130,57 @@ export const toolchainsSuite: Suite = {
       ],
       [{ dart: 'pubspec.yaml' }, {}, {}, {}, {}],
       'Dart: a plain pubspec.yaml is a hint; a Flutter one, a huge one, none, or a non-auto setting are not',
+    );
+    const sums = [
+      ['a', 'Godot_v4.3-stable_win64.exe.zip'],
+      ['b', 'Godot_v4.3-stable_mono_win64.zip'],
+      ['c', 'Godot_v4.3-stable_export_templates.tpz'],
+      ['d', 'Godot_v4.3-stable_mono_export_templates.tpz'],
+    ]
+      .map(([c, n]) => c.repeat(128) + '  ' + n)
+      .join('\n');
+    t.equal(
+      [
+        godotVersionOf('[application]\nconfig/features=PackedStringArray("4.3", "Forward Plus")\n'),
+        godotVersionOf('config/features=PackedStringArray("4.2.1", "C#", "Mobile")\n'),
+        godotVersionOf('[application]\nconfig/name="x"\n'),
+        godotVersionOf('config/features=PackedStringArray("' + 'x'.repeat(600) + '", "4.3")\n'),
+        pickGodotAsset(sums, '4.3', false, 'editor')?.sha512.slice(0, 2),
+        pickGodotAsset(sums, '4.3', true, 'editor')?.name,
+        pickGodotAsset(sums, '4.3', false, 'templates')?.name,
+        pickGodotAsset(sums, '4.3', true, 'templates')?.sha512.slice(0, 2),
+        pickGodotAsset(sums, '4.4', false, 'editor'),
+      ],
+      [
+        '4.3',
+        '4.2.1',
+        null,
+        null,
+        'aa',
+        'Godot_v4.3-stable_mono_win64.zip',
+        'Godot_v4.3-stable_export_templates.tpz',
+        'dd',
+        null,
+      ],
+      'Godot: the project version from its features line (bounded), and the editor and template assets in the sums',
+    );
+    const godotSettings = structuredClone(DEFAULTS.toolchains);
+    const csGodot = t.dir('godot-hint-cs');
+    t.write(path.join(csGodot, 'project.godot'), 'config_version=5\n');
+    t.write(path.join(csGodot, 'Game.csproj'), '<Project/>');
+    const gdGodot = t.dir('godot-hint-gd');
+    t.write(path.join(gdGodot, 'project.godot'), 'config_version=5\n');
+    const csOnly = t.dir('godot-hint-csproj-only');
+    t.write(path.join(csOnly, 'Game.csproj'), '<Project/>');
+    t.equal(
+      [
+        engineHints(csGodot, godotSettings),
+        engineHints(gdGodot, godotSettings),
+        engineHints(csOnly, godotSettings),
+        engineHints(csGodot, { ...godotSettings, godot: { ...godotSettings.godot, dotnet: false } }),
+      ].map((h) => Object.keys(h).join()),
+      ['dotnet', '', '', ''],
+      'Godot: project.godot with a .csproj hints .NET; without either, or with dotnet off, it does not',
     );
     t.equal(
       [

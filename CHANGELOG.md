@@ -8,6 +8,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Godot.** `toolchains.godot` now installs Godot (the project's version, or a pinned one; the .NET build for a C#
+  project) from godot-builds, checked against its SHA512-SUMS, into `tools\godot\<version>` with `godot` on PATH, a
+  self-contained `editor_data`, Mesa for sandboxes without a GPU and optional export templates. A `project.godot` with a
+  `.csproj` turns .NET on.
 - **Dart SDK.** `toolchains.dart` now installs the Dart SDK (`stable`, `beta` or a pinned version) from dart-archive,
   checked against its published SHA-256, into `tools\dart\<version>` with `dart` on PATH and `PUB_CACHE` on the data
   disk. `auto` turns it on for a `pubspec.yaml` that is not a Flutter one.

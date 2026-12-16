@@ -1,4 +1,5 @@
 // Mesa for running OpenGL and Vulkan programs without a GPU (llvmpipe, lavapipe).
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Toolchains } from '../../../core/types.js';
 import { downloader, fetchJson } from '../../../shared/download/index.js';
@@ -10,6 +11,15 @@ import { log } from '../../runtime/log.js';
 import { errMsg } from '../../../core/util/errors.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { installFromGithub } from '../install.js';
+
+/** Puts Mesa's OpenGL DLLs next to a program (found first) unless it has its own. */
+export function copyMesaDlls(programDir: string): void {
+  const mesa = tool('mesa', arch === 'arm64' ? 'arm64' : 'x64');
+  for (const dll of ['opengl32.dll', 'libgallium_wgl.dll', 'dxil.dll']) {
+    if (exists(path.join(mesa, dll)) && !exists(path.join(programDir, dll)))
+      fs.copyFileSync(path.join(mesa, dll), path.join(programDir, dll));
+  }
+}
 
 /**
  * Mesa 3D for Windows (llvmpipe): OpenGL 4.5 on the CPU when the sandbox has no GPU. Windows only offers OpenGL 1.1 in

@@ -1,7 +1,7 @@
 # Unreal engines and Godot
 
 Unreal: the engines on this PC come into the sandbox, the Epic Games Launcher keeps the engines it installs on the data
-disk, and each project builds with the engine its `.uproject` names. Godot comes in a later version. Visual Studio and
+disk, and each project builds with the engine its `.uproject` names. Godot is installed by [toolchains.godot](#godot). Visual Studio and
 DirectX for Unreal are in [toolchains](toolchains.md#unreal-engine); Visual Studio and its Windows SDK are installed once
 and kept on the data disk ([what persists](toolchains.md#cc-and-visual-studio-what-persists)). Sign-ins for the
 launcher are in [Accounts](accounts.md). Mixamo characters: [mixamo.md](mixamo.md).
@@ -111,7 +111,21 @@ running sandbox, and `add-engine` and `forget-engine` are above.
 
 ## Godot
 
-Comes in a later version.
+`toolchains.godot` (on when the project has a `project.godot`) installs the official Godot build from
+godot-builds, checked against the release's `SHA512-SUMS.txt`, into `tools\godot\<version>` on the data disk (kept
+between sandboxes; the .NET build goes in `<version>-mono`). `godot` (the console build) is on PATH and `GODOT_BIN`
+is the editor exe, so `godot --headless --export-release "Windows Desktop" build\game.exe` works once the export
+templates are in. The editor is self-contained (a `_sc_` file beside it): its settings live in `editor_data\` next to
+the exe, on the data disk, not in the profile. The Godot app from Apps is not installed when this is on.
+
+| Setting | What it does |
+| --- | --- |
+| `version` | `"project"` (default) = the version `project.godot` was saved with, else the newest stable; or a version such as `"4.3"` |
+| `dotnet` | the .NET (C#) build and the .NET SDK: `true`, `false`, or `"auto"` = when the project has a `.csproj` next to `project.godot` |
+| `exportTemplates` | also the export templates for that version (~1.2 GB), needed for `--export-release` |
+| `keepVersions` | how many Godot versions to keep; older ones are removed |
+
+With no GPU (vGPU off) the sandbox puts Mesa's software OpenGL next to the exe, so the editor still opens, only slower.
 
 ## Game-development apps
 

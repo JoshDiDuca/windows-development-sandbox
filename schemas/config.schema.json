@@ -1092,7 +1092,7 @@
                   "const": "auto"
                 }
               ],
-              "description": "The .NET (C#) build of Godot and the .NET SDK: true, false, or \"auto\" = when the project has a .csproj."
+              "description": "The .NET (C#) build of Godot and the .NET SDK: true, false, or \"auto\" = when the project has a .csproj next to project.godot."
             },
             "exportTemplates": {
               "type": "boolean",

@@ -3,7 +3,7 @@
 
 export const NOT_READY = {
   /** Toolchains whose step is a stub: their settings rows are hidden and "auto" never turns them on. */
-  toolchains: ['godot', 'android', 'flutter', 'reactNative'],
+  toolchains: ['android', 'flutter', 'reactNative'],
   /** Service sign-ins whose host or guest side is a stub: the menu and the web do not list them. */
   kinds: ['keystore', 'play', 'expo', 'appstore'],
 } as const satisfies Record<string, readonly string[]>;

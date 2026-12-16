@@ -31,6 +31,8 @@ export interface AppsOptions {
   refresh: boolean;
   /** Every app chosen (apps.install): one app's start-up can depend on another (Comet's port for comet-mcp). */
   chosen?: readonly string[];
+  /** Apps another step installs (Godot comes from toolchains.godot): left out here. */
+  skip?: readonly string[];
 }
 
 const MARKER = '.agent-sandbox-app';
@@ -267,9 +269,18 @@ async function installLocked(id: string, kind: 'npm' | 'uv', out: string): Promi
   );
 }
 
+/** The entries minus the ones another step installs (one line in the log says so). */
+function withoutSkipped(entries: AppEntry[], o: AppsOptions): AppEntry[] {
+  const left = entries.filter((e) => !o.skip?.includes(e.id));
+  if (left.length < entries.length)
+    log('Godot comes from toolchains.godot: the Godot app is not installed separately.');
+  return left;
+}
+
 /** Installs apps.install and apps.custom (skipped ones are listed in the summary). */
 export async function setupApps(env: ToolEnv, apps: Config['apps'], o: AppsOptions): Promise<void> {
-  const { entries, skipped } = appsToInstall(apps, o.gitAccess);
+  const { entries: all, skipped } = appsToInstall(apps, o.gitAccess);
+  const entries = withoutSkipped(all, o);
   for (const s of skipped) env.summary.push('app skipped: ' + s);
   if (dryRun) {
     log('(dry run) would install apps: ' + entries.map((e) => e.name).join(', '));
@@ -280,7 +291,7 @@ export async function setupApps(env: ToolEnv, apps: Config['apps'], o: AppsOptio
 
 /** Downloads the apps ahead of their install (the Apps step waits for Mesa, uv and the runtime first). */
 export async function prefetchApps(apps: Config['apps'], o: AppsOptions): Promise<void> {
-  const { entries } = appsToInstall(apps, o.gitAccess);
+  const entries = withoutSkipped(appsToInstall(apps, o.gitAccess).entries, o);
   if (dryRun) return;
   await new AppInstaller(emptyEnv(), { ...o, chosen: apps.install }).prefetch(entries);
 }

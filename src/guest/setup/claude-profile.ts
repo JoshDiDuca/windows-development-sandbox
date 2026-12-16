@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { translatePaths } from '../../shared/paths/claude-paths.js';
 import { writeJsonAtomic } from '../../shared/io/json.js';
-import { safeRemove } from '../../shared/io/safe-remove.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
 import { launchDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
-import { timedSync } from '../runtime/blocking.js';
+import { heavy } from '../runtime/pools.js';
+import { robocopyAsync } from '../runtime/process.js';
 
 /** The sandbox keeps its own login and global state; everything else is refreshed from this PC each boot. */
 const KEEP_SANDBOX_COPY = ['.claude.json', '.credentials.json'];
@@ -73,7 +73,7 @@ export function mergeMcpServers(
 }
 
 /** `credentials`: the text of this PC's .credentials.json, handed over in the one-shot secrets file. */
-export function syncClaudeProfile(credentials?: string): void {
+export async function syncClaudeProfile(credentials?: string): Promise<void> {
   const profile = session.claudeProfile;
   if (profile.items.length === 0) {
     log('No Claude settings were staged from this PC.');
@@ -97,9 +97,10 @@ export function syncClaudeProfile(credentials?: string): void {
       log("Claude settings: kept the sandbox's " + name);
       continue;
     }
-    // Folders (skills, commands, plugins) are mirrored: what was removed on this PC goes here too.
-    if (fs.statSync(from).isDirectory()) safeRemove(to, claudeDir);
-    timedSync('copy ' + name, () => fs.cpSync(from, to, { recursive: true, force: true }));
+    // Folders (skills, commands, plugins) are mirrored, copying only what changed: what was removed on this PC goes
+    // here too.
+    if (fs.statSync(from).isDirectory()) await heavy.run(() => robocopyAsync(from, to, { mirror: true }));
+    else fs.copyFileSync(from, to);
     log('Claude settings: copied ' + name + ' from this PC');
   }
   fixPluginPaths(profile.hostConfigDir);

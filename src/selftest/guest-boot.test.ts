@@ -112,7 +112,16 @@ export const guestBootSuite: Suite = {
       mcpServers: { github: { command: 'npx2' } },
       projects: { [f.workA.replace(/\\/g, '/')]: { mcpServers: { db: { command: 'pg' } } } },
     });
+    // Mark the copied command file (same size, same time): a copy of only what changed leaves the mark alone.
+    const review = path.join(claudeState, 'commands', 'review.md');
+    const before = fs.statSync(review);
+    fs.writeFileSync(review, 'x'.repeat(before.size));
+    fs.utimesSync(review, before.atime, before.mtime);
     await f.runGuest(gen.launchPath, data1, f.workA);
+    t.check(
+      fs.statSync(review).mtimeMs === before.mtimeMs && fs.readFileSync(review, 'utf8') === 'x'.repeat(before.size),
+      'a second boot copies only what changed in the Claude folders (an unchanged file is not copied again)',
+    );
     const merged = f.readJson(path.join(claudeState, '.claude.json'));
     const projectServers = Object.values(merged.projects as Record<string, { mcpServers?: Record<string, unknown> }>);
     t.check(
@@ -122,6 +131,13 @@ export const guestBootSuite: Suite = {
         projectServers.some((p) => p.mcpServers?.db),
       'MCP re-sync leaves the sandbox login alone, updates changed servers, keeps ones added in the sandbox and brings in project servers',
       JSON.stringify(merged),
+    );
+
+    fs.rmSync(path.join(gen.launchPath, 'claude-profile', 'commands', 'review.md'));
+    await f.runGuest(gen.launchPath, data1, f.workA);
+    t.check(
+      !fs.existsSync(review) && fs.existsSync(path.join(claudeState, 'settings.json')),
+      'a command removed on this PC is removed in the sandbox too (the Claude folders are mirrored)',
     );
 
     t.section('other modes');

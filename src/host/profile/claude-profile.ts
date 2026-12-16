@@ -139,6 +139,8 @@ export function stageClaudeProfile(
       fs.cpSync(source, destination, {
         recursive: true,
         force: true,
+        // Staged files keep their times, so the sandbox's mirror copies only what changed on the next boot.
+        preserveTimestamps: true,
         filter: (from: string) => from === source || (!isLink(from) && keep(from)),
       });
     } else {

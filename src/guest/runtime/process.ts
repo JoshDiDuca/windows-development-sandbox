@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
+import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process';
 import {
   lowerPriority,
   moveIntoPlace,
@@ -224,40 +224,48 @@ function robocopyNow(from: string, to: string, files: string[]): void {
       fs.copyFileSync(path.join(from, f), path.join(to, f));
     return;
   }
-  const what = files.length ? files : ['/E'];
-  // A second pass for what the first could not copy (a file another program holds open for a moment, a busy mapped
-  // folder): one thread and more patience; robocopy skips what is already in place.
-  const passes = [
-    ['/MT:16', '/R:1', '/W:1'],
-    ['/MT:1', '/R:4', '/W:3'],
-  ];
   let code: number | null = null;
   let output = '';
-  for (const pass of passes) {
-    const result = spawnSync(
-      SYSTEM.robocopy(),
-      [
-        from,
-        to,
-        ...what,
-        ...(files.length ? [] : [pass[0]]),
-        pass[1],
-        pass[2],
-        '/NFL',
-        '/NDL',
-        '/NJH',
-        '/NJS',
-        '/NP',
-        '/XJ',
-      ],
-      { encoding: 'utf8', windowsHide: true },
-    );
+  for (const pass of ROBOCOPY_PASSES) {
+    const result = spawnSync(SYSTEM.robocopy(), robocopyArgs(from, to, files, pass, false), {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
     code = result.status;
     output = String(result.stdout ?? '') + String(result.stderr ?? '');
     if (!robocopyFailed(code)) return;
   }
+  throw robocopyError(from, to, code, output);
+}
+
+/** A second pass for what the first could not copy (a file another program holds open for a moment, a busy mapped
+ *  folder): one thread and more patience; robocopy skips what is already in place. */
+const ROBOCOPY_PASSES = [
+  ['/MT:16', '/R:1', '/W:1'],
+  ['/MT:1', '/R:4', '/W:3'],
+];
+
+function robocopyArgs(from: string, to: string, files: readonly string[], pass: string[], mirror: boolean): string[] {
+  const what = files.length ? files : [mirror ? '/MIR' : '/E'];
+  return [
+    from,
+    to,
+    ...what,
+    ...(files.length ? [] : [pass[0]]),
+    pass[1],
+    pass[2],
+    '/NFL',
+    '/NDL',
+    '/NJH',
+    '/NJS',
+    '/NP',
+    '/XJ',
+  ];
+}
+
+function robocopyError(from: string, to: string, code: number | null, output: string): Error {
   const why = robocopyErrors(output);
-  throw new Error(
+  return new Error(
     'robocopy ' +
       from +
       ' -> ' +
@@ -269,6 +277,69 @@ function robocopyNow(from: string, to: string, files: string[]): void {
       ')' +
       (why.length ? ': ' + why.join(' | ') : ''),
   );
+}
+
+/** robocopy without blocking: same two passes, flags and error text as robocopy(); `mirror` uses /MIR instead of /E. */
+export async function robocopyAsync(
+  from: string,
+  to: string,
+  o: { readonly files?: readonly string[]; readonly mirror?: boolean } = {},
+): Promise<void> {
+  const files = o.files ?? [];
+  if (!isWin) {
+    if (o.mirror) await fs.promises.rm(to, { recursive: true, force: true });
+    if (!files.length) {
+      await fs.promises.cp(from, to, { recursive: true });
+      return;
+    }
+    await fs.promises.mkdir(to, { recursive: true });
+    for (const f of files.filter((f) => fs.existsSync(path.join(from, f))))
+      await fs.promises.copyFile(path.join(from, f), path.join(to, f));
+    return;
+  }
+  let code: number | null = null;
+  let output = '';
+  for (const pass of ROBOCOPY_PASSES) {
+    const result = await execResultAsync(SYSTEM.robocopy(), robocopyArgs(from, to, files, pass, o.mirror === true));
+    code = result.status;
+    output = result.stdout + result.stderr;
+    if (!robocopyFailed(code)) return;
+  }
+  throw robocopyError(from, to, code, output);
+}
+
+/** A program's exit code and output, without blocking the event loop (output capped at `maxBytes`, default 4 MB). */
+export function execResultAsync(
+  file: string,
+  args: readonly string[],
+  options: SpawnOptions & { readonly maxBytes?: number } = {},
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  const { maxBytes = 4 * 1024 * 1024, ...spawnOptions } = options;
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const child = spawn(file, [...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...spawnOptions });
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      if (stdout.length < maxBytes) stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderr.length < maxBytes) stderr += chunk;
+    });
+    child.once('error', (error) => resolve({ status: -1, stdout: '', stderr: error.message }));
+    child.once('close', (code) => resolve({ status: code ?? -1, stdout, stderr }));
+  });
+}
+
+/** execOutput without blocking: stdout trimmed when the program exits 0, else ''. */
+export async function execOutputAsync(
+  file: string,
+  args: readonly string[],
+  options: SpawnOptions = {},
+): Promise<string> {
+  const result = await execResultAsync(file, args, options);
+  return result.status === 0 ? result.stdout.trim() : '';
 }
 
 /**

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Config } from '../../core/types.js';
 import { updateRestartPending } from '../life/index.js';
 import { dirExists, isWin } from '../../core/util/index.js';
+import { memoryProtectionWarning } from '../../shared/memory/index.js';
 import { probeHost } from './probe.js';
 import { sandboxFeatureInstalled, isSandboxRunning } from './platform.js';
 
@@ -18,6 +19,7 @@ export function doctorRows(
     ['Windows', isWin ? 'yes' : 'NO (launch needs Windows)'],
     ['Windows Sandbox feature', sandboxFeatureInstalled() ? 'enabled' : 'NOT enabled'],
     ['Sandbox running', isSandboxRunning() ? 'YES' : 'no'],
+    ['Memory protection', memoryProtectionWarning(config.sandbox.pressureResponse) ?? 'on'],
     ['Free host RAM (MB)', String(Math.floor(os.freemem() / 1048576))],
     [
       'Update restart pending',

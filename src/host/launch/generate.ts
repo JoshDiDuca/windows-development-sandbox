@@ -101,13 +101,7 @@ export function generateSandbox(
   // Checked before anything is written, so a refusal leaves nothing behind.
   const commitAvailableMb = o.commitAvailableMb ?? null;
   const askedMb = Math.max(
-    resolveMemoryMb(
-      config.sandbox,
-      o.freeMemoryBytes,
-      undefined,
-      commitAvailableMb,
-      o.commitLimitMb ?? null,
-    ),
+    resolveMemoryMb(config.sandbox, o.freeMemoryBytes, undefined, commitAvailableMb, o.commitLimitMb ?? null),
     ...others.map((p) => (typeof p.config.sandbox.memoryMb === 'number' ? p.config.sandbox.memoryMb : 0)),
   );
   // Never more than this PC can keep in RAM for it, whatever was asked.

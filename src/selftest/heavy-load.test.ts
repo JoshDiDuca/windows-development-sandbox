@@ -24,6 +24,12 @@ import {
   maxCompilers,
   chooseTargetDir,
   cargoLinkerVar,
+  COMMIT_LEVELS,
+  commitLevel,
+  pickGrowing,
+  backstopLimitMb,
+  memoryProtectionWarning,
+  MEMORY_PROTECTION_OFF,
 } from '../shared/memory/index.js';
 import { HeartbeatSchema } from '../shared/channel/index.js';
 import { heartbeatLine, lastEndOf, vanishedCause, stopWarning, type Life } from '../host/life/index.js';
@@ -73,7 +79,14 @@ import {
   type MemSample,
   type ProcSample,
 } from '../guest/governor/decide.js';
-import { GateEventSchema, GovernorCore, memgovArgs, type GovernorPort } from '../guest/governor/core.js';
+import {
+  GateEventSchema,
+  GovernorCore,
+  levelNotice,
+  gateLine,
+  memgovArgs,
+  type GovernorPort,
+} from '../guest/governor/core.js';
 import type { Suite } from './support/suite.js';
 
 const GB = 1024;
@@ -108,27 +121,38 @@ export const heavyLoadSuite: Suite = {
   run: async (t, f) => {
     t.section('auto memory is stable across free-memory variation and respects total limits');
     const base = decideMemory(MB_SANDBOX, 20 * GB, 32 * GB, null, 48 * GB);
-    t.check(base.mb === 24 * GB && base.limitedBy === 'resident', 'resident cap sets a stable bound', JSON.stringify(base));
+    t.check(
+      base.mb === 24 * GB && base.limitedBy === 'resident',
+      'resident cap sets a stable bound',
+      JSON.stringify(base),
+    );
     const same = decideMemory(MB_SANDBOX, 3 * GB, 32 * GB, 30 * GB, 48 * GB);
     t.check(same.mb === base.mb, 'momentary free RAM and available commit do not shrink the selected ceiling');
     const commitCapped = decideMemory(MB_SANDBOX, 3 * GB, 32 * GB, 30 * GB, 18 * GB);
-    t.check(commitCapped.mb === 10 * GB && commitCapped.limitedBy === 'commit-limit', 'total commit limit caps the stable ceiling');
-    t.check(resolveMemoryMb(MB_SANDBOX, 3 * GB * 1048576, 32 * GB * 1048576, 30 * GB, 48 * GB) === base.mb, 'resolver ignores free-memory variation');
+    t.check(
+      commitCapped.mb === 10 * GB && commitCapped.limitedBy === 'commit-limit',
+      'total commit limit caps the stable ceiling',
+    );
+    t.check(
+      resolveMemoryMb(MB_SANDBOX, 3 * GB * 1048576, 32 * GB * 1048576, 30 * GB, 48 * GB) === base.mb,
+      'resolver ignores free-memory variation',
+    );
     t.check(
       memoryNote(commitCapped)?.includes('10 GB of memory instead of 24 GB') === true,
       'the launch note explains the total commit ceiling',
     );
-    t.check(
-      memoryNote(base) === null,
-      'no note when commit does not materially change the stable ceiling',
-    );
+    t.check(memoryNote(base) === null, 'no note when commit does not materially change the stable ceiling');
     let refused = '';
     try {
       resolveMemoryMb(MB_SANDBOX, 20 * GB * 1048576, 32 * GB * 1048576, 10 * GB, 48 * GB);
     } catch (e) {
       refused = String(e instanceof Error ? e.message : e);
     }
-    t.check(refused.includes('RAM plus paging file'), 'critically low available commit refuses with the real reason', refused);
+    t.check(
+      refused.includes('RAM plus paging file'),
+      'critically low available commit refuses with the real reason',
+      refused,
+    );
     t.check(
       resolveMemoryMb({ ...MB_SANDBOX, memoryMb: 5000 }, 1, 1, 1) === 5000,
       'a fixed memoryMb is taken as asked (the resident cap below is the only limit on it)',
@@ -732,6 +756,80 @@ export const heavyLoadSuite: Suite = {
       { event: 'gate', at: 1, kind: 'hold', pid: 101, name: 'cl' },
       { event: 'gate', at: 1, kind: 'release', pid: 101, name: 'cl', heldMs: 1500, forced: false },
     ];
+    t.section('the level rule and the live backstop');
+    t.check(
+      commitLevel(50, 'ok') === 'ok' &&
+        commitLevel(9.9, 'ok') === 'hold' &&
+        commitLevel(12, 'hold') === 'hold' &&
+        commitLevel(12, 'ok') === 'ok' &&
+        commitLevel(14, 'hold') === 'ok' &&
+        commitLevel(3.9, 'ok') === 'refuse' &&
+        commitLevel(5, 'refuse') === 'refuse' &&
+        commitLevel(6, 'refuse') === 'hold' &&
+        commitLevel(8, 'hold') === 'hold',
+      'under 10% free commit builds are held until 14%; under 4% they are refused until 6%; no flapping in between',
+    );
+    t.check(
+      pickGrowing([
+        { pid: 1, privateMb: 9000, grewMb: 0 },
+        { pid: 2, privateMb: 3000, grewMb: 400 },
+        { pid: 3, privateMb: 5000, grewMb: 900 },
+        { pid: 4, privateMb: 8000, grewMb: -50 },
+      ]) === 3 &&
+        pickGrowing([{ pid: 1, privateMb: 9000, grewMb: 2 }]) === null &&
+        pickGrowing([]) === null,
+      'the program held is the biggest one that is still growing, however old; none growing, none held',
+    );
+    const limitOf = (usedMb: number, jobMb: number, level?: 'refuse'): number =>
+      backstopLimitMb({ commitLimitMb: 40000, commitUsedMb: usedMb, jobMb, ...(level ? { level } : {}) });
+    t.check(
+      limitOf(10000, 6000) === 40000 - 4000 - 1536 &&
+        limitOf(36000, 6000) === 40000 - 30000 - 1536 &&
+        limitOf(39000, 6000) === 6000 &&
+        limitOf(10000, 6000, 'refuse') === 6000 &&
+        backstopLimitMb({ commitLimitMb: 100000, commitUsedMb: 0, jobMb: 0 }) === 100000 - 3000,
+      'the limit is the commit limit minus what the rest of the sandbox uses minus headroom, and never below the job itself',
+    );
+    {
+      const cs = fs.readFileSync(path.join(t.packageRoot, 'sandbox', 'csharp', 'MemGov.cs'), 'utf8');
+      const num = (name: string): number => Number(new RegExp('\\b' + name + ' = (\\d+)').exec(cs)?.[1] ?? -1);
+      t.check(
+        num('LevelHoldBelow') === COMMIT_LEVELS.holdBelow &&
+          num('LevelHoldUntil') === COMMIT_LEVELS.holdUntil &&
+          num('LevelRefuseBelow') === COMMIT_LEVELS.refuseBelow &&
+          num('LevelRefuseUntil') === COMMIT_LEVELS.refuseUntil &&
+          num('BackstopMinHeadroomMb') === 1536 &&
+          num('BackstopHeadroomPercent') === 3,
+        'memgov.exe uses the same level and headroom numbers as shared/memory/policy.ts',
+      );
+    }
+    const levelEvent = {
+      event: 'gate',
+      at: 1,
+      kind: 'level',
+      level: 'hold',
+      freePercent: 8,
+      jobMb: 9000,
+      held: 'rustc',
+    };
+    t.check(
+      GateEventSchema.safeParse(levelEvent).success &&
+        GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'limit', limitMb: 30000, jobMb: 9000 }).success &&
+        !GateEventSchema.safeParse({ ...levelEvent, level: 'panic' }).success &&
+        levelNotice(GateEventSchema.parse(levelEvent))?.includes('rustc is paused') === true &&
+        levelNotice(GateEventSchema.parse({ ...levelEvent, held: undefined })) === null &&
+        levelNotice(GateEventSchema.parse({ ...levelEvent, level: 'refuse' }))?.includes('cannot start or grow') ===
+          true &&
+        levelNotice(GateEventSchema.parse({ ...levelEvent, level: 'ok' }))?.includes('recovered') === true &&
+        gateLine(GateEventSchema.parse(levelEvent)).includes('holding rustc'),
+      'the level events are checked, logged, and tell the terminal in one line what is happening',
+    );
+    t.check(
+      memoryProtectionWarning(true) === null &&
+        memoryProtectionWarning(false) === MEMORY_PROTECTION_OFF &&
+        MEMORY_PROTECTION_OFF === 'Memory protection is off (sandbox.pressureResponse)',
+      'memory protection that is off is said plainly',
+    );
     const heldOf = (n: number): unknown[] => Array.from({ length: n }, (_, i) => ({ pid: i, name: 'cl' }));
     t.check(
       gateExamples.every((e) => GateEventSchema.safeParse(e).success) &&

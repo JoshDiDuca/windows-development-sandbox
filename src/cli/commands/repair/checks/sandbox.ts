@@ -139,7 +139,10 @@ export const SANDBOX_CHECKS: Check[] = [
     run: (env: RepairEnv): Finding => {
       const mb = env.ctx.loaded.config.sandbox.pageFileMb;
       const drive = diskUsage(env.storageRoot).find((d) => d.drive.toUpperCase() === 'C:\\');
-      return pageFileFinding(mb, drive?.totalBytes ?? 0) ?? ok(mb === 'auto' ? 'auto (up to guest RAM, keeps 8 GB free)' : mb > 0 ? mb + ' MB' : "Windows' own");
+      return (
+        pageFileFinding(mb, drive?.totalBytes ?? 0) ??
+        ok(mb === 'auto' ? 'auto (up to guest RAM, keeps 8 GB free)' : mb > 0 ? mb + ' MB' : "Windows' own")
+      );
     },
   },
   {

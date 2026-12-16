@@ -73,6 +73,7 @@ export function startPtyHost(o: PtyHostOptions): ChildProcess {
     ...o.env,
     PTYHOST_BIND: o.remote ? 'any' : 'loopback',
     PTYHOST_TREE_FILE: run.treeFile(o.id),
+    PTYHOST_NOTICE_FILE: run.noticeFile,
   };
   delete env.PTYHOST_CONPTY;
   const dll = conptyDll();

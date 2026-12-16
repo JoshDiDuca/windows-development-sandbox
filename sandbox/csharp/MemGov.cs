@@ -130,6 +130,8 @@ static class MemGov
         public string Name;
         public DateTime Started;
         public DateTime HeldAt;
+        /// <summary>Held by the level rule (low free commit): stays held until free commit recovers, whatever MaxHoldMs says.</summary>
+        public bool Level;
     }
 
     private sealed class Released
@@ -206,6 +208,9 @@ static class MemGov
         [DllImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
         public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref NotificationLimit info, int length);
 
+        [DllImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
+        public static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, int length);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
 
@@ -275,6 +280,28 @@ static class MemGov
     private static DateTime lastRelease = DateTime.MinValue;
     private static long armedMb = -1;
     private static HashSet<int> seenPids = new HashSet<int>();
+
+    // The level rule and the live backstop (src/shared/memory/policy.ts has the same numbers and the tests).
+    private const double LevelHoldBelow = 10, LevelHoldUntil = 14, LevelRefuseBelow = 4, LevelRefuseUntil = 6;
+    private const int LevelGrowthLookMs = 4000;
+    private const long LevelMinGrowMb = 16;
+    private const int LevelHoldGapMs = 3000;
+    private const int LevelMaxHeld = 8;
+    private const int BackstopEveryMs = 5000;
+    private const long BackstopMinHeadroomMb = 1536;
+    private const long BackstopHeadroomPercent = 3;
+    private const int ExtendedLimitInformation = 9;
+    private const int ExtendedLimitSize = 144;
+    private const int ExtendedFlagsOffset = 16;
+    private const int ExtendedJobMemoryOffset = 120;
+    private static volatile string level = "ok";
+    private static DateTime lastLevelHold = DateTime.MinValue;
+    private static DateTime lastBackstop = DateTime.MinValue;
+    private static long lastBackstopMb = -1;
+    private static long originalBackstopMb = -1;
+    private static Dictionary<int, long> growthBase = new Dictionary<int, long>();
+    private static Dictionary<int, long> grewMb = new Dictionary<int, long>();
+    private static DateTime growthAt = DateTime.MinValue;
 
     static int Main(string[] args)
     {
@@ -1043,6 +1070,10 @@ static class MemGov
         {
             if (h != IntPtr.Zero)
             {
+                if (originalBackstopMb > 0)
+                {
+                    SetBackstop(h, originalBackstopMb);
+                }
                 SetLimit(h, 0);
                 SetPortLink(h, IntPtr.Zero, IntPtr.Zero);
                 NativeMethods.CloseHandle(h);
@@ -1171,7 +1202,7 @@ static class MemGov
     private static void OnBirth(int pid)
     {
         string name = Track(pid);
-        if (name != null && BurstActive(DateTime.UtcNow) && Hold(pid))
+        if (name != null && BurstActive(DateTime.UtcNow) && Hold(pid, false))
         {
             Emit(EventStart("hold") + ",\"pid\":" + Num(pid) + ",\"name\":" + Json(name) + "}");
         }
@@ -1232,6 +1263,14 @@ static class MemGov
     /// <summary>Every GateTickMs: the window, young entries, births in poll mode, the software trip and the moving mark.</summary>
     private static void Tick(IntPtr h, bool notify)
     {
+        try
+        {
+            LevelTick(h);
+        }
+        catch (Exception)
+        {
+            // The level rule failing once (a process ended while it was read) is skipped; the next tick tries again.
+        }
         DateTime now = DateTime.UtcNow;
         long jobMb = JobCommitMb();
         window.Add(new KeyValuePair<DateTime, long>(now, jobMb));
@@ -1281,6 +1320,243 @@ static class MemGov
         }
     }
 
+    /// <summary>Free commit in percent and the numbers behind it (MB); false when Windows will not say.</summary>
+    private static bool ReadCommit(out double freePercent, out long limitMb, out long usedMb)
+    {
+        freePercent = 100;
+        limitMb = 0;
+        usedMb = 0;
+        MemoryStatus status = new MemoryStatus();
+        status.Length = (uint)Marshal.SizeOf(typeof(MemoryStatus));
+        if (!NativeMethods.GlobalMemoryStatusEx(ref status) || status.TotalPageFile == 0)
+        {
+            return false;
+        }
+        limitMb = (long)(status.TotalPageFile / (ulong)BytesPerMb);
+        long availMb = (long)(status.AvailPageFile / (ulong)BytesPerMb);
+        usedMb = Math.Max(0, limitMb - availMb);
+        freePercent = availMb * 100.0 / limitMb;
+        return true;
+    }
+
+    private static string NextLevel(double freePercent, string previous)
+    {
+        if (freePercent < LevelRefuseBelow || (previous == "refuse" && freePercent < LevelRefuseUntil))
+        {
+            return "refuse";
+        }
+        if (freePercent < LevelHoldBelow || (previous != "ok" && freePercent < LevelHoldUntil))
+        {
+            return "hold";
+        }
+        return "ok";
+    }
+
+    /// <summary>The job's current limit in MB when it has a memory limit at all (the last-resort backstop), else -1.</summary>
+    private static long ReadBackstop(IntPtr h)
+    {
+        IntPtr buffer = Marshal.AllocHGlobal(ExtendedLimitSize);
+        try
+        {
+            if (!NativeMethods.QueryInformationJobObject(h, ExtendedLimitInformation, buffer, ExtendedLimitSize, IntPtr.Zero))
+            {
+                return -1;
+            }
+            if ((Marshal.ReadInt32(buffer, ExtendedFlagsOffset) & (int)JobObjectLimitJobMemory) == 0)
+            {
+                return -1;
+            }
+            return (long)((ulong)Marshal.ReadInt64(buffer, ExtendedJobMemoryOffset) / (ulong)BytesPerMb);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>Changes only the memory limit of the job (every other limit stays as ptyhost set it).</summary>
+    private static bool SetBackstop(IntPtr h, long mb)
+    {
+        IntPtr buffer = Marshal.AllocHGlobal(ExtendedLimitSize);
+        try
+        {
+            if (!NativeMethods.QueryInformationJobObject(h, ExtendedLimitInformation, buffer, ExtendedLimitSize, IntPtr.Zero))
+            {
+                return false;
+            }
+            Marshal.WriteInt32(buffer, ExtendedFlagsOffset, Marshal.ReadInt32(buffer, ExtendedFlagsOffset) | (int)JobObjectLimitJobMemory);
+            Marshal.WriteInt64(buffer, ExtendedJobMemoryOffset, (long)((ulong)mb * (ulong)BytesPerMb));
+            return NativeMethods.SetInformationJobObject(h, ExtendedLimitInformation, buffer, ExtendedLimitSize);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>The processes of the job (not this one) with their private memory in bytes.</summary>
+    private static Dictionary<int, long> JobPrivate()
+    {
+        Dictionary<int, long> result = new Dictionary<int, long>();
+        int self = SelfId;
+        foreach (int pid in JobProcessIds())
+        {
+            if (pid == self)
+            {
+                continue;
+            }
+            IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited, false, pid);
+            if (process == IntPtr.Zero)
+            {
+                continue;
+            }
+            try
+            {
+                MemoryCounters counters = new MemoryCounters();
+                counters.Size = (uint)Marshal.SizeOf(typeof(MemoryCounters));
+                if (NativeMethods.GetProcessMemoryInfo(process, ref counters, counters.Size))
+                {
+                    result[pid] = (long)counters.PrivateUsage.ToUInt64();
+                }
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(process);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Every tick: the last-resort limit follows what the rest of the sandbox uses (commit limit minus commit used
+    /// outside the job minus headroom, at least the job's own size), and the level rule holds the biggest growing
+    /// build program while free commit is low. Only runs while the gate runs, that is, while the governor is on.
+    /// </summary>
+    private static void LevelTick(IntPtr h)
+    {
+        double freePercent;
+        long limitMb;
+        long usedMb;
+        if (!ReadCommit(out freePercent, out limitMb, out usedMb))
+        {
+            return;
+        }
+        DateTime now = DateTime.UtcNow;
+        Dictionary<int, long> procs = JobPrivate();
+        long jobMb = 0;
+        foreach (KeyValuePair<int, long> p in procs)
+        {
+            jobMb += p.Value / 1048576L;
+        }
+        if ((now - growthAt).TotalMilliseconds >= LevelGrowthLookMs)
+        {
+            Dictionary<int, long> grew = new Dictionary<int, long>();
+            foreach (KeyValuePair<int, long> p in procs)
+            {
+                long before;
+                grew[p.Key] = growthBase.TryGetValue(p.Key, out before) ? (p.Value - before) / 1048576L : 0;
+            }
+            grewMb = grew;
+            growthBase = procs;
+            growthAt = now;
+        }
+        string next = NextLevel(freePercent, level);
+        bool changed = next != level;
+        level = next;
+        string heldName = null;
+        if (level != "ok" && (now - lastLevelHold).TotalMilliseconds >= LevelHoldGapMs)
+        {
+            heldName = HoldBiggestGrowing(procs, now);
+        }
+        if (changed || heldName != null)
+        {
+            Emit(EventStart("level") + ",\"level\":\"" + level + "\",\"freePercent\":" + Num((long)Math.Round(freePercent))
+                + ",\"jobMb\":" + Num(jobMb) + (heldName != null ? ",\"held\":" + Json(heldName) : "") + "}");
+        }
+        if (originalBackstopMb < 0)
+        {
+            originalBackstopMb = ReadBackstop(h);
+        }
+        if (originalBackstopMb > 0 && (changed || (now - lastBackstop).TotalMilliseconds >= BackstopEveryMs))
+        {
+            lastBackstop = now;
+            long headroom = Math.Max(BackstopMinHeadroomMb, limitMb * BackstopHeadroomPercent / 100);
+            long room = limitMb - Math.Max(0, usedMb - jobMb) - headroom;
+            long want = Math.Max(jobMb, level == "refuse" ? jobMb : room);
+            if (Math.Abs(want - lastBackstopMb) >= 128 || changed)
+            {
+                if (SetBackstop(h, want))
+                {
+                    lastBackstopMb = want;
+                    Emit(EventStart("limit") + ",\"limitMb\":" + Num(want) + ",\"jobMb\":" + Num(jobMb) + "}");
+                }
+            }
+        }
+    }
+
+    /// <summary>Holds the biggest build program of the job that is still growing, whatever its age; its name, or null.</summary>
+    private static string HoldBiggestGrowing(Dictionary<int, long> procs, DateTime now)
+    {
+        lock (Gate)
+        {
+            int levelHeld = 0;
+            foreach (KeyValuePair<int, Tracked> p in GateHeld)
+            {
+                if (p.Value.Level)
+                {
+                    levelHeld++;
+                }
+            }
+            if (levelHeld >= LevelMaxHeld)
+            {
+                return null;
+            }
+        }
+        List<KeyValuePair<int, long>> candidates = new List<KeyValuePair<int, long>>();
+        foreach (KeyValuePair<int, long> p in procs)
+        {
+            long grew;
+            if (!grewMb.TryGetValue(p.Key, out grew) || grew < LevelMinGrowMb)
+            {
+                continue;
+            }
+            lock (Gate)
+            {
+                if (GateHeld.ContainsKey(p.Key) || Paused.ContainsKey(p.Key))
+                {
+                    continue;
+                }
+            }
+            candidates.Add(p);
+        }
+        candidates.Sort(delegate(KeyValuePair<int, long> x, KeyValuePair<int, long> y)
+        {
+            int bySize = y.Value.CompareTo(x.Value);
+            return bySize != 0 ? bySize : x.Key.CompareTo(y.Key);
+        });
+        // The biggest one the gate may freeze by name (an agent's own program is never held).
+        for (int i = 0; i < candidates.Count && i < 8; i++)
+        {
+            int pid = candidates[i].Key;
+            Track(pid);
+            string name = null;
+            lock (Gate)
+            {
+                Tracked t;
+                if (Young.TryGetValue(pid, out t))
+                {
+                    name = t.Name;
+                }
+            }
+            if (name != null && Hold(pid, true))
+            {
+                lastLevelHold = now;
+                return name;
+            }
+        }
+        return null;
+    }
+
     /// <summary>A burst: freeze the young build programs (and the one that caused it), then move the mark up.</summary>
     private static void Trip(IntPtr h, bool notify, int causePid, long jobMb)
     {
@@ -1317,7 +1593,7 @@ static class MemGov
         foreach (KeyValuePair<int, Tracked> victim in victims)
         {
             string name = victim.Value.Name;
-            if (!Hold(victim.Key) || count >= MaxTripList)
+            if (!Hold(victim.Key, false) || count >= MaxTripList)
             {
                 continue;
             }
@@ -1351,7 +1627,7 @@ static class MemGov
     }
 
     /// <summary>Freezes a watched process (unless the governor's timed pause has it); false when it was not frozen.</summary>
-    private static bool Hold(int pid)
+    private static bool Hold(int pid, bool byLevel)
     {
         lock (Gate)
         {
@@ -1362,6 +1638,7 @@ static class MemGov
             }
             Young.Remove(pid);
             t.HeldAt = DateTime.UtcNow;
+            t.Level = byLevel;
             GateHeld[pid] = t;
             // Recorded before the freeze, like the governor's pauses: a memgov that dies right after is undone by the next.
             SaveHeld();
@@ -1391,7 +1668,7 @@ static class MemGov
             List<int> forced = new List<int>();
             foreach (KeyValuePair<int, Tracked> p in GateHeld)
             {
-                if ((now - p.Value.HeldAt).TotalMilliseconds >= gate.MaxHoldMs)
+                if ((now - p.Value.HeldAt).TotalMilliseconds >= gate.MaxHoldMs && !(p.Value.Level && level != "ok"))
                 {
                     forced.Add(p.Key);
                 }
@@ -1400,7 +1677,7 @@ static class MemGov
             {
                 done.Add(ReleaseOne(pid, now, true));
             }
-            if (GateHeld.Count > 0 && (now - lastTrip).TotalMilliseconds >= gate.ReleaseMs
+            if (GateHeld.Count > 0 && level == "ok" && (now - lastTrip).TotalMilliseconds >= gate.ReleaseMs
                 && (now - lastRelease).TotalMilliseconds >= gate.ReleaseMs)
             {
                 int oldest = 0;

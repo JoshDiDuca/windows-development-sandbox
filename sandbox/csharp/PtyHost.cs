@@ -57,12 +57,80 @@ static class PtyHost
             ClientHub hub = new ClientHub(Encoding.UTF8.GetBytes(args[1]), short.Parse(args[2]), short.Parse(args[3]));
             SessionHost host = new SessionHost(hub, log, args[5], args.Length > 6 && args[6].Length > 0 ? args[6] : args[5]);
             new Listener(int.Parse(args[0]), hub, host, log).Start();
+            NoticeWatch notices = new NoticeWatch(hub);
             return host.Run();
         }
         catch (Exception e)
         {
             log.Write("FATAL " + e);
             return 1;
+        }
+    }
+}
+
+/// <summary>
+/// PTYHOST_NOTICE_FILE: one line from the sandbox's memory governor ("memory is low, building is paused"). When the file
+/// changes the line is printed in the terminal (to every viewer, and into the replay). The program itself is not told.
+/// </summary>
+sealed class NoticeWatch
+{
+    private const int EveryMs = 2000;
+    private const int MaxChars = 300;
+    private readonly ClientHub hub;
+    private readonly string file;
+    private DateTime seen;
+    private Timer timer;
+
+    public NoticeWatch(ClientHub hub)
+    {
+        this.hub = hub;
+        string name = Environment.GetEnvironmentVariable("PTYHOST_NOTICE_FILE");
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+        file = name;
+        seen = LastWrite();
+        timer = new Timer(Check, null, EveryMs, EveryMs);
+    }
+
+    private DateTime LastWrite()
+    {
+        try
+        {
+            return File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
+        }
+        catch (IOException)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    private void Check(object unused)
+    {
+        try
+        {
+            DateTime now = LastWrite();
+            if (now <= seen)
+            {
+                return;
+            }
+            seen = now;
+            string text = File.ReadAllText(file, Encoding.UTF8);
+            text = Regex.Replace(text, "[\\x00-\\x1f\\x7f]", " ").Trim();
+            if (text.Length == 0)
+            {
+                return;
+            }
+            if (text.Length > MaxChars)
+            {
+                text = text.Substring(0, MaxChars);
+            }
+            hub.Broadcast(Encoding.UTF8.GetBytes("\r\n\x1b[33m[sandbox] " + text + "\x1b[0m\r\n"));
+        }
+        catch (Exception)
+        {
+            // A notice that cannot be read or shown is skipped; the memory log has the same line.
         }
     }
 }

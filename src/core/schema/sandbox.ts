@@ -45,7 +45,11 @@ export const SandboxSchema = z.strictObject({
     .describe(
       'Sandbox RAM in MB (>= 2048), or "auto": based on this PC\'s total RAM and commit limit, not momentary free RAM. It leaves the larger of reserveHostMb and 25% of RAM free for this PC (plus 4 GB with vGPU), and respects maxMemoryMb and maxMemoryPercent.',
     ),
-  maxMemoryMb: z.number().int().positive().describe('Upper limit for memoryMb "auto" (default 64 GB; resident and commit limits still apply).'),
+  maxMemoryMb: z
+    .number()
+    .int()
+    .positive()
+    .describe('Upper limit for memoryMb "auto" (default 64 GB; resident and commit limits still apply).'),
   maxMemoryPercent: z
     .number()
     .int()

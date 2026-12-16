@@ -52,6 +52,15 @@ export const GateEventSchema = z.discriminatedUnion('kind', [
     jobMb: GateCount,
     held: z.array(z.strictObject({ pid: z.number().int(), name: GateName })).max(64),
   }),
+  z.strictObject({
+    ...GateBase,
+    kind: z.literal('level'),
+    level: z.enum(['ok', 'hold', 'refuse']),
+    freePercent: z.number().min(0).max(100),
+    jobMb: GateCount,
+    held: GateName.optional(),
+  }),
+  z.strictObject({ ...GateBase, kind: z.literal('limit'), limitMb: GateCount, jobMb: GateCount }),
   z.strictObject({ ...GateBase, kind: z.literal('hold'), pid: z.number().int(), name: GateName }),
   z.strictObject({
     ...GateBase,
@@ -65,6 +74,17 @@ export const GateEventSchema = z.discriminatedUnion('kind', [
 export type GateEvent = z.output<typeof GateEventSchema>;
 
 /** One memory-log line for a gate event (names cut to 64 characters). */
+/** The one line shown in the agents' terminals for a level change, or null when nothing needs saying. */
+export function levelNotice(e: GateEvent): string | null {
+  if (e.kind !== 'level') return null;
+  if (e.level === 'ok') return 'Memory has recovered: paused builds go on one at a time.';
+  if (e.level === 'refuse')
+    return 'Memory is almost out (' + e.freePercent + '% free): builds cannot start or grow until it recovers.';
+  return e.held
+    ? 'Memory is low (' + e.freePercent + '% free): ' + e.held.slice(0, 64) + ' is paused until it recovers.'
+    : null;
+}
+
 export function gateLine(e: GateEvent): string {
   const cut = (s: string): string => s.slice(0, 64);
   switch (e.kind) {
@@ -97,6 +117,17 @@ export function gateLine(e: GateEvent): string {
           .join(', ') +
         (e.held.length > 8 ? ' …' : '')
       );
+    case 'level':
+      return (
+        'gate: free commit ' +
+        e.freePercent +
+        '% (' +
+        e.level +
+        ')' +
+        (e.held ? '; holding ' + cut(e.held) + ' until memory recovers' : '')
+      );
+    case 'limit':
+      return "gate: the agents' memory limit is now " + e.limitMb + ' MB (they use ' + e.jobMb + ' MB)';
     case 'hold':
       return 'gate: ' + cut(e.name) + ' (' + e.pid + ') waits at start while a build burst goes through in turn';
     case 'release':
@@ -152,6 +183,8 @@ export interface GovernorDeps {
   readonly saveStatus: (status: PressureStatus) => void;
   /** A problem worth the guest log (an action Windows refused). */
   readonly warn: (text: string) => void;
+  /** One line for the agents' terminals (low memory: what is held and why). */
+  readonly notify?: (text: string) => void;
 }
 
 const STEP_TEXT: readonly string[] = [
@@ -264,6 +297,8 @@ export class GovernorCore {
   /** An event from the memory gate in memgov: goes to the memory log. */
   onGate(event: GateEvent): void {
     this.note(gateLine(event));
+    const notice = levelNotice(event);
+    if (notice) this.deps.notify?.(notice);
   }
 
   private apply(action: Action): void {

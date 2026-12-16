@@ -110,7 +110,7 @@ export async function setupUnreal(env: ToolEnv, config: Toolchains['unreal'], _c
   }
   const debuggers = await part('the Windows SDK debuggers', ensureDebuggers, null);
   if (debuggers) env.append.push(debuggers);
-  const vs = installedVs();
+  const vs = await installedVs();
   const check = vs ? await checkVisualStudio() : { ok: false, text: 'no Visual Studio with the C++ tools' };
   if (!check.ok) warn('Unreal: UnrealBuildTool would not find a compiler: ' + check.text);
   else log('Unreal: UnrealBuildTool finds ' + check.text);

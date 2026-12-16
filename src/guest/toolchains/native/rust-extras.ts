@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { Toolchains } from '../../../core/types.js';
 import { dataDir, localDir } from '../../runtime/paths.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
-import { execOutput } from '../../runtime/process.js';
-import { ensureCompiled } from '../../runtime/csc.js';
+import { execOutputAsync } from '../../runtime/process.js';
+import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { wanted } from '../detect.js';
 import { cargoJobs, cargoLinkerVar, chooseTargetDir } from '../../../shared/memory/index.js';
@@ -54,11 +54,11 @@ const cargoTarget = (targetDir: Toolchains['rust']['targetDir']): string | null 
 };
 
 /** "separate" and "local": tools\shims\cargo\cargo.exe in front of the real cargo, run with the checkout's target. */
-export function cargoShim(env: ToolEnv, rust: Toolchains['rust']): void {
+export async function cargoShim(env: ToolEnv, rust: Toolchains['rust']): Promise<void> {
   const real = path.join(tool('rust', 'cargo', 'bin'), 'cargo.exe');
   if ((rust.targetDir !== 'separate' && rust.targetDir !== 'local') || !exists(real)) return;
   const dir = mkdirp(tool('shims', 'cargo'));
-  fs.copyFileSync(ensureCompiled('cargoshim'), path.join(dir, 'cargo.exe'));
+  fs.copyFileSync(await ensureCompiledAsync('cargoshim'), path.join(dir, 'cargo.exe'));
   env.prepend.unshift(dir);
   env.vars.AGENT_REAL_CARGO = real;
 }
@@ -67,11 +67,11 @@ export function cargoShim(env: ToolEnv, rust: Toolchains['rust']): void {
  * GNU host: Rust links through tools\shims\linkgate.exe (sandbox/csharp/LinkGate.cs), which lets only `linkSlots` links
  * run at once in the whole sandbox and, with linker "lld", has MinGW's gcc use Rust's own lld instead of GNU ld.
  */
-export function linkGate(env: ToolEnv, rust: Toolchains['rust'], host: string): void {
+export async function linkGate(env: ToolEnv, rust: Toolchains['rust'], host: string): Promise<void> {
   const gcc = tool('mingw', 'mingw64', 'bin', 'gcc.exe');
   if (!host.endsWith('-pc-windows-gnu') || !exists(gcc)) return;
   const gate = path.join(mkdirp(tool('shims')), 'linkgate.exe');
-  fs.copyFileSync(ensureCompiled('linkgate'), gate);
+  fs.copyFileSync(await ensureCompiledAsync('linkgate'), gate);
   const slots = rust.linkSlots === 'auto' ? linkerSlots(os.totalmem() / 1024 ** 2, os.cpus().length) : rust.linkSlots;
   env.vars.AGENT_LINK_SLOTS = String(slots);
   env.vars.AGENT_REAL_LINKER = gcc;
@@ -79,7 +79,7 @@ export function linkGate(env: ToolEnv, rust: Toolchains['rust'], host: string): 
   const rustEnv = { ...process.env, RUSTUP_HOME: tool('rust', 'rustup'), CARGO_HOME: tool('rust', 'cargo') };
   const sysroot =
     rust.linker === 'lld'
-      ? execOutput(tool('rust', 'cargo', 'bin', 'rustc.exe'), ['--print', 'sysroot'], { env: rustEnv })
+      ? await execOutputAsync(tool('rust', 'cargo', 'bin', 'rustc.exe'), ['--print', 'sysroot'], { env: rustEnv })
       : '';
   const lld = sysroot ? path.join(sysroot, 'lib', 'rustlib', host, 'bin', 'gcc-ld') : '';
   if (lld && exists(path.join(lld, 'ld.lld.exe'))) env.vars.AGENT_LLD_DIR = lld;
@@ -98,12 +98,14 @@ export function linkGate(env: ToolEnv, rust: Toolchains['rust'], host: string): 
  * Rust's own lld (a copy of rust-lld.exe named lld-link.exe, which is how lld picks its mode) writes them whole.
  * `rust.linker` "gnu" keeps link.exe; a linker the user set for the target wins.
  */
-export function lldLink(env: ToolEnv, rust: Toolchains['rust'], host: string): void {
+export async function lldLink(env: ToolEnv, rust: Toolchains['rust'], host: string): Promise<void> {
   if (!host.endsWith('-pc-windows-msvc') || rust.linker !== 'lld') return;
   const variable = cargoLinkerVar(host);
   if (process.env[variable]) return;
   const rustEnv = { ...process.env, RUSTUP_HOME: tool('rust', 'rustup'), CARGO_HOME: tool('rust', 'cargo') };
-  const sysroot = execOutput(tool('rust', 'cargo', 'bin', 'rustc.exe'), ['--print', 'sysroot'], { env: rustEnv });
+  const sysroot = await execOutputAsync(tool('rust', 'cargo', 'bin', 'rustc.exe'), ['--print', 'sysroot'], {
+    env: rustEnv,
+  });
   const lld = sysroot ? path.join(sysroot, 'lib', 'rustlib', host, 'bin', 'rust-lld.exe') : '';
   if (!lld || !exists(lld)) return;
   const shim = path.join(mkdirp(tool('shims')), 'lld-link.exe');

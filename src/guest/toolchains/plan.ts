@@ -150,9 +150,9 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
         env.summary.push(targetSummary(rust));
         if (!dryRun) {
           cargoDefaults(rustHost(config));
-          cargoShim(env, rust);
-          linkGate(env, rust, rustHost(config));
-          lldLink(env, rust, rustHost(config));
+          await cargoShim(env, rust);
+          await linkGate(env, rust, rustHost(config));
+          await lldLink(env, rust, rustHost(config));
         }
       },
     },

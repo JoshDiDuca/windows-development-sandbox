@@ -49,7 +49,7 @@ export async function setupMsvc(env: ToolEnv, config: Toolchains['msvc']): Promi
   removeTelemetry(done.msvc);
   const vc = vcvars(ROOT, done.msvc, done.sdk);
   writeVcvars(vc);
-  installVswhere(done.msvc);
+  await installVswhere(done.msvc);
   Object.assign(env.vars, vc.vars);
   env.prepend.push(...vc.path);
   env.summary.push('msvc: ' + done.msvc + ', Windows SDK ' + done.sdk + ' (cl, link; vcvars64.bat and vswhere work)');

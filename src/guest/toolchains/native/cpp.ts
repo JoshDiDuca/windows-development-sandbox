@@ -4,7 +4,7 @@ import type { Toolchains } from '../../../core/types.js';
 import { dryRun } from '../../runtime/paths.js';
 import { exists } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
-import { arch, tool, versionOf, type ToolEnv } from '../tool-env.js';
+import { arch, tool, versionOfAsync, type ToolEnv } from '../tool-env.js';
 import { installFromGithub } from '../install.js';
 import { CMAKE_FLOOR, cmakeTooOld } from '../../../core/detect/versions.js';
 
@@ -28,7 +28,7 @@ export async function setupCpp(env: ToolEnv, config: Toolchains['cpp']): Promise
   // Appended (not prepended) so MinGW's tools never shadow Windows or toolchain commands of the same name.
   env.append.unshift(bin);
   env.vars.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = gcc;
-  const cmake = versionOf(path.join(bin, 'cmake.exe'));
+  const cmake = await versionOfAsync(path.join(bin, 'cmake.exe'));
   if (cmakeTooOld(cmake))
     warn(
       'The bundled CMake ' +
@@ -37,7 +37,7 @@ export async function setupCpp(env: ToolEnv, config: Toolchains['cpp']): Promise
         CMAKE_FLOOR +
         ', which many projects need; set toolchains.cpp.enabled to refresh it, or install a newer CMake into C:\\AgentData\\tools\\bin.',
     );
-  env.summary.push('gcc: ' + versionOf(gcc) + ' (MinGW-w64, with cmake ' + cmake + ', ninja, premake5)');
+  env.summary.push('gcc: ' + (await versionOfAsync(gcc)) + ' (MinGW-w64, with cmake ' + cmake + ', ninja, premake5)');
   if (config.flexBison) await setupFlexBison(env);
 }
 
@@ -52,5 +52,5 @@ const setupFlexBison = async (env: ToolEnv): Promise<void> => {
     });
   }
   env.append.push(dir);
-  env.summary.push('win_flex/win_bison: ' + versionOf(path.join(dir, 'win_bison.exe')));
+  env.summary.push('win_flex/win_bison: ' + (await versionOfAsync(path.join(dir, 'win_bison.exe'))));
 };

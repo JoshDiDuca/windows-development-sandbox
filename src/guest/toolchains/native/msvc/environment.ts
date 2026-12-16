@@ -4,7 +4,7 @@ import path from 'node:path';
 import { mkdirp } from '../../../runtime/fs.js';
 import { warn } from '../../../runtime/log.js';
 import { errMsg } from '../../../../core/util/errors.js';
-import { ensureCompiled } from '../../../runtime/csc.js';
+import { ensureCompiledAsync } from '../../../runtime/csc.js';
 import { hostBin, ROOT } from './tree.js';
 
 /** Where build tools look for vswhere (local to the sandbox, so it is written each boot). */
@@ -70,9 +70,9 @@ export function writeVcvars(env: VcEnv): void {
 }
 
 /** vswhere.exe where Visual Studio's installer would put it, answering with this tree. */
-export function installVswhere(msvc: string): void {
+export async function installVswhere(msvc: string): Promise<void> {
   mkdirp(VSWHERE_DIR);
-  fs.copyFileSync(ensureCompiled('vswhere'), path.join(VSWHERE_DIR, 'vswhere.exe'));
+  fs.copyFileSync(await ensureCompiledAsync('vswhere'), path.join(VSWHERE_DIR, 'vswhere.exe'));
   const [major, minor] = msvc.split('.').slice(2);
   fs.writeFileSync(
     path.join(VSWHERE_DIR, 'vswhere.json'),

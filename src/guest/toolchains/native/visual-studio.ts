@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { heavy, runInstaller } from '../../runtime/pools.js';
 import { readValid, writeJsonAtomic } from '../../../shared/io/json.js';
 import { safeRemove } from '../../../shared/io/safe-remove.js';
-import { execOutput, runScriptWithJsonAsync } from '../../runtime/process.js';
+import { execOutputAsync, runScriptWithJsonAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
 import { duringSession } from '../../runtime/project-context.js';
@@ -92,9 +92,9 @@ export interface InstalledVs {
 }
 
 /** The newest Visual Studio (or Build Tools) with the C++ compiler, installed or put back: where it is, or null. */
-export function installedVs(): InstalledVs | null {
+export async function installedVs(): Promise<InstalledVs | null> {
   if (!exists(VSWHERE)) return null;
-  const out = execOutput(VSWHERE, [
+  const out = await execOutputAsync(VSWHERE, [
     '-products',
     '*',
     '-requires',
@@ -140,7 +140,7 @@ async function restoreSaved(marker: VsPersistMarker): Promise<InstalledVs> {
   log('Visual Studio: putting back the copy saved in ' + PERSIST_DIR + ' ...');
   const plan = restoreInput(marker, PERSIST_DIR, PLACES);
   await heavy.run(() => runScriptWithJsonAsync('restore-visual-studio.ps1', 'PlanFile', plan));
-  const vs = installedVs();
+  const vs = await installedVs();
   if (!vs) throw new Error('vswhere does not find the Visual Studio that was put back');
   log(
     'Visual Studio ' + vs.version + ' is back in ' + Math.round((Date.now() - started) / 1000) + ' s (' + vs.path + ')',
@@ -210,7 +210,7 @@ function bootstrapperFor(req: VsRequest): Promise<string> {
 
 /** Downloads the bootstrapper now, so the install later starts without waiting (not needed with a saved copy). */
 export async function prefetchVisualStudio(req: VsRequest): Promise<void> {
-  if (!req.accepted || installedVs() || savedCopy(req)) return;
+  if (!req.accepted || (await installedVs()) || savedCopy(req)) return;
   await bootstrapperFor(req);
 }
 
@@ -223,7 +223,7 @@ async function install(req: VsRequest, lowPriority: boolean): Promise<void> {
     ['--quiet', '--wait', '--norestart', '--nocache', ...req.components.flatMap((id) => ['--add', id])],
     { lowPriority },
   );
-  if (!OK_EXIT_CODES.includes(code) || !installedVs())
+  if (!OK_EXIT_CODES.includes(code) || !(await installedVs()))
     throw new Error(
       'the Visual Studio installer failed (exit ' +
         code +
@@ -271,7 +271,7 @@ export async function ensureVisualStudio(
     );
     return vs;
   };
-  const have = installedVs();
+  const have = await installedVs();
   if (have) return done(have, 'installed');
   const saved = savedCopy(req);
   if (saved) {
@@ -289,7 +289,7 @@ export async function ensureVisualStudio(
     );
   assertLocalRoom(INSTALL_BYTES[req.product], name);
   await install(req, o.lowPriority === true);
-  const vs = installedVs()!;
+  const vs = (await installedVs())!;
   await saveInstall(req, vs, o.lowPriority === true);
   return done(vs, 'installed, saved for later boots');
 }

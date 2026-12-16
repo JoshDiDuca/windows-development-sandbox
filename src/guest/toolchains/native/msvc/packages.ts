@@ -7,7 +7,8 @@ import type { Toolchains } from '../../../../core/types.js';
 import { downloader, extractArchive, fetchJson } from '../../../../shared/download/index.js';
 import { safeRemove } from '../../../../shared/io/safe-remove.js';
 import { system32 } from '../../../../shared/system.js';
-import { runInstallerChecked } from '../../../runtime/pools.js';
+import { heavy, runInstallerChecked } from '../../../runtime/pools.js';
+import { robocopyAsync } from '../../../runtime/process.js';
 import { exists, mkdirp } from '../../../runtime/fs.js';
 import { log } from '../../../runtime/log.js';
 import { msiCabs, pickMsvcVersion, pickWindowsSdk } from '../../../../core/detect/versions.js';
@@ -100,7 +101,7 @@ const unpackVsix = async (vsix: string, work: string): Promise<void> => {
     }
   };
   decode(out);
-  fs.cpSync(path.join(out, 'Contents'), ROOT, { recursive: true, force: true });
+  await heavy.run(() => robocopyAsync(path.join(out, 'Contents'), ROOT));
   safeRemove(out, work);
 };
 

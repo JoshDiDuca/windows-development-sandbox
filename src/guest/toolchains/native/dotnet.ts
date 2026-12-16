@@ -9,7 +9,8 @@ import { readJsonFile, writeJsonAtomic } from '../../../shared/io/json.js';
 import { safeRemove } from '../../../shared/io/safe-remove.js';
 import { SYSTEM } from '../../../shared/system.js';
 import { dataDir, dryRun } from '../../runtime/paths.js';
-import { execAsync, execOutput } from '../../runtime/process.js';
+import { heavy } from '../../runtime/pools.js';
+import { execAsync, execOutputAsync, robocopyAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
 import { errMsg } from '../../../core/util/errors.js';
@@ -82,7 +83,7 @@ export async function setupDotnet(env: ToolEnv, config: Toolchains['dotnet'], re
   env.prepend.push(root, path.join(home, '.dotnet', 'tools'));
   env.summary.push(
     'dotnet: ' +
-      execOutput(path.join(root, 'dotnet.exe'), ['--list-sdks'])
+      (await execOutputAsync(path.join(root, 'dotnet.exe'), ['--list-sdks']))
         .split(/\r?\n/)
         .map((l) => l.split(' ')[0])
         .filter(Boolean)
@@ -125,7 +126,9 @@ const setupFrameworkReferences = async (env: ToolEnv, targets: string[]): Promis
         staging,
         { fileName: id + '.zip' },
       );
-      fs.cpSync(path.join(staging, 'build', '.NETFramework'), path.join(root, '.NETFramework'), { recursive: true });
+      await heavy.run(() =>
+        robocopyAsync(path.join(staging, 'build', '.NETFramework'), path.join(root, '.NETFramework')),
+      );
       fs.writeFileSync(marker, version);
     } catch (e) {
       warn(
@@ -148,12 +151,14 @@ const setupFrameworkReferences = async (env: ToolEnv, targets: string[]): Promis
  */
 const setupNetFx35 = async (env: ToolEnv): Promise<void> => {
   if (
-    execOutput(SYSTEM.reg(), [
-      'query',
-      'HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v3.5',
-      '/v',
-      'Install',
-    ]).includes('0x1')
+    (
+      await execOutputAsync(SYSTEM.reg(), [
+        'query',
+        'HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v3.5',
+        '/v',
+        'Install',
+      ])
+    ).includes('0x1')
   ) {
     env.summary.push('.NET Framework 3.5: on');
     return;

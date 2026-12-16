@@ -35,6 +35,7 @@ import {
   IconX,
   type Icon,
 } from '@tabler/icons-react';
+import { useMediaQuery } from '@mantine/hooks';
 import { useCallback } from 'react';
 import { operationById } from '../../../src/app/features/defs';
 import type { Action, OperationAction } from '../../../src/app/kernel/index';
@@ -179,13 +180,17 @@ export function ActionButton({ action, primary = false, ...props }: ActionButton
 /** A small icon button for an action (a row's reset), its label as the tooltip. */
 export function ActionIconButton({ action }: { readonly action: Action }) {
   const act = useAct();
+  // A finger needs a target of at least 40 px and words (there is no hover to show a tooltip).
+  const coarse = useMediaQuery('(pointer: coarse)') ?? false;
   if (!offered(action)) return null;
   const Picture = actionIcon(action);
   // Without a picture of its own, a few words say it better than a generic icon.
-  if (!Picture)
+  if (!Picture || coarse)
     return (
       <Button
-        size="compact-sm"
+        size={coarse ? 'md' : 'compact-sm'}
+        leftSection={coarse && Picture ? <Picture size={16} stroke={1.7} /> : undefined}
+        style={coarse ? { minHeight: 40 } : undefined}
         variant="default"
         className={isDanger(action) ? 'danger-button' : undefined}
         color={isDanger(action) ? 'red' : undefined}
@@ -216,12 +221,13 @@ export function ActionIconButton({ action }: { readonly action: Action }) {
 /** Several actions behind a "…" button. */
 export function ActionMenu({ actions }: { readonly actions: readonly Action[] }) {
   const act = useAct();
+  const coarse = useMediaQuery('(pointer: coarse)') ?? false;
   const shown = actions.filter(offered);
   if (!shown.length) return null;
   return (
     <Menu position="bottom-end">
       <Menu.Target>
-        <ActionIcon aria-label="More actions" onClick={(e) => e.stopPropagation()}>
+        <ActionIcon size={coarse ? 'xl' : 'md'} aria-label="More actions" onClick={(e) => e.stopPropagation()}>
           <IconDots size={16} />
         </ActionIcon>
       </Menu.Target>

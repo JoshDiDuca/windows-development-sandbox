@@ -200,7 +200,7 @@ export const ToolchainsSchema = z.strictObject({
         '"project" = the version project.godot was saved with (else the newest stable), or a version such as "4.3".',
       ),
     dotnet: EnabledSchema.describe(
-      'The .NET (C#) build of Godot and the .NET SDK: true, false, or "auto" = when the project has a .csproj.',
+      'The .NET (C#) build of Godot and the .NET SDK: true, false, or "auto" = when the project has a .csproj next to project.godot.',
     ),
     exportTemplates: z.boolean().describe('Also the export templates for that version (~1.2 GB), for exporting games.'),
     keepVersions: z
@@ -296,7 +296,7 @@ export const ToolchainsSchema = z.strictObject({
   dart: z.strictObject({
     enabled: enabled(
       'The Dart SDK (without Flutter), checked against its published SHA-256.',
-      'a pubspec.yaml without a flutter: section',
+      'a pubspec.yaml (not a Flutter one)',
     ),
     version: z.string().min(1).describe('"stable", "beta" or a version such as "3.5.4".'),
   }),

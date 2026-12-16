@@ -40,7 +40,7 @@ import { prefetchUnityCli } from './engines/unity-cli.js';
 import { setupFivem } from './fivem/fivem.js';
 import { setupAndroid } from './mobile/android.js';
 import { setupFlutter } from './mobile/flutter.js';
-import { setupDart } from './mobile/dart.js';
+import { setupDart } from './languages/dart.js';
 import { setupReactNative } from './mobile/react-native.js';
 import { setupKotlin } from './languages/kotlin.js';
 import {
@@ -60,6 +60,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
   const java = wanted(config.java.enabled, 'java');
   const python = wanted(config.python.enabled, 'python');
   const unreal = wanted(config.unreal.enabled, 'unreal');
+  const godot = wanted(config.godot.enabled, 'godot');
   const android = wanted(config.android.enabled, 'android');
   // One Visual Studio for every toolchain that needs the real one (Unreal, Flutter desktop, Unity IL2CPP).
   const vs = visualStudioWanted(config, (setting, name) => wanted(setting, name));
@@ -163,7 +164,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     { name: 'Go', enabled: wanted(config.go.enabled, 'go'), install: (env) => setupGo(env, config.go) },
     { name: 'Java', enabled: java, install: (env) => setupJava(env, config.java) },
-    { name: 'Kotlin', enabled: java && config.java.kotlin, after: ['Java'], install: (env) => setupKotlin(env, ctx) },
+    { name: 'Kotlin', enabled: java && config.java.kotlin, after: ['Java'], install: (env) => setupKotlin(env) },
     // Game engines, stores and mobile: each module keeps its big installs in tools (persisted.ts).
     {
       name: 'Android SDK',
@@ -187,9 +188,9 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     {
       name: 'Godot',
-      enabled: wanted(config.godot.enabled, 'godot'),
-      after: ['.NET', 'Android SDK'],
-      install: (env) => setupGodot(env, config.godot, ctx),
+      enabled: godot,
+      after: ['.NET', 'Mesa 3D'],
+      install: (env) => setupGodot(env, config.godot),
     },
     {
       name: 'FiveM server',
@@ -202,7 +203,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       after: ['Visual Studio', 'Android SDK'],
       install: (env) => setupFlutter(env, config.flutter, ctx),
     },
-    { name: 'Dart', enabled: wanted(config.dart.enabled, 'dart'), install: (env) => setupDart(env, config.dart, ctx) },
+    { name: 'Dart', enabled: wanted(config.dart.enabled, 'dart'), install: (env) => setupDart(env, config.dart) },
     {
       name: 'React Native',
       enabled: wanted(config.reactNative.enabled, 'reactNative'),
@@ -247,7 +248,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     {
       name: 'Mesa 3D',
-      enabled: config.mesa.enabled || appsNeedMesa(o.apps),
+      enabled: config.mesa.enabled || appsNeedMesa(o.apps) || godot,
       shared: true,
       install: (env) => setupMesa(env, config.mesa),
     },
@@ -263,8 +264,11 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       enabled: apps,
       shared: true,
       after: ['Mesa 3D', 'Visual C++ runtime', 'uv'],
-      ...ahead(() => prefetchApps(o.apps!, { gitAccess: o.gitAccess, refresh: o.refresh })),
-      install: (env) => setupApps(env, o.apps!, { gitAccess: o.gitAccess, refresh: o.refresh }),
+      ...ahead(() =>
+        prefetchApps(o.apps!, { gitAccess: o.gitAccess, refresh: o.refresh, skip: godot ? ['godot'] : [] }),
+      ),
+      install: (env) =>
+        setupApps(env, o.apps!, { gitAccess: o.gitAccess, refresh: o.refresh, skip: godot ? ['godot'] : [] }),
     },
     {
       name: 'Python tools',

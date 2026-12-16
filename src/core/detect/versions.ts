@@ -133,3 +133,45 @@ export const CMAKE_FLOOR = '3.25';
 export function cmakeTooOld(version: string): boolean {
   return /^\d+\.\d+/.test(version) && version.localeCompare(CMAKE_FLOOR, undefined, { numeric: true }) < 0;
 }
+
+/** The version in a Kotlin compiler release asset ("kotlin-compiler-2.5.0.zip" -> "2.5.0"); null for any other file. */
+export function kotlinVersionOf(assetName: string): string | null {
+  return /^kotlin-compiler-(\d+\.\d+\.\d+)\.zip$/.exec(assetName)?.[1] ?? null;
+}
+
+/** The dart-archive channel a Dart version is published in: "3.6.0-216.1.beta" -> beta, ".dev" -> dev, else stable. */
+export function dartChannelOf(version: string): 'stable' | 'beta' | 'dev' {
+  if (/-.*\.beta\b/.test(version)) return 'beta';
+  if (/-.*\.dev\b/.test(version)) return 'dev';
+  return 'stable';
+}
+
+/** The sha-256 in a `.sha256sum` file ("<64 hex> *file.zip"); null when the first token is not one. */
+export function parseSha256Sum(text: string): string | null {
+  return /^[0-9a-f]{64}$/i.exec(text.trim().split(/\s+/)[0] ?? '')?.[0].toLowerCase() ?? null;
+}
+
+/** The Godot version a project.godot was saved with: the first "x.y" in its `config/features` line, else null. */
+export function godotVersionOf(projectGodotText: string): string | null {
+  const features = /^config\/features=PackedStringArray\(([^)]{0,500})\)/m.exec(projectGodotText)?.[1];
+  return features === undefined ? null : (/"(\d+\.\d+(?:\.\d+)?)"/.exec(features)?.[1] ?? null);
+}
+
+/** A Godot download from godot-builds' SHA512-SUMS.txt ("<128 hex>  <name>"): editor zip or templates. */
+export function pickGodotAsset(
+  sumsText: string,
+  version: string,
+  mono: boolean,
+  what: 'editor' | 'templates',
+): { name: string; sha512: string } | null {
+  const wanted =
+    'Godot_v' +
+    version +
+    '-stable_' +
+    (what === 'templates' ? (mono ? 'mono_' : '') + 'export_templates.tpz' : mono ? 'mono_win64.zip' : 'win64.exe.zip');
+  for (const line of sumsText.split(/\r?\n/, 2000)) {
+    const m = /^([0-9a-f]{128})\s+\*?(\S{1,200})$/i.exec(line.trim());
+    if (m && m[2] === wanted) return { name: wanted, sha512: m[1].toLowerCase() };
+  }
+  return null;
+}

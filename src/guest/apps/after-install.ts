@@ -8,7 +8,7 @@ import { restoreCometSignIn } from '../browser/comet.js';
 import { log, warn } from '../runtime/log.js';
 import { execAsync, runScriptWithJsonAsync } from '../runtime/process.js';
 import { exists, mkdirp } from '../runtime/fs.js';
-import { arch, tool } from '../toolchains/tool-env.js';
+import { copyMesaDlls } from '../toolchains/native/mesa.js';
 
 /** The Sysinternals tools whose EULA is accepted up front (each asks once otherwise). */
 const SYSINTERNALS_TOOLS = [
@@ -47,11 +47,7 @@ async function restoreComet(exe: string): Promise<void> {
 export async function afterInstall(entry: AppEntry, exe: string): Promise<void> {
   const dir = path.dirname(exe);
   if (entry.needs?.includes('mesa')) {
-    const mesa = tool('mesa', arch === 'arm64' ? 'arm64' : 'x64');
-    for (const dll of ['opengl32.dll', 'libgallium_wgl.dll', 'dxil.dll']) {
-      if (exists(path.join(mesa, dll)) && !exists(path.join(dir, dll)))
-        fs.copyFileSync(path.join(mesa, dll), path.join(dir, dll));
-    }
+    copyMesaDlls(dir);
   }
   // Godot and Sublime keep their settings next to the program instead of in the profile, which is wiped on close.
   if (entry.id === 'godot' && !exists(path.join(dir, '._sc_'))) fs.writeFileSync(path.join(dir, '._sc_'), '');

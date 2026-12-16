@@ -719,7 +719,7 @@
                   "const": "auto"
                 }
               ],
-              "description": "The .NET (C#) build of Godot and the .NET SDK: true, false, or \"auto\" = when the project has a .csproj."
+              "description": "The .NET (C#) build of Godot and the .NET SDK: true, false, or \"auto\" = when the project has a .csproj next to project.godot."
             },
             "exportTemplates": {
               "type": "boolean",
@@ -919,7 +919,7 @@
                   "const": "auto"
                 }
               ],
-              "description": "The Dart SDK (without Flutter), checked against its published SHA-256. true, false, or \"auto\" = only when the project has a pubspec.yaml without a flutter: section."
+              "description": "The Dart SDK (without Flutter), checked against its published SHA-256. true, false, or \"auto\" = only when the project has a pubspec.yaml (not a Flutter one)."
             },
             "version": {
               "type": "string",

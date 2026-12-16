@@ -108,27 +108,38 @@ export const heavyLoadSuite: Suite = {
   run: async (t, f) => {
     t.section('auto memory is stable across free-memory variation and respects total limits');
     const base = decideMemory(MB_SANDBOX, 20 * GB, 32 * GB, null, 48 * GB);
-    t.check(base.mb === 24 * GB && base.limitedBy === 'resident', 'resident cap sets a stable bound', JSON.stringify(base));
+    t.check(
+      base.mb === 24 * GB && base.limitedBy === 'resident',
+      'resident cap sets a stable bound',
+      JSON.stringify(base),
+    );
     const same = decideMemory(MB_SANDBOX, 3 * GB, 32 * GB, 30 * GB, 48 * GB);
     t.check(same.mb === base.mb, 'momentary free RAM and available commit do not shrink the selected ceiling');
     const commitCapped = decideMemory(MB_SANDBOX, 3 * GB, 32 * GB, 30 * GB, 18 * GB);
-    t.check(commitCapped.mb === 10 * GB && commitCapped.limitedBy === 'commit-limit', 'total commit limit caps the stable ceiling');
-    t.check(resolveMemoryMb(MB_SANDBOX, 3 * GB * 1048576, 32 * GB * 1048576, 30 * GB, 48 * GB) === base.mb, 'resolver ignores free-memory variation');
+    t.check(
+      commitCapped.mb === 10 * GB && commitCapped.limitedBy === 'commit-limit',
+      'total commit limit caps the stable ceiling',
+    );
+    t.check(
+      resolveMemoryMb(MB_SANDBOX, 3 * GB * 1048576, 32 * GB * 1048576, 30 * GB, 48 * GB) === base.mb,
+      'resolver ignores free-memory variation',
+    );
     t.check(
       memoryNote(commitCapped)?.includes('10 GB of memory instead of 24 GB') === true,
       'the launch note explains the total commit ceiling',
     );
-    t.check(
-      memoryNote(base) === null,
-      'no note when commit does not materially change the stable ceiling',
-    );
+    t.check(memoryNote(base) === null, 'no note when commit does not materially change the stable ceiling');
     let refused = '';
     try {
       resolveMemoryMb(MB_SANDBOX, 20 * GB * 1048576, 32 * GB * 1048576, 10 * GB, 48 * GB);
     } catch (e) {
       refused = String(e instanceof Error ? e.message : e);
     }
-    t.check(refused.includes('RAM plus paging file'), 'critically low available commit refuses with the real reason', refused);
+    t.check(
+      refused.includes('RAM plus paging file'),
+      'critically low available commit refuses with the real reason',
+      refused,
+    );
     t.check(
       resolveMemoryMb({ ...MB_SANDBOX, memoryMb: 5000 }, 1, 1, 1) === 5000,
       'a fixed memoryMb is taken as asked (the resident cap below is the only limit on it)',

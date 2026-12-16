@@ -138,7 +138,6 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
           cargoShim(env, rust);
           linkGate(env, rust, rustHost(config));
           lldLink(env, rust, rustHost(config));
-          lldLink(env, rust, rustHost(config));
         }
       },
     },

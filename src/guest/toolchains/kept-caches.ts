@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { heavy } from '../../shared/concurrency/index.js';
-import { bytesOfGb, gbText, msOfDays, scanCache, trimCache } from '../../shared/io/index.js';
+import { bytesOfGb, gbText, msOfDays, scanCacheAsync, trimCacheAsync, trimmedRecently } from '../../shared/io/index.js';
 import type { Toolchains } from '../../core/types.js';
 import { execAsync } from '../runtime/process.js';
 import { log, warn } from '../runtime/log.js';
@@ -24,7 +24,7 @@ export function keptCacheDirs(): { readonly ddc: string | null; readonly uv: str
 export async function trimDerivedDataCache(dir: string, maxGb: number): Promise<void> {
   if (maxGb <= 0 || !fs.existsSync(dir)) return;
   const result = await heavy.run(() =>
-    trimCache(dir, { maxBytes: bytesOfGb(maxGb), maxAgeMs: msOfDays(DDC_MAX_AGE_DAYS), now: Date.now() }),
+    trimCacheAsync(dir, { maxBytes: bytesOfGb(maxGb), maxAgeMs: msOfDays(DDC_MAX_AGE_DAYS), now: Date.now() }),
   );
   if (result.removedFiles)
     log(
@@ -47,8 +47,8 @@ export async function trimDerivedDataCache(dir: string, maxGb: number): Promise<
 export async function trimUvCache(uvExe: string, dir: string, maxGb: number): Promise<void> {
   if (maxGb <= 0 || !fs.existsSync(uvExe) || !fs.existsSync(dir)) return;
   const cap = bytesOfGb(maxGb);
-  const size = (): number => scanCache(dir).bytes;
-  const before = size();
+  const size = async (): Promise<number> => (await scanCacheAsync(dir)).bytes;
+  const before = await size();
   if (before <= cap) return;
   const env = { ...process.env, UV_CACHE_DIR: dir };
   const run = (verb: string): Promise<void> =>
@@ -56,7 +56,7 @@ export async function trimUvCache(uvExe: string, dir: string, maxGb: number): Pr
   let how = 'uv cache prune';
   try {
     await run('prune');
-    if (size() > cap) {
+    if ((await size()) > cap) {
       how = 'uv cache clean';
       await run('clean');
     }
@@ -64,11 +64,19 @@ export async function trimUvCache(uvExe: string, dir: string, maxGb: number): Pr
     warn('uv cache is ' + gbText(before) + ' (cap ' + maxGb + ' GB) and `' + how + '` failed: ' + (e as Error).message);
     return;
   }
-  log('uv cache trimmed: ' + gbText(before) + ' to ' + gbText(size()) + ' (cap ' + maxGb + ' GB; `' + how + '`)');
+  log('uv cache trimmed: ' + gbText(before) + ' to ' + gbText(await size()) + ' (cap ' + maxGb + ' GB; `' + how + '`)');
 }
 
 /** The boot task: both caches, one after the other; a failure of one never stops the other. */
 export async function trimKeptCaches(config: Pick<Toolchains, 'unreal' | 'uv'>): Promise<void> {
+  // Walking a big cache over a mapped folder is slow and loads the share: at most once a day.
+  const stamp = tool('.kept-caches-trimmed');
+  if (trimmedRecently(stamp, Date.now())) return;
+  try {
+    fs.writeFileSync(stamp, new Date().toISOString());
+  } catch {
+    // Tools folder not writable this boot: trim anyway; the next boot checks again.
+  }
   const dirs = keptCacheDirs();
   if (dirs.ddc)
     await trimDerivedDataCache(dirs.ddc, config.unreal.derivedDataCacheMaxGb).catch((e: unknown) =>

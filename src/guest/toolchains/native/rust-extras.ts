@@ -53,10 +53,10 @@ const cargoTarget = (targetDir: Toolchains['rust']['targetDir']): string | null 
   return targetDir;
 };
 
-/** "separate": tools\shims\cargo\cargo.exe in front of the real cargo, which it runs with the checkout's target dir. */
+/** "separate" and "local": tools\shims\cargo\cargo.exe in front of the real cargo, which it runs with the checkout's target dir. */
 export function cargoShim(env: ToolEnv, rust: Toolchains['rust']): void {
   const real = path.join(tool('rust', 'cargo', 'bin'), 'cargo.exe');
-  if (rust.targetDir !== 'separate' || !exists(real)) return;
+  if ((rust.targetDir !== 'separate' && rust.targetDir !== 'local') || !exists(real)) return;
   const dir = mkdirp(tool('shims', 'cargo'));
   fs.copyFileSync(ensureCompiled('cargoshim'), path.join(dir, 'cargo.exe'));
   env.prepend.unshift(dir);

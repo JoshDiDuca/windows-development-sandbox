@@ -8,7 +8,17 @@ import { DEFAULTS } from '../core/config/index.js';
 import { decideToolchains, LICENSED_TOOLCHAINS } from '../core/detect/index.js';
 import { applyOverrides, normalizeOverrides, OFF_IS_SAFER } from '../core/local-config/index.js';
 import { LocalOverridesSchema } from '../core/schema/index.js';
-import { bytesOfGb, emptyCache, planTrim, scanCache, trimCache } from '../shared/io/index.js';
+import {
+  bytesOfGb,
+  emptyCache,
+  planTrim,
+  scanCache,
+  scanCacheAsync,
+  trimCache,
+  trimCacheAsync,
+  trimmedRecently,
+  TRIM_EVERY_MS,
+} from '../shared/io/index.js';
 import { pcDdcDir } from '../host/pc-installs/unreal-ddc.js';
 import { discoverPcInstalls, type PcInstallSource } from '../host/pc-installs/index.js';
 import { generateSandbox } from '../host/launch/index.js';
@@ -259,6 +269,36 @@ export const pcInstallsSuite: Suite = {
         fs.existsSync(path.join(cacheDir, 'sub', 'new.bin')),
       'trimCache deletes the old and least recently used files only',
       JSON.stringify(trimmed),
+    );
+    const asyncDir = t.dir('ddc-trim-async');
+    for (const [name, mb, daysAgo] of [
+      ['old.bin', 1, 40],
+      ['mid.bin', 3, 5],
+      ['new.bin', 3, 1],
+    ] as const) {
+      const file = path.join(asyncDir, 'a', 'b', name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, Buffer.alloc(mb * 1048576));
+      const when = new Date(Date.now() - daysAgo * DAY);
+      fs.utimesSync(file, when, when);
+    }
+    const scanned = await scanCacheAsync(asyncDir);
+    const trimmedAsync = await trimCacheAsync(asyncDir, { maxBytes: 4 * 1048576, maxAgeMs: 30 * DAY, now: Date.now() });
+    t.check(
+      scanned.files.length === 3 &&
+        scanned.bytes === 7 * 1048576 &&
+        trimmedAsync.removedFiles === 2 &&
+        fs.existsSync(path.join(asyncDir, 'a', 'b', 'new.bin')) &&
+        !fs.existsSync(path.join(asyncDir, 'a', 'b', 'mid.bin')),
+      'the boot trim (async, paced) scans nested folders and deletes the same files as trimCache',
+      JSON.stringify(trimmedAsync),
+    );
+    const stamp = path.join(t.dir('trim-stamp'), 'stamp');
+    const freshBefore = trimmedRecently(stamp, Date.now());
+    fs.writeFileSync(stamp, 'x');
+    t.check(
+      !freshBefore && trimmedRecently(stamp, Date.now()) && !trimmedRecently(stamp, Date.now() + TRIM_EVERY_MS + 1000),
+      'kept caches are trimmed at most once a day (no stamp: trim; fresh stamp: skip; day-old stamp: trim)',
     );
     t.equal(bytesOfGb(1), 1073741824, 'a GB is 1024^3 bytes');
     const outside = t.dir('ddc-outside');

@@ -73,6 +73,85 @@ export function scanCache(root: string, limits: ScanLimits = {}): CacheScan {
   return { files, bytes, complete };
 }
 
+/** Pause after each folder in the async walk: kept caches sit on mapped folders, and a fast walk stalls them. */
+const FOLDER_PAUSE_MS = 5;
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** scanCache without blocking the event loop, paced so a walk over a mapped folder never floods it (boot code). */
+export async function scanCacheAsync(root: string, limits: ScanLimits = {}): Promise<CacheScan> {
+  const maxFiles = limits.maxFiles ?? DEFAULT_MAX_FILES;
+  const deadline = Date.now() + (limits.budgetMs ?? DEFAULT_BUDGET_MS);
+  const files: CacheFile[] = [];
+  let bytes = 0;
+  let complete = true;
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    if (Date.now() > deadline || files.length >= maxFiles) {
+      complete = false;
+      break;
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue; // Gone or unreadable: nothing to count there.
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) {
+        stack.push(full);
+        continue;
+      }
+      if (!e.isFile()) continue;
+      try {
+        const s = await fs.promises.lstat(full);
+        files.push({ path: full, bytes: s.size, usedMs: Math.max(s.mtimeMs, s.atimeMs) });
+        bytes += s.size;
+      } catch {
+        // Deleted while scanning.
+      }
+    }
+    await pause(FOLDER_PAUSE_MS);
+  }
+  return { files, bytes, complete };
+}
+
+/** trimCache for boot code: async and paced (see scanCacheAsync); deletes one file at a time. */
+export async function trimCacheAsync(
+  root: string,
+  limits: TrimLimits,
+  scanLimits: ScanLimits = {},
+): Promise<TrimResult> {
+  const scan = await scanCacheAsync(root, scanLimits);
+  let freed = 0;
+  let removedFiles = 0;
+  for (const f of planTrim(scan.files, limits)) {
+    try {
+      safeRemove(f.path, root);
+      freed += f.bytes;
+      removedFiles++;
+    } catch {
+      // In use or protected: it stays; the next trim tries again.
+    }
+    if (removedFiles % 200 === 0) await pause(FOLDER_PAUSE_MS);
+  }
+  return { beforeBytes: scan.bytes, afterBytes: scan.bytes - freed, removedFiles, complete: scan.complete };
+}
+
+/** Trims run at most this often (each walks the caches over the mapped folders). */
+export const TRIM_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** True when the stamp file says a trim ran less than TRIM_EVERY_MS ago (a missing or odd stamp: false). */
+export function trimmedRecently(stamp: string, now: number): boolean {
+  try {
+    return now - fs.statSync(stamp).mtimeMs < TRIM_EVERY_MS;
+  } catch {
+    return false; // No stamp yet.
+  }
+}
+
 export interface TrimLimits {
   readonly maxBytes: number;
   /** Files not used for this long go whatever the size. */

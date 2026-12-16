@@ -137,6 +137,11 @@ export function buildFirewallCommands(exemptIps: string[]): string[][] {
 
 export const ATTACH_RULE = 'AgentSandbox-Attach';
 
+/** A netsh command failed when it exits non-zero, except a `delete` (the rule may not exist yet). */
+export function netshFailed(command: readonly string[], status: number | null): boolean {
+  return status !== 0 && command[2] !== 'delete';
+}
+
 /**
  * True when a Windows path has an 8.3 short name in it (`C:\Users\WDAGUT~1\...`). netsh refuses `program=` paths
  * like that ("The application name could not be resolved"), so they are expanded first.

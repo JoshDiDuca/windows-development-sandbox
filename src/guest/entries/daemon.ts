@@ -6,7 +6,7 @@
 import { startRelays } from '../daemon/relays.js';
 import { startClipboardBridge } from '../daemon/clipboard.js';
 import { startProcessCollector } from '../audit/process-audit.js';
-import { safely } from '../daemon/state.js';
+import { safely, safelyAsync } from '../daemon/state.js';
 import { log, warn } from '../runtime/log.js';
 import { adoptBootSecrets } from '../runtime/secrets.js';
 import { installPools } from '../runtime/pools.js';
@@ -24,13 +24,15 @@ process.on('unhandledRejection', (e) => warn('daemon: unexpected error (continui
 installPools();
 const liveKey = adoptBootSecrets();
 log('Session daemon started (pid ' + process.pid + ').');
-safely('live folders', () => startLiveFolders(liveKey));
-safely('port forwards', startRelays);
-safely('clipboard', startClipboardBridge);
-safely('audit', () => startProcessCollector(() => sessions.roots()));
 safely('leftover processes', () => sessions.sweepLeftovers());
-safely('memory governor', () => governor.start());
+// The first request is answered at once; what compiles a helper starts in the background (the memory governor first:
+// its protection must not wait behind the others).
+new Daemon().start();
+safelyAsync('memory governor', () => governor.start());
 log('Memory governor: ' + governor.describe());
+safelyAsync('live folders', () => startLiveFolders(liveKey));
+safely('port forwards', startRelays);
+safelyAsync('clipboard', startClipboardBridge);
+safely('audit', () => startProcessCollector(() => sessions.roots()));
 safely('service sign-ins', startAccountWatch);
 safely('heartbeat', () => startHeartbeat(() => sessions.count));
-new Daemon().start();

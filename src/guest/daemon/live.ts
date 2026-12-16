@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SYSTEM } from '../../shared/system.js';
-import { ensureCompiled } from '../runtime/csc.js';
+import { ensureCompiled, ensureCompiledAsync } from '../runtime/csc.js';
+import { execResultAsync } from '../runtime/process.js';
 import { isWin, localDir, run, testMode } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
 import { warn } from '../runtime/log.js';
@@ -35,17 +36,20 @@ const realBind: BindPort = {
 };
 
 /** The state folder, made administrator-only (inside a real sandbox; a test names its own temp folder). */
-function protectStateDir(): void {
+async function protectStateDir(): Promise<void> {
   fs.mkdirSync(stateDir, { recursive: true });
   if (!isWin || testMode || testing) return;
-  spawnSync(
+  await execResultAsync(
     SYSTEM.icacls(),
     [stateDir, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F'],
-    {
-      windowsHide: true,
-      timeout: BIND_TIMEOUT_MS,
-    },
+    { timeout: BIND_TIMEOUT_MS },
   );
+}
+
+let ready = false;
+/** True once the daemon's start-up (state folder, helper, recorded mappings) is done: requests wait for it. */
+export function liveFoldersReady(): boolean {
+  return ready;
 }
 
 export const liveFolders = new LiveFolderHandler({
@@ -57,9 +61,15 @@ export const liveFolders = new LiveFolderHandler({
 });
 
 /** At daemon start: the folder protected, the boot's key taken in, the recorded mappings made again. */
-export function startLiveFolders(key: string | undefined): void {
-  protectStateDir();
-  if (key) liveFolders.setKey(key);
-  const again = liveFolders.reapply();
-  if (again) warn('Live folders: ' + again + ' shown again after the daemon restarted.');
+export async function startLiveFolders(key: string | undefined): Promise<void> {
+  try {
+    await protectStateDir();
+    if (key) liveFolders.setKey(key);
+    // The helper is built here, in the background; the bind calls below and later ones find it ready.
+    if (isWin && !testMode && !testing) await ensureCompiledAsync('bindmount').catch(() => undefined);
+    const again = liveFolders.reapply();
+    if (again) warn('Live folders: ' + again + ' shown again after the daemon restarted.');
+  } finally {
+    ready = true;
+  }
 }

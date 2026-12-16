@@ -3,7 +3,8 @@
 // Never logs text.
 import { spawn } from 'node:child_process';
 import { CLIPBOARD_LINE_MAX, CLIPBOARD_MAX_BYTES, fromBase64Text, toBase64Text } from '../../shared/clipboard/index.js';
-import { ensureCompiled } from '../runtime/csc.js';
+import { ensureCompiled, ensureCompiledAsync } from '../runtime/csc.js';
+import { errMsg } from '../../core/util/errors.js';
 import { warn } from '../runtime/log.js';
 import { isWin, run, testMode } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
@@ -96,9 +97,15 @@ function openHelper(): GuestClipboardHelper | null {
   }
 }
 
-export function startClipboardBridge(): void {
+export async function startClipboardBridge(): Promise<void> {
   const settings = session.clipboard;
   if (!settings?.bridge || !isWin || testMode) return;
+  try {
+    await ensureCompiledAsync('clipboardbridge'); // the helper is then built when openHelper asks for it
+  } catch (e) {
+    // The bridge still starts: it asks for the helper again and reports and retries as before.
+    warn('Clipboard: the helper could not be built: ' + errMsg(e).slice(0, 300));
+  }
   new GuestClipboardBridge({
     run,
     toPc: settings.toPc,

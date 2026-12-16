@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Small boot saving.** An installed Unity Hub no longer downloads its installer first.
 - **Faster boot, part 2.** The session host, process audit, desktop look and browser policies no longer freeze the other
   boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.
 - **Shorter end of the boot.** The shell start-up PATH is set beside the environment instead of after it, Git's settings
@@ -15,6 +16,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Developer tools start in a better order.** A step that waits for a lock no longer holds one of the three install
   slots, and when slots are scarce the step that most others wait for starts first (Visual Studio no longer queues
   behind Git, Node and Python).
+- **Network step and process audit no longer freeze the boot.** The firewall rules, the gateway and DNS lookups and the
+  audit's event-log reads run without stopping the other steps (same rules, same order).
+- **The session daemon answers its first request at once.** It no longer builds its C# helpers (memory governor,
+  clipboard, live folders) before it starts listening; they build in the background, the memory governor first.
 
 - **Godot.** `toolchains.godot` now installs Godot (the project's version, or a pinned one; the .NET build for a C#
   project) from godot-builds, checked against its SHA512-SUMS, into `tools\godot\<version>` with `godot` on PATH, a

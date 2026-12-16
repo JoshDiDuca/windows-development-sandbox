@@ -8,6 +8,7 @@ import {
   buildFirewallCommands,
   cidrToRange,
   ipv4DnsServers,
+  netshFailed,
   parseDefaultGateways,
   parseDnsServers,
   subtractIps,
@@ -32,6 +33,13 @@ export const networkSuite: Suite = {
       '8.8.8.8',
       'public addresses are not part of the private-range rules',
     );
+
+    t.section('netsh failures');
+    const add = ['advfirewall', 'firewall', 'add', 'rule', 'name=X'];
+    const del = ['advfirewall', 'firewall', 'delete', 'rule', 'name=X'];
+    t.check(netshFailed(add, 1), 'a failing add is a failure');
+    t.check(!netshFailed(del, 1), 'a failing delete is ignored (the rule may not exist)');
+    t.check(!netshFailed(add, 0), 'exit 0 is success');
 
     t.section('the attach rule');
     const exe = 'C:\\Users\\Me\\AppData\\Local\\Temp\\agent-sandbox\\ptyhost-abc.exe';

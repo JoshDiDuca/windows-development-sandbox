@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { expandAllowList, PROXY_PORT } from '../../shared/network/policy.js';
 import { SYSTEM } from '../../shared/system.js';
 import { dryRun, isWin, launchDir, toolsDir } from '../runtime/paths.js';
 import { log } from '../runtime/log.js';
 import { session } from '../runtime/session.js';
-import { run } from './firewall.js';
+import { execResultAsync } from '../runtime/process.js';
+import { runAsync } from './firewall.js';
 
 const ALLOW_RULES = [
   'AgentSandbox-Proxy-Out',
@@ -58,7 +59,7 @@ export async function applyAllowOnly(): Promise<boolean> {
     'profile=any',
     ...extra,
   ];
-  run([
+  await runAsync([
     ...ALLOW_RULES.map((n) => ['advfirewall', 'firewall', 'delete', 'rule', 'name=' + n]),
     add('AgentSandbox-Proxy-Out', ['program=' + exe]),
     add('AgentSandbox-DNS-Out-UDP', ['protocol=udp', 'remoteport=53']),
@@ -73,10 +74,7 @@ export async function applyAllowOnly(): Promise<boolean> {
     ['ProxyServer', 'REG_SZ', '127.0.0.1:' + PROXY_PORT],
     ['ProxyOverride', 'REG_SZ', '<local>'],
   ]) {
-    spawnSync(SYSTEM.reg(), ['add', internet, '/v', name, '/t', type, '/d', value, '/f'], {
-      windowsHide: true,
-      stdio: 'ignore',
-    });
+    await execResultAsync(SYSTEM.reg(), ['add', internet, '/v', name, '/t', type, '/d', value, '/f']);
   }
   log(
     'Only these hosts can be reached now (network.allowOnly): ' +

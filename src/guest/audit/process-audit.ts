@@ -5,7 +5,7 @@
 // untrusted (it is checked line by line there, and a session it does not know is dropped).
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execResultAsync } from '../runtime/process.js';
 import { SYSTEM } from '../../shared/system.js';
 import { spawnAsync } from '../../shared/download/index.js';
 import { Attributor, parseProcessEvents, type SessionRoot } from './parse.js';
@@ -52,12 +52,13 @@ export async function enableProcessAudit(): Promise<void> {
 }
 
 const wevtutil = (): string => path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'wevtutil.exe');
-const newestRecord = (): number => {
-  const r = spawnSync(wevtutil(), ['qe', 'Security', '/q:*[System[(EventID=4688)]]', '/f:xml', '/c:1', '/rd:true'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  return parseProcessEvents(r.stdout ?? '').last;
+const newestRecord = async (): Promise<number> => {
+  const r = await execResultAsync(
+    wevtutil(),
+    ['qe', 'Security', '/q:*[System[(EventID=4688)]]', '/f:xml', '/c:1', '/rd:true'],
+    { maxBytes: 64 * 1024 * 1024 },
+  );
+  return parseProcessEvents(r.stdout).last;
 };
 
 /**
@@ -66,11 +67,22 @@ const newestRecord = (): number => {
  */
 export function startProcessCollector(roots: () => readonly SessionRoot[] = () => []): void {
   if (!auditOn()) return;
-  let last = newestRecord();
+  let last = 0;
+  let busy = true; // the first read (the starting point) runs now; a tick that finds it still running is skipped
   const attributor = new Attributor();
-  const pass = (): void => {
+  void newestRecord()
+    .then((n) => {
+      last = n;
+    })
+    .catch((e) => warn('audit: ' + errMsg(e)))
+    .finally(() => {
+      busy = false;
+    });
+  const pass = async (): Promise<void> => {
+    if (busy) return;
+    busy = true;
     try {
-      const r = spawnSync(
+      const r = await execResultAsync(
         wevtutil(),
         [
           'qe',
@@ -79,9 +91,9 @@ export function startProcessCollector(roots: () => readonly SessionRoot[] = () =
           '/f:xml',
           '/c:' + MAX_PER_PASS,
         ],
-        { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
+        { maxBytes: 64 * 1024 * 1024 },
       );
-      const { lines, last: newest } = parseProcessEvents(r.stdout ?? '', { attributor, roots: roots() });
+      const { lines, last: newest } = parseProcessEvents(r.stdout, { attributor, roots: roots() });
       if (newest) last = newest;
       if (lines.length)
         fs.writeFileSync(
@@ -90,7 +102,9 @@ export function startProcessCollector(roots: () => readonly SessionRoot[] = () =
         );
     } catch (e) {
       warn('audit: ' + errMsg(e));
+    } finally {
+      busy = false;
     }
   };
-  setInterval(pass, 15000).unref?.();
+  setInterval(() => void pass(), 15000).unref?.();
 }

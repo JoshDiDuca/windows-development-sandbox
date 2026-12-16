@@ -3,6 +3,7 @@ import dns from 'node:dns';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { execResultAsync } from '../runtime/process.js';
 import { relayPort, withBlockedHosts } from '../../shared/network/policy.js';
 import {
   attachRuleCommands,
@@ -10,6 +11,7 @@ import {
   hasShortName,
   ipv4DnsServers,
   isIPv4,
+  netshFailed,
   parseDefaultGateways,
   parseDnsServers,
 } from '../../shared/network/firewall-rules.js';
@@ -28,10 +30,10 @@ const netsh = (args: string[]): { status: number | null; out: string } => {
   return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
 };
 
-const discoverExemptIps = (): string[] => {
+const discoverExemptIps = async (): Promise<string[]> => {
   if (process.env.AGENT_TEST_EXEMPT) return process.env.AGENT_TEST_EXEMPT.split(',');
   if (!isWin) return [];
-  const route = spawnSync(SYSTEM.route(), ['print', '-4'], { encoding: 'utf8', windowsHide: true });
+  const route = await execResultAsync(SYSTEM.route(), ['print', '-4']);
   // The resolver's own list works on every Windows language; `ipconfig /all` (English labels only) is the fallback.
   let servers: string[] = [];
   try {
@@ -39,11 +41,8 @@ const discoverExemptIps = (): string[] => {
   } catch {
     /* fall back below */
   }
-  if (!servers.length)
-    servers = parseDnsServers(
-      spawnSync(SYSTEM.ipconfig(), ['/all'], { encoding: 'utf8', windowsHide: true }).stdout ?? '',
-    );
-  return [...parseDefaultGateways(route.stdout ?? ''), ...servers];
+  if (!servers.length) servers = parseDnsServers((await execResultAsync(SYSTEM.ipconfig(), ['/all'])).stdout);
+  return [...parseDefaultGateways(route.stdout), ...servers];
 };
 
 const internetWorks = async (): Promise<boolean> => {
@@ -97,7 +96,7 @@ async function applyAttachRule(ptyHostExe: string | null): Promise<void> {
   let last = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      run(attachRuleCommands(longPath(ptyHostExe)));
+      await runAsync(attachRuleCommands(longPath(ptyHostExe)));
       return;
     } catch (e) {
       last = errMsg(e);
@@ -111,8 +110,18 @@ async function applyAttachRule(ptyHostExe: string | null): Promise<void> {
 export function run(commands: string[][]): void {
   for (const c of commands) {
     const r = netsh(c);
-    if (r.status !== 0 && c[2] !== 'delete')
-      throw new Error('netsh ' + c.slice(0, 5).join(' ') + ' failed (exit ' + r.status + '): ' + r.out.trim());
+    if (netshFailed(c, r.status)) throw new Error(netshError(c, r.status, r.out));
+  }
+}
+
+const netshError = (c: readonly string[], status: number | null, out: string): string =>
+  'netsh ' + c.slice(0, 5).join(' ') + ' failed (exit ' + status + '): ' + out.trim();
+
+/** `run` without blocking the event loop. One command at a time, in order: netsh is never run in parallel. */
+export async function runAsync(commands: string[][]): Promise<void> {
+  for (const c of commands) {
+    const r = await execResultAsync(SYSTEM.netsh(), c);
+    if (netshFailed(c, r.status)) throw new Error(netshError(c, r.status, r.stdout + r.stderr));
   }
 }
 
@@ -127,7 +136,7 @@ export async function applyNetworkPolicy(ptyHostExe: string | null): Promise<Lan
     return 'offline';
   }
   const block = session.network.blockPrivateRanges;
-  const exempt = block ? discoverExemptIps() : [];
+  const exempt = block ? await discoverExemptIps() : [];
   const lanRules = block ? buildFirewallCommands(exempt) : [];
   const forwardRules = forwardRule();
   const commands = [
@@ -142,7 +151,7 @@ export async function applyNetworkPolicy(ptyHostExe: string | null): Promise<Lan
       warn('network.blockHosts could not be applied: ' + errMsg(e));
     }
     try {
-      applyDns();
+      await applyDns();
     } catch (e) {
       warn('network.dns could not be applied: ' + errMsg(e));
     }
@@ -163,13 +172,13 @@ export async function applyNetworkPolicy(ptyHostExe: string | null): Promise<Lan
   // Each group on its own: one failing must not skip the others (or the internet check below).
   const failures: string[] = [];
   try {
-    run(lanRules);
+    await runAsync(lanRules);
   } catch (e) {
     failures.push(errMsg(e));
   }
   await applyAttachRule(ptyHostExe);
   try {
-    run(forwardRules);
+    await runAsync(forwardRules);
   } catch (e) {
     problems.push('forwardPorts: the firewall rule for the relays could not be created (' + errMsg(e) + ')');
     warn('PROTECTION MISSING: ' + problems[problems.length - 1]);
@@ -177,7 +186,7 @@ export async function applyNetworkPolicy(ptyHostExe: string | null): Promise<Lan
   if (failures.length) throw new Error(failures[0]);
   if (!block) return 'open';
   if (online && !(await waitForInternet(15))) {
-    run(lanRules.filter((c) => c[2] === 'delete'));
+    await runAsync(lanRules.filter((c) => c[2] === 'delete'));
     warn(
       'The LAN block broke internet access in this sandbox, so it was removed: the agent CAN reach your local network this time. Set sandbox.networking to false for hard isolation.',
     );
@@ -205,14 +214,14 @@ const applyBlockedHosts = (): void => {
 };
 
 /** network.dns: these servers on every connected adapter. */
-const applyDns = (): void => {
+const applyDns = async (): Promise<void> => {
   const servers = (session.network.dns ?? []).filter(isIPv4);
   if (!servers.length) return;
-  const r = spawnSync(SYSTEM.powershell(), scriptArgs('set-dns-servers.ps1', ['-Servers', servers.join(',')]), {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  if (r.status !== 0) throw new Error('could not set the DNS servers: ' + (r.stderr ?? '').trim().slice(0, 300));
+  const r = await execResultAsync(
+    SYSTEM.powershell(),
+    scriptArgs('set-dns-servers.ps1', ['-Servers', servers.join(',')]),
+  );
+  if (r.status !== 0) throw new Error('could not set the DNS servers: ' + r.stderr.trim().slice(0, 300));
   log('DNS servers (network.dns): ' + servers.join(', '));
 };
 

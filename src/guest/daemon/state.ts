@@ -47,6 +47,15 @@ export function saveStatus(status: SessionStatus): void {
   tryWrite(run.sessionFile(status.id), { ...status, message: status.message.slice(0, MAX_MESSAGE), updatedAt: now() });
 }
 
+/** `safely` for a start-up step that runs in the background: its failure is logged, never thrown or left unhandled. */
+export function safelyAsync(what: string, work: () => Promise<void>): void {
+  try {
+    work().catch((e: unknown) => warn(what + ' failed: ' + errMsg(e)));
+  } catch (e) {
+    warn(what + ' failed: ' + errMsg(e));
+  }
+}
+
 export function safely(what: string, work: () => void): void {
   try {
     work();

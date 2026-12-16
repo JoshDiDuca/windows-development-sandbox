@@ -416,6 +416,7 @@ export class Boot {
       },
       vscode: () => this.vscode(),
       env: () => this.environment(),
+      shellPath: () => installShellPath(),
       bootEnv: () => this.bootEnv(),
       // 4 - VPN
       vpn: async () => {
@@ -562,7 +563,6 @@ export class Boot {
       append: tools.append,
     });
     await persistEnvironment(this.env, this.toolVars);
-    await soft('Shell start-up PATH', installShellPath);
   }
 
   /** What the tools left: lines for the guide and status, and what later projects start from. */

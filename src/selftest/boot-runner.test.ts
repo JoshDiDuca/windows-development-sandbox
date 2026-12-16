@@ -466,6 +466,10 @@ export const bootRunnerSuite: Suite = {
         'session depends, directly or not, on every foreground task',
       );
       const pre = BOOT_TASKS.find((d) => d.id === 'hooksPreAgent') as BootTaskDef | undefined;
+      t.check(
+        !ancestors('env').has('shellPath') && BOOT_TASKS.find((d) => d.id === 'shellPath')?.critical === false,
+        'the shell start-up PATH is not critical and the environment does not wait for it',
+      );
       t.check(pre?.exclusive === true, 'the pre-agent hooks run exclusively');
       const before = (first: string, second: string): boolean => ancestors(second).has(first);
       const orders: [string, string][] = [
@@ -484,6 +488,8 @@ export const bootRunnerSuite: Suite = {
         ['toolchains', 'vpn'],
         ['hooksPreProvision', 'toolchains'],
         ['hooksPreAgent', 'session'],
+        ['toolchains', 'shellPath'],
+        ['shellPath', 'hooksPreAgent'],
       ];
       t.equal(
         orders.filter(([a, b]) => !before(a, b)).map(([a, b]) => a + ' < ' + b),

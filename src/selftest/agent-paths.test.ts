@@ -31,6 +31,7 @@ import {
   pathKey,
   planPath,
   rebuildPath,
+  remainingDirs,
   sessionPath,
   splitPath,
 } from '../guest/setup/path-plan.js';
@@ -285,6 +286,12 @@ export const agentPathsSuite: Suite = {
       appendMissing(gitUsr, msvcBin).split(';'),
       [msvcBin, gitUsr],
       'a process that gains the MSVC folder later still finds its link first',
+    );
+
+    t.equal(
+      remainingDirs(['C:\\Tools\\Claude\\', 'C:\\Other'], new Set([pathKey('c:/tools/claude')])),
+      ['C:\\Other'],
+      'folders the boot already put on the machine PATH are not sent again (matched like pathKey)',
     );
 
     t.section('installed python and rust on every project');

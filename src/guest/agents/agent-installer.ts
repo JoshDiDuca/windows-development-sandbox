@@ -15,10 +15,10 @@ import { execHeavy as execAsync } from '../runtime/pools.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
 import { session } from '../runtime/session.js';
-import { addMachineEnvironment } from '../setup/environment.js';
+import { addMachineEnvironmentAsync } from '../setup/environment.js';
 import { agentPaths as paths, isNewer, npmSpec, pendingPath, versionOf, type AgentPaths } from './agent-files.js';
 import { downloadClaude, latestClaudeVersion } from './claude-release.js';
-import { linkHarnessProfile } from './profile-links.js';
+import { linkHarnessProfileAsync } from './profile-links.js';
 
 /** Where an agent comes from: copied from this PC, or installed with npm or uv. */
 export type AgentSource = 'host' | 'npm' | 'uv';
@@ -112,10 +112,10 @@ async function npmLatestVersion(pkg: string, tag: string): Promise<string> {
 }
 
 /** The agent's folder at the end of PATH: `claude` (or `codex` ...) works in every new terminal tab and in sessions. */
-function putOnPath(dir: string, env: NodeJS.ProcessEnv): void {
+async function putOnPath(dir: string, env: NodeJS.ProcessEnv): Promise<void> {
   const parts = (env.PATH ?? '').split(path.delimiter);
   if (!parts.some((p) => p.toLowerCase() === dir.toLowerCase())) env.PATH = [...parts, dir].join(path.delimiter);
-  addMachineEnvironment({}, [dir], true);
+  await addMachineEnvironmentAsync({}, [dir], true);
 }
 
 export class AgentInstaller {
@@ -137,8 +137,8 @@ export class AgentInstaller {
   ): Promise<void> {
     const current = this.installing.get(name);
     if (current) return current;
-    linkHarnessProfile(name, harness);
-    const work = this.install(name, harness, env, refresh)
+    const work = linkHarnessProfileAsync(name, harness)
+      .then(() => this.install(name, harness, env, refresh))
       .then(() => this.updateAtLaunch(name, harness, env))
       .then(() => putOnPath(agentPaths(name, harness).dir, env))
       .finally(() => this.installing.delete(name));

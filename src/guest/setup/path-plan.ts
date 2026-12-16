@@ -9,6 +9,11 @@ export function pathKey(folder: string): string {
   return (slashes.length > 3 ? slashes.replace(/\\+$/, '') : slashes).toLowerCase();
 }
 
+/** The folders whose pathKey is not in `persisted` (what a process already wrote to the machine PATH). */
+export function remainingDirs(dirs: readonly string[], persisted: ReadonlySet<string>): string[] {
+  return dirs.filter((d) => !persisted.has(pathKey(d)));
+}
+
 /** The folders of a PATH string: no empty parts, no quotes around a folder. */
 export function splitPath(value: string): string[] {
   return value

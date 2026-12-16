@@ -1,16 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnAsync } from '../../shared/download/index.js';
 import { dryRun, launchDir, toolsDir } from '../runtime/paths.js';
 import { exists } from '../runtime/fs.js';
-import { timedSync } from '../runtime/blocking.js';
 
 /**
  * Your Git identity from this PC (name/email only), plus safe.directory for the mapped workspace (its owner SID
  * differs in the sandbox). Uses the real git.exe directly: the read-only guard would rightly refuse `config --add`.
  */
-export function setupGitConfig(env: NodeJS.ProcessEnv): void {
+export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
   // A dry run (the self-test) must not touch the real ~/.gitconfig: it once replaced the sandbox's own, safe.directory
   // included, so git refused the workspace until the next boot.
   if (dryRun) return;
@@ -19,16 +18,19 @@ export function setupGitConfig(env: NodeJS.ProcessEnv): void {
   const git = path.join(toolsDir, 'git', 'cmd', 'git.exe');
   if (!exists(git)) return;
   const { GIT_DIR: _gitDir, ...rest } = env;
-  const config = (args: string[]): void => {
-    timedSync('git ' + args.slice(0, 3).join(' '), () =>
-      spawnSync(git, args, { env: rest, windowsHide: true, stdio: 'ignore' }),
-    );
+  // In series: git locks .gitconfig, so parallel writes fail. A git that cannot start is ignored, as before.
+  const config = async (args: string[]): Promise<void> => {
+    try {
+      await spawnAsync(git, args, { env: rest, stdio: 'ignore' });
+    } catch {
+      // The setting stays at git's default.
+    }
   };
-  config(['config', '--global', '--add', 'safe.directory', '*']);
+  await config(['config', '--global', '--add', 'safe.directory', '*']);
   // Windows long paths are on in the sandbox, but git skips files over 260 characters unless told.
-  config(['config', '--global', 'core.longpaths', 'true']);
+  await config(['config', '--global', 'core.longpaths', 'true']);
   // Git for Windows' system config says autocrlf=true: checkouts made in the sandbox (worktrees, clones) got CRLF and
   // tools that want LF (rustfmt, shellcheck, prettier) failed on every file. "input" keeps the line endings the repo
   // has, and a checkout from your PC (CRLF in the folder) still shows as unchanged.
-  config(['config', '--global', 'core.autocrlf', 'input']);
+  await config(['config', '--global', 'core.autocrlf', 'input']);
 }

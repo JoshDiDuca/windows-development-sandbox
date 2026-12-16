@@ -17,8 +17,12 @@ import {
   parseRegPath,
   pathKey,
   planPath,
+  remainingDirs,
   sessionPath,
 } from './path-plan.js';
+
+/** PATH folders (as pathKey) this process already wrote to the machine PATH: adding them again is a no-op. */
+const persistedDirs = new Set<string>();
 
 /** Older launch folders have no agentHomes: these two were always set. */
 const LEGACY_HOMES: Record<string, string> = { CODEX_HOME: 'codex', GEMINI_CLI_HOME: 'gemini' };
@@ -102,28 +106,18 @@ export async function persistEnvironment(env: NodeJS.ProcessEnv, toolVars: strin
       .map((n) => [n, env[n] as string]),
   );
   try {
+    // Visual Studio done (additive): variables not set yet, new folders at the end of the machine PATH.
+    const planned = planPath({
+      entries: additive ? (env.PATH ?? '').split(path.delimiter) : [env.PATH ?? '', ...installedAgentDirs()],
+      exists,
+      drop: (dir) => isPinnedNodeDir(dir, nvmHome()),
+    });
     await runScriptWithJsonAsync('set-machine-environment.ps1', 'SettingsFile', {
       vars,
-      ...(additive
-        ? {
-            // Visual Studio done: variables not set yet, new folders at the end of the machine PATH.
-            path: null,
-            add: planPath({
-              entries: (env.PATH ?? '').split(path.delimiter),
-              exists,
-              drop: (dir) => isPinnedNodeDir(dir, nvmHome()),
-            }),
-          }
-        : {
-            path: planPath({
-              entries: [env.PATH ?? '', ...installedAgentDirs()],
-              exists,
-              drop: (dir) => isPinnedNodeDir(dir, nvmHome()),
-            }).join(path.delimiter),
-            add: [],
-          }),
+      ...(additive ? { path: null, add: planned } : { path: planned.join(path.delimiter), add: [] }),
       additive,
     });
+    for (const dir of planned) persistedDirs.add(pathKey(dir));
   } catch (e) {
     warn('Could not persist the environment machine-wide: ' + errMsg(e));
   }
@@ -140,6 +134,32 @@ export function addMachineEnvironment(vars: Record<string, string>, dirs: string
   const planned = planPath({ entries: dirs, exists, drop: (dir) => isPinnedNodeDir(dir, nvmHome()) });
   try {
     runScriptWithJson('set-machine-environment.ps1', 'SettingsFile', { vars, path: null, add: planned, additive });
+  } catch (e) {
+    warn('Could not add to the environment: ' + errMsg(e));
+  }
+}
+
+/** addMachineEnvironment without blocking; folders this process already persisted (the boot's) are not sent again. */
+export async function addMachineEnvironmentAsync(
+  vars: Record<string, string>,
+  dirs: string[],
+  additive = false,
+): Promise<void> {
+  if (!isWin || dryRun || testMode) return;
+  const planned = planPath({
+    entries: remainingDirs(dirs, persistedDirs),
+    exists,
+    drop: (dir) => isPinnedNodeDir(dir, nvmHome()),
+  });
+  if (!Object.keys(vars).length && !planned.length) return;
+  try {
+    await runScriptWithJsonAsync('set-machine-environment.ps1', 'SettingsFile', {
+      vars,
+      path: null,
+      add: planned,
+      additive,
+    });
+    for (const dir of planned) persistedDirs.add(pathKey(dir));
   } catch (e) {
     warn('Could not add to the environment: ' + errMsg(e));
   }

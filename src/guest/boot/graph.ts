@@ -125,6 +125,16 @@ export const BOOT_TASKS = [
     reads: ['tools', 'dbBin'],
   },
   {
+    id: 'shellPath',
+    stage: 3,
+    title: 'Shell start-up PATH',
+    after: ['toolchains'],
+    critical: false,
+    writes: [],
+    reads: [],
+  },
+
+  {
     id: 'bootEnv',
     stage: 3,
     title: 'Boot summary files',
@@ -240,6 +250,7 @@ export const BOOT_TASKS = [
       'allowOnly',
       'vscode',
       'env',
+      'shellPath',
       'bootEnv',
       'vpn',
       'gitConfig',

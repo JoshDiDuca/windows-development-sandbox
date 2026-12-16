@@ -10,6 +10,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 - **Faster boot, part 2.** The session host, process audit, desktop look and browser policies no longer freeze the other
   boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.
+- **Shorter end of the boot.** The shell start-up PATH is set beside the environment instead of after it, Git's settings
+  and the agent's PATH entry no longer freeze the other steps, and the agent's folders are not written twice.
 
 ## 1.33.0
 

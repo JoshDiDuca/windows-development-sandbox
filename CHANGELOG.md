@@ -8,6 +8,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Kotlin compiler.** `toolchains.java.kotlin: true` now installs `kotlinc` from JetBrains' latest GitHub release
+  (sha256-checked) into `tools\kotlin\<version>`, with `KOTLIN_HOME` and `kotlinc` on PATH, instead of doing nothing.
+
 - **Menu and web UI fixes.** Detaching from a session (Ctrl+]) returns to the menu's session list instead of leaving
   it. Sessions of a closed or crashed sandbox are shown as ended in the menu and CLI (one launch-id filter, as the web
   already did). "Restart agents" acts on the highlighted session's project. A view-only web user now reads only the

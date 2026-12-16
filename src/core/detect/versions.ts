@@ -133,3 +133,8 @@ export const CMAKE_FLOOR = '3.25';
 export function cmakeTooOld(version: string): boolean {
   return /^\d+\.\d+/.test(version) && version.localeCompare(CMAKE_FLOOR, undefined, { numeric: true }) < 0;
 }
+
+/** The version in a Kotlin compiler release asset ("kotlin-compiler-2.5.0.zip" -> "2.5.0"); null for any other file. */
+export function kotlinVersionOf(assetName: string): string | null {
+  return /^kotlin-compiler-(\d+\.\d+\.\d+)\.zip$/.exec(assetName)?.[1] ?? null;
+}

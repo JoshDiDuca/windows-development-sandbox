@@ -148,7 +148,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     { name: 'Go', enabled: wanted(config.go.enabled, 'go'), install: (env) => setupGo(env, config.go) },
     { name: 'Java', enabled: java, install: (env) => setupJava(env, config.java) },
-    { name: 'Kotlin', enabled: java && config.java.kotlin, after: ['Java'], install: (env) => setupKotlin(env, ctx) },
+    { name: 'Kotlin', enabled: java && config.java.kotlin, after: ['Java'], install: (env) => setupKotlin(env) },
     // Game engines, stores and mobile: each module keeps its big installs in tools (persisted.ts).
     {
       name: 'Android SDK',

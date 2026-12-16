@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   javaMajorFrom,
+  kotlinVersionOf,
   pickGoRelease,
   pickNodeVersion,
   pickPackageVersion,
@@ -83,6 +84,16 @@ export const toolchainsSuite: Suite = {
       ],
       ['go1.23.2', 'go1.22.8', 'go1.23.1', null],
       'Go versions resolve (stable, minor prefix, exact); release candidates are skipped',
+    );
+    t.equal(
+      [
+        kotlinVersionOf('kotlin-compiler-2.5.0.zip'),
+        kotlinVersionOf('kotlin-compiler-2.5.0.spdx.json'),
+        kotlinVersionOf('kotlin-compiler-embeddable-2.5.0.zip'),
+        kotlinVersionOf('kotlin-compiler-2.5.0-RC.zip'),
+      ],
+      ['2.5.0', null, null, null],
+      'Kotlin compiler assets: only the plain kotlin-compiler zip gives a version',
     );
     t.equal(
       [

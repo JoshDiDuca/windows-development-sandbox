@@ -898,7 +898,13 @@ export const appSuite: Suite = {
     const userPage = appsPage(hand);
     const projectPage = appsPage({ ...hand, scope: 'project' });
     const actionsOf = (page: Parameters<typeof pageActions>[0]): string[] =>
-      pageActions(page).flatMap((a) => (a.kind === 'operation' ? [a.op] : []));
+      pageActions(page).flatMap((a) =>
+        a.kind === 'operation'
+          ? [a.op]
+          : a.target.kind === 'url' && a.label.startsWith('Request')
+            ? ['apps.request']
+            : [],
+      );
     t.check(
       userPage.sections.some((s) => s.id === 'tools') &&
         actionsOf(userPage).includes('apps.setCustom') &&

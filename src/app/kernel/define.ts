@@ -4,7 +4,7 @@
 import type { z } from 'zod';
 import { fail } from '../../core/util/errors.js';
 import { issuesText } from './errors.js';
-import type { Access, AccessRule } from './access.js';
+import type { AccessRule } from './access.js';
 import type { OperationIO } from './io.js';
 import type { Page, Target } from './view.js';
 
@@ -117,11 +117,6 @@ export interface QueryDef<
   readonly kind: 'query';
   /** Read again this often while shown (the menu's status line and the web's subscriptions use the same rule). */
   readonly live?: { readonly everyMs: number };
-  /**
-   * Pure: the output as this caller may see it (the owner's PC folders are not for a device). Applied per caller by the
-   * web server after the read, never in the shared live read (it is done once for everyone).
-   */
-  forCaller?(output: z.output<O>, access: Access): z.output<O>;
 }
 
 export type AnyDefinition = OperationDef | QueryDef;

@@ -64,6 +64,11 @@ export interface WebServerOptions {
   readonly idleExitMs?: number;
   /** ...or after this long when no sandbox runs either (default IDLE_NO_SANDBOX_MS; tests make it short). */
   readonly idleNoSandboxMs?: number;
+  /**
+   * True: never end for idleness (default: while the gate's LAN listener runs, so a phone can come back hours later).
+   * With no gate or LAN off, the idle limits above apply.
+   */
+  readonly keepAlive?: () => boolean;
   /** Heartbeat period (tests make it short). */
   readonly heartbeatMs?: number;
   /**
@@ -192,6 +197,10 @@ export class WebServer {
     if (now - this.lastCheck > 3 * this.checkEveryMs()) this.lastUsed = now;
     this.lastCheck = now;
     if (!limit || this.tracked.size > 0) return;
+    if (this.keepAlive()) {
+      this.lastUsed = now;
+      return;
+    }
     const idle = Date.now() - this.lastUsed;
     if (idle >= limit) return this.options.onStop?.();
     if (idle < this.quietMs()) return;
@@ -201,6 +210,12 @@ export class WebServer {
       return; // cannot tell: wait for the longer limit
     }
     this.options.onStop?.();
+  }
+
+  private keepAlive(): boolean {
+    const { keepAlive, gate } = this.options;
+    if (keepAlive) return keepAlive();
+    return gate ? gate.lanState().running : false;
   }
 
   private checkEveryMs(): number {
@@ -308,17 +323,22 @@ export class WebServer {
     }
     const file = this.files.find(pathname);
     if (!file) throw new HttpFailure(404, 'Not found.');
-    const size = fs.statSync(file.file).size;
+    const accepted = String(req.headers['accept-encoding'] ?? '');
+    const encoding = file.br && /\bbr\b/.test(accepted) ? 'br' : file.gz && /\bgzip\b/.test(accepted) ? 'gzip' : null;
+    const source = (encoding === 'br' ? file.br : encoding === 'gzip' ? file.gz : file.file) ?? file.file;
+    const size = fs.statSync(source).size;
     res.writeHead(
       200,
       this.headers({
         'Content-Type': file.type,
         'Content-Length': size,
         'Cache-Control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-store',
+        ...(file.br || file.gz ? { Vary: 'Accept-Encoding' } : {}),
+        ...(encoding ? { 'Content-Encoding': encoding } : {}),
       }),
     );
     if (req.method === 'HEAD') res.end();
-    else fs.createReadStream(file.file).pipe(res);
+    else fs.createReadStream(source).pipe(res);
   }
 
   /** A call that changes something: the custom header, and an Origin that is this page. */

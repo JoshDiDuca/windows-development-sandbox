@@ -250,6 +250,14 @@ export const webSuite: Suite = {
     t.check(files.find('/')?.type.startsWith('text/html') === true, '/ is the app');
     t.check(files.find('/main-ABCD1234.js')?.immutable === true, 'a hashed file may be cached for good');
     t.check(files.find('/some/page')?.file === path.join(root, 'index.html'), 'a page of the app is the app');
+    t.write(path.join(root, 'main-ABCD1234.js.gz'), 'gz');
+    t.write(path.join(root, 'main-ABCD1234.js.br'), 'br');
+    const packed = files.find('/main-ABCD1234.js');
+    t.check(
+      packed?.gz === path.join(root, 'main-ABCD1234.js.gz') && packed.br === path.join(root, 'main-ABCD1234.js.br'),
+      'compressed siblings of scripts are found',
+    );
+    t.check(files.find('/index.html')?.gz === undefined, 'pages have none');
     t.check(
       [
         '/../secret.txt',
@@ -322,6 +330,7 @@ export const webSuite: Suite = {
         sandbox: 'running' | 'stopped',
         limits: { exit: number; quiet: number },
         sleepMs = 0,
+        keepAlive?: () => boolean,
       ): Promise<boolean> => {
         let ended = false;
         const idle = new WebServer({
@@ -343,6 +352,7 @@ export const webSuite: Suite = {
           staticRoot: t.dir('idle-static-' + sandbox + limits.exit),
           idleExitMs: limits.exit,
           idleNoSandboxMs: limits.quiet,
+          keepAlive,
           onStop: () => (ended = true),
         });
         await idle.start();
@@ -374,6 +384,14 @@ export const webSuite: Suite = {
       t.check(
         !(await idleServer('stopped', { exit: 60_000, quiet: 200 }, 1200)),
         'after the PC slept, it does not end on waking: open pages get time to reconnect',
+      );
+      t.check(
+        !(await idleServer('stopped', { exit: 200, quiet: 100 }, 0, () => true)),
+        'while remote access is on (keepAlive), it never ends for idleness',
+      );
+      t.check(
+        await idleServer('stopped', { exit: 200, quiet: 100 }, 0, () => false),
+        'with remote access off it still ends',
       );
     }
 
@@ -427,6 +445,17 @@ export const webSuite: Suite = {
           page.headers['x-content-type-options'] === 'nosniff' &&
           page.headers['x-frame-options'] === 'DENY',
         'and the other protective headers',
+      );
+      const asBr = await send(port, 'GET', '/main-ABCD1234.js', { 'Accept-Encoding': 'gzip, br' });
+      const asGz = await send(port, 'GET', '/main-ABCD1234.js', { 'Accept-Encoding': 'gzip' });
+      const asPlain = await send(port, 'GET', '/main-ABCD1234.js', {});
+      t.check(
+        asBr.headers['content-encoding'] === 'br' &&
+          asGz.headers['content-encoding'] === 'gzip' &&
+          asPlain.headers['content-encoding'] === undefined &&
+          asPlain.headers['vary'] === 'Accept-Encoding' &&
+          asPlain.body === 'console.log(1)',
+        'scripts are sent compressed (br, then gzip) only to browsers that accept it',
       );
       t.equal(
         (await send(port, 'GET', '/', { Host: 'evil.example:' + port })).status,
@@ -625,6 +654,16 @@ export const webSuite: Suite = {
         [{ value: 1 }, { value: 2 }],
         'a live query sends its result, then again only when it changed',
       );
+      // A second page joins a query that is already known: the hub answers at once, before watch() returns.
+      const joiner = new Tab(rpcUrl, { Origin: origin, Cookie });
+      await t.waitFor(() => joiner.opened, 5000);
+      joiner.socket.send(JSON.stringify({ t: 'subscribe', id: 'j1', query: 'test.live', input: {} }));
+      const joined = await t.waitFor(() => rpcMessages(joiner).some((m) => m.id === 'j1' && m.t === 'data'), 5000);
+      t.check(
+        Boolean(joined) && (await send(port, 'GET', '/api/health')).status === 200,
+        'a live query that already has an answer is delivered to a new page, and the server survives it',
+      );
+      joiner.socket.close();
       browser.socket.send(JSON.stringify({ t: 'unsubscribe', id: 's1' }));
       await new Promise((resolve) => setTimeout(resolve, 200));
       const reads = rpc.ran.filter((id) => id === 'test.live').length;

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { IgnoreRules } from '../host/workspace-view/index.js';
-import { WorkspaceView } from '../host/workspace-view/index.js';
+import { trashStamp, TRASH_DAYS, WorkspaceView } from '../host/workspace-view/index.js';
 import type { Suite } from './support/suite.js';
 
 export const workspaceViewSuite: Suite = {
@@ -178,6 +178,8 @@ export const workspaceViewSuite: Suite = {
       !inView('secret.key') && fs.existsSync(path.join(host, 'secret.key')),
       'your rules still decide what is hidden',
     );
+    const oldTrash = path.join(paths.view + '.trash', trashStamp(new Date(Date.now() - (TRASH_DAYS + 1) * 86400000)));
+    t.write(path.join(oldTrash, 'old.txt'), 'old');
     t.write(path.join(host, 'gone.txt'), 'bye');
     view.syncAll();
     fs.rmSync(path.join(paths.view, 'gone.txt'));
@@ -186,6 +188,10 @@ export const workspaceViewSuite: Suite = {
     t.check(
       !fs.existsSync(path.join(host, 'gone.txt')) && one.deleted === 1 && trashed,
       'a file the sandbox deletes is moved to the trash beside the view, not destroyed',
+    );
+    t.check(
+      !fs.existsSync(oldTrash),
+      'trash older than ' + TRASH_DAYS + ' days is removed, so it never grows without a limit',
     );
     for (let i = 0; i < 40; i++) t.write(path.join(host, 'many', 'f' + i + '.txt'), String(i));
     view.syncAll();

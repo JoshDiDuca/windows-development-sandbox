@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { JsonFile } from '../../shared/io/index.js';
+import { JsonFile, safeRemove } from '../../shared/io/index.js';
 import { IgnoreRules } from './rules.js';
 import { type Seen, ManifestSchema, MAX_ENTRIES, safeRel, stamp, sameContent } from './view-state.js';
 
@@ -49,6 +49,14 @@ export interface SyncStats {
 /** Most deletions toward the project one pass may make: the larger of this and a quarter of the files. */
 const MIN_DELETE_BUDGET = 25;
 const DELETE_SHARE = 0.25;
+
+/** Deleted project files are kept this long in <view>.trash. */
+export const TRASH_DAYS = 14;
+
+/** A trash folder name: the time as 14 digits (sorts by age). */
+export function trashStamp(when: Date): string {
+  return when.toISOString().replace(/\D/g, '').slice(0, 14);
+}
 
 /** Thrown for a deletion the pass holds back; it is counted, not reported one by one. */
 class HeldDelete extends Error {}
@@ -301,10 +309,31 @@ export class WorkspaceView {
     stats[way]++;
   }
 
+  /** Before each move to the trash, folders older than TRASH_DAYS go, so it never grows without a limit. */
+  private pruneTrash(): void {
+    const trash = this.o.view + '.trash';
+    const cutoff = trashStamp(new Date(Date.now() - TRASH_DAYS * 24 * 60 * 60 * 1000));
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(trash);
+    } catch {
+      return; // No trash yet.
+    }
+    for (const name of names) {
+      if (!/^\d{14}$/.test(name) || name >= cutoff) continue;
+      try {
+        safeRemove(path.join(trash, name), trash);
+      } catch {
+        // In use or protected: it stays; the next run tries again.
+      }
+    }
+  }
+
   /** Moves a project file the sandbox deleted to <view>.trash\<time>\ so it can be brought back. */
   private toTrash(file: string): void {
+    this.pruneTrash();
     const rel = path.relative(this.o.host, file);
-    const stampDir = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const stampDir = trashStamp(new Date());
     const kept = path.join(this.o.view + '.trash', stampDir, rel);
     fs.mkdirSync(path.dirname(kept), { recursive: true });
     try {

@@ -121,8 +121,10 @@ export const liveDaemonSuite: Suite = {
         JSON.stringify(outside),
       );
       daemon.request({ kind: 'shell', id: 'evil', command: 'calc' });
+      const pingAt = Date.now();
       daemon.request({ kind: 'ping', id: 'ping1' });
       const ping = await daemon.response('ping1');
+      t.check(Date.now() - pingAt < 2000, 'a ping is answered within 2 s (no helper build stands in front of it)');
       // Requests are handled in order, so by the time the ping is answered the unknown one has been dealt with.
       t.check(
         Boolean(ping?.ok) &&

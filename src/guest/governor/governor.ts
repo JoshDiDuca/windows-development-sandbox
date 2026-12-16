@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { writeJsonAtomic } from '../../shared/io/json.js';
 import { BURST_GATE, DIAL_STEPS, maxCompilers, type LoadProfile } from '../../shared/memory/index.js';
-import { ensureCompiled } from '../runtime/csc.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
 import { dataDir } from '../runtime/paths.js';
 import { warn } from '../runtime/log.js';
 import { run } from '../runtime/paths.js';
@@ -54,9 +54,10 @@ class MemGovProcess implements GovernorPort {
     private readonly onGate: (e: GateEvent) => void,
   ) {}
 
-  start(): void {
+  async start(): Promise<void> {
     try {
-      const child = spawn(ensureCompiled('memgov'), [...this.args], {
+      const exe = await ensureCompiledAsync('memgov');
+      const child = spawn(exe, [...this.args], {
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
       });
@@ -75,7 +76,7 @@ class MemGovProcess implements GovernorPort {
       child.once('exit', () => {
         this.child = null;
         // It ends only when something is wrong: try again in a while.
-        setTimeout(() => this.start(), 30000).unref();
+        setTimeout(() => void this.start(), 30000).unref();
       });
     } catch (e) {
       warn('governor: could not start memgov.exe (no memory governor): ' + errMsg(e));
@@ -154,7 +155,7 @@ export class Governor {
           ' s';
   }
 
-  start(): void {
+  async start(): Promise<void> {
     if (session.pressureResponse === false) return;
     const profile: LoadProfile = session.loadProfile === 'gentle' ? 'gentle' : 'normal';
     const proc = new MemGovProcess(
@@ -184,7 +185,7 @@ export class Governor {
         }
       },
     });
-    proc.start();
+    await proc.start();
   }
 
   /** The host's watchdog: this PC is low (or nearly out of memory) for a while. */

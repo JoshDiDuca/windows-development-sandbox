@@ -17,6 +17,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   behind Git, Node and Python).
 - **Network step and process audit no longer freeze the boot.** The firewall rules, the gateway and DNS lookups and the
   audit's event-log reads run without stopping the other steps (same rules, same order).
+- **The session daemon answers its first request at once.** It no longer builds its C# helpers (memory governor,
+  clipboard, live folders) before it starts listening; they build in the background, the memory governor first.
 
 ## 1.33.0
 

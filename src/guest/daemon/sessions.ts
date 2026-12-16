@@ -19,7 +19,7 @@ import { freePort } from '../runtime/ports.js';
 import { primaryProject } from '../boot/project-status.js';
 import {
   endLeftoverTree,
-  ensurePtyHost,
+  ensurePtyHostAsync,
   ptyHostLogTail,
   recordedTrees,
   startPtyHost,
@@ -183,7 +183,7 @@ const launchPtyHost = async (
   // Each PowerShell builds its own module path; one inherited from another PowerShell breaks its modules.
   if (req.shell) delete sessionEnv.PSModulePath;
   const child = startPtyHost({
-    exe: ensurePtyHost(),
+    exe: await ensurePtyHostAsync(),
     port,
     token,
     cols: 120,

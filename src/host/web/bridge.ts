@@ -3,7 +3,7 @@
 // browser that sends garbage is closed.
 import type net from 'node:net';
 import type { WebSocket, RawData } from 'ws';
-import { safeText } from '../../core/util/index.js';
+import { safeText, sleep } from '../../core/util/index.js';
 import {
   connect,
   encodeFrame,
@@ -22,6 +22,7 @@ import { parseClientMessage, type ServerMessage } from '../../shared/web/index.j
 /** The browser is slower than the sandbox: past this much waiting to be sent, output is held back in the socket. */
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 const DRAIN_CHECK_MS = 50;
+const RETRY_DIAL_MS = 500;
 /** A browser that cannot keep up for this long is closed. */
 const MAX_STALLED_MS = 60 * 1000;
 
@@ -44,6 +45,17 @@ export class TerminalBridge {
     private readonly readOnly: boolean = false,
   ) {}
 
+  /** One more try after a short wait: the session may be busy sending a screen to another viewer. */
+  private async dialWithRetry(): Promise<net.Socket> {
+    try {
+      return await this.dial(this.endpoint);
+    } catch {
+      await sleep(RETRY_DIAL_MS);
+      if (this.done) throw new Error('closed');
+      return this.dial(this.endpoint);
+    }
+  }
+
   /** Connects to the session and starts passing data both ways. */
   async start(): Promise<void> {
     this.ws.on('message', (data: RawData, isBinary: boolean) => this.fromBrowser(data, isBinary));
@@ -51,7 +63,7 @@ export class TerminalBridge {
     this.ws.on('error', () => this.finish());
     let socket: net.Socket;
     try {
-      socket = await this.dial(this.endpoint);
+      socket = await this.dialWithRetry();
     } catch {
       this.tell({ t: 'error', message: 'Could not reach the session in the sandbox.' });
       this.finish(1011, 'unreachable');

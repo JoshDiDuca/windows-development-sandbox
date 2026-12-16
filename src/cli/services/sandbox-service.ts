@@ -7,6 +7,7 @@ import { SessionLedger } from '../../host/life/index.js';
 import type { Registry, RegistryEntry } from '../../host/projects/index.js';
 import { hideSandboxWindow, isSandboxRunning, showSandboxWindow } from '../../host/sandbox/index.js';
 import { RunDir, type ProjectStatus } from '../../shared/channel/index.js';
+import { memoryProtectionWarning } from '../../shared/memory/index.js';
 import { isWithin, projectForGuestDir } from '../../shared/paths/index.js';
 import { watcherRunning } from '../../sync/index.js';
 import type { Context } from '../commands/context.js';
@@ -60,6 +61,8 @@ export interface SandboxReport {
   readonly projects: ProjectInfo[];
   readonly otherSessions: OtherSession[];
   readonly repoGuard: { readonly guarded: number; readonly findings: string[] };
+  /** Set when sandbox.pressureResponse is off: the governor and the memory gate do not run. */
+  readonly memoryProtection?: { readonly text: string };
 }
 
 /** What stopping would end: every project's sessions, and the ones outside this folder's project. */
@@ -99,6 +102,7 @@ export class SandboxService {
     const ports = ready && sandbox ? await new DatabasesService(ctx).runningPorts(sandbox.guestWorkspace) : null;
     const findings = guard?.findings() ?? [];
     const startedAt = Number(/^(\d+)-/.exec(registry?.launchId ?? sandbox?.launchId ?? '')?.[1]) || null;
+    const protection = memoryProtectionWarning(ctx.loaded.config.sandbox.pressureResponse);
     const all = registry?.projects ?? [];
     const facts = { here: here.project?.name ?? null, provisioning, sessions: sessionList, ports, findings };
     const projects = all.map((p) => projectInfo(p, all, facts));
@@ -123,6 +127,7 @@ export class SandboxService {
         guarded: guard?.guarded().length ?? 0,
         findings: findings.map((f) => f.kind + ': ' + f.detail),
       },
+      ...(protection ? { memoryProtection: { text: protection } } : {}),
     };
   }
 

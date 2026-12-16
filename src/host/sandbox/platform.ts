@@ -47,10 +47,35 @@ export function sandboxPids(tasklist: string): number[] {
   return pids;
 }
 
+/** Three answers: a process list that could not be read (tasklist failed or timed out) is unknown, not stopped. */
+export type SandboxState = 'running' | 'stopped' | 'unknown';
+
+/** What a process list says; a real list always has many rows, so an empty one means the read failed. */
+export function sandboxStateOf(tasklist: string): SandboxState {
+  if (tasklist.trim() === '') return 'unknown';
+  return sandboxInTasklist(tasklist) ? 'running' : 'stopped';
+}
+
+export function sandboxState(): SandboxState {
+  if (!isWin) return 'stopped';
+  if (insideSandbox()) return 'running';
+  return sandboxStateOf(readTasklist());
+}
+
+/** For display and gentle choices: only a clear "running" counts (unknown reads as not running). */
 export function isSandboxRunning(): boolean {
-  if (!isWin) return false;
-  if (insideSandbox()) return true;
-  return sandboxInTasklist(readTasklist());
+  return sandboxState() === 'running';
+}
+
+/** For anything that changes or deletes state: refuses when Windows could not say whether a sandbox runs. */
+export function sandboxRunningOrFail(): boolean {
+  const state = sandboxState();
+  if (state === 'unknown')
+    fail(
+      'Could not tell whether a Windows Sandbox is running (the process list could not be read).',
+      'Try again in a moment.',
+    );
+  return state === 'running';
 }
 
 export function sandboxFeatureInstalled(): boolean {
@@ -65,7 +90,7 @@ export function assertCanLaunch(owner?: SandboxOwner): void {
       'Windows Sandbox is not enabled on this PC.',
       'Run in an admin PowerShell, then reboot: Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All  (needs Windows Pro, Enterprise or Education)',
     );
-  if (isSandboxRunning()) {
+  if (sandboxRunningOrFail()) {
     const other = owner ? launchBlocked(owner) : null;
     fail(
       other

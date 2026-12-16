@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from '../shared/io/index.js';
 import { refuseInSelfTest } from '../host/test-guard.js';
-import { errMsg, sleep } from '../core/util/index.js';
+import { captureOutput, errMsg, sleep } from '../core/util/index.js';
+import { SYSTEM } from '../shared/system.js';
+import { nativeScript } from '../host/native.js';
 import { RepoGuardStore } from '../host/guard/index.js';
-import { isSandboxRunning, realContainedDeps, spawnDetached } from '../host/sandbox/index.js';
+import { realContainedDeps, sandboxState, spawnDetached } from '../host/sandbox/index.js';
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
 import { AuditCollector, AuditLog, readAuditSettings } from '../host/audit/index.js';
@@ -88,9 +90,48 @@ function alive(pid: number): boolean {
   }
 }
 
+/** When a process started, as UTC ticks (a string, too big for a JSON number), or '' when it is gone or unreadable. */
+export function processStartTicks(pid: number): string {
+  if (!Number.isInteger(pid) || pid <= 0) return '';
+  const out = captureOutput(
+    SYSTEM.powershell(),
+    nativeScript('scripts/get-process-start.ps1', ['-ProcessId', String(pid)]),
+    {
+      timeout: 20000,
+    },
+  ).trim();
+  return /^\d{1,20}$/.test(out) ? out : '';
+}
+
+/** What the pid file holds: the pid and when that process started. A bare number (an older file) has no start. */
+export function parseWatcherPid(text: string): { readonly pid: number; readonly start: string } | null {
+  const trimmed = text.trim();
+  if (/^\d{1,10}$/.test(trimmed)) return { pid: Number(trimmed), start: '' };
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    if (typeof value !== 'object' || value === null) return null;
+    const { pid, start } = value as { pid?: unknown; start?: unknown };
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || typeof start !== 'string') return null;
+    return { pid, start };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a pid file's process is the watcher that wrote it: alive, and (when recorded) started at the same moment. */
+export function pidFileIsLive(text: string, startOf: (pid: number) => string = processStartTicks): boolean {
+  const record = parseWatcherPid(text);
+  if (!record || !alive(record.pid)) return false;
+  // No recorded start (an older file): the pid is all there is to go on.
+  if (record.start === '') return true;
+  const now = startOf(record.pid);
+  // A process whose start cannot be read is not taken for the watcher; its file is stale.
+  return now === record.start;
+}
+
 export function watcherRunning(dataPath: string): boolean {
   try {
-    return alive(Number(fs.readFileSync(watcherPidFile(dataPath), 'utf8')));
+    return pidFileIsLive(fs.readFileSync(watcherPidFile(dataPath), 'utf8'));
   } catch {
     return false;
   }
@@ -149,12 +190,16 @@ export class Watcher {
     if (watcherRunning(this.dataPath)) return;
     fs.mkdirSync(hostRunDir(this.dataPath), { recursive: true });
     fs.mkdirSync(path.dirname(watcherLog(this.dataPath)), { recursive: true });
-    writeFileAtomic(watcherPidFile(this.dataPath), String(process.pid));
+    writeFileAtomic(
+      watcherPidFile(this.dataPath),
+      JSON.stringify({ pid: process.pid, start: processStartTicks(process.pid) }),
+    );
     this.start();
     this.holdContained();
     try {
       await sleep(FIRST_SYNC_MS);
-      while (isSandboxRunning()) {
+      // Unknown (tasklist failed) is not "closed": keep going until Windows says it is gone.
+      while (sandboxState() !== 'stopped') {
         this.life.beat();
         this.noteSessions();
         this.sync(false);
@@ -451,7 +496,7 @@ export class Watcher {
     // One-shot secrets the sandbox never read (it stopped early) and any login copy left in a launch folder.
     try {
       // Not when a new sandbox already started: its own files are there.
-      if (!isSandboxRunning()) {
+      if (sandboxState() === 'stopped') {
         clearSecrets(this.storageRoot, this.dataPath);
         clearClipboardFiles(this.dataPath);
       }
@@ -460,7 +505,7 @@ export class Watcher {
     }
     // Live folders (HCS): their shares ended with the sandbox, so their record and key go too.
     try {
-      if (!isSandboxRunning() && clearLiveRecord(this.storageRoot, this.dataPath))
+      if (sandboxState() === 'stopped' && clearLiveRecord(this.storageRoot, this.dataPath))
         this.note('live folders: record cleared');
     } catch (e) {
       this.note('could not clear the live-folder record: ' + errMsg(e));

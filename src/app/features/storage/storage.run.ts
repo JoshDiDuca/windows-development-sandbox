@@ -10,7 +10,7 @@ import { humanBytes } from '../../../core/disk.js';
 import { expandPath, fail, failWith } from '../../../core/util/index.js';
 import { requireOnPc, type Context } from '../../../cli/commands/context.js';
 import { StorageService } from '../../../cli/services/index.js';
-import { isSandboxRunning, realContainedDeps } from '../../../host/sandbox/index.js';
+import { sandboxRunningOrFail, realContainedDeps } from '../../../host/sandbox/index.js';
 import {
   assertTargetsFree,
   containedAvailability,
@@ -58,7 +58,7 @@ function requireAvailable(): void {
 }
 
 function requireNoSandbox(): void {
-  if (isSandboxRunning())
+  if (sandboxRunningOrFail())
     failWith('A sandbox is running.', 'Stop it first: the folders in the image are in use.', {
       op: 'sandbox.stop',
       label: 'Stop the sandbox',

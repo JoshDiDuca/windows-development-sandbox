@@ -175,3 +175,71 @@ export const BURST_GATE: Readonly<Record<LoadProfile, BurstGate>> = {
   normal: { growthMb: 4096, windowMs: 3000, releaseMs: 1500, maxHoldMs: 30000 },
   gentle: { growthMb: 3072, windowMs: 3000, releaseMs: 2000, maxHoldMs: 30000 },
 };
+
+/** The plain sentence for "the governor and the memory gate do not run" (sandbox.pressureResponse is off). */
+export const MEMORY_PROTECTION_OFF = 'Memory protection is off (sandbox.pressureResponse)';
+
+/** The warning to show, or null when memory protection is on. */
+export function memoryProtectionWarning(pressureResponse: boolean): string | null {
+  return pressureResponse ? null : MEMORY_PROTECTION_OFF;
+}
+
+/**
+ * The level rule next to the burst rule (memgov.exe mirrors these numbers: keep them equal). It watches free commit
+ * (what is left of the sandbox's commit limit, in percent): under HOLD_BELOW the biggest growing build program is
+ * held, and stays held until free commit is back over HOLD_UNTIL; under REFUSE_BELOW the agents' job is not allowed
+ * to grow at all (new memory is refused, which a build tool reports as an error) until it is back over REFUSE_UNTIL.
+ * The gap between "below" and "until" stops a level from flapping.
+ */
+export const COMMIT_LEVELS = { holdBelow: 10, holdUntil: 14, refuseBelow: 4, refuseUntil: 6 } as const;
+
+export type CommitLevel = 'ok' | 'hold' | 'refuse';
+
+export function commitLevel(freePercent: number, previous: CommitLevel): CommitLevel {
+  const c = COMMIT_LEVELS;
+  if (freePercent < c.refuseBelow || (previous === 'refuse' && freePercent < c.refuseUntil)) return 'refuse';
+  if (freePercent < c.holdBelow || (previous !== 'ok' && freePercent < c.holdUntil)) return 'hold';
+  return 'ok';
+}
+
+/** A build program of the agents' job as the level rule sees it. */
+export interface LevelCandidate {
+  readonly pid: number;
+  readonly privateMb: number;
+  /** MB it grew since memgov last looked a few seconds ago (negative when it shrank). */
+  readonly grewMb: number;
+}
+
+/** The program to hold: the biggest of those still growing (by at least minGrowMb), whatever its age; null if none. */
+export function pickGrowing(candidates: readonly LevelCandidate[], minGrowMb = 16): number | null {
+  let best: LevelCandidate | null = null;
+  for (const c of candidates) {
+    if (c.grewMb < minGrowMb) continue;
+    if (!best || c.privateMb > best.privateMb || (c.privateMb === best.privateMb && c.pid < best.pid)) best = c;
+  }
+  return best ? best.pid : null;
+}
+
+/** The smallest headroom the agents' job leaves the rest of the sandbox, and its share of the commit limit. */
+export const BACKSTOP_MIN_HEADROOM_MB = 1536;
+export const BACKSTOP_HEADROOM_PERCENT = 3;
+
+/**
+ * The last-resort limit of the agents' job: the commit limit minus what everything outside the job uses now minus the
+ * headroom. At least the job's own size (it never has to give memory back, it just cannot grow), and in the refuse
+ * level exactly that size.
+ */
+export function backstopLimitMb(input: {
+  readonly commitLimitMb: number;
+  readonly commitUsedMb: number;
+  readonly jobMb: number;
+  readonly level?: CommitLevel;
+  readonly headroomMb?: number;
+}): number {
+  const headroom =
+    input.headroomMb ?? Math.max(BACKSTOP_MIN_HEADROOM_MB, (input.commitLimitMb * BACKSTOP_HEADROOM_PERCENT) / 100);
+  const outside = Math.max(0, input.commitUsedMb - input.jobMb);
+  const room = Math.floor(input.commitLimitMb - outside - headroom);
+  const limit = input.level === 'refuse' ? input.jobMb : room;
+  return Math.max(input.jobMb, limit);
+}

@@ -6,7 +6,7 @@ import { readSandboxFacts } from '../../../host/health/index.js';
 import {
   cleanUpLeftovers,
   endSandboxPrograms,
-  isSandboxRunning,
+  sandboxRunningOrFail,
   restartSandboxService,
 } from '../../../host/sandbox/index.js';
 import { c } from '../../output/index.js';
@@ -14,7 +14,7 @@ import type { Context } from '../context.js';
 
 /** Does nothing unless leftovers are found; then asks (needs a terminal) and fails with the way out when declined. */
 export async function offerLeftoverCleanup(ctx: Context): Promise<void> {
-  if (!isSandboxRunning()) return;
+  if (!sandboxRunningOrFail()) return;
   const { storageRoot, dataPath } = ctx;
   const outcome = await cleanUpLeftovers({
     facts: () => readSandboxFacts(storageRoot, dataPath, true),

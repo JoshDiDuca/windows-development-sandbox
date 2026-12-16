@@ -169,6 +169,13 @@ export class Governor {
       now: () => Date.now(),
       logLine: appendToMemoryLog,
       warn,
+      notify: (text) => {
+        try {
+          fs.writeFileSync(run.noticeFile, text);
+        } catch (e) {
+          warn('governor: could not write the terminal notice: ' + errMsg(e));
+        }
+      },
       saveStatus: (status) => {
         try {
           writeJsonAtomic(run.pressureFile, status);

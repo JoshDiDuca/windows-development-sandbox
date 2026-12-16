@@ -24,6 +24,8 @@ export class TerminalConnection {
   private closed = false;
   private finished = false;
   private suspended = false;
+  /** A read error from the bridge gets one more try (a hiccup should not end the terminal for good). */
+  private errorRetried = false;
   private size = { cols: 120, rows: 30 };
 
   constructor(
@@ -62,6 +64,7 @@ export class TerminalConnection {
       if (message.t === 'ready') {
         this.attempt = 0;
         this.reconnectSince = 0;
+        this.errorRetried = false;
         this.events.reset();
         this.events.readOnly(message.readOnly === true);
         this.events.state('connected');
@@ -71,6 +74,13 @@ export class TerminalConnection {
         this.finished = true;
         this.events.state('ended', 'The session ended (code ' + message.code + ').');
       } else if (message.t === 'error') {
+        if (!this.errorRetried) {
+          // The bridge closes the socket right after; onclose reconnects after a short wait.
+          this.errorRetried = true;
+          this.reconnectSince = this.reconnectSince || Date.now();
+          this.events.state('reconnecting', message.message);
+          return;
+        }
         this.finished = true;
         this.events.state('failed', message.message);
       }

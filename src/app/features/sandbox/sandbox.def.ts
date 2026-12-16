@@ -54,6 +54,11 @@ export const SandboxStatusSchema = z.object({
   projects: z.array(ProjectSchema),
   otherSessions: z.array(z.object({ id: z.string(), harness: z.string(), cwd: z.string() })),
   repoGuard: z.object({ guarded: z.number(), findings: z.array(z.string()) }),
+  /** Memory protection (the governor and the gate) does not run: sandbox.pressureResponse is off. */
+  memoryProtection: z
+    .object({ text: z.string().describe('Memory protection is off (sandbox.pressureResponse)') })
+    .optional()
+    .describe('Memory protection is off'),
   /** How the last sandbox ended when nobody closed it (it is not running now). */
   lastEnd: z
     .object({ text: z.string().describe('What happened'), at: z.string().describe('When (ISO time)') })
@@ -254,6 +259,9 @@ function facts(o: SandboxStatus): Fact[] {
           }),
           fact('sessions', 'Sessions', String(sessions)),
         ]
+      : []),
+    ...(o.memoryProtection
+      ? [fact('memory', 'Memory', o.memoryProtection.text, { tone: 'warn', valueKind: 'sentence' })]
       : []),
     ...(o.leftover ? [fact('leftover', 'Windows Sandbox', o.leftover.text, { tone: 'warn' })] : []),
     ...(o.lastEnd ? [fact('lastEnd', 'Last sandbox', o.lastEnd.text, { tone: 'warn' })] : []),

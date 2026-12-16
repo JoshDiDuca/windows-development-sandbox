@@ -31,6 +31,7 @@ import { clearSecrets } from '../../../host/secrets/index.js';
 import {
   assertCanLaunch,
   isSandboxRunning,
+  sandboxRunningOrFail,
   spawnDetached,
   probeHost,
   hideSandboxWindow,
@@ -38,6 +39,7 @@ import {
 } from '../../../host/sandbox/index.js';
 import { KnownProjects, ProjectRegistry } from '../../../host/projects/index.js';
 import { LifeRecord, pageFileRisk, readHostMemory, SessionLedger, takePageFileHint } from '../../../host/life/index.js';
+import { memoryProtectionWarning } from '../../../shared/memory/index.js';
 import { isWithin } from '../../../shared/paths/index.js';
 import { watcherRunning } from '../../../sync/index.js';
 import { protectionsOf } from '../../../core/local-config/index.js';
@@ -113,7 +115,7 @@ class Launcher {
       const setUp = await offerSetupWhenOff(this.ctx);
       if (setUp !== undefined) return setUp;
     }
-    if (!generateOnly && isSandboxRunning()) {
+    if (!generateOnly && sandboxRunningOrFail()) {
       // Another user's sandbox: an agent session in a project it has, when it is shared; nothing else.
       const ctx = await useSharedSandbox(
         this.ctx,
@@ -303,10 +305,8 @@ class Launcher {
     const notes = [...run.notes, ...bootWants.notes, ...generated.projects.notes, ...generated.mappingNotes];
     for (const note of notes) console.log(note);
     if (generated.memoryNote) console.log(c.yellow(generated.memoryNote));
-    if (!generated.bootConfig.sandbox.pressureResponse)
-      console.log(
-        c.yellow('Sandbox pressure response is off; low host memory will not slow sandbox builds automatically.'),
-      );
+    const protection = memoryProtectionWarning(generated.bootConfig.sandbox.pressureResponse);
+    if (protection) console.log(c.yellow(protection + ': low memory will not slow sandbox builds down.'));
     if (generated.bootConfig.sandbox.vGpu)
       console.log(c.yellow(vgpuWarning(vgpuSource(ctx.loaded.config.sandbox.vGpu))));
     const risk = hostMemory ? pageFileRisk(hostMemory, generated.memoryMb) : null;

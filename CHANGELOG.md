@@ -6,6 +6,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Unity Hub downloads again.** The old installer address returned HTTP 404; the Hub now comes from
+  `UnityHubSetup-x64.exe` (same signer check). The live watcher test waits up to 10 seconds under load.
+
 ## 1.34.0
 
 - **Faster boot, part 2.** The session host, process audit, network step (firewall rules, gateway and DNS lookups),

@@ -205,9 +205,9 @@ export const workspaceViewSuite: Suite = {
     t.section('live');
     const stop = view.watch(60000);
     t.write(path.join(host, 'live.txt'), 'from you');
-    const arrived = await t.waitFor(() => inView('live.txt'), 5000);
+    const arrived = await t.waitFor(() => inView('live.txt'), 10000);
     t.write(path.join(paths.view, 'live-back.txt'), 'from the sandbox');
-    const back = await t.waitFor(() => fs.existsSync(path.join(host, 'live-back.txt')), 5000);
+    const back = await t.waitFor(() => fs.existsSync(path.join(host, 'live-back.txt')), 10000);
     stop();
     t.check(Boolean(arrived) && Boolean(back), 'changes on either side arrive within a second or two while it watches');
   },

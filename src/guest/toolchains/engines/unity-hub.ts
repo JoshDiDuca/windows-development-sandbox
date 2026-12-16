@@ -9,7 +9,7 @@ import { SIGNERS, signedInstaller } from '../installers.js';
 import { ensurePersisted } from '../persisted.js';
 import { UNITY_DIR } from './unity-status.js';
 
-const HUB_URL = 'https://public-cdn.cloud.unity3d.com/hub/prod/UnityHubSetup.exe';
+const HUB_URL = 'https://public-cdn.cloud.unity3d.com/hub/prod/UnityHubSetup-x64.exe';
 const HUB_MARKER = 'Unity Hub.exe';
 const GB = 1024 ** 3;
 

@@ -92,6 +92,7 @@ export const sandboxStatus = defineQuery({
   summary: 'show what the sandbox is doing',
   input: z.object({}),
   output: SandboxStatusSchema,
+  access: 'view',
   live: { everyMs: 2500 },
   cli: {
     name: 'status',

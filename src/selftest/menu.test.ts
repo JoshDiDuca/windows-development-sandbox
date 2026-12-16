@@ -3,6 +3,9 @@
 // text there, for review.
 import fs from 'node:fs';
 import { CATEGORIES, ConfigFile, SETTINGS_ELSEWHERE } from '../app/features/settings/index.js';
+import { sessionsPage, type SessionRow } from '../app/features/sessions/index.js';
+import { returnsAtOnce } from '../cli/menu/menu.js';
+import { sessionsMenu } from '../cli/menu/pages/sessions-page.js';
 import { Draft } from '../cli/menu/settings/draft.js';
 import { z } from 'zod';
 import { addedAgents, agentNameProblem, commandFromPackage, newAgent } from '../app/features/agents/index.js';
@@ -1061,6 +1064,47 @@ export const menuSuite: Suite = {
     );
     await t.throws(() => service.save('x', false, 'nobody'), 'Unknown agent', 'an unknown agent: refused');
     await t.throws(() => service.save('bad name', false, 'codex'), 'Invalid account name', 'bad names are refused');
+
+    t.section('detaching and the highlighted session');
+    t.check(
+      returnsAtOnce(['attach', 'abc'], 0) &&
+        returnsAtOnce(['host'], 0) &&
+        !returnsAtOnce(['attach', 'abc'], 1) &&
+        !returnsAtOnce(['doctor'], 0),
+      'a clean attach (Ctrl+] detach) returns to the menu at once; a failed one or another command waits for a key',
+    );
+    const sessionRows = ['aa11', 'bb22'].map((id) => ({
+      id,
+      launchId: 'L1',
+      harness: 'claude',
+      cwd: 'C:\\Projects\\' + id,
+      phase: 'running',
+      message: '',
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      here: false,
+      canOpen: true,
+    })) as unknown as SessionRow[];
+    const sessionsView = sessionsMenu({ sandboxRunning: true, sessions: sessionRows, defaultAgent: 'claude' });
+    t.check(
+      sessionRows.every((s) => sessionsView.actions.some((a) => a.key === 'r' && a.applies?.(s.id) === true)) &&
+        !sessionsView.actions.some((a) => a.key === 'r' && a.applies === undefined),
+      'restart agents is a key of the highlighted session, not of the folder the menu started in',
+    );
+    const items = sessionsPage({ sandboxRunning: true, sessions: sessionRows, defaultAgent: 'claude', wide: false })
+      .sections[0].items;
+    t.check(
+      items?.length === 2 &&
+        items.every((i) =>
+          i.actions?.some(
+            (a) =>
+              a.kind === 'operation' &&
+              a.op === 'sessions.restart' &&
+              (a.input as { session?: string }).session === i.id,
+          ),
+        ),
+      'each restart carries its own session id',
+    );
 
     t.section('every screen');
     const screens = renderScreens(t.dir('screens'));

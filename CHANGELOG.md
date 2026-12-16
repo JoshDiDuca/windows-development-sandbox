@@ -6,6 +6,15 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Menu and web UI fixes.** Detaching from a session (Ctrl+]) returns to the menu's session list instead of leaving
+  it. Sessions of a closed or crashed sandbox are shown as ended in the menu and CLI (one launch-id filter, as the web
+  already did). "Restart agents" acts on the highlighted session's project. A view-only web user now reads only the
+  status pages (not accounts, the GitHub login, logs or the activity log), and the page limits count per person, so a
+  viewer cannot push the owner's tabs out. Long error messages are cut to fit instead of leaving the web call
+  waiting for ever, and an answer the page cannot read now fails its call.
+
 ## 1.32.0
 
 - **Fewer sandbox crashes: Rust builds stay on the sandbox's own disk again.** The automatic paging file took about

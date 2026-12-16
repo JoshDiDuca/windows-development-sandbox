@@ -64,7 +64,9 @@ import {
   pageHasContent,
   ServerMessageSchema,
   SURFACE_NAMES,
+  clipText,
   toWireError,
+  WireErrorSchema,
   valueText,
   OWNER,
   type AnyDefinition,
@@ -204,6 +206,19 @@ export const appSuite: Suite = {
       'a bug says little',
     );
     t.equal(toWireError(z.number().safeParse('x').error).kind, 'invalid', 'a value that does not fit is "invalid"');
+    const long = toWireError(new UserError('x'.repeat(5000), 'y'.repeat(3000)));
+    t.check(
+      WireErrorSchema.safeParse(long).success &&
+        long.message.length === 2000 &&
+        (long.fix?.length ?? 0) === 2000 &&
+        long.message.endsWith('…'),
+      'a message or fix longer than the wire accepts is cut, so the receiver never drops the answer',
+    );
+    t.check(
+      WireErrorSchema.safeParse(toWireError(z.array(z.number()).safeParse(Array(900).fill('x')).error)).success,
+      'a value with very many problems is cut too',
+    );
+    t.equal(clipText('a\u{1F600}b', 3), 'a…', 'a cut never splits a surrogate pair');
     const back = fromWireError(user);
     t.check(back instanceof UserError && back.fix === 'Do this.', 'and it becomes a UserError again on the other side');
 
@@ -493,12 +508,12 @@ export const appSuite: Suite = {
     const chosen = menu.resolve({ kind: 'pick', value: 'new' });
     t.check(
       menu.items.length === 2 &&
-        menu.actions.map((a) => a.key).join() === 'n,s,r,o,x,l' &&
+        menu.actions.map((a) => a.key).join() === 'n,s,o,x,r,l' &&
         menu.enterLabel(undefined, 'new') === 'attach' &&
         chosen?.kind === 'action' &&
         chosen.action.kind === 'link' &&
         menu.resolve({ kind: 'action', key: 'l', value: undefined })?.kind === 'refresh',
-      'sessions in the menu: rows, the n/s/r/o/x/l keys, Enter attaches',
+      'sessions in the menu: rows, the n/s/o/x/r/l keys, Enter attaches',
     );
 
     t.section('plain shell sessions');

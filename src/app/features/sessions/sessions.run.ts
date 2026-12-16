@@ -47,7 +47,7 @@ export const restartSessionsRun = implement(restartSessions, async (ctx, input, 
   requireRunning();
   await useSharedSandbox(ctx, { kind: 'owner-only', what: 'restart the agents' }, typedConfirm(io));
   const service = new SessionsService(ctx);
-  const scope = service.restartScope(input.all);
+  const scope = service.restartScope(input.all, input.session);
   if (scope.notAProject)
     io.log(scope.folder + ' is not a project of the running sandbox: restarting every session.', 'muted');
   const what = scope.guest ? 'the agents of ' + scope.projectName : 'every agent';

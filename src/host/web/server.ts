@@ -7,7 +7,15 @@ import http from 'node:http';
 import type net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { allows, callerAccess, callerLabel, OWNER, type Caller, type RpcHost } from '../../app/kernel/index.js';
+import {
+  allows,
+  callerAccess,
+  callerKey,
+  callerLabel,
+  OWNER,
+  type Caller,
+  type RpcHost,
+} from '../../app/kernel/index.js';
 import { UserError, safeText } from '../../core/util/index.js';
 import type { Endpoint } from '../../shared/pty/index.js';
 import { MAX_CLIENT_MESSAGE_BYTES, MAX_COLS, MAX_ROWS, MIN_COLS, MIN_ROWS } from '../../shared/web/index.js';
@@ -73,6 +81,8 @@ const UNREGISTER_WORKER =
 /** A browser's socket: which kind, whether it answered the last ping, and when it was opened. */
 interface Tracked {
   readonly kind: 'terminal' | 'rpc';
+  /** Whose socket (callerKey): limits count per caller, so a viewer cannot push the owner's pages out. */
+  readonly who: string;
   readonly opened: number;
   alive: boolean;
 }
@@ -202,14 +212,15 @@ export class WebServer {
     return Math.min(this.options.idleExitMs ?? 0, this.options.idleNoSandboxMs ?? IDLE_NO_SANDBOX_MS);
   }
 
-  /** Counts a new socket; at the limit, the oldest of its kind makes room (a new tab always works). */
-  private track(ws: WebSocket, kind: Tracked['kind'], limit: number): void {
+  /** Counts a new socket; at the limit, the same caller's oldest of its kind makes room (a new tab always works). */
+  private track(ws: WebSocket, kind: Tracked['kind'], limit: number, caller: Caller): void {
+    const who = callerKey(caller);
     const same = [...this.tracked.entries()]
-      .filter(([, t]) => t.kind === kind)
+      .filter(([, t]) => t.kind === kind && t.who === who)
       .sort((a, b) => a[1].opened - b[1].opened);
     for (const [old] of same.slice(0, Math.max(0, same.length - limit + 1)))
       old.close(4000, 'replaced by a newer page');
-    this.tracked.set(ws, { kind, opened: Date.now(), alive: true });
+    this.tracked.set(ws, { kind, who, opened: Date.now(), alive: true });
     ws.on('pong', () => {
       const t = this.tracked.get(ws);
       if (t) t.alive = true;
@@ -397,7 +408,7 @@ export class WebServer {
       // View only: the terminal shows, and the bridge drops every keystroke and resize.
       const readOnly = !allows(caller, 'control');
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
-        this.track(ws, 'terminal', MAX_TERMINALS);
+        this.track(ws, 'terminal', MAX_TERMINALS, caller);
         this.options.gate?.track(ws, req, ownerCookie, caller);
         void new TerminalBridge(ws, endpoint, cols, rows, this.options.dial, readOnly).start();
       });
@@ -414,7 +425,7 @@ export class WebServer {
     ownerCookie: boolean,
   ): void {
     this.sockets.handleUpgrade(req, socket, head, (ws) => {
-      this.track(ws, 'rpc', MAX_RPC_SOCKETS);
+      this.track(ws, 'rpc', MAX_RPC_SOCKETS, caller);
       const gate = this.options.gate;
       const now = gate ? gate.track(ws, req, ownerCookie, caller) : () => caller;
       new RpcSession(ws, rpc, this.live, now, gate ? (entry) => gate.recordCall(entry) : undefined).start();

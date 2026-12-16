@@ -48,6 +48,12 @@ function runFolderStamp(dataPath: string): string {
   }
 }
 
+/** A clean attach: detaching (Ctrl+]) comes straight back to the menu's session list, with no key to press. */
+export function returnsAtOnce(argv: readonly string[], code: number): boolean {
+  const attaches = argv[0] === 'attach' || argv[0] === 'host' || argv.includes('--terminal') || argv.includes('-t');
+  return code === 0 && attaches && commandSpec(argv[0])?.interactive === true;
+}
+
 export class Menu {
   private readonly app: App;
   private readonly live: LiveStatus;
@@ -129,7 +135,7 @@ export class Menu {
     );
   }
 
-  /** Runs the menu until you leave it, or until a command that takes over the terminal (attach) has run. */
+  /** Runs the menu until you leave it (detaching from a session comes back to it). */
   async start(): Promise<number> {
     if (!this.app.terminal.interactive) {
       console.log('The menu needs an interactive terminal. Run sandbox --help for the commands.');
@@ -148,10 +154,7 @@ export class Menu {
         // A command (or a log) runs on its own facts, not on the menu's copy.
         this.live.stop();
         if (exit.kind === 'view') await this.view(exit.file);
-        else {
-          const code = await this.execute(exit.argv);
-          if (code !== undefined) return code;
-        }
+        else await this.execute(exit.argv);
         this.app.ready = this.live.start();
         await shell.reload();
       }
@@ -165,19 +168,17 @@ export class Menu {
     }
   }
 
-  /** Runs an argv like typing it, on the normal screen; the menu comes back afterwards unless it attached. */
-  private async execute(argv: string[]): Promise<number | undefined> {
+  /** Runs an argv like typing it, on the normal screen; the menu comes back afterwards (at once after an attach). */
+  private async execute(argv: string[]): Promise<void> {
     const code = await this.app.suspend(async () => {
       process.stdout.write('\x1b[2J\x1b[3J\x1b[H' + Theme.muted('$ ' + commandLine(argv)) + '\n\n');
       return this.runArgv(argv);
     });
-    const attaches = argv[0] === 'attach' || argv[0] === 'host' || argv.includes('--terminal') || argv.includes('-t');
-    if (commandSpec(argv[0])?.interactive && attaches) return code;
+    if (returnsAtOnce(argv, code)) return;
     await pressAnyKey(
       (code === 0 ? Theme.ok('Done.') : Theme.warn('Exit code ' + code + '.')) +
         Theme.muted(' Press any key for the menu…'),
     );
-    return undefined;
   }
 
   /** Shows the end of a log on the normal screen. */

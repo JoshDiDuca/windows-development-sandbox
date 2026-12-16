@@ -12,7 +12,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { OPERATIONS, QUERIES } from '../app/features/defs.js';
 import { controlSettingAccess } from '../app/features/settings/index.js';
-import { accessNeeded, allows, OWNER, type Caller, type RpcHost } from '../app/kernel/index.js';
+import { accessNeeded, allows, callerKey, OWNER, type Caller, type RpcHost } from '../app/kernel/index.js';
 import { createRpcHost } from '../app/registry.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { normalizeOverrides } from '../core/local-config/overrides.js';
@@ -313,8 +313,35 @@ export const remoteSuite: Suite = {
 
     t.section('roles fail closed');
     t.check(
-      accessNeeded({ kind: 'query' }, {}) === 'view' && accessNeeded({ kind: 'operation' }, {}) === 'owner',
-      'without a word: a query needs view, an operation needs owner',
+      accessNeeded({ kind: 'query' }, {}) === 'owner' && accessNeeded({ kind: 'operation' }, {}) === 'owner',
+      'without a word: a query and an operation need owner',
+    );
+    t.equal(
+      QUERIES.filter((d) => accessNeeded(d, {}) === 'view')
+        .map((d) => d.id)
+        .sort(),
+      ['apps.list', 'engine.status', 'sandbox.status', 'sessions.list', 'updates.status'],
+      'a view-only caller reads only the status pages: not accounts, the GitHub login, the activity log or PC paths',
+    );
+    t.check(
+      ['accounts.list', 'github.status', 'audit.list', 'data.show', 'projects.list', 'logs.list'].every(
+        (id) =>
+          QUERIES.find((d) => d.id === id) &&
+          accessNeeded(
+            QUERIES.find((d) => d.id === id)!,
+            {},
+          ) === 'owner',
+      ),
+      "accounts, GitHub, the activity log, data and project paths and logs are the owner's",
+    );
+    t.check(
+      callerKey(OWNER) === 'owner' &&
+        callerKey({ kind: 'windows', user: 'Bob', role: 'view' }) ===
+          callerKey({ kind: 'windows', user: 'bob', role: 'control' }) &&
+        callerKey({ kind: 'device', id: 'a', name: 'x', role: 'view' }) !==
+          callerKey({ kind: 'device', id: 'b', name: 'x', role: 'view' }) &&
+        callerKey(OWNER) !== callerKey({ kind: 'windows', user: 'owner', role: 'view' }),
+      'sockets are counted per person or device, never shared with the owner',
     );
     const control = OPERATIONS.filter((d) => accessNeeded(d, {}) === 'control')
       .map((d) => d.id)
@@ -370,7 +397,8 @@ export const remoteSuite: Suite = {
     const realHost = createRpcHost({} as never);
     t.check(
       realHost.need('settings.set', { key: 'web.remote.users' }) === 'owner' &&
-        realHost.need('sandbox.status', {}) === 'view',
+        realHost.need('sandbox.status', {}) === 'view' &&
+        realHost.need('accounts.list', {}) === 'owner',
       'the RPC host says what each call needs',
     );
     t.equal(
@@ -477,6 +505,38 @@ export const remoteSuite: Suite = {
         audit.some((a) => a.what === 'test.work' && a.outcome === 'ok'),
         'what a remote user did is in the audit log',
       );
+
+      // The page limit counts per person: Bob's tabs never push the owner's page out.
+      const wsUrl = 'ws://127.0.0.1:' + port + '/api/rpc';
+      const wsOrigin = 'http://127.0.0.1:' + port;
+      helper.current = { sid: OWNER_SID, user: 'PC\\alice' };
+      const ownerIn = await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }));
+      const ownerPage = new WebSocket(wsUrl, {
+        headers: { Cookie: String((ownerIn.headers['set-cookie'] ?? [])[0] ?? '').split(';')[0], Origin: wsOrigin },
+      });
+      let ownerClosed: number | null = null;
+      ownerPage.on('close', (c: number) => (ownerClosed = c));
+      ownerPage.on('error', () => undefined);
+      await t.waitFor(() => ownerPage.readyState === WebSocket.OPEN, 3000);
+      helper.current = BOB;
+      const bobPages: { ws: WebSocket; closed: number | null }[] = [];
+      for (let i = 0; i < 10; i++) {
+        const page = {
+          ws: new WebSocket(wsUrl, { headers: { Cookie: cookie, Origin: wsOrigin } }),
+          closed: null as number | null,
+        };
+        page.ws.on('close', (c: number) => (page.closed = c));
+        page.ws.on('error', () => undefined);
+        bobPages.push(page);
+        await t.waitFor(() => page.ws.readyState === WebSocket.OPEN || page.closed !== null, 3000);
+      }
+      await t.waitFor(() => bobPages.some((p) => p.closed === 4000), 3000);
+      t.check(
+        ownerClosed === null && ownerPage.readyState === WebSocket.OPEN && bobPages.slice(-1)[0].closed === null,
+        "Bob's own oldest page is closed at the limit; the owner's page and his newest stay",
+      );
+      for (const p of bobPages) p.ws.close();
+      ownerPage.close();
 
       // An open socket ends with the access.
       const ws = new WebSocket('ws://127.0.0.1:' + port + '/api/rpc', {

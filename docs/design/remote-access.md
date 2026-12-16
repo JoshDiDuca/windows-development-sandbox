@@ -35,10 +35,10 @@ control" can do nearly what the owner can at the keyboard. The design therefore:
 
 Roles:
 
-- **view**: every page and every live query, terminals read-only (the server drops keystrokes at the bridge, not the
-  page). View protects what happens, not what is seen: a viewer sees terminal output (which can show code and
-  anything an agent prints), logs, the audit log, settings (secrets as `***`) and folder names of projects. Never
-  secret values, session tokens or session addresses.
+- **view**: the status pages only (sandbox status, sessions, engine, updates, the apps catalogue; each says so with
+  `access: 'view'`), terminals read-only (the server drops keystrokes at the bridge, not the page). A viewer sees
+  terminal output (which can show code and anything an agent prints). Accounts, the GitHub login, logs, the audit log,
+  settings, projects and PC folder paths are the owner's. Never secret values, session tokens or session addresses.
 - **control**: an explicit list, everything else is the owner's: start an agent in a project the sandbox has, type
   into terminals (a shell the owner opened too), restart and close sessions, stop the sandbox, show or hide its window, start apps, run the health check, and
   change a short list of harmless settings (`attach.*` and `resume.*`). **Control can read whatever the
@@ -51,8 +51,8 @@ Roles:
   (`sessions.shell`: a shell runs anything as the owner, so it is never opened remotely).
 
 Each definition in the shared core says what it needs with `access: 'view' | 'control' | 'owner'` or a pure function
-of its input. **The default fails closed**: a query needs view, an operation needs owner; a definition is open to
-control only when it says so, and `settings.set` / `settings.reset` only for the harmless keys. `createRpcHost` checks
+of its input. **The default fails closed**: a query and an operation both need owner; a definition is open to
+view or control only when it says so, and `settings.set` / `settings.reset` only for the harmless keys. `createRpcHost` checks
 it before it runs anything; the web server's RPC socket checks it again for every call and every subscription, with
 the caller's role as it is now (not as it was when the socket opened).
 

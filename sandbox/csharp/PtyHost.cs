@@ -452,7 +452,14 @@ sealed class ClientHub
                 }
                 if (replay.Length > 0)
                 {
-                    Send(client, Frame.Output, replay.ToArray());
+                    byte[] all = replay.ToArray();
+                    for (int at = 0; at < all.Length; at += Frame.ReplayChunk)
+                    {
+                        int size = Math.Min(Frame.ReplayChunk, all.Length - at);
+                        byte[] part = new byte[size];
+                        Buffer.BlockCopy(all, at, part, 0, size);
+                        Send(client, Frame.Output, part);
+                    }
                 }
             }
             lock (gate)
@@ -1513,7 +1520,10 @@ static class Frame
     public const byte Status = 20;
     public const byte Console = 21;
     private const int HeaderBytes = 5;
-    private const int MaxPayload = 1 << 20;
+    /// <summary>The longest frame any reader accepts. src/shared/pty/protocol.ts MAX_FRAME_BYTES must equal it.</summary>
+    public const int MaxPayload = 1 << 20;
+    /// <summary>A replay goes out in frames of this size, far under MaxPayload.</summary>
+    public const int ReplayChunk = 64 << 10;
 
     public static bool Read(Stream stream, out byte type, out byte[] payload)
     {

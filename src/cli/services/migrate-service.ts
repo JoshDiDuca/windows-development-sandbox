@@ -1,7 +1,7 @@
 // Bringing the saved settings up to date with this version: the logic behind `sandbox migrate`, the automatic run at
 // the start of a command and the Maintenance row. Returns data, never prints.
 import { MIGRATIONS, MigrationMarker, MigrationRunner, type Migration } from '../../host/migrate/index.js';
-import { isSandboxRunning } from '../../host/sandbox/index.js';
+import { sandboxRunningOrFail } from '../../host/sandbox/index.js';
 import { packageVersion } from '../../core/package-info.js';
 
 /** Where the saved settings are: the storage root, the config folder and the config file (if any). */
@@ -24,7 +24,7 @@ export class MigrateService {
     where: MigrateContext,
     private readonly version: string = packageVersion(),
     migrations: readonly Migration[] = MIGRATIONS,
-    sandboxRunning: () => boolean = isSandboxRunning,
+    sandboxRunning: () => boolean = sandboxRunningOrFail,
   ) {
     this.marker = new MigrationMarker(where.userDir);
     this.runner = new MigrationRunner(migrations, { ...where, sandboxRunning }, this.marker);

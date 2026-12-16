@@ -5,7 +5,7 @@ import { UserError } from '../../../core/util/index.js';
 import { WindowsProbe, type SystemProbe } from '../../../host/health/index.js';
 import { InstallLayout, InstallRecordFile } from '../../../host/install/index.js';
 import { MIGRATIONS } from '../../../host/migrate/index.js';
-import { isSandboxRunning } from '../../../host/sandbox/index.js';
+import { sandboxRunningOrFail } from '../../../host/sandbox/index.js';
 import { hostDataFolder } from '../../../host/storage/index.js';
 import type { Context } from '../context.js';
 import { gatherFacts, type MachineFacts } from '../setup/facts.js';
@@ -37,7 +37,7 @@ export function buildEnv(
   let facts: MachineFacts | null = null;
   return {
     ctx,
-    running: isSandboxRunning(),
+    running: sandboxRunningOrFail(),
     dataPath: ctx.dataPath,
     storageRoot: ctx.storageRoot,
     toolsDir: hostDataFolder(ctx.dataPath, 'tools'),

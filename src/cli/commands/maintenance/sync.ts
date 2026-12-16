@@ -1,10 +1,10 @@
-import { isSandboxRunning } from '../../../host/sandbox/index.js';
+import { sandboxRunningOrFail } from '../../../host/sandbox/index.js';
 import { syncBack } from '../../../sync/index.js';
 import { nextStep } from '../../output/index.js';
 import { type Context } from '../context.js';
 
 export function sync(ctx: Context): number {
-  const running = isSandboxRunning();
+  const running = sandboxRunningOrFail();
   const result = syncBack(ctx.dataPath, !running);
   console.log(
     'History: ' +

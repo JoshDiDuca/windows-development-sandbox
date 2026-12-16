@@ -21,6 +21,10 @@ import {
 } from '../shared/pty/index.js';
 import { classifyInput } from '../shared/web/index.js';
 import { bootSilent, FIRST_STATUS_MS } from '../host/channel/index.js';
+import { sandboxStateOf } from '../host/sandbox/index.js';
+import { parseWatcherPid, pidFileIsLive } from '../sync/index.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Suite } from './support/suite.js';
 
 export const channelSuite: Suite = {
@@ -234,6 +238,45 @@ export const channelSuite: Suite = {
       'frame too large',
       'a frame announcing too much data is rejected instead of buffered',
     );
+    {
+      const cs = fs.readFileSync(path.join(t.packageRoot, 'sandbox', 'csharp', 'PtyHost.cs'), 'utf8');
+      const limit = /public const int MaxPayload = (\d+) << (\d+);/.exec(cs);
+      const chunk = /public const int ReplayChunk = (\d+) << (\d+);/.exec(cs);
+      const bytes = (m: RegExpExecArray | null): number => (m ? Number(m[1]) * 2 ** Number(m[2]) : -1);
+      t.check(
+        bytes(limit) === MAX_FRAME_BYTES,
+        'the frame limit is the same in PtyHost.cs and protocol.ts',
+        'C# ' + bytes(limit) + ', TS ' + MAX_FRAME_BYTES,
+      );
+      t.check(
+        bytes(chunk) === 64 * 1024 && /for \(int at = 0; at < all\.Length; at \+= Frame\.ReplayChunk\)/.test(cs),
+        'a late viewer gets the replay in 64 KiB frames, never one frame over the limit',
+      );
+    }
+    t.section('is a sandbox running: three answers');
+    t.check(
+      sandboxStateOf('') === 'unknown' &&
+        sandboxStateOf('  \r\n') === 'unknown' &&
+        sandboxStateOf('"System","4","Services","0","1 K"\r\n') === 'stopped' &&
+        sandboxStateOf('"System","4","Services","0","1 K"\r\n"WindowsSandboxClient.exe","9","Console","1","1 K"') ===
+          'running',
+      'an empty process list is unknown, not "not running"',
+    );
+    t.section('the watcher pid file');
+    {
+      const same = (): string => '123';
+      const text = JSON.stringify({ pid: process.pid, start: '123' });
+      t.check(
+        parseWatcherPid('42')?.pid === 42 &&
+          parseWatcherPid(text)?.start === '123' &&
+          parseWatcherPid('nonsense') === null &&
+          pidFileIsLive(text, same) &&
+          !pidFileIsLive(text, () => '999') &&
+          !pidFileIsLive(text, () => '') &&
+          !pidFileIsLive(JSON.stringify({ pid: 2147480000, start: '123' }), same),
+        'a pid file counts only for a live process that started when the file says (a reused pid is stale)',
+      );
+    }
     const hello = new FrameReader().push(helloFrame('tok', 100, 30, 2))[0];
     t.check(
       new FrameReader().push(encodeFrame(16, Buffer.alloc(MAX_FRAME_BYTES))).length === 1 &&

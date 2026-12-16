@@ -3,7 +3,7 @@
 import { select } from '@inquirer/prompts';
 import { userDir } from '../../../core/config/index.js';
 import { errMsg } from '../../../core/util/index.js';
-import { isSandboxRunning, insideSandbox } from '../../../host/sandbox/index.js';
+import { isSandboxRunning, sandboxRunningOrFail, insideSandbox } from '../../../host/sandbox/index.js';
 import { protectPrivateFolder } from '../../../host/sharing/index.js';
 import {
   describeDuration,
@@ -62,7 +62,7 @@ function offerText(offer: MoveOffer, size: string, time: string, warning: string
 
 async function offerMove(ctx: Context, history: StorageHistory): Promise<void> {
   const offer = planOffer(ctx.storageRoot, history);
-  if (!offer || isSandboxRunning()) return;
+  if (!offer || sandboxRunningOrFail()) return;
   const measured = await working('Looking at your saved data', () => measureFolder(offer.from));
   const est = estimate(offer.from, offer.to, measured);
   const spoken = est.sameVolume ? 'a few seconds' : describeDuration(est.seconds);

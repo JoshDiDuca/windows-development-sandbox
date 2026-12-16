@@ -10,7 +10,7 @@ import { askYesNo } from '../../../core/prompt.js';
 import { missingTip } from '../../../core/local-config/index.js';
 import { fail, sleep } from '../../../core/util/index.js';
 import { SandboxChannel } from '../../../host/channel/index.js';
-import { isSandboxRunning } from '../../../host/sandbox/index.js';
+import { sandboxState } from '../../../host/sandbox/index.js';
 import { ProjectRegistry, type Registry, type NeedsRestart } from '../../../host/projects/index.js';
 import { RunDir } from '../../../shared/channel/index.js';
 import { SessionLedger } from '../../../host/life/index.js';
@@ -42,8 +42,9 @@ async function stopAndWait(ctx: Context): Promise<void> {
     await new SandboxChannel(ctx.dataPath)
       .exec(['C:\\Windows\\System32\\shutdown.exe', '/s', '/t', '0'], status?.guestWorkspace ?? 'C:\\', 30)
       .catch(() => null);
-    for (let i = 0; i < 180 && isSandboxRunning(); i++) await sleep(1000);
-    if (isSandboxRunning())
+    // Unknown (tasklist failed) is not "gone": keep waiting, and refuse to say it shut down.
+    for (let i = 0; i < 180 && sandboxState() !== 'stopped'; i++) await sleep(1000);
+    if (sandboxState() !== 'stopped')
       fail('The sandbox did not shut down within 3 minutes.', 'Close its window yourself, then run the command again.');
     // The watcher syncs history back a few seconds after the window closes; the next start needs it gone.
     for (let i = 0; i < 60 && watcherRunning(ctx.dataPath); i++) await sleep(1000);

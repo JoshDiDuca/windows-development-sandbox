@@ -5,7 +5,7 @@ import path from 'node:path';
 import _ from 'lodash';
 import { diskUsage, sizeOf, type DiskUsage } from '../../core/disk.js';
 import { assertNoLinks, errMsg, fail, isLink } from '../../core/util/index.js';
-import { isSandboxRunning } from '../../host/sandbox/index.js';
+import { sandboxRunningOrFail } from '../../host/sandbox/index.js';
 import type { Context } from '../commands/context.js';
 import { collectDataEntries, type DataEntry } from './data-collect.js';
 import { removeTree } from './data-remove.js';
@@ -66,7 +66,7 @@ export class DataService {
   plan(inputs: string[]): CleanPlan {
     const { dataPath, storageRoot } = this.ctx;
     const targets = resolveCleanTargets(inputs, dataPath, storageRoot);
-    if (isSandboxRunning())
+    if (sandboxRunningOrFail())
       fail(
         'A Windows Sandbox is running, and it uses these folders.',
         'Close it first (sandbox stop), then run this again.',

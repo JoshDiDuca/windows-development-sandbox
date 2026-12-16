@@ -31,6 +31,7 @@ import { clearSecrets } from '../../../host/secrets/index.js';
 import {
   assertCanLaunch,
   isSandboxRunning,
+  sandboxRunningOrFail,
   spawnDetached,
   probeHost,
   hideSandboxWindow,
@@ -113,7 +114,7 @@ class Launcher {
       const setUp = await offerSetupWhenOff(this.ctx);
       if (setUp !== undefined) return setUp;
     }
-    if (!generateOnly && isSandboxRunning()) {
+    if (!generateOnly && sandboxRunningOrFail()) {
       // Another user's sandbox: an agent session in a project it has, when it is shared; nothing else.
       const ctx = await useSharedSandbox(
         this.ctx,
@@ -303,7 +304,9 @@ class Launcher {
     for (const note of notes) console.log(note);
     if (generated.memoryNote) console.log(c.yellow(generated.memoryNote));
     if (!generated.bootConfig.sandbox.pressureResponse)
-      console.log(c.yellow('Sandbox pressure response is off; low host memory will not slow sandbox builds automatically.'));
+      console.log(
+        c.yellow('Sandbox pressure response is off; low host memory will not slow sandbox builds automatically.'),
+      );
     if (generated.bootConfig.sandbox.vGpu)
       console.log(c.yellow(vgpuWarning(vgpuSource(ctx.loaded.config.sandbox.vGpu))));
     const risk = hostMemory ? pageFileRisk(hostMemory, generated.memoryMb) : null;

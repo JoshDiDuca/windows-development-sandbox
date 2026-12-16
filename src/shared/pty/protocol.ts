@@ -55,7 +55,7 @@ export function resizeFrame(cols: number, rows: number): Buffer {
   return encodeFrame(FrameType.Resize, payload);
 }
 
-/** Same limit as PtyHost.cs; a peer announcing more is broken or hostile. */
+/** Same limit as Frame.MaxPayload in PtyHost.cs (a test compares them); a peer announcing more is broken or hostile. */
 export const MAX_FRAME_BYTES = 1 << 20;
 
 /** Splits a TCP byte stream back into frames. */

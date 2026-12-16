@@ -74,8 +74,8 @@ interface Definition<Id extends string, I extends z.ZodType, O extends z.ZodType
   /** Default: every surface. */
   readonly surfaces?: Surfaces;
   /**
-   * What a caller other than the owner needs (docs/design/remote-access.md). Default (fails closed): view for a query,
-   * owner for an operation; an operation says 'control' to be open to someone the owner gave control.
+   * What a caller other than the owner needs (docs/design/remote-access.md). Default (fails closed): owner;
+   * say 'view' or 'control' to open a definition to someone the owner let in.
    */
   readonly access?: AccessRule;
   readonly cli?: CliHint;

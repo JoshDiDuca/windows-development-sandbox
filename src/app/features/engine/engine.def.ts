@@ -94,6 +94,7 @@ export const engineStatus = defineQuery({
   summary: 'the engine in use and what each engine can do on this PC',
   input: z.object({}),
   output: EnginesSchema,
+  access: 'view',
   cli: { name: 'engine', action: 'show', json: true },
 });
 

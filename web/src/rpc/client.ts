@@ -129,6 +129,7 @@ export class RpcClient {
       }
       const parsed = ServerMessageSchema.safeParse(value);
       if (parsed.success) void this.receive(parsed.data);
+      else this.rejectUnreadable(value);
     };
     socket.onclose = (event: CloseEvent) => {
       if (this.socket !== socket) return;
@@ -178,6 +179,20 @@ export class RpcClient {
       if (queued.t === 'unsubscribe' || queued.t === 'call' || queued.t === 'answer')
         this.queue.push({ text, ...(queued.id ? { id: queued.id } : {}) });
     }
+  }
+
+  /** A frame this page cannot read must not leave its call waiting for ever: the call fails with a plain message. */
+  private rejectUnreadable(value: unknown): void {
+    const id = typeof value === 'object' && value !== null ? (value as { id?: unknown }).id : undefined;
+    if (typeof id !== 'string') return;
+    const message = 'The PC sent an answer this page could not read.';
+    const call = this.calls.get(id);
+    if (call) {
+      this.calls.delete(id);
+      call.reject(new Error(message));
+      return;
+    }
+    this.subscriptions.get(id)?.error(new Error(message));
   }
 
   private async receive(m: ServerMessage): Promise<void> {

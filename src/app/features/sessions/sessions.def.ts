@@ -73,6 +73,7 @@ export const listSessions = defineQuery({
   summary: 'list sessions (agents and shells) and who is attached',
   input: z.object({ wide: z.boolean().default(false).describe("also show each session's folder") }),
   output: SessionsListSchema,
+  access: 'view',
   live: { everyMs: 2500 },
   cli: {
     name: 'sessions',
@@ -84,6 +85,8 @@ export const listSessions = defineQuery({
   },
 });
 
+const SessionId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
 export const restartSessions = defineOperation({
   id: 'sessions.restart',
   access: 'control',
@@ -92,6 +95,7 @@ export const restartSessions = defineOperation({
   input: z.object({
     harness: z.string().optional().describe('only this agent'),
     all: z.boolean().default(false).describe("every project's sessions, not only this folder's"),
+    session: SessionId.optional().describe("only the project of this session (the menu's highlighted one)"),
   }),
   output: z.object({ message: z.string().describe("The sandbox's answer") }),
   text: (o) => o.message,
@@ -107,7 +111,6 @@ export const restartSessions = defineOperation({
 
 /** Agent and project names as the web UI has always accepted them. */
 const NameText = z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/);
-const SessionId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 /** The shells a shell session can run; auto: PowerShell 7 when the sandbox has it, else Windows PowerShell. */
 export const SHELL_CHOICES = ['auto', 'pwsh', 'powershell', 'cmd'] as const;
@@ -175,7 +178,7 @@ function sessionItem(s: SessionRow, wide: boolean): Item {
     marked: s.here,
     icon: s.harness,
     description: running
-      ? "Opens this session's terminal (in a terminal, Ctrl+] detaches; the session keeps running). x closes it."
+      ? "Opens this session's terminal (in a terminal, Ctrl+] detaches; the session keeps running). r restarts its project's agents, x closes it."
       : undefined,
     details: ['Session   ' + s.id, 'Folder    ' + s.cwd, 'Attached  ' + viewerText(s.viewers)],
     webDetails: [
@@ -195,7 +198,12 @@ function sessionItem(s: SessionRow, wide: boolean): Item {
     },
     ...(running && s.canOpen ? { primary: link({ kind: 'terminal', session: s.id }, 'Open', { verb: 'attach' }) } : {}),
     ...(running
-      ? { actions: [action(closeSession, { session: s.id }, { key: 'x', verb: 'close', importance: 1 })] }
+      ? {
+          actions: [
+            action(closeSession, { session: s.id }, { key: 'x', verb: 'close', importance: 1 }),
+            action(restartSessions, { all: false, session: s.id }, { key: 'r', verb: 'restart agents', importance: 1 }),
+          ],
+        }
       : {}),
     ...(running ? {} : { disabled: 'This session has ended.' }),
     ...(running && !s.canOpen ? { disabled: 'Not reachable from this PC.' } : {}),
@@ -256,9 +264,6 @@ export function sessionsPage(o: SessionsList): Page {
               },
             ),
           ]
-        : []),
-      ...(sessions.length
-        ? [action(restartSessions, { all: false }, { key: 'r', verb: 'restart agents', importance: 1 })]
         : []),
     ],
     empty: {

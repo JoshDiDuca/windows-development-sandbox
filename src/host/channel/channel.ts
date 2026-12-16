@@ -6,7 +6,7 @@ import type { GuestRequest, GuestResponse, Harness, SandboxStatus, SessionStatus
 import { assertNoLinks, fail, isLink, removeLink, safeText, sleep } from '../../core/util/index.js';
 import { isWithin } from '../../shared/paths/index.js';
 import type { ProjectSpec, ShellChoice } from '../../shared/channel/index.js';
-import { now, RunDir } from '../../shared/channel/index.js';
+import { liveSessions, now, RunDir } from '../../shared/channel/index.js';
 import { safeRemove, writeJsonAtomic } from '../../shared/io/index.js';
 import { isSandboxRunning } from '../sandbox/index.js';
 import { withoutSecrets, writeSecrets } from '../secrets/index.js';
@@ -271,16 +271,16 @@ export class SandboxChannel {
     return this.waitForResponse(requestId, 15000);
   }
 
+  /** Running sessions of the sandbox that runs now (its launch id): none of a closed or crashed one. */
   runningSessions(): SessionStatus[] {
-    return this.run.listSessions().filter((s: SessionStatus) => s.phase === 'running');
+    if (!isSandboxRunning()) return [];
+    const launchId = this.run.readSandboxStatus()?.launchId;
+    return liveSessions(this.run.listSessions(), launchId).filter((s) => s.phase === 'running');
   }
 
-  /** Running sessions of the sandbox that is running now (its launch id), newest last, capped. */
+  /** The same, newest last, capped. */
   currentSessions(): SessionStatus[] {
-    const launchId = this.run.readSandboxStatus()?.launchId;
-    return this.runningSessions()
-      .filter((s) => s.launchId === launchId)
-      .slice(-MAX_QUERIED_SESSIONS);
+    return this.runningSessions().slice(-MAX_QUERIED_SESSIONS);
   }
 
   /**

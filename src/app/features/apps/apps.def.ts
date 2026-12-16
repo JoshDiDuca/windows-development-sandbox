@@ -150,6 +150,7 @@ export const listApps = defineQuery({
   summary: 'the apps catalogue: what every sandbox installs',
   input: z.object({ scope: AppsScopeSchema.default('user') }),
   output: AppsListSchema,
+  access: 'view',
   surfaces: { except: { cli: 'apps are settings: sandbox config set apps.install / apps.custom' } },
 });
 

@@ -8,7 +8,7 @@ import { insideSandbox, isSandboxRunning } from '../../host/sandbox/index.js';
 import { ownerRule } from '../../host/sharing/index.js';
 import type { WebBackend } from '../../host/web/index.js';
 import type { Endpoint } from '../../shared/pty/index.js';
-import { RunDir } from '../../shared/channel/index.js';
+import { isLiveSession, liveSessions, RunDir } from '../../shared/channel/index.js';
 import type { WebInfo, WebProject, WebSession } from '../../shared/web/index.js';
 import type { Context } from '../commands/context.js';
 import { lookAtSandbox, type SandboxView } from '../commands/shared-use.js';
@@ -80,8 +80,7 @@ export class WebService implements WebBackend {
     if (!view || !this.mayUse(view)) return [];
     const launchId = new RunDir(view.ctx.dataPath).readSandboxStatus()?.launchId;
     const listed = await new SessionsService(view.ctx).list();
-    return listed
-      .filter((s) => s.launchId === launchId && (s.phase === 'running' || s.phase === 'starting'))
+    return liveSessions(listed, launchId)
       .reverse()
       .slice(0, MAX_SESSIONS)
       .map((s) => webSession(s, s.viewers === undefined ? undefined : (s.viewers?.viewers ?? null)));
@@ -92,7 +91,8 @@ export class WebService implements WebBackend {
     if (!view || !this.mayUse(view)) return null;
     const run = new RunDir(view.ctx.dataPath);
     const session = run.readSession(sessionId);
-    if (!session || session.phase !== 'running' || session.launchId !== run.readSandboxStatus()?.launchId) return null;
+    if (!session || session.phase !== 'running' || !isLiveSession(session, run.readSandboxStatus()?.launchId))
+      return null;
     return hostEndpoint(session);
   }
 }

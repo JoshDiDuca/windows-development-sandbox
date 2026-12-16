@@ -7,7 +7,7 @@ import type { ShellChoice } from '../../shared/channel/index.js';
 import { SandboxChannel, sessionsFirstIn, sessionViewers } from '../../host/channel/index.js';
 import { isSandboxRunning } from '../../host/sandbox/index.js';
 import type { RegistryEntry } from '../../host/projects/index.js';
-import { RunDir } from '../../shared/channel/index.js';
+import { RunDir, settleSession } from '../../shared/channel/index.js';
 import { isWithin, projectForGuestDir } from '../../shared/paths/index.js';
 import type { Viewers } from '../../shared/pty/index.js';
 import type { Context } from '../commands/context.js';
@@ -60,13 +60,18 @@ export class SessionsService {
     const ask = new Set(live ? this.channel.currentSessions().map((s) => s.id) : []);
     const here = live ? locateHere(this.ctx, new RunDir(this.ctx.dataPath).readSandboxStatus()) : { guestDir: null };
     const projects = this.projects();
+    const launchId = live ? new RunDir(this.ctx.dataPath).readSandboxStatus()?.launchId : undefined;
     return Promise.all(
-      new RunDir(this.ctx.dataPath).listSessions().map(async (s) => ({
-        ...s,
-        projectName: projectOf(projects, s),
-        here: Boolean(here.guestDir && isWithin(here.guestDir, s.cwd)),
-        ...(ask.has(s.id) ? { viewers: await sessionViewers(s) } : {}),
-      })),
+      new RunDir(this.ctx.dataPath).listSessions().map(async (listed) => {
+        // A session file of a closed or crashed sandbox still says running: it is shown as ended.
+        const s = settleSession(listed, launchId);
+        return {
+          ...s,
+          projectName: projectOf(projects, s),
+          here: Boolean(here.guestDir && isWithin(here.guestDir, s.cwd)),
+          ...(ask.has(s.id) ? { viewers: await sessionViewers(s) } : {}),
+        };
+      }),
     );
   }
 
@@ -103,8 +108,18 @@ export class SessionsService {
     return this.channel.pickSession(sessionId, guestDir);
   }
 
-  /** What a restart from this folder touches. */
-  restartScope(all: boolean): RestartScope {
+  /** What a restart touches: the project of the named session, else of this folder, else (all) every session. */
+  restartScope(all: boolean, session?: string): RestartScope {
+    if (session !== undefined) {
+      const picked = this.channel.pickSession(session);
+      const project = projectForGuestDir(this.projects(), picked.cwd);
+      return {
+        guest: project?.guest ?? picked.cwd,
+        projectName: project?.name ?? picked.project,
+        notAProject: false,
+        folder: picked.cwd,
+      };
+    }
     const here = locateHere(this.ctx, new RunDir(this.ctx.dataPath).readSandboxStatus());
     const scope = all || !here.project ? undefined : here.project.guest;
     return {

@@ -9,17 +9,21 @@ export type { ErrorAction };
 export const ErrorKindSchema = z.enum(['user', 'cancelled', 'invalid', 'bug']);
 export type ErrorKind = z.output<typeof ErrorKindSchema>;
 
+const MAX_TEXT = 2000;
+const MAX_OP = 100;
+const MAX_LABEL = 200;
+
 /** A failure as every surface shows it (and as the web receives it). */
 export const WireErrorSchema = z.strictObject({
   kind: ErrorKindSchema,
-  message: z.string().max(2000),
-  fix: z.string().max(2000).optional(),
+  message: z.string().max(MAX_TEXT),
+  fix: z.string().max(MAX_TEXT).optional(),
   /** A button that fixes it (the command line is not sent: only the CLI prints it). */
   action: z
     .strictObject({
-      op: z.string().max(100),
+      op: z.string().max(MAX_OP),
       input: z.record(z.string(), z.unknown()).optional(),
-      label: z.string().max(200),
+      label: z.string().max(MAX_LABEL),
     })
     .optional(),
 });
@@ -41,19 +45,36 @@ export function cancelled(message?: string): never {
 /** What the user is told about a bug (its stack never leaves this PC). */
 export const BUG_MESSAGE = 'Something went wrong.';
 
-/** Any thrown value as message + fix. */
+/** Cuts text to at most `max` characters with an ellipsis, never in the middle of a surrogate pair. */
+export function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end) + '…';
+}
+
+/** Any thrown value as message + fix (cut to what the wire accepts: a longer text would be dropped by the receiver). */
 export function toWireError(e: unknown): WireError {
-  if (e instanceof Cancelled) return { kind: 'cancelled', message: e.message };
+  if (e instanceof Cancelled) return { kind: 'cancelled', message: clipText(e.message, MAX_TEXT) };
   if (e instanceof UserError) {
     const a = e.action;
     return {
       kind: 'user',
-      message: e.message,
-      ...(e.fix ? { fix: e.fix } : {}),
-      ...(a ? { action: { op: a.op, ...(a.input ? { input: { ...a.input } } : {}), label: a.label } } : {}),
+      message: clipText(e.message, MAX_TEXT),
+      ...(e.fix ? { fix: clipText(e.fix, MAX_TEXT) } : {}),
+      ...(a
+        ? {
+            action: {
+              op: clipText(a.op, MAX_OP),
+              ...(a.input ? { input: { ...a.input } } : {}),
+              label: clipText(a.label, MAX_LABEL),
+            },
+          }
+        : {}),
     };
   }
-  if (e instanceof z.ZodError) return { kind: 'invalid', message: issuesText(e) };
+  if (e instanceof z.ZodError) return { kind: 'invalid', message: clipText(issuesText(e), MAX_TEXT) };
   return { kind: 'bug', message: BUG_MESSAGE };
 }
 

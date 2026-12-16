@@ -1,6 +1,6 @@
 // The host <-> sandbox channel and the terminal protocol: everything arriving from the sandbox is validated, sized and
 // filtered before this PC acts on it.
-import { safeId } from '../shared/channel/index.js';
+import { liveSessions, safeId, settleSession } from '../shared/channel/index.js';
 import { GuestRequestSchema, SandboxStatusSchema, SessionStatusSchema } from '../shared/channel/index.js';
 import { bootLine, firstStartNotice, pendingDownloads, readyIn, stillWorking } from '../cli/commands/launch/index.js';
 import {
@@ -85,6 +85,31 @@ export const channelSuite: Suite = {
         validSession({ ...goodSession, harness: 'pwsh', kind: 'shell' }) &&
         !validSession({ ...goodSession, kind: 'daemon' }),
       'shells: a session request names one of the known shells; close names a safe session id; a status says shell',
+    );
+
+    t.section('sessions of a closed sandbox');
+    const mk = (id: string, launchId: string, phase: 'running' | 'starting' | 'exited') => ({ id, launchId, phase });
+    const files = [
+      mk('a', 'L1', 'running'),
+      mk('b', 'L0', 'running'),
+      mk('c', 'L1', 'exited'),
+      mk('d', 'L1', 'starting'),
+    ];
+    t.equal(
+      liveSessions(files, 'L1').map((s) => s.id),
+      ['a', 'd'],
+      'only the running and starting sessions of the current launch are live',
+    );
+    t.equal(liveSessions(files, undefined), [], 'with no sandbox status, nothing is live');
+    t.equal(
+      files.map((s) => settleSession(s, 'L1').phase),
+      ['running', 'exited', 'exited', 'starting'],
+      'a session file of an earlier launch that still says running is shown as ended',
+    );
+    t.equal(
+      files.map((s) => settleSession(s, undefined).phase),
+      ['exited', 'exited', 'exited', 'exited'],
+      'with no sandbox running, every session shows as ended',
     );
 
     t.section('boot progress');

@@ -42,6 +42,7 @@ export const updatesStatus = defineQuery({
   summary: 'which version is installed and what your saved settings still need',
   input: z.object({}),
   output: UpdatesStatusSchema,
+  access: 'view',
   surfaces: {
     except: { cli: 'no command shows this page; sandbox update --check and --version cover the command line' },
   },

@@ -49,7 +49,6 @@ export const generateSuite: Suite = {
       'sandbox/boot/bootstrap.ps1',
       'sandbox/boot/logon.cmd',
       'sandbox/boot/trust.cmd',
-      'sandbox/boot/trust.reg',
       'sandbox/csharp/PtyHost.cs',
       'sandbox/csharp/GitShim.cs',
       'sandbox/csharp/SandboxTools/Program.cs',
@@ -73,69 +72,6 @@ export const generateSuite: Suite = {
         logon.indexOf('env.cmd') < logon.indexOf('wt.exe') &&
         fs.readFileSync(path.join(gen.launchPath, 'env.cmd'), 'utf8').includes('AGENT_WORKSPACE='),
       'logon.cmd applies the trust settings and sets AGENT_WORKSPACE (env.cmd) before Windows Terminal, falling back to a PowerShell window',
-    );
-    // Every setting trust.cmd used to make with reg.exe (key | value | text as trust.reg writes it).
-    const reg = fs.readFileSync(path.join(gen.launchPath, 'sandbox', 'boot', 'trust.reg'), 'utf8').replace(/\r/g, '');
-    const section = (key: string): string => {
-      const at = reg.indexOf('[' + key + ']');
-      return at < 0 ? '' : reg.slice(at, reg.indexOf('\n\n', at) < 0 ? undefined : reg.indexOf('\n\n', at));
-    };
-    const POL = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\';
-    const IS = 'Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\';
-    const FW = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\';
-    const D1 = '=dword:00000001';
-    const D0 = '=dword:00000000';
-    const wanted: [string, string][] = [
-      [POL + 'Associations', '"LowRiskFileTypes"=".exe;.com;.cmd;.bat;.ps1;.psm1;.msi;.vbs;.js;.zip;.7z"'],
-      [POL + 'Attachments', '"SaveZoneInformation"' + D1],
-      ['HKEY_CURRENT_USER\\' + IS + 'ZoneMap', '"UNCAsIntranet"' + D1],
-      ['HKEY_CURRENT_USER\\' + IS + 'ZoneMap', '"IntranetName"' + D1],
-      ...['0', '1', '2', '3', '4'].flatMap((z): [string, string][] => [
-        ['HKEY_CURRENT_USER\\' + IS + 'Zones\\' + z, '"1806"' + D0],
-        [
-          'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\Zones\\' + z,
-          '"1806"' + D0,
-        ],
-      ]),
-      [
-        'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment',
-        '"SEE_MASK_NOZONECHECKS"="1"',
-      ],
-      ['HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', '"LongPathsEnabled"' + D1],
-      [FW + 'DomainProfile', '"DisableNotifications"' + D1],
-      [FW + 'PrivateProfile', '"DisableNotifications"' + D1],
-      [FW + 'PublicProfile', '"DisableNotifications"' + D1],
-      ['HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\System', '"EnableSmartScreen"' + D0],
-      ['HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer', '"SmartScreenEnabled"="Off"'],
-      [
-        'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell',
-        '"ExecutionPolicy"="Bypass"',
-      ],
-      [
-        'HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell',
-        '"ExecutionPolicy"="Bypass"',
-      ],
-      [
-        'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
-        '"ConsentPromptBehaviorAdmin"' + D0,
-      ],
-      [
-        'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
-        '"PromptOnSecureDesktop"' + D0,
-      ],
-    ];
-    const absent = wanted
-      .filter(([key, line]) => !section(key).split('\n').includes(line))
-      .map(([k, l]) => k + ' ' + l);
-    const trustCmd = fs.readFileSync(path.join(gen.launchPath, 'sandbox', 'boot', 'trust.cmd'), 'utf8');
-    t.check(
-      absent.length === 0 &&
-        reg.startsWith('Windows Registry Editor Version 5.00') &&
-        trustCmd.includes('reg import "%~dp0trust.reg"') &&
-        trustCmd.includes('SEE_MASK_NOZONECHECKS=1') &&
-        trustCmd.includes('netsh advfirewall'),
-      'trust.reg holds every setting trust.cmd used to make with reg.exe, and trust.cmd imports it',
-      absent.join('; '),
     );
     t.equal(
       logonEnv('C:\\Workspace\\100%\\x'),

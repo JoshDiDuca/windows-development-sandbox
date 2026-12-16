@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Small boot saving.** An installed Unity Hub no longer downloads its installer first.
 - **Faster boot, part 2.** The session host, process audit, desktop look and browser policies no longer freeze the other
   boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.
 - **Shorter end of the boot.** The shell start-up PATH is set beside the environment instead of after it, Git's settings
@@ -19,8 +20,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   audit's event-log reads run without stopping the other steps (same rules, same order).
 - **The session daemon answers its first request at once.** It no longer builds its C# helpers (memory governor,
   clipboard, live folders) before it starts listening; they build in the background, the memory governor first.
-- **Small boot savings.** An installed Unity Hub no longer downloads its installer first, and the sandbox's trust
-  settings are one registry import instead of about 27 separate `reg.exe` runs before the window opens.
 
 ## 1.33.0
 

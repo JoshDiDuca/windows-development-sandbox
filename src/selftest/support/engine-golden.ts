@@ -71,7 +71,6 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/boot/bootstrap/status.ps1',
   'sandbox/boot/logon.cmd',
   'sandbox/boot/trust.cmd',
-  'sandbox/boot/trust.reg',
   'sandbox/csharp/AppActivation.cs',
   'sandbox/csharp/BindMount.cs',
   'sandbox/csharp/CargoShim.cs',

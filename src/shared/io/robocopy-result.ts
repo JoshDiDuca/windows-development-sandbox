@@ -1,5 +1,10 @@
 // Reading robocopy's exit code and output (pure; the guest and the tests share it).
 
+/** A spawn result's status as a robocopy code: a negative status (never started, or killed) is no exit code at all. */
+export function robocopyExitCode(status: number): number | null {
+  return status < 0 ? null : status;
+}
+
 /** Exit code 8 and up means something could not be copied; below that every file is in place. */
 export function robocopyFailed(code: number | null): boolean {
   return code === null || code >= 8;

@@ -10,7 +10,7 @@ import {
   type SpawnAsyncOptions,
 } from '../../shared/download/index.js';
 import { safeRemove } from '../../shared/io/safe-remove.js';
-import { robocopyErrors, robocopyFailed, robocopyMeaning } from '../../shared/io/robocopy-result.js';
+import { robocopyErrors, robocopyExitCode, robocopyFailed, robocopyMeaning } from '../../shared/io/robocopy-result.js';
 import { SYSTEM } from '../../shared/system.js';
 import { scriptArgs } from '../../shared/scripts.js';
 import { isWin } from './paths.js';
@@ -301,7 +301,7 @@ export async function robocopyAsync(
   let output = '';
   for (const pass of ROBOCOPY_PASSES) {
     const result = await execResultAsync(SYSTEM.robocopy(), robocopyArgs(from, to, files, pass, o.mirror === true));
-    code = result.status;
+    code = robocopyExitCode(result.status);
     output = result.stdout + result.stderr;
     if (!robocopyFailed(code)) return;
   }

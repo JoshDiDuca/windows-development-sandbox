@@ -6,10 +6,28 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.32.0
 
+- **Fewer sandbox crashes: Rust builds stay on the sandbox's own disk again.** The automatic paging file took about
+  30 GB of the 40 GB sandbox disk, so Rust builds fell back to writing through the shared project folder; several at
+  once stalled it (frozen terminals and File Explorer, then the sandbox closed). The paging file now leaves at least
+  26 GB (or 65 %) of C: free, tied by a test to Rust's 25 GB check, and each checkout builds in its own folder on C:.
+- **The memory log names the next crash.** Each line has free space on C: and how long writing to the shared logs
+  folder took, with a warning under 3 GB free or when a write takes over 2 seconds.
+- **Unreal shares this PC's derived data cache** (`derivedDataCache: "pc"`, the new default): the editor on the PC and
+  the sandbox use one cache, and clearing it on the PC clears both. Kept caches have caps (`derivedDataCacheMaxGb` 20,
+  `uv.cacheMaxGb` 10), trimmed at most once a day in the background, and **Clear Unreal cache** is in the CLI
+  (`sandbox unreal clear-cache`), menu and web UI.
 - **Several Claude accounts in one sandbox.** `claude-user add <name>` saves another account; `claude-user-<name>`
   starts Claude with it, sharing conversations and settings with the main login, so accounts can run in different tabs.
+- **The web terminal works after the first view.** A late viewer gets the screen in small frames instead of one frame
+  over the 1 MB limit, and a dropped view reconnects once.
+- **"Is a sandbox running?" can say "I don't know".** When Windows' process list cannot be read, launch, repair and
+  clean-ups stop with a message instead of acting on a running sandbox. A leftover watcher file from a reused process
+  id no longer leaves a launch without its watcher.
+- **Memory protection (when on) handles a slow climb.** Under 10 % free memory the biggest growing build is paused
+  until memory recovers; under 4 % new builds are refused; the last-resort limit follows what the rest of the sandbox
+  uses. Launch, `sandbox status`, doctor and the web UI say when protection is off. Defaults are unchanged.
 - **Two launches can no longer clobber each other.** A launch takes a lock for its data folder; a second one waits a few
   seconds, then stops with a message. A lock left by a dead process is taken over.
 - **Settings saves are safe against overlap and crashes.** Changing your settings file now takes a lock, re-reads the

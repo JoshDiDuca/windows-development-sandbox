@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { exists, mkdirp } from './fs.js';
 import { launchDir } from './paths.js';
+import { timedSync } from './blocking.js';
 
 const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 
@@ -46,10 +47,12 @@ export function ensureCompiled(name: Helper): string {
   if (!exists(CSC))
     throw new Error('The .NET Framework C# compiler was not found at ' + CSC + ' (it ships with Windows 10/11).');
   mkdirp(path.dirname(exe));
-  const result = spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, ...sourceOf(name)], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+  const result = timedSync('csc ' + name, () =>
+    spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, ...sourceOf(name)], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }),
+  );
   if (result.status !== 0)
     throw new Error(
       'Compiling ' + name + ' failed: ' + ((result.stdout ?? '') + (result.stderr ?? '')).trim().slice(0, 1500),

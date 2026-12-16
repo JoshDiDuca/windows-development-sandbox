@@ -5,7 +5,8 @@ import { session, stateDir } from '../runtime/session.js';
 import { dryRun } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
-import { robocopy } from '../runtime/process.js';
+import { robocopyAsync } from '../runtime/process.js';
+import { heavy } from '../runtime/pools.js';
 import { copyTreeTolerant } from '../../shared/io/copy-tree.js';
 
 /**
@@ -19,7 +20,7 @@ export const claudeMemPaths = {
 
 const claudeMemEnabled = (): boolean => session.claudeProfile.syncClaudeMem && !dryRun;
 
-export function restoreClaudeMem(): void {
+export async function restoreClaudeMem(): Promise<void> {
   if (!claudeMemEnabled()) return;
   // A save cut off between its two renames (see saveClaudeMem) leaves only the aside copy: it is the newest data.
   const previous = claudeMemPaths.store + '.previous';
@@ -33,7 +34,7 @@ export function restoreClaudeMem(): void {
     if (good) {
       if (exists(claudeMemPaths.store))
         fs.renameSync(claudeMemPaths.store, claudeMemPaths.store + '.damaged-' + Date.now());
-      fs.cpSync(path.join(backups, good), claudeMemPaths.store, { recursive: true });
+      await fs.promises.cp(path.join(backups, good), claudeMemPaths.store, { recursive: true });
       warn(
         'claude-mem: the stored database was missing or damaged; restored the backup from ' +
           new Date(Number(good)).toISOString() +
@@ -42,7 +43,7 @@ export function restoreClaudeMem(): void {
     }
   }
   if (!exists(claudeMemPaths.store)) return;
-  robocopy(claudeMemPaths.store, claudeMemPaths.local);
+  await heavy.run(() => robocopyAsync(claudeMemPaths.store, claudeMemPaths.local));
   log('claude-mem data restored from persistent storage.');
 }
 

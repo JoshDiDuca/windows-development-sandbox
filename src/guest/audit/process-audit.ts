@@ -11,6 +11,7 @@ import { Attributor, parseProcessEvents, type SessionRoot } from './parse.js';
 import { dryRun, isWin, run } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
 import { mkdirp } from '../runtime/fs.js';
+import { timedSync } from '../runtime/blocking.js';
 import { session } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
 
@@ -23,25 +24,29 @@ const auditOn = (): boolean => Boolean(session.auditProcesses) && isWin && !dryR
 /** Turns on process-creation auditing with command lines (the registry is new every boot). */
 export function enableProcessAudit(): void {
   if (!auditOn()) return;
-  spawnSync(
-    path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'auditpol.exe'),
-    ['/set', '/subcategory:' + PROCESS_CREATION, '/success:enable'],
-    { windowsHide: true, stdio: 'ignore' },
+  timedSync('auditpol /set', () =>
+    spawnSync(
+      path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'auditpol.exe'),
+      ['/set', '/subcategory:' + PROCESS_CREATION, '/success:enable'],
+      { windowsHide: true, stdio: 'ignore' },
+    ),
   );
-  spawnSync(
-    SYSTEM.reg(),
-    [
-      'add',
-      'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit',
-      '/v',
-      'ProcessCreationIncludeCmdLine_Enabled',
-      '/t',
-      'REG_DWORD',
-      '/d',
-      '1',
-      '/f',
-    ],
-    { windowsHide: true, stdio: 'ignore' },
+  timedSync('reg add', () =>
+    spawnSync(
+      SYSTEM.reg(),
+      [
+        'add',
+        'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit',
+        '/v',
+        'ProcessCreationIncludeCmdLine_Enabled',
+        '/t',
+        'REG_DWORD',
+        '/d',
+        '1',
+        '/f',
+      ],
+      { windowsHide: true, stdio: 'ignore' },
+    ),
   );
   log('Audit: programs started in the sandbox are recorded (audit.processes).');
 }

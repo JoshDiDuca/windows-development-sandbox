@@ -17,11 +17,14 @@ import { SYSTEM } from '../../shared/system.js';
 import { scriptArgs } from '../../shared/scripts.js';
 import { dryRun, isWin } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
+import { timedSync } from '../runtime/blocking.js';
 import { session } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
 
 const netsh = (args: string[]): { status: number | null; out: string } => {
-  const r = spawnSync(SYSTEM.netsh(), args, { encoding: 'utf8', windowsHide: true });
+  const r = timedSync('netsh ' + args.slice(0, 1).join(' '), () =>
+    spawnSync(SYSTEM.netsh(), args, { encoding: 'utf8', windowsHide: true }),
+  );
   return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
 };
 

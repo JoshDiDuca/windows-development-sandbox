@@ -31,6 +31,7 @@ const PURE_GUEST = [
   'guest/boot/runner.js',
   'guest/boot/graph.js',
   'guest/boot/progress-view.js',
+  'guest/boot/stalls.js',
   'guest/runtime/log-line.js',
   'guest/toolchains/split.js',
   'guest/toolchains/step-scheduler.js',

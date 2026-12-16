@@ -206,6 +206,13 @@ export const secretsSuite: Suite = {
         !fs.existsSync(path.join(out, 'marketplaces', 'temp_subdir_2.clone')),
       'interrupted clones, backups and staging folders of plugins are left out',
     );
+    const marketplace = path.join('marketplaces', 'm', 'marketplace.json');
+    t.check(
+      Math.abs(
+        fs.statSync(path.join(out, marketplace)).mtimeMs - fs.statSync(path.join(plugins, marketplace)).mtimeMs,
+      ) < 2,
+      'a staged file keeps its source time, so the sandbox copies only what changed on the next boot',
+    );
     t.check(pluginTrimLevel(plugins) === 0, 'a plugins folder under the cap is not trimmed');
     const git = path.join(plugins, 'marketplaces', 'm', '.git');
     const deps = path.join(plugins, 'cache', 'm', 'p', '1.0', 'node_modules');

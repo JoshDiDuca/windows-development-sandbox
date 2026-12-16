@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { dryRun, launchDir, toolsDir } from '../runtime/paths.js';
 import { exists } from '../runtime/fs.js';
+import { timedSync } from '../runtime/blocking.js';
 
 /**
  * Your Git identity from this PC (name/email only), plus safe.directory for the mapped workspace (its owner SID
@@ -18,15 +19,16 @@ export function setupGitConfig(env: NodeJS.ProcessEnv): void {
   const git = path.join(toolsDir, 'git', 'cmd', 'git.exe');
   if (!exists(git)) return;
   const { GIT_DIR: _gitDir, ...rest } = env;
-  spawnSync(git, ['config', '--global', '--add', 'safe.directory', '*'], {
-    env: rest,
-    windowsHide: true,
-    stdio: 'ignore',
-  });
+  const config = (args: string[]): void => {
+    timedSync('git ' + args.slice(0, 3).join(' '), () =>
+      spawnSync(git, args, { env: rest, windowsHide: true, stdio: 'ignore' }),
+    );
+  };
+  config(['config', '--global', '--add', 'safe.directory', '*']);
   // Windows long paths are on in the sandbox, but git skips files over 260 characters unless told.
-  spawnSync(git, ['config', '--global', 'core.longpaths', 'true'], { env: rest, windowsHide: true, stdio: 'ignore' });
+  config(['config', '--global', 'core.longpaths', 'true']);
   // Git for Windows' system config says autocrlf=true: checkouts made in the sandbox (worktrees, clones) got CRLF and
   // tools that want LF (rustfmt, shellcheck, prettier) failed on every file. "input" keeps the line endings the repo
   // has, and a checkout from your PC (CRLF in the folder) still shows as unchanged.
-  spawnSync(git, ['config', '--global', 'core.autocrlf', 'input'], { env: rest, windowsHide: true, stdio: 'ignore' });
+  config(['config', '--global', 'core.autocrlf', 'input']);
 }

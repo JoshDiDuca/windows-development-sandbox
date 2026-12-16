@@ -360,6 +360,20 @@ export const bootConsoleSuite: Suite = {
       ],
       'the ready line names no task under a second; a long background list is shortened',
     );
+    t.equal(
+      readyLines({
+        ms: 30000,
+        outcomes: [
+          { ...done('ptyhost', 21000), ownMs: 1500, heldBy: ['Claude settings'] },
+          done('network', 4000),
+          done('dbCommands', 2500),
+        ],
+        background: [],
+        logPath: 'l',
+      }),
+      ['Ready in 30.0s (slowest: Private-network blocking 4.0s, Tool commands 2.5s, Session host 1.5s)'],
+      'the slowest tasks are ranked and shown by their own time (a held-up task shows what it took itself)',
+    );
     t.equal(wrap('aa bb cc dd', 5), ['aa bb', 'cc dd'], 'wrap breaks between words');
     t.equal(wrap('abcdefghij k', 4), ['abcd', 'efgh', 'ij k'], 'wrap cuts a word longer than the width');
 

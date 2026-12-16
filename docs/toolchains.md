@@ -58,6 +58,8 @@ targeting packs, Visual Studio's Unreal support, the Epic Games Launcher, and th
 { "toolchains": { "unreal": { "enabled": true, "acceptLicense": true } }, "sandbox": { "vGpu": true } }
 ```
 
+- The DirectX runtime and the Epic Games Launcher install every boot, in the background once the agent has started (the
+  launcher's Start menu entry appears a minute or so later); with a VPN or `network.allowOnly` they install first.
 - Unreal's build tool finds Visual Studio through its installer's Setup API, so the portable MSVC is not enough. With
   `unreal` on, the portable MSVC is left out and Rust builds with Visual Studio's MSVC.
 - Visual Studio is installed **once**, then kept on the data disk like your project files (`tools\visualstudio\persist`,

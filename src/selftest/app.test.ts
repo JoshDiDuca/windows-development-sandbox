@@ -1710,7 +1710,7 @@ export const appSuite: Suite = {
         !mayOpenView(viewById('settings')!, viewer) &&
         !mayOpenView(viewById('access')!, controller) &&
         mayOpenView(viewById('access')!, OWNER),
-      'a view-only device may open Sessions and Sandbox, not Settings; Remote access is the owner\'s',
+      "a view-only device may open Sessions and Sandbox, not Settings; Remote access is the owner's",
     );
     t.check(
       viewerPages.includes('sessions') &&

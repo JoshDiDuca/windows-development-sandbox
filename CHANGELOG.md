@@ -6,21 +6,15 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.34.0
 
-- **Small boot saving.** An installed Unity Hub no longer downloads its installer first.
-- **Faster boot, part 2.** The session host, process audit, desktop look and browser policies no longer freeze the other
-  boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.
-- **Shorter end of the boot.** The shell start-up PATH is set beside the environment instead of after it, Git's settings
-  and the agent's PATH entry no longer freeze the other steps, and the agent's folders are not written twice.
-- **Developer tools start in a better order.** A step that waits for a lock no longer holds one of the three install
-  slots, and when slots are scarce the step that most others wait for starts first (Visual Studio no longer queues
-  behind Git, Node and Python).
-- **Network step and process audit no longer freeze the boot.** The firewall rules, the gateway and DNS lookups and the
-  audit's event-log reads run without stopping the other steps (same rules, same order).
-- **The session daemon answers its first request at once.** It no longer builds its C# helpers (memory governor,
-  clipboard, live folders) before it starts listening; they build in the background, the memory governor first.
-
+- **Faster boot, part 2.** The session host, process audit, network step (firewall rules, gateway and DNS lookups),
+  desktop look and browser policies no longer freeze the other boot steps, and the C# helpers compile in the background
+  from the first second. The shell start-up PATH, Git's settings and the agent's PATH entry are set beside the other
+  steps, and the agent's folders are written once. A step that waits for a lock no longer holds one of the three
+  install slots, and the step that most others wait for starts first (Visual Studio no longer queues behind Git, Node
+  and Python). An installed Unity Hub no longer downloads its installer, and the session daemon answers its first
+  request at once while its helpers build in the background.
 - **Godot.** `toolchains.godot` now installs Godot (the project's version, or a pinned one; the .NET build for a C#
   project) from godot-builds, checked against its SHA512-SUMS, into `tools\godot\<version>` with `godot` on PATH, a
   self-contained `editor_data`, Mesa for sandboxes without a GPU and optional export templates. A `project.godot` with a

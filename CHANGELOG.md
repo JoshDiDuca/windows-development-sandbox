@@ -15,6 +15,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Developer tools start in a better order.** A step that waits for a lock no longer holds one of the three install
   slots, and when slots are scarce the step that most others wait for starts first (Visual Studio no longer queues
   behind Git, Node and Python).
+- **Network step and process audit no longer freeze the boot.** The firewall rules, the gateway and DNS lookups and the
+  audit's event-log reads run without stopping the other steps (same rules, same order).
 
 ## 1.33.0
 

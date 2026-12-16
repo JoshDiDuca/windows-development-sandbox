@@ -30,7 +30,7 @@ export function PageSkeleton() {
 
 interface EmptyStateProps {
   readonly title?: string;
-  readonly text: string;
+  readonly text?: string;
   readonly icon?: Icon;
   readonly action?: ReactNode;
   readonly tone?: 'neutral' | 'danger';
@@ -45,9 +45,11 @@ export function EmptyState({ title, text, icon: Picture = IconInbox, action, ton
             <Picture size={26} stroke={1.6} />
           </ThemeIcon>
           {title && <Title order={3}>{title}</Title>}
-          <Text c="dimmed" size="sm">
-            {text}
-          </Text>
+          {text && (
+            <Text c="dimmed" size="sm">
+              {text}
+            </Text>
+          )}
           {action}
         </Stack>
       </Center>
@@ -69,7 +71,7 @@ export function ErrorState({ message, fix, retry, fixAction }: ErrorStateProps) 
       tone="danger"
       icon={IconAlertTriangle}
       title={message}
-      text={fix ?? 'Try again in a moment.'}
+      text={fix ?? (retry ? 'Try again in a moment.' : undefined)}
       action={
         (retry || fixAction) && (
           <Group gap="sm" justify="center">

@@ -9,6 +9,7 @@ import {
   Box,
   Button,
   Burger,
+  Drawer,
   Group,
   ScrollArea,
   Stack,
@@ -18,13 +19,13 @@ import {
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
+import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { palette } from './spotlight';
 import { IconBox, IconMoon, IconSearch, IconSun } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { NAV, queryById, type NavSection, type SessionsList } from '../../../src/app/features/defs';
+import { queryById, type NavSection, type SessionsList } from '../../../src/app/features/defs';
 import { navigate, viewPath } from '../router';
-import { accessLabel, isOwner } from '../access';
+import { accessLabel, visibleNav } from '../access';
 import { AREA_ICONS } from '../render/icons';
 import { useQueryData, useRpc } from '../rpc/hooks';
 import type { RpcConnectionState } from '../rpc/client';
@@ -126,11 +127,12 @@ function NavItem({
 
 function Navigation({ active, onPick }: { readonly active?: string; readonly onPick: () => void }) {
   const running = useRunningSessions();
-  // Remote access is the owner's alone: another Windows user or a device does not see the entry.
-  const shown = (s: NavSection): boolean => Boolean(s.view) && (s.view !== 'access' || isOwner());
+  // Only the pages this role can read (the shared definitions decide), so nobody taps into a refusal.
+  const nav = visibleNav();
+  const shown = (s: NavSection): boolean => Boolean(s.view);
   /** Top-level entries with a view of their own (none today) are listed before the groups. */
-  const loose = NAV.filter((s) => s.view && !s.children?.length).filter(shown);
-  const groups = NAV.filter((s) => s.children?.length);
+  const loose = nav.filter((s) => s.view && !s.children?.length).filter(shown);
+  const groups = nav.filter((s) => s.children?.length);
   const item = (s: NavSection): ReactNode => (
     <NavItem
       key={s.label}
@@ -170,19 +172,54 @@ function Navigation({ active, onPick }: { readonly active?: string; readonly onP
 
 export function Shell({ active, bare = false, children }: ShellProps) {
   const [opened, { toggle, close }] = useDisclosure(false);
+  // A phone turned sideways is wider than the desktop breakpoint: its terminal still gets the burger, not the sidebar.
+  const coarse = useMediaQuery('(pointer: coarse)') ?? false;
+  const compact = bare && coarse;
   const rpc = useRpc();
   const [connection, setConnection] = useState<RpcConnectionState>('connected');
   useEffect(() => rpc.onConnection(setConnection), [rpc]);
+  const sidebar = (
+    <Box className="app-navbar-sticky">
+      <AppShell.Section px="md" pt="md" pb="sm" visibleFrom="sm">
+        <Brand />
+      </AppShell.Section>
+      <AppShell.Section px="sm" pt={{ base: 'sm', sm: 0 }} pb="xs">
+        <SandboxStatusCard />
+      </AppShell.Section>
+      <AppShell.Section px="sm" pb="xs" visibleFrom="sm">
+        <SearchButton />
+      </AppShell.Section>
+      <AppShell.Section grow component={ScrollArea} px="sm" pb="md">
+        <Navigation active={active} onPick={close} />
+      </AppShell.Section>
+      <AppShell.Section className="app-navbar-footer">
+        <Group justify="space-between" wrap="nowrap" gap="xs">
+          <Group gap={8} wrap="nowrap" style={{ minWidth: 0 }}>
+            <span className="status-dot" style={{ ['--dot' as string]: 'var(--mantine-color-green-6)' }} />
+            <Text size="xs" c="dimmed" truncate>
+              {accessLabel()}
+            </Text>
+          </Group>
+          <ColorSchemeToggle />
+        </Group>
+      </AppShell.Section>
+    </Box>
+  );
   return (
     <AppShell
-      header={{ height: { base: 56, sm: 0 } }}
-      navbar={{ width: 248, breakpoint: 'sm', collapsed: { mobile: !opened } }}
+      header={{ height: compact ? 48 : { base: 56, sm: 0 } }}
+      navbar={compact ? undefined : { width: 248, breakpoint: 'sm', collapsed: { mobile: !opened } }}
       padding={0}
     >
-      <AppShell.Header className="app-header" hiddenFrom="sm">
+      <AppShell.Header className="app-header" hiddenFrom={compact ? undefined : 'sm'}>
         <Group h="100%" px="md" gap="sm" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} size="sm" aria-label="Open navigation" />
+            <Burger
+              opened={opened}
+              onClick={toggle}
+              size="sm"
+              aria-label={opened ? 'Close navigation' : 'Open navigation'}
+            />
             <Brand />
           </Group>
           <ActionIcon size="lg" aria-label="Search" onClick={() => palette.open()}>
@@ -190,33 +227,15 @@ export function Shell({ active, bare = false, children }: ShellProps) {
           </ActionIcon>
         </Group>
       </AppShell.Header>
-      <AppShell.Navbar className="app-navbar" aria-label="Main">
-        <Box className="app-navbar-sticky">
-          <AppShell.Section px="md" pt="md" pb="sm" visibleFrom="sm">
-            <Brand />
-          </AppShell.Section>
-          <AppShell.Section px="sm" pt={{ base: 'sm', sm: 0 }} pb="xs">
-            <SandboxStatusCard />
-          </AppShell.Section>
-          <AppShell.Section px="sm" pb="xs" visibleFrom="sm">
-            <SearchButton />
-          </AppShell.Section>
-          <AppShell.Section grow component={ScrollArea} px="sm" pb="md">
-            <Navigation active={active} onPick={close} />
-          </AppShell.Section>
-          <AppShell.Section className="app-navbar-footer">
-            <Group justify="space-between" wrap="nowrap" gap="xs">
-              <Group gap={8} wrap="nowrap" style={{ minWidth: 0 }}>
-                <span className="status-dot" style={{ ['--dot' as string]: 'var(--mantine-color-green-6)' }} />
-                <Text size="xs" c="dimmed" truncate>
-                  {accessLabel()}
-                </Text>
-              </Group>
-              <ColorSchemeToggle />
-            </Group>
-          </AppShell.Section>
-        </Box>
-      </AppShell.Navbar>
+      {compact ? (
+        <Drawer opened={opened} onClose={close} size={280} padding={0} withCloseButton={false} aria-label="Main">
+          {sidebar}
+        </Drawer>
+      ) : (
+        <AppShell.Navbar className="app-navbar" aria-label="Main">
+          {sidebar}
+        </AppShell.Navbar>
+      )}
       <AppShell.Main
         className="app-main"
         style={bare ? { display: 'flex', height: '100dvh', paddingBottom: 0 } : undefined}
@@ -247,6 +266,11 @@ export function Shell({ active, bare = false, children }: ShellProps) {
                     : connection === 'signed-out'
                       ? 'Your access changed or expired. Reload to sign in again.'
                       : 'A newer page took over this connection. Reload this page to use it again.'}
+                {connection === 'offline' && (
+                  <Button size="compact-sm" mt="xs" mr="xs" onClick={() => rpc.retryNow()}>
+                    Try again
+                  </Button>
+                )}
                 {connection !== 'reconnecting' && (
                   <Button size="compact-sm" variant="default" mt="xs" onClick={() => window.location.reload()}>
                     Reload page

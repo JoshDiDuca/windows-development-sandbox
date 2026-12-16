@@ -13,6 +13,7 @@ import {
   type SessionsList,
   type SettingsList,
 } from '../../../src/app/features/defs';
+import { mayView, visibleNav } from '../access';
 import { AREA_ICONS, ItemIcon } from '../render/icons';
 import { itemAnchor } from '../render/CategoryPage';
 import { navigate, viewPath } from '../router';
@@ -32,7 +33,7 @@ export function CommandPalette() {
 
   const actions = useMemo((): (SpotlightActionGroupData | SpotlightActionData)[] => {
     // Every page, with the group it sits in ("Sandbox › Overview").
-    const pages: SpotlightActionData[] = navSections(NAV)
+    const pages: SpotlightActionData[] = navSections(visibleNav())
       .filter((s) => s.view)
       .map((s) => {
         const parent = navGroupOf(NAV, s.view as string)?.label;
@@ -47,13 +48,17 @@ export function CommandPalette() {
         };
       });
     const commands: SpotlightActionData[] = [
-      {
-        id: 'new-session',
-        label: 'New session',
-        description: 'Start an agent in one of the sandbox’s projects',
-        leftSection: <IconPlus size={18} />,
-        onClick: () => navigate(viewPath('agents')),
-      },
+      ...(mayView('agents')
+        ? [
+            {
+              id: 'new-session',
+              label: 'New session',
+              description: 'Start an agent in one of the sandbox’s projects',
+              leftSection: <IconPlus size={18} />,
+              onClick: () => navigate(viewPath('agents')),
+            },
+          ]
+        : []),
       {
         id: 'scheme',
         label: dark ? 'Switch to light mode' : 'Switch to dark mode',
@@ -73,7 +78,7 @@ export function CommandPalette() {
         rightSection: <IconTerminal2 size={16} />,
         onClick: () => navigate('/s/' + s.id),
       }));
-    const rows: SpotlightActionData[] = (settings?.rows ?? []).map((r) => ({
+    const rows: SpotlightActionData[] = (mayView('settings') ? (settings?.rows ?? []) : []).map((r) => ({
       id: 'setting:' + r.id,
       label: r.label,
       description: r.id + (r.field.help ? ' · ' + r.field.help : ''),
@@ -91,7 +96,7 @@ export function CommandPalette() {
 
   return (
     <>
-      {opened && <SettingsQuery onData={receiveSettings} />}
+      {opened && mayView('settings') && <SettingsQuery onData={receiveSettings} />}
       <Spotlight
         store={paletteStore}
         actions={actions}

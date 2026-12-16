@@ -3,15 +3,16 @@
 // and a view with filters (what kind, which period) a small choice for each.
 // Views a navigation entry embeds (Settings: VPN, GitHub) are more categories of that entry's page; their own address
 // opens that page at their category.
-import { SegmentedControl, Select } from '@mantine/core';
+import { Button, SegmentedControl, Select } from '@mantine/core';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { embeddingOf, NAV, navGroupOf, navSections, viewById } from '../../../src/app/features/defs';
+import { embeddingOf, NAV, navGroupOf, navSections, navViews, viewById } from '../../../src/app/features/defs';
 import { viewInputs, type AnyView, type ErrorAction } from '../../../src/app/kernel/index';
+import { mayView } from '../access';
 import { useAct } from '../render/actions';
 import { PageView } from '../render/PageView';
-import { ErrorState, PageSkeleton } from '../render/states';
+import { EmptyState, ErrorState, PageSkeleton } from '../render/states';
 import { useQueryData, type QueryData } from '../rpc/hooks';
-import { navigate, viewPath } from '../router';
+import { HOME_VIEW, navigate, viewPath } from '../router';
 
 interface ViewPageProps {
   readonly view: string;
@@ -170,7 +171,6 @@ export function ViewPage({ view: id, params }: ViewPageProps) {
     // An embedded view's own address opens the page that shows it, at its category (#vpn).
     if (host?.view) navigate(viewPath(host.view) + '#' + id);
   }, [host, id]);
-  if (host?.view) return <PageSkeleton />;
   const view = viewById(id);
   if (!view)
     return (
@@ -179,6 +179,30 @@ export function ViewPage({ view: id, params }: ViewPageProps) {
         fix={'There is no page called “' + id + '”. Check the address, or pick a page from the sidebar.'}
       />
     );
+  const home = (
+    <Button onClick={() => navigate(viewPath(HOME_VIEW))} variant="default">
+      Back to Sessions
+    </Button>
+  );
+  // A role that cannot read the page gets a calm note, not the server's refusal with a retry button.
+  if (!mayView(id) && !(host?.view && mayView(host.view)))
+    return (
+      <EmptyState
+        title="This page is for the owner of this PC"
+        text="It is not open to this device. Open it on the PC."
+        action={home}
+      />
+    );
+  // A view no navigation entry opens (the terminal menu's own) has nothing to show on the web.
+  if (!host?.view && !navViews(NAV).includes(id as never))
+    return (
+      <EmptyState
+        title="This page is only in the terminal menu"
+        text="Open it from sandbox’s menu on the PC."
+        action={home}
+      />
+    );
+  if (host?.view) return <PageSkeleton />;
   const p = paramsOf(view, params);
   const embeds = navSections(NAV).find((n) => n.view === id)?.embeds ?? [];
   const extras = embeds.map((e) => ({ id: e.view, label: e.label, node: <EmbeddedView id={e.view} /> }));

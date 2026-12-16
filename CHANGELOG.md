@@ -6,6 +6,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- Web UI on a phone: after the phone sleeps (or Wi-Fi drops) for more than five minutes, the pages reconnect on unlock instead of giving up; "Reconnect paused" has a Try again button.
+- Web UI: a paired device sees only the pages it can open (menu and search), and a page it cannot read says so calmly instead of showing a red error.
+- Web UI: the terminal of a phone turned sideways has the burger menu instead of the desktop sidebar; notifications sit at the top on a phone, clear of the key bar.
+- Web UI: "Claude environment" in the menu opens that page; Request an app opens GitHub in your own browser (not on the PC); the code to allow a device opens in a dialog with a countdown and the full certificate fingerprint, and closes when the device signs in.
+- Web UI: touch buttons on session cards are at least 40 px with their words; pages the web does not have say so; the navigation button announces "Close navigation" when open.
+
 ## 1.35.0
 
 - **Toolchain steps no longer freeze each other.** Version checks, signature checks, helper compiles, registry reads and

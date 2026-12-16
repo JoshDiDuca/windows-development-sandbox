@@ -1,7 +1,15 @@
 // The pure half of the registry: every operation, query and view by id, and the web UI's navigation. The browser
 // bundle imports this file (and through it only *.def.ts files); app/registry.ts adds the run functions on the Node
 // side. A new feature adds its definitions here and its implementations there.
-import type { AnyDefinition, AnyView, OperationDef, QueryDef } from '../kernel/index.js';
+import {
+  accessNeeded,
+  allows,
+  type AnyDefinition,
+  type AnyView,
+  type Caller,
+  type OperationDef,
+  type QueryDef,
+} from '../kernel/index.js';
 import { addAgent, agentsView, listAgents, makeDefaultAgent, removeAgent, startAgent } from './agents/agents.def.js';
 import { agentEnv, agentEnvView, agentsEnvSet } from './agents/env.def.js';
 import {
@@ -263,6 +271,34 @@ export function queryById(id: string): QueryDef | undefined {
 
 export function viewById(id: string): AnyView | undefined {
   return VIEWS.find((v) => v.id === id);
+}
+
+/** What a view id may look like in an address (/v/<id>): letters and digits, a letter first (agentEnv). */
+export const VIEW_ID_PATTERN = '[a-zA-Z][a-zA-Z0-9-]{0,40}';
+
+/**
+ * May this caller open the page: every query it reads is open to the caller's role. A device sees only the pages it
+ * can read, on every surface (the web hides the rest instead of showing a refusal).
+ */
+export function mayOpenView(view: AnyView, caller: Caller): boolean {
+  return Object.values(view.queries).every((q) => allows(caller, accessNeeded(q, {})));
+}
+
+/** The navigation as this caller may use it: pages it cannot read are dropped, and groups left empty with them. */
+export function navFor(nav: readonly NavSection[], caller: Caller): NavSection[] {
+  const owner = caller.kind === 'owner';
+  const kept: NavSection[] = [];
+  for (const section of nav) {
+    const view = section.view ? viewById(section.view) : undefined;
+    if (section.view && (!view || !mayOpenView(view, caller))) continue;
+    if (!section.view && !section.children && !owner) continue;
+    if (section.children) {
+      const children = navFor(section.children, caller);
+      if (!children.length) continue;
+      kept.push({ ...section, children });
+    } else kept.push(section);
+  }
+  return kept;
 }
 
 /** One section of the web UI's navigation: the menu's sections in its order; `view` once the area is a feature. */

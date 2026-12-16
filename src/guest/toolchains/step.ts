@@ -32,6 +32,8 @@ export interface ToolCtx {
 export interface ToolchainStep {
   readonly name: string;
   readonly enabled: boolean;
+  /** Steps with the same lock never run at once, in any run (default: the name). A step whose name varies sets it. */
+  readonly lock?: string;
   /** Steps that finish first (they are earlier in the plan). */
   readonly after?: readonly string[];
   /**

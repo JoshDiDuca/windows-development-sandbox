@@ -80,7 +80,12 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     // Before Node: with package.json pins, Volta's node/npm/pnpm/yarn come first on PATH.
     { name: 'Volta', enabled: wantsVolta(config.node.volta), install: (env) => setupVolta(env) },
-    { name: 'Node ' + versions.node.spec, enabled: true, install: (env) => setupNode(env, versions, config.node) },
+    {
+      name: 'Node ' + versions.node.spec,
+      lock: 'node',
+      enabled: true,
+      install: (env) => setupNode(env, versions, config.node),
+    },
     { name: 'Python', enabled: python, install: (env) => setupPython(env, config.python, versions) },
     { name: 'pyenv-win', enabled: python && wantsPyenv(config.python.pyenv), install: (env) => setupPyenv(env) },
     {

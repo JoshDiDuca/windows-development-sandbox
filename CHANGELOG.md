@@ -12,6 +12,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.
 - **Shorter end of the boot.** The shell start-up PATH is set beside the environment instead of after it, Git's settings
   and the agent's PATH entry no longer freeze the other steps, and the agent's folders are not written twice.
+- **Developer tools start in a better order.** A step that waits for a lock no longer holds one of the three install
+  slots, and when slots are scarce the step that most others wait for starts first (Visual Studio no longer queues
+  behind Git, Node and Python).
 
 ## 1.33.0
 

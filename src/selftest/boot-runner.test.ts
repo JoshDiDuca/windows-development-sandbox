@@ -710,6 +710,86 @@ export const bootRunnerSuite: Suite = {
       );
     }
 
+    {
+      // Scheduler: a step that others wait for starts first; locks are by name or `lock`, and come before the slot.
+      const started: string[] = [];
+      const trace = (e: { step: string; phase: string }): void => {
+        if (e.phase === 'started') started.push(e.step);
+      };
+      await new StepScheduler(sink(), 1).run(
+        [
+          step('A', { install: () => sleep(5) }),
+          step('B', { install: () => sleep(5) }),
+          step('C', { after: ['B'], install: () => sleep(5) }),
+        ],
+        { trace },
+      );
+      t.equal(
+        started,
+        ['B', 'A', 'C'],
+        'with one slot, the step that another step waits for starts before one nobody waits for',
+      );
+    }
+    {
+      let now = 0;
+      let peak = 0;
+      const work = async (): Promise<void> => {
+        now++;
+        peak = Math.max(peak, now);
+        await sleep(20);
+        now--;
+      };
+      await new StepScheduler(sink(), 2).run(
+        [step('Visual Studio', { install: work }), step('Visual C++ runtime', { install: work })],
+        {},
+      );
+      t.check(
+        peak === 2,
+        "'Visual Studio' and 'Visual C++ runtime' run at the same time (the lock is the whole name)",
+        'peak ' + peak,
+      );
+    }
+    {
+      let now = 0;
+      let peak = 0;
+      const work = async (): Promise<void> => {
+        now++;
+        peak = Math.max(peak, now);
+        await sleep(20);
+        now--;
+      };
+      await new StepScheduler(sink(), 2).run(
+        [step('Node 20', { lock: 'node', install: work }), step('Node 22', { lock: 'node', install: work })],
+        {},
+      );
+      t.check(peak === 1, "two steps with lock 'node' never run at once", 'peak ' + peak);
+    }
+    {
+      // Two steps share a lock, a third does not: with two slots the third runs while the second waits for the lock.
+      const events: string[] = [];
+      const hold = deferred();
+      await Promise.all([
+        new StepScheduler(sink(), 2).run(
+          [
+            step('X1', { lock: 'k', install: async () => void (events.push('X1'), await hold.promise) }),
+            step('X2', { lock: 'k', install: () => void events.push('X2') }),
+            step('Y', {
+              install: () => {
+                events.push('Y');
+                hold.resolve();
+              },
+            }),
+          ],
+          {},
+        ),
+      ]);
+      t.equal(
+        events,
+        ['X1', 'Y', 'X2'],
+        'a step waiting for a lock does not hold a slot: the third step runs meanwhile',
+      );
+    }
+
     t.section('stalls: who held a task up');
     {
       const ledger = new StallLedger();

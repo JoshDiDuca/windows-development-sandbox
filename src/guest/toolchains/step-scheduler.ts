@@ -81,7 +81,19 @@ export class StepScheduler {
     const envs = new Map(steps.map((s) => [s.name, emptyEnv()]));
     const finished = new Map<string, Promise<void>>();
     const running = new Set<string>();
-    const waiting: (() => void)[] = [];
+    // Steps waiting for a slot, with how many steps (directly or not) need them: the most needed one goes first.
+    const waiting: { rank: number; wake: () => void }[] = [];
+    const ranks = dependantCounts(steps);
+    // Slots taken (a woken step owns its slot at once). Steps that ask in the same turn of the event loop are
+    // handed slots together, so the ranks decide, not who asked first.
+    let used = 0;
+    let pumpQueued = false;
+    const pump = (): void => {
+      while (used < this.parallel && waiting.length) {
+        used++;
+        wakeMostNeeded(waiting);
+      }
+    };
     let done = 0;
     // The boot (no `report`) also publishes structured progress: what runs now, how far its download is, how many are
     // done.
@@ -125,25 +137,38 @@ export class StepScheduler {
           // Its download (started above, before the dependencies finished) is in by now, or still coming.
           await this.fetches.get(s.name);
           this.fetches.delete(s.name);
-          const ready = Date.now();
-          while (running.size >= this.parallel) await new Promise<void>((r) => waiting.push(r));
-          const began = Date.now();
-          const slotWaitMs = began - ready;
-          running.add(s.name);
-          report();
-          o.trace?.({ step: s.name, phase: 'started', slotWaitMs });
+          // The lock first, then the slot: a step waiting for a lock must not hold one of the slots.
+          const unlock = await this.lock((s.lock ?? s.name).toLowerCase());
           try {
-            await this.currentStep.run(s.name, () =>
-              this.exclusive(s.name, () => runReported(this.sink, s.name, env, async () => s.install(env))),
-            );
-          } finally {
-            running.delete(s.name);
-            percent.delete(s.name);
-            o.trace?.({ step: s.name, phase: 'done', ms: Date.now() - began, slotWaitMs });
-            done++;
+            const ready = Date.now();
+            await new Promise<void>((wake) => {
+              waiting.push({ rank: ranks.get(s.name) ?? 0, wake });
+              if (pumpQueued) return;
+              pumpQueued = true;
+              setImmediate(() => {
+                pumpQueued = false;
+                pump();
+              });
+            });
+            const began = Date.now();
+            const slotWaitMs = began - ready;
+            running.add(s.name);
             report();
-            waiting.shift()?.();
-            o.onDone?.(s.name);
+            o.trace?.({ step: s.name, phase: 'started', slotWaitMs });
+            try {
+              await this.currentStep.run(s.name, () => runReported(this.sink, s.name, env, async () => s.install(env)));
+            } finally {
+              running.delete(s.name);
+              percent.delete(s.name);
+              o.trace?.({ step: s.name, phase: 'done', ms: Date.now() - began, slotWaitMs });
+              done++;
+              report();
+              used--;
+              pump();
+              o.onDone?.(s.name);
+            }
+          } finally {
+            unlock();
           }
         })(),
       );
@@ -163,9 +188,8 @@ export class StepScheduler {
     return envs;
   }
 
-  /** Runs `work` once no other step of the same kind (first word of the name) is running. */
-  private async exclusive<T>(name: string, work: () => Promise<T>): Promise<T> {
-    const key = name.split(' ')[0].toLowerCase();
+  /** Waits until no other step with this key is running (in any run); the returned function frees the lock. */
+  private async lock(key: string): Promise<() => void> {
     const previous = this.locks.get(key) ?? Promise.resolve();
     let release = (): void => undefined;
     const mine = new Promise<void>((r) => {
@@ -174,11 +198,36 @@ export class StepScheduler {
     const chained = previous.then(() => mine);
     this.locks.set(key, chained);
     await previous;
-    try {
-      return await work();
-    } finally {
+    return () => {
       release();
       if (this.locks.get(key) === chained) this.locks.delete(key);
-    }
+    };
   }
+}
+
+/** How many steps of this run need each step, directly or through others (the more, the sooner it should start). */
+function dependantCounts(steps: readonly ToolchainStep[]): Map<string, number> {
+  const known = new Set(steps.map((s) => s.name));
+  const needs = new Map(steps.map((s) => [s.name, (s.after ?? []).filter((n) => known.has(n))]));
+  const counts = new Map(steps.map((s) => [s.name, 0]));
+  for (const s of steps) {
+    const seen = new Set<string>();
+    const walk = (name: string): void => {
+      for (const dep of needs.get(name) ?? []) {
+        if (seen.has(dep)) continue;
+        seen.add(dep);
+        counts.set(dep, (counts.get(dep) ?? 0) + 1);
+        walk(dep);
+      }
+    };
+    walk(s.name);
+  }
+  return counts;
+}
+
+/** Wakes the waiting step with the highest rank (ties: the one that came first). */
+function wakeMostNeeded(waiting: { rank: number; wake: () => void }[]): void {
+  let best = -1;
+  for (let i = 0; i < waiting.length; i++) if (best < 0 || waiting[i].rank > waiting[best].rank) best = i;
+  if (best >= 0) waiting.splice(best, 1)[0].wake();
 }

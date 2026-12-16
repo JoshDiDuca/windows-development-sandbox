@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { hostToolsSources } from '../host/native.js';
 import { startPortForwards } from '../host/network/index.js';
+import { LOCAL_TARGET_MIN_BYTES } from '../shared/memory/index.js';
 import { PROXY_PORT, relayPort } from '../shared/network/index.js';
 import { CSC } from './support/live.js';
 import type { Suite } from './support/suite.js';
@@ -107,6 +108,65 @@ export const liveNetworkSuite: Suite = {
       'CargoShim.cs compiles with the .NET Framework compiler (C# 5)',
       compiled.stdout + compiled.stderr,
     );
+    const shimDir = t.dir('cargoshim-target');
+    const shimProbe = path.join(shimDir, 'Probe.cs');
+    fs.writeFileSync(
+      shimProbe,
+      [
+        'using System;',
+        'static class Probe',
+        '{',
+        '    static int Main()',
+        '    {',
+        '        Console.WriteLine(CargoShim.TargetOf(@"C:\\Projects\\a\\game", null));',
+        '        Console.WriteLine(CargoShim.TargetOf(@"C:\\Projects\\a\\game", @"C:\\Local\\cargo-target"));',
+        '        Console.WriteLine(CargoShim.TargetOf(@"c:\\projects\\a\\game\\", @"C:\\Local\\cargo-target"));',
+        '        Console.WriteLine(CargoShim.TargetOf(@"C:\\Projects\\b\\game", @"C:\\Local\\cargo-target"));',
+        '        return 0;',
+        '    }',
+        '}',
+      ].join('\r\n'),
+    );
+    const shimProbeExe = path.join(shimDir, 'Probe.exe');
+    const builtShim = spawnSync(
+      CSC,
+      [
+        '/nologo',
+        '/main:Probe',
+        '/out:' + shimProbeExe,
+        shimProbe,
+        path.join(gen.launchPath, 'sandbox', 'csharp', 'CargoShim.cs'),
+      ],
+      { encoding: 'utf8' },
+    );
+    t.check(builtShim.status === 0, 'CargoShim target probe compiles', builtShim.stdout + builtShim.stderr);
+    const shimLines = spawnSync(shimProbeExe, [], { encoding: 'utf8', timeout: 30000 }).stdout.trim().split(/\r?\n/);
+    t.equal(shimLines[0], 'C:\\Projects\\a\\game\\target\\sandbox', 'separate: target\\sandbox in the checkout');
+    t.check(
+      /^C:\\Local\\cargo-target\\game-[0-9a-f]{8}$/.test(shimLines[1] ?? ''),
+      'local: one folder per checkout under the base',
+      shimLines[1],
+    );
+    t.equal(
+      shimLines[2],
+      shimLines[1],
+      'local: the same checkout always gets the same folder (case and slash agnostic)',
+    );
+    t.check(
+      shimLines[3] !== shimLines[1],
+      'local: two checkouts with the same name get different folders',
+      shimLines[3],
+    );
+    const pageSource = fs.readFileSync(
+      path.join(gen.launchPath, 'sandbox', 'csharp', 'SandboxTools', 'PageFile.cs'),
+      'utf8',
+    );
+    const keepMinimum = Number(/KeepFreeMinimumMb = (\d+);/.exec(pageSource)?.[1] ?? 0);
+    t.check(
+      keepMinimum >= LOCAL_TARGET_MIN_BYTES / 1048576 + 1024,
+      'the pagefile keeps at least what the local Rust build folder needs free, plus 1 GB',
+      String(keepMinimum),
+    );
 
     t.section('SandboxTools and HostTools');
     const csharp = (...parts: string[]): string[] => {
@@ -136,7 +196,7 @@ export const liveNetworkSuite: Suite = {
     t.check(
       lines.length === 2 &&
         lines[0].startsWith('time     | RAM used/total MB') &&
-        /^\d\d:\d\d:\d\d \| \d+\/\d+ \| \d+\/\d+ \| \d+ processes; /.test(lines[1]),
+        /^\d\d:\d\d:\d\d \| \d+\/\d+ \| \d+\/\d+ \| \d+\/\d+ \| share \d+ ms \| \d+ processes; /.test(lines[1]),
       'memory-log --once writes the header and one sample',
       lines.join('\n'),
     );
@@ -144,9 +204,55 @@ export const liveNetworkSuite: Suite = {
       ? fs.readFileSync(path.join(memoryDir, 'memory-pressure.txt'), 'utf8')
       : '';
     t.check(
-      /^(ok|high|critical) \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d RAM \d+\/\d+ MB, commit \d+\/\d+ MB/.test(pressure),
+      /^(ok|high|critical) \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d RAM \d+\/\d+ MB, commit \d+\/\d+ MB, C: free \d+ MB/.test(
+        pressure,
+      ),
       'memory-pressure.txt holds the level and the numbers',
       pressure,
+    );
+    const pageDir = t.dir('page-file-sizing');
+    const pageProbe = path.join(pageDir, 'Probe.cs');
+    fs.writeFileSync(
+      pageProbe,
+      [
+        'using System;',
+        'static class Probe',
+        '{',
+        '    static int Main()',
+        '    {',
+        '        const long Gb = 1073741824L;',
+        '        // 40 GB disk, 38 GB free, 42 GB RAM: keeps 26 GB, so 12 GB.',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 38 * Gb, 40 * Gb, 0));',
+        '        // 200 GB disk keeps 65% (130 GB): 150 GB free leaves 20 GB, capped at RAM.',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(65536, 150 * Gb, 200 * Gb, 0));',
+        '        // Too little room: no paging file change.',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 12 * Gb, 40 * Gb, 0));',
+        '        // The 30 GB paging file already on a 40 GB disk with 7 GB free counts as free: 37 - 26 = 11 GB.',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 7 * Gb, 40 * Gb, 30 * Gb));',
+        '        Console.WriteLine(SandboxPageFile.KeepFreeMb(40 * Gb));',
+        '        Console.WriteLine(SandboxPageFile.KeepFreeMb(200 * Gb));',
+        '        return 0;',
+        '    }',
+        '}',
+      ].join('\r\n'),
+    );
+    const probeExe = path.join(pageDir, 'Probe.exe');
+    const builtProbe = spawnSync(
+      CSC,
+      [
+        '/nologo',
+        '/out:' + probeExe,
+        pageProbe,
+        path.join(gen.launchPath, 'sandbox', 'csharp', 'SandboxTools', 'PageFile.cs'),
+      ],
+      { encoding: 'utf8' },
+    );
+    t.check(builtProbe.status === 0, 'PageFile sizing compiles (C# 5)', builtProbe.stdout + builtProbe.stderr);
+    const probed = spawnSync(probeExe, [], { encoding: 'utf8', timeout: 30000 });
+    t.equal(
+      probed.stdout.trim().split(/\r?\n/).join(','),
+      '12288,20480,0,11264,26624,133120',
+      'auto paging file keeps max(26 GB, 65% of C:) free, counting the current paging file as free',
     );
     const hostTools = path.join(t.dir('host-tools'), 'HostTools.exe');
     const builtHost = spawnSync(

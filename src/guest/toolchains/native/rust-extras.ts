@@ -28,23 +28,28 @@ export function resolveTargetDir(
   return { ...rust, targetDir: chosen.targetDir };
 }
 
+/** The sandbox-disk folder with one build folder per checkout when targetDir is "local" (the cargo shim reads it). */
+const localTargets = (): string => path.join(localDir, 'cargo-target');
+
 /** One summary line for the agent: where cargo builds. */
 export function targetSummary(rust: Toolchains['rust']): string {
   const target = cargoTarget(rust.targetDir);
   if (target) return 'rust builds: ' + target + ' (CARGO_TARGET_DIR)';
+  if (rust.targetDir === 'local')
+    return 'rust builds: ' + localTargets() + '\\<checkout>-<hash> on the sandbox disk, one per checkout';
   return rust.targetDir === 'shared'
     ? 'rust builds: target\\ in each project (shared with this PC)'
     : 'rust builds: target\\sandbox in each project (on the mapped workspace)';
 }
 
 /**
- * Where cargo builds: shared with the PC's target\, one on the sandbox's disk, or a path. "separate" sets no variable:
+ * Where cargo builds: shared with the PC's target\, one on the sandbox's disk, or a path. "separate" and "local"
+ * set no variable:
  * the cargo shim (sandbox/csharp/CargoShim.cs) gives every checkout its own target\sandbox, so git worktrees of several
  * agents never overwrite each other's builds.
  */
 const cargoTarget = (targetDir: Toolchains['rust']['targetDir']): string | null => {
-  if (targetDir === 'shared' || targetDir === 'separate') return null;
-  if (targetDir === 'local') return path.join(localDir, 'cargo-target');
+  if (targetDir === 'shared' || targetDir === 'separate' || targetDir === 'local') return null;
   return targetDir;
 };
 
@@ -142,6 +147,7 @@ export function rustCaches(rust: Toolchains['rust']): Record<string, string> {
   const target = cargoTarget(rust.targetDir);
   return {
     ...(target ? { CARGO_TARGET_DIR: target } : {}),
+    ...(rust.targetDir === 'local' ? { AGENT_CARGO_LOCAL_BASE: localTargets() } : {}),
     ...(process.env.SCCACHE_DIR ? {} : { SCCACHE_DIR: path.join(dataDir, 'cache', 'sccache') }),
   };
 }

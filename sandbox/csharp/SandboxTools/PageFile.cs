@@ -11,8 +11,11 @@ public static class SandboxPageFile
     private const long BytesPerMb = 1048576L;
     // The same name Windows uses at startup; for the existing file the call changes the size in place.
     private const string PagingFile = @"\??\C:\pagefile.sys";
-    // Kept free on the sandbox's disk for everything else, and the smallest size worth setting.
-    private const long KeepFreeMb = 8192;
+    // Kept free on the sandbox's disk for everything else (builds, temp copies, caches): the larger of this and 65% of
+    // the disk. 26 GB is the 25 GB Rust needs free on C: for its local build folder (LOCAL_TARGET_MIN_BYTES in
+    // src/shared/memory/policy.ts) plus 1 GB, so the paging file never pushes builds onto the mapped workspace.
+    private const long KeepFreeMinimumMb = 26624;
+    private const long KeepFreePercent = 65;
     private const int MinimumMb = 1024;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -42,10 +45,31 @@ public static class SandboxPageFile
         return (long)(status.TotalPhys / (ulong)BytesPerMb);
     }
 
-    /// <summary>Fixed paging file size capped by assigned RAM and available C: disk while keeping 8 GB free.</summary>
-    public static int AutoSizeMb(long guestRamMb, long availableFreeBytes)
+    /// <summary>The MB that stay free on a disk of this size after the paging file: max(26 GB, 65% of the disk).</summary>
+    public static long KeepFreeMb(long totalBytes)
     {
-        long diskMb = availableFreeBytes / BytesPerMb - KeepFreeMb;
+        return Math.Max(KeepFreeMinimumMb, totalBytes / BytesPerMb * KeepFreePercent / 100);
+    }
+
+    /// <summary>The size of the existing C:\pagefile.sys in bytes (0 when there is none): resized in place, so it counts as free.</summary>
+    public static long ExistingBytes()
+    {
+        try
+        {
+            FileInfo file = new FileInfo(@"C:\pagefile.sys");
+            return file.Exists ? file.Length : 0;
+        }
+        catch (Exception)
+        {
+            // Unreadable: count it as nothing, which only makes the paging file smaller.
+            return 0;
+        }
+    }
+
+    /// <summary>Fixed paging file size capped by assigned RAM and C: space (free plus the current paging file) while keeping max(26 GB, 65%) free.</summary>
+    public static int AutoSizeMb(long guestRamMb, long availableFreeBytes, long totalBytes, long existingPageFileBytes)
+    {
+        long diskMb = (availableFreeBytes + existingPageFileBytes) / BytesPerMb - KeepFreeMb(totalBytes);
         long sizeMb = Math.Min(guestRamMb, diskMb);
         return sizeMb < MinimumMb ? 0 : (int)(sizeMb / 1024 * 1024);
     }
@@ -71,11 +95,12 @@ public static class SandboxPageFile
         public static extern int RtlNtStatusToDosError(int status);
     }
 
-    /// <summary>sizeMb, or less so 8 GB of C: stays free. Throws when that leaves less than 1 GB.</summary>
+    /// <summary>sizeMb, or less so max(26 GB, 65%) of C: stays free (the current paging file counts as free). Throws when that leaves less than 1 GB.</summary>
     public static int FitToDisk(int sizeMb)
     {
-        long freeMb = new DriveInfo("C").AvailableFreeSpace / BytesPerMb;
-        int size = (int)Math.Min(sizeMb, freeMb - KeepFreeMb);
+        DriveInfo drive = new DriveInfo("C");
+        long freeMb = (drive.AvailableFreeSpace + ExistingBytes()) / BytesPerMb;
+        int size = (int)Math.Min(sizeMb, freeMb - KeepFreeMb(drive.TotalSize));
         if (size < MinimumMb)
         {
             throw new InvalidOperationException("too little free disk.");

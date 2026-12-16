@@ -1,5 +1,6 @@
 // SandboxTools memory-log: the sandbox's memory state in C:\AgentData\logs\memory-<time>.log while it runs, every 30
-// seconds and every 5 when RAM or commit is above 60%, so a crash of Windows inside it leaves the last lines; and
+// seconds and every 5 when RAM or commit is above 60% (with the free space on C:, and a WARNING line under 3 GB),
+// so a crash of Windows inside it leaves the last lines; and
 // memory-pressure.txt (ok, high, critical) for agents to check before big builds. Bounded: 1 MB per file, newest 10.
 using System;
 using System.Collections.Generic;
@@ -15,7 +16,7 @@ using System.Threading;
 static class MemoryLog
 {
     public const string DefaultFolder = @"C:\AgentData\logs";
-    private const string Header = "time     | RAM used/total MB | commit used/limit MB | biggest processes (private MB)";
+    private const string Header = "time     | RAM used/total MB | commit used/limit MB | C: free/total MB | share write | biggest processes (private MB)";
     private const long MaxFileBytes = 1024 * 1024;
     private const int KeepFiles = 10;
     private const int Biggest = 5;
@@ -24,6 +25,10 @@ static class MemoryLog
     private const double HighShare = 0.6;
     private const double CriticalShare = 0.85;
     private const double BytesPerMb = 1024.0 * 1024.0;
+    // Below this much free space on C: the log gets a WARNING line (builds and temp copies fill the sandbox's disk).
+    private const long LowDiskMb = 3072;
+    // A write to the data share (where the log lives) slower than this gets a WARNING line.
+    private const long ShareStallMs = 2000;
 
     // MEMORYSTATUSEX.
     [StructLayout(LayoutKind.Sequential)]
@@ -81,6 +86,12 @@ static class MemoryLog
         return share >= CriticalShare ? "critical" : share >= HighShare ? "high" : "ok";
     }
 
+    /// <summary>True when C: has a known amount of free space under the warning limit (-1 means unknown).</summary>
+    public static bool IsLowDisk(long freeMb)
+    {
+        return freeMb >= 0 && freeMb < LowDiskMb;
+    }
+
     /// <summary>One line in the log and the pressure file; returns the level.</summary>
     private static string Sample(string folder, string log)
     {
@@ -96,17 +107,52 @@ static class MemoryLog
         double commitUsed = commitLimit - Math.Round(status.AvailPageFile / BytesPerMb);
         Process[] processes = Process.GetProcesses();
         DateTime now = DateTime.Now;
-        string line = string.Format(
-            CultureInfo.InvariantCulture,
-            "{0:HH:mm:ss} | {1}/{2} | {3}/{4} | {5} processes; {6}",
-            now, ramUsed, ramTotal, commitUsed, commitLimit, processes.Length, BiggestProcesses(processes));
-        File.AppendAllText(log, line + "\r\n", Encoding.Default);
+        long diskFreeMb = -1;
+        long diskTotalMb = -1;
+        try
+        {
+            DriveInfo drive = new DriveInfo("C");
+            diskFreeMb = (long)(drive.AvailableFreeSpace / BytesPerMb);
+            diskTotalMb = (long)(drive.TotalSize / BytesPerMb);
+        }
+        catch (Exception)
+        {
+            // C: unreadable for a moment: the line shows -1 and the sample goes on.
+        }
         string level = Level(ramUsed, ramTotal, commitUsed, commitLimit);
         string pressure = string.Format(
             CultureInfo.InvariantCulture,
-            "{0} {1:yyyy-MM-ddTHH:mm:ss} RAM {2}/{3} MB, commit {4}/{5} MB",
-            level, now, ramUsed, ramTotal, commitUsed, commitLimit);
+            "{0} {1:yyyy-MM-ddTHH:mm:ss} RAM {2}/{3} MB, commit {4}/{5} MB, C: free {6} MB",
+            level, now, ramUsed, ramTotal, commitUsed, commitLimit, diskFreeMb);
+        // The log folder is on the data share: how long a write there takes shows the share stalling.
+        Stopwatch timer = Stopwatch.StartNew();
         File.WriteAllText(Path.Combine(folder, "memory-pressure.txt"), pressure + "\r\n", Encoding.Default);
+        long shareMs = timer.ElapsedMilliseconds;
+        string line = string.Format(
+            CultureInfo.InvariantCulture,
+            "{0:HH:mm:ss} | {1}/{2} | {3}/{4} | {5}/{6} | share {7} ms | {8} processes; {9}",
+            now, ramUsed, ramTotal, commitUsed, commitLimit, diskFreeMb, diskTotalMb, shareMs, processes.Length, BiggestProcesses(processes));
+        File.AppendAllText(log, line + "\r\n", Encoding.Default);
+        if (IsLowDisk(diskFreeMb))
+        {
+            File.AppendAllText(
+                log,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0:HH:mm:ss} | WARNING: only {1} MB free on C: (under {2} MB); a full disk takes the sandbox down. Free space or stop builds.\r\n",
+                    now, diskFreeMb, LowDiskMb),
+                Encoding.Default);
+        }
+        if (shareMs > ShareStallMs)
+        {
+            File.AppendAllText(
+                log,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0:HH:mm:ss} | WARNING: writing to the data share took {1} ms (over {2} ms); the share is stalling.\r\n",
+                    now, shareMs, ShareStallMs),
+                Encoding.Default);
+        }
         return level;
     }
 

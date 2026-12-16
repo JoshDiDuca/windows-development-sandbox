@@ -69,7 +69,7 @@ static class Program
         }
     }
 
-    /// <summary>sandbox.pageFileMb: the paging file at full size now, keeping 8 GB of the disk free.</summary>
+    /// <summary>sandbox.pageFileMb: the paging file at full size now, keeping max(26 GB, 65%) of the disk free.</summary>
     static void PageFileCommand(Dictionary<string, string> options)
     {
         try
@@ -82,14 +82,17 @@ static class Program
             if (requested == "auto")
             {
                 long totalMb = SandboxPageFile.TotalMemoryMb();
-                int autoMb = SandboxPageFile.AutoSizeMb(totalMb, new DriveInfo("C").AvailableFreeSpace);
+                DriveInfo drive = new DriveInfo("C");
+                long keepMb = SandboxPageFile.KeepFreeMb(drive.TotalSize);
+                int autoMb = SandboxPageFile.AutoSizeMb(totalMb, drive.AvailableFreeSpace, drive.TotalSize, SandboxPageFile.ExistingBytes());
+                string disk = "C: is " + (drive.TotalSize / 1048576L) + " MB, " + (drive.AvailableFreeSpace / 1048576L) + " MB free, " + (SandboxPageFile.ExistingBytes() / 1048576L) + " MB of it the current paging file counted as free";
                 if (autoMb < 1024)
                 {
-                    Log("Auto paging file left Windows' default: less than 1 GB available after keeping 8 GB free on C:.");
+                    Log("Auto paging file left Windows' default: less than 1 GB available after keeping " + keepMb + " MB free on C: (" + disk + ").");
                     return;
                 }
                 SandboxPageFile.Set(autoMb);
-                Log("Paging file set to " + autoMb + " MB, fixed (sandbox.pageFileMb auto; capped at guest RAM and disk space).");
+                Log("Paging file set to " + autoMb + " MB, fixed (sandbox.pageFileMb auto; capped at guest RAM and disk space; " + disk + "; at least " + keepMb + " MB stays free).");
                 return;
             }
             int sizeMb;

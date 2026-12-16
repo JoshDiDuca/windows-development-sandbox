@@ -6,8 +6,17 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.33.0
 
+- **Faster boot.** Claude's settings, skills and plugins are copied without freezing the rest of the boot, and only what
+  changed is copied (about 20 s). On Unreal projects the Epic Games Launcher and DirectX install in the background
+  after the agent starts (about 40 s). Boot step times are now each step's own: a step that waited says what held it
+  up, and a call that froze every step is named in the log.
+- **Your project files are safer from the sandbox.** A `.gitignore` the sandbox edits or adds never reaches your
+  project (yours wins), so it cannot un-hide `.env` or key files. Files the sandbox deletes in the workspace view go to
+  a trash folder beside the view (kept 14 days), and a pass that would delete more than a quarter of the project
+  deletes nothing and says so. Folder deletes refuse a link anywhere on the path, and files the sandbox writes are
+  read with a size limit. The docs now say plainly that git "readonly"/"none" is a wrapper, not a wall.
 - **Menu and web UI fixes.** Detaching from a session (Ctrl+]) returns to the menu's session list instead of leaving
   it. Sessions of a closed or crashed sandbox are shown as ended in the menu and CLI (one launch-id filter, as the web
   already did). "Restart agents" acts on the highlighted session's project. A view-only web user now reads only the

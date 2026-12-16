@@ -592,6 +592,43 @@ export const bootRunnerSuite: Suite = {
       );
     }
     {
+      // The plan's Unreal steps: only the installers (after everything that stays in the foreground) wait for the gate.
+      const events: string[] = [];
+      const note = (name: string) => (env: ToolEnv) => {
+        events.push(name);
+        env.summary.push(name);
+      };
+      const steps = [
+        step('Visual Studio', { install: note('Visual Studio') }),
+        step('Unreal', { after: ['Visual Studio'], install: note('Unreal') }),
+        step('Unreal engines', { after: ['Unreal'], install: note('Unreal engines') }),
+        step('Unreal installers', { after: ['Unreal engines'], background: true, install: note('Unreal installers') }),
+        step('Rust', { after: ['Unreal'], install: note('Rust') }),
+      ];
+      t.equal(
+        [...backgroundNames(steps)],
+        ['Unreal installers'],
+        'only the Unreal installers step is a background step (nothing comes after it)',
+      );
+      const open = deferred();
+      const split = await runSplit(new StepScheduler(sink()), steps, {}, { gate: open.promise });
+      await settle();
+      t.check(
+        events.includes('Rust') && events.includes('Unreal engines') && !events.includes('Unreal installers'),
+        'Rust and the Unreal engines are done before the gate opens; the installers have not started',
+        events.join(','),
+      );
+      open.resolve();
+      const later = await split.later!;
+      const names = steps.map((s) => s.name);
+      const merged = mergeParts(names, new Map([...split.now, ...later]), { environment: {}, bin: 'bin' });
+      t.check(
+        events[events.length - 1] === 'Unreal installers' && merged.summary.join(',') === names.join(','),
+        'the installers run after the gate and the merged summary keeps plan order',
+        events.join(',') + ' / ' + merged.summary.join(','),
+      );
+    }
+    {
       // The first step finishes last: PATH order still follows the plan.
       const slow = deferred();
       const steps = [

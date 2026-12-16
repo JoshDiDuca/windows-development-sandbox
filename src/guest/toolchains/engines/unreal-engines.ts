@@ -127,6 +127,16 @@ export async function registerEngines(
   }
 }
 
+/** The launcher's LauncherInstalled.dat and manifests again (the launcher's installer may have reset them). */
+export function rewriteLauncherFiles(ctx: Pick<ToolCtx, 'pcInstalls'>): void {
+  try {
+    writePcLauncherItems(ctx.pcInstalls.items);
+    writeLauncherEntries(launcherEntries(sandboxEngines(ctx), ctx));
+  } catch (e) {
+    warn("Unreal: the Epic Games Launcher's LauncherInstalled.dat was left as it is (" + errMsg(e) + ')');
+  }
+}
+
 /**
  * While the sandbox runs (the daemon, every few minutes): saves what the launcher learned about engines it installed
  * on the data disk and, when something is new, registers them and lists them for the Unreal page.

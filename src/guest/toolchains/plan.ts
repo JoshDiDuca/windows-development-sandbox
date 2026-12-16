@@ -14,7 +14,7 @@ import { setupCpp } from './native/cpp.js';
 import { setupDotnet } from './native/dotnet.js';
 import { setupMesa } from './native/mesa.js';
 import { setupMsvc } from './native/msvc/index.js';
-import { fetchDirectX, setupUnreal } from './native/unreal.js';
+import { fetchUnrealInstallers, setupUnreal, setupUnrealInstallers } from './native/unreal.js';
 import { setupUnrealEngines } from './engines/unreal-engines.js';
 import { fetchRustupInit, setupRust } from './native/rust.js';
 import { setupNode } from './languages/node.js';
@@ -105,7 +105,6 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       enabled: unreal,
       shared: true,
       after: ['Visual Studio'],
-      ...ahead(() => fetchDirectX(config.unreal)),
       install: (env) => setupUnreal(env, config.unreal, ctx),
     },
     // Each project's engine (its .uproject's EngineAssociation) on its PATH: not shared, a project that joins later
@@ -115,6 +114,17 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       enabled: unreal,
       after: ['Unreal'],
       install: (env) => setupUnrealEngines(env, config.unreal, ctx),
+    },
+    // The DirectX runtime and the Epic Games Launcher (real installers, every boot): after everything that stays in
+    // the foreground, in the background once the agent has started. Nothing else needs the launcher program.
+    {
+      name: 'Unreal installers',
+      enabled: unreal && config.unreal.acceptLicense,
+      shared: true,
+      after: ['Unreal engines'],
+      background: deferred,
+      ...ahead(() => fetchUnrealInstallers(config.unreal)),
+      install: (env) => setupUnrealInstallers(env, config.unreal, ctx),
     },
     {
       name: 'MSVC',

@@ -28,6 +28,7 @@ import { loginGithub, prepareGithubFolder } from '../setup/github-token.js';
 import { applyServiceAccounts } from '../accounts/apply.js';
 import { devToolsFor } from '../devtools/registry.js';
 import { ensurePtyHost } from '../sessions/pty-host.js';
+import { trimKeptCaches } from '../toolchains/kept-caches.js';
 import { pruneToolLeftovers } from '../toolchains/leftovers.js';
 import { wanted } from '../toolchains/detect.js';
 import { configureVscode } from '../toolchains/tools/vscode.js';
@@ -411,6 +412,7 @@ export class Boot {
       prune: () => {
         pruneToolLeftovers();
       },
+      trimCaches: () => trimKeptCaches(session.toolchains),
     };
   }
 

@@ -174,8 +174,16 @@ export async function setupUnrealEngines(env: ToolEnv, config: Toolchains['unrea
   } catch (e) {
     warn('Unreal: registering the engines failed (' + errMsg(e) + '); Build.bat and RunUAT.bat still work from PATH');
   }
-  const ddc = config.derivedDataCache === 'persisted' ? mkdirp(DDC_DIR) : null;
-  Object.assign(env.vars, ddcVars(config.derivedDataCache, DDC_DIR));
+  // "pc": this PC's cache folder (mapped writable); when the PC could not hand it over, the sandbox keeps its own.
+  const pcDdc = ctx.pcInstalls.items.find((i) => i.kind === 'unreal-ddc')?.guest ?? null;
+  const ddcMode = config.derivedDataCache === 'pc' && !pcDdc ? 'persisted' : config.derivedDataCache;
+  if (ddcMode !== config.derivedDataCache)
+    log(
+      "Unreal: this PC's derived data cache is not mapped (see the launch notes); using the sandbox's own kept cache",
+    );
+  const ddcDir = ddcMode === 'pc' && pcDdc ? pcDdc : DDC_DIR;
+  const ddc = ddcMode === 'local' ? null : ddcMode === 'persisted' ? mkdirp(DDC_DIR) : ddcDir;
+  Object.assign(env.vars, ddcVars(ddcMode, ddcDir));
   if (engine) {
     env.prepend.push(...engineToolDirs(engine.dir, DISK));
     env.append.push(...engineExtraDirs(engine.dir, DISK));
@@ -198,7 +206,7 @@ export async function setupUnrealEngines(env: ToolEnv, config: Toolchains['unrea
       ...s.projects.filter((p) => p.workspace.toLowerCase() !== workspace.toLowerCase()),
       { workspace, engine: engine?.dir ?? null, reason: choice.reason },
     ].slice(-64),
-    ddc: { mode: config.derivedDataCache, dir: ddc },
+    ddc: { mode: ddcMode, dir: ddc },
     vaults: ctx.pcInstalls.items.filter((i) => i.kind === 'unreal-vault').map((i) => i.guest),
     mcpUrl: mcp ?? (ctx.duringSession ? s.mcpUrl : null),
   }));

@@ -115,7 +115,11 @@ export function unrealGuideLines(
         ? '; debug a crash with `cdb -z "<UEMinidump.dmp>" -c "!analyze -v;q"` (attach: `cdb -p <pid>`; windbg is on PATH too)'
         : '') +
       '. The editor needs a GPU (vGPU); builds, -nullrhi tests and cooking do not.' +
-      (status.ddc.dir ? ' Derived data cache: `' + status.ddc.dir + '` (kept).' : ''),
+      (status.ddc.dir
+        ? ' Derived data cache: `' +
+          status.ddc.dir +
+          (status.ddc.mode === 'pc' ? "` (this PC's own cache, shared with its editor)." : '` (kept).')
+        : ''),
   );
   if (extras.mixamo) lines.push(...mixamoGuideLines(extras.mixamo));
   if (status.mcpUrl)

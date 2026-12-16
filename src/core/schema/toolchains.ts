@@ -119,9 +119,17 @@ export const ToolchainsSchema = z.strictObject({
         'Engines the Epic Games Launcher installs go to tools\\unreal\\engines (kept between sandboxes, 40-60 GB each) and are registered with the launcher again every boot. Off: they go on the sandbox disk and are lost when it closes. Engines installed on this PC can be mapped instead (pcInstalls.unrealEngines).',
       ),
     derivedDataCache: z
-      .enum(['persisted', 'local'])
+      .enum(['pc', 'persisted', 'local'])
       .describe(
-        '"persisted": the engine\'s local derived data cache (compiled shaders, 10-50 GB) in tools\\unreal\\ddc, kept between sandboxes. "local": Unreal\'s own place on the sandbox disk (rebuilt every boot).',
+        '"pc": this PC\'s own Unreal derived data cache (the folder UE-LocalDataCachePath names on this PC, else %LOCALAPPDATA%\\UnrealEngine\\Common\\DerivedDataCache; created when missing), shared with the sandbox so clearing it on the PC clears both; it falls back to "persisted" when that folder cannot be used. "persisted": the engine\'s local derived data cache (compiled shaders, 10-50 GB) in tools\\unreal\\ddc, kept between sandboxes. "local": Unreal\'s own place on the sandbox disk (rebuilt every boot).',
+      ),
+    derivedDataCacheMaxGb: z
+      .number()
+      .int()
+      .min(0)
+      .max(100000)
+      .describe(
+        'The most the derived data cache may hold (GB, "pc" or "persisted"). Each boot deletes what has not been used for 30 days, then the least recently used files until it fits. Unreal makes the files again, so only build time is lost. 0: never trim.',
       ),
   }),
   unity: z.strictObject({
@@ -394,6 +402,14 @@ export const ToolchainsSchema = z.strictObject({
       'uv (fast Python package and tool manager; claude-mem needs it for its search index).',
       'uv.lock, a [tool.uv] pyproject.toml, toolchains.python.tools, or an agent installed with uv',
     ),
+    cacheMaxGb: z
+      .number()
+      .int()
+      .min(0)
+      .max(100000)
+      .describe(
+        "The most uv's package cache (tools\\uv-cache, kept between sandboxes) may hold (GB). Each boot over it runs `uv cache prune`, then `uv cache clean` if that is not enough. Packages download again when needed. 0: never trim.",
+      ),
   }),
   vcRuntime: toggle(
     'Microsoft Visual C++ runtime for tools that need it (a real installer, so it runs on every boot, ~15 s). PHP installs it regardless.',

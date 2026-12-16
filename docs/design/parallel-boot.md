@@ -96,6 +96,9 @@ boot (today's non-`soft` calls). Soft = today's `soft()`.
   an msvc host). Then re-merge env in plan order, re-run `persistEnvironment` (additive), `saveBootEnv`,
   `saveProjectStatus`, `writeGuides`.
 - `prune` [B]: `pruneToolLeftovers`.
+- `trimCaches` [B], after `toolchainsLater` (the Unreal step has then written which cache folder is in use):
+  `trimKeptCaches` keeps the Unreal derived data cache and uv's cache under their caps (`shared/io/cache-trim.ts`,
+  one `heavy` slot per cache, one log line each).
 
 Deferral is OFF (today's behaviour, VS foreground) when: `session.vpn` is set (kill switch would cut VS), 
 `network.allowOnly` is set (proxy refuses Microsoft hosts), dry-run, or `duringSession()` (daemon runs the plan for

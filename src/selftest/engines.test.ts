@@ -290,6 +290,11 @@ export const enginesSuite: Suite = {
       { 'UE-LocalDataCachePath': 'C:\\AgentData\\tools\\unreal\\ddc' },
       'persisted: UE-LocalDataCachePath on the data disk',
     );
+    t.equal(
+      ddcVars('pc', 'C:\\PcInstalls\\unreal\\DDC'),
+      { 'UE-LocalDataCachePath': 'C:\\PcInstalls\\unreal\\DDC' },
+      "pc: this PC's folder",
+    );
     t.equal(ddcVars('local', 'x'), {}, "local: Unreal's own place");
     t.check(!hasMcpPlugin(source, DISK) && !hasMcpPlugin(installed, DISK), 'before 5.8: no editor MCP server');
     const ue58 = engineAt(makeEngine(t.dir('ue58'), [5, 8, 0], true, true), 'pc', false, DISK)!;

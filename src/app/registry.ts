@@ -98,6 +98,7 @@ import {
 import {
   forgetEngineFolderRun,
   openEpicLauncherRun,
+  clearUnrealCacheRun,
   registerEngineFolderRun,
   unrealOverviewRun,
 } from './features/unreal/index.js';
@@ -203,6 +204,7 @@ export const IMPLEMENTATIONS: readonly Implementation<AnyDefinition, AppContext>
   registerEngineFolderRun,
   forgetEngineFolderRun,
   openEpicLauncherRun,
+  clearUnrealCacheRun,
   unityOverviewRun,
   openUnityHubRun,
   unitySignInRun,

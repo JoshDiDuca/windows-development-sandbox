@@ -8,6 +8,8 @@ import { DEFAULTS } from '../core/config/index.js';
 import { decideToolchains, LICENSED_TOOLCHAINS } from '../core/detect/index.js';
 import { applyOverrides, normalizeOverrides, OFF_IS_SAFER } from '../core/local-config/index.js';
 import { LocalOverridesSchema } from '../core/schema/index.js';
+import { bytesOfGb, emptyCache, planTrim, scanCache, trimCache } from '../shared/io/index.js';
+import { pcDdcDir } from '../host/pc-installs/unreal-ddc.js';
 import { discoverPcInstalls, type PcInstallSource } from '../host/pc-installs/index.js';
 import { generateSandbox } from '../host/launch/index.js';
 import { isValidGuestPath, PC_INSTALLS_GUEST, type PcInstall } from '../shared/paths/index.js';
@@ -179,6 +181,103 @@ export const pcInstallsSuite: Suite = {
         !merged.toolchains.msvc.acceptLicense &&
         !merged.toolchains.android.acceptLicense,
       'a project asking to accept a licence leaves it unaccepted',
+    );
+
+    t.section("this PC's derived data cache and the size caps");
+    const pcOf = (extra: object): Parameters<typeof pcDdcDir>[0] => ({
+      localAppData: '',
+      appData: '',
+      programData: '',
+      ...extra,
+    });
+    const made: string[] = [];
+    const files = { isDir: (d: string) => made.includes(d), mkdirp: (d: string) => void made.push(d) };
+    const byVar = pcDdcDir(pcOf({ env: { 'UE-LocalDataCachePath': 'D:\\UE\\DDC' } }), files);
+    t.equal(
+      'dir' in byVar ? byVar.dir : '',
+      'D:\\UE\\DDC',
+      'UE-LocalDataCachePath on the PC names the shared folder (created when missing)',
+    );
+    const bySaved = pcDdcDir(pcOf({ userVariable: () => 'E:\\Cache' }), files);
+    t.equal('dir' in bySaved ? bySaved.dir : '', 'E:\\Cache', 'the saved user variable counts too');
+    const byDefault = pcDdcDir(pcOf({ localAppData: 'C:\\Users\\me\\AppData\\Local' }), files);
+    t.equal(
+      'dir' in byDefault ? byDefault.dir : '',
+      'C:\\Users\\me\\AppData\\Local\\UnrealEngine\\Common\\DerivedDataCache',
+      'without the variable: the default folder in local app data',
+    );
+    t.check(
+      'problem' in pcDdcDir(pcOf({ env: { 'UE-LocalDataCachePath': 'relative\\x' } }), files),
+      'a relative variable is refused',
+    );
+    t.check(
+      'problem' in pcDdcDir(pcOf({}), files),
+      'no variable and no local app data: a problem, so the sandbox keeps its own',
+    );
+    const mapped = discoverPcInstalls(
+      { ...DEFAULTS.pcInstalls },
+      { packageRoot: t.packageRoot, storageRoot: f.baseConfig.storage.root, unrealDdc: true },
+      pcOf({ env: { 'UE-LocalDataCachePath': t.dir('pc-ddc') } }),
+    );
+    const ddc = mapped.mappings.find((m) => m.guest === PC_INSTALLS_GUEST + '\\unreal\\DDC');
+    t.check(ddc !== undefined && !ddc.readOnly, 'the cache maps at C:\\PcInstalls\\unreal\\DDC');
+
+    const DAY = 86400000;
+    const now = Date.now();
+    const cf = (name: string, mb: number, daysAgo: number): { path: string; bytes: number; usedMs: number } => ({
+      path: name,
+      bytes: mb * 1048576,
+      usedMs: now - daysAgo * DAY,
+    });
+    const plan = planTrim([cf('old', 1, 40), cf('a', 10, 5), cf('b', 10, 3), cf('c', 10, 1)], {
+      maxBytes: 20 * 1048576,
+      maxAgeMs: 30 * DAY,
+      now,
+    });
+    t.equal(
+      plan.map((f) => f.path),
+      ['old', 'a'],
+      'trim: files unused for 30 days go, then the least recently used until it fits',
+    );
+    const cacheDir = t.dir('ddc-trim');
+    for (const [name, mb, daysAgo] of [
+      ['old.bin', 1, 40],
+      ['mid.bin', 3, 5],
+      ['new.bin', 3, 1],
+    ] as const) {
+      const file = path.join(cacheDir, 'sub', name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, Buffer.alloc(mb * 1048576));
+      const when = new Date(Date.now() - daysAgo * DAY);
+      fs.utimesSync(file, when, when);
+    }
+    const trimmed = trimCache(cacheDir, { maxBytes: 4 * 1048576, maxAgeMs: 30 * DAY, now: Date.now() });
+    t.check(
+      trimmed.removedFiles === 2 &&
+        !fs.existsSync(path.join(cacheDir, 'sub', 'old.bin')) &&
+        !fs.existsSync(path.join(cacheDir, 'sub', 'mid.bin')) &&
+        fs.existsSync(path.join(cacheDir, 'sub', 'new.bin')),
+      'trimCache deletes the old and least recently used files only',
+      JSON.stringify(trimmed),
+    );
+    t.equal(bytesOfGb(1), 1073741824, 'a GB is 1024^3 bytes');
+    const outside = t.dir('ddc-outside');
+    fs.writeFileSync(path.join(outside, 'keep.txt'), 'x');
+    let linked = false;
+    try {
+      fs.symlinkSync(outside, path.join(cacheDir, 'link'), 'junction');
+      linked = true;
+    } catch {
+      // No links on this folder: the check below still holds for plain files.
+    }
+    const cleared = emptyCache(cacheDir);
+    t.check(
+      fs.existsSync(path.join(outside, 'keep.txt')) && fs.readdirSync(cacheDir).length === 0 && cleared.problems === 0,
+      'emptyCache empties the folder and never follows a link' + (linked ? '' : ' (no link could be made here)'),
+    );
+    t.check(
+      scanCache(path.join(cacheDir, 'missing')).files.length === 0,
+      'a missing cache folder is empty, not an error',
     );
   },
 };

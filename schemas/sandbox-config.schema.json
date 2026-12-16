@@ -607,10 +607,17 @@
             "derivedDataCache": {
               "type": "string",
               "enum": [
+                "pc",
                 "persisted",
                 "local"
               ],
-              "description": "\"persisted\": the engine's local derived data cache (compiled shaders, 10-50 GB) in tools\\unreal\\ddc, kept between sandboxes. \"local\": Unreal's own place on the sandbox disk (rebuilt every boot)."
+              "description": "\"pc\": this PC's own Unreal derived data cache (the folder UE-LocalDataCachePath names on this PC, else %LOCALAPPDATA%\\UnrealEngine\\Common\\DerivedDataCache; created when missing), shared with the sandbox so clearing it on the PC clears both; it falls back to \"persisted\" when that folder cannot be used. \"persisted\": the engine's local derived data cache (compiled shaders, 10-50 GB) in tools\\unreal\\ddc, kept between sandboxes. \"local\": Unreal's own place on the sandbox disk (rebuilt every boot)."
+            },
+            "derivedDataCacheMaxGb": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "description": "The most the derived data cache may hold (GB, \"pc\" or \"persisted\"). Each boot deletes what has not been used for 30 days, then the least recently used files until it fits. Unreal makes the files again, so only build time is lost. 0: never trim."
             }
           },
           "additionalProperties": false
@@ -1255,6 +1262,12 @@
                 }
               ],
               "description": "uv (fast Python package and tool manager; claude-mem needs it for its search index). true, false, or \"auto\" = only when the project has uv.lock, a [tool.uv] pyproject.toml, toolchains.python.tools, or an agent installed with uv."
+            },
+            "cacheMaxGb": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "description": "The most uv's package cache (tools\\uv-cache, kept between sandboxes) may hold (GB). Each boot over it runs `uv cache prune`, then `uv cache clean` if that is not enough. Packages download again when needed. 0: never trim."
             }
           },
           "additionalProperties": false

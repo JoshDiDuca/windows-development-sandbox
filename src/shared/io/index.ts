@@ -7,3 +7,4 @@ export * from './bounded.js';
 export * from './text.js';
 export * from './disk.js';
 export * from './rotate-log.js';
+export * from './cache-trim.js';

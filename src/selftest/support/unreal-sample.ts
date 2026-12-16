@@ -43,6 +43,7 @@ export const UNREAL_SAMPLE: UnrealOverview = {
   },
   debugger: 'C:\\AgentData\\tools\\visualstudio\\persist\\WindowsKits10\\Debuggers\\x64\\cdb.exe',
   ddc: 'C:\\AgentData\\tools\\unreal\\ddc',
+  ddcShared: false,
   mcpUrl: null,
   pc: {
     setting: 'auto',
@@ -81,7 +82,8 @@ export const UNREAL_SAMPLE: UnrealOverview = {
     enabled: 'auto',
     acceptLicense: true,
     persistEngines: true,
-    derivedDataCache: 'persisted',
+    derivedDataCache: 'pc',
+    derivedDataCacheMaxGb: 20,
     visualStudio: 'full',
   },
 };

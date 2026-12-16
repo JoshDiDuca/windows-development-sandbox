@@ -291,6 +291,16 @@ export const BOOT_TASKS = [
     writes: [],
     reads: [],
   },
+  {
+    id: 'trimCaches',
+    stage: 3,
+    title: 'Trimming kept caches',
+    after: ['toolchainsLater'],
+    critical: false,
+    background: true,
+    writes: [],
+    reads: [],
+  },
 ] as const satisfies readonly (BootTaskDef & BootTaskInfo)[];
 
 export type BootTaskId = (typeof BOOT_TASKS)[number]['id'];

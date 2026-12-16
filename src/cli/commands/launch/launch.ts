@@ -272,6 +272,7 @@ class Launcher {
       packageRoot: ctx.packageRoot,
       storageRoot: ctx.storageRoot,
       unrealOn: toolchainsOn.has('unreal'),
+      unrealDdc: toolchainsOn.has('unreal') && ctx.loaded.config.toolchains.unreal.derivedDataCache === 'pc',
       unityOn: toolchainsOn.has('unity'),
     });
     // Total RAM and commit limit provide a stable auto-memory ceiling; current commit only blocks unsafe launches.
@@ -303,7 +304,9 @@ class Launcher {
     for (const note of notes) console.log(note);
     if (generated.memoryNote) console.log(c.yellow(generated.memoryNote));
     if (!generated.bootConfig.sandbox.pressureResponse)
-      console.log(c.yellow('Sandbox pressure response is off; low host memory will not slow sandbox builds automatically.'));
+      console.log(
+        c.yellow('Sandbox pressure response is off; low host memory will not slow sandbox builds automatically.'),
+      );
     if (generated.bootConfig.sandbox.vGpu)
       console.log(c.yellow(vgpuWarning(vgpuSource(ctx.loaded.config.sandbox.vGpu))));
     const risk = hostMemory ? pageFileRisk(hostMemory, generated.memoryMb) : null;

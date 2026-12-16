@@ -63,6 +63,7 @@ export const UnrealOverviewSchema = z.object({
   }),
   debugger: z.string().nullable().describe('cdb.exe, when the debuggers are there'),
   ddc: z.string().nullable().describe('The derived data cache folder, when it is kept'),
+  ddcShared: z.boolean().describe("The derived data cache is this PC's own (shared with its Unreal editor)"),
   mcpUrl: z.string().nullable().describe("The editor's MCP server address"),
   pc: z.object({
     setting: z.string().describe('pcInstalls.unrealEngines'),
@@ -78,6 +79,7 @@ export const UnrealOverviewSchema = z.object({
     acceptLicense: z.boolean(),
     persistEngines: z.boolean(),
     derivedDataCache: z.string(),
+    derivedDataCacheMaxGb: z.number(),
     visualStudio: z.string(),
   }),
 });
@@ -126,12 +128,26 @@ export const openEpicLauncher = defineOperation({
   cli: { name: 'unreal', action: 'launcher' },
 });
 
+export const clearUnrealCache = defineOperation({
+  id: 'unreal.clearCache',
+  title: 'Clear the Unreal derived data cache',
+  summary:
+    "delete the derived data cache the sandbox uses (this PC's own Unreal cache, or the one kept on the data disk); Unreal rebuilds it, so only build time is lost",
+  input: z.object({}),
+  output: MessageSchema,
+  access: 'owner',
+  danger: true,
+  text: (o) => o.message,
+  cli: { name: 'unreal', action: 'clear-cache', yes: 'clear it without asking' },
+});
+
 const SETTINGS: readonly [string, string][] = [
   ['toolchains.unreal.enabled', 'Unreal set-up'],
   ['toolchains.unreal.acceptLicense', 'Licence accepted'],
   ['toolchains.unreal.visualStudio', 'Visual Studio'],
   ['toolchains.unreal.persistEngines', 'Engines on the data disk'],
   ['toolchains.unreal.derivedDataCache', 'Derived data cache'],
+  ['toolchains.unreal.derivedDataCacheMaxGb', 'Derived data cache cap (GB)'],
   ['pcInstalls.unrealEngines', "This PC's engines"],
   ['pcInstalls.unrealAssets', "This PC's assets"],
 ];
@@ -315,6 +331,13 @@ function toolsSection(o: UnrealOverview): Section {
         id: 'ddc',
         label: 'Derived data cache',
         value: o.ddc ?? "Unreal's own place (rebuilt every sandbox)",
+        ...(o.ddc
+          ? {
+              description: o.ddcShared
+                ? "This PC's own Unreal cache, shared with its editor."
+                : 'Kept on the data disk.',
+            }
+          : {}),
         tone: o.ddc ? 'ok' : 'muted',
       },
       {
@@ -339,7 +362,10 @@ function toolsSection(o: UnrealOverview): Section {
           ]
         : []),
     ],
-    actions: [action(openEpicLauncher, {}, { key: 'o', verb: 'launcher' })],
+    actions: [
+      action(openEpicLauncher, {}, { key: 'o', verb: 'launcher' }),
+      action(clearUnrealCache, {}, { key: 'c', verb: 'clear cache' }),
+    ],
   };
 }
 
@@ -350,6 +376,7 @@ function settingsSection(o: UnrealOverview): Section {
     'toolchains.unreal.visualStudio': o.settings.visualStudio,
     'toolchains.unreal.persistEngines': o.settings.persistEngines ? 'yes' : 'no',
     'toolchains.unreal.derivedDataCache': o.settings.derivedDataCache,
+    'toolchains.unreal.derivedDataCacheMaxGb': String(o.settings.derivedDataCacheMaxGb),
     'pcInstalls.unrealEngines': o.pc.setting,
     'pcInstalls.unrealAssets': o.vault.setting,
   };
@@ -408,7 +435,7 @@ export const unrealView = defineView({
   title: 'Unreal Engine',
   summary: "Engines, which project uses which, this PC's engines and assets, Visual Studio and the debugger.",
   queries: { overview: unrealOverview },
-  operations: [registerEngineFolder, forgetEngineFolder, openEpicLauncher],
+  operations: [registerEngineFolder, forgetEngineFolder, openEpicLauncher, clearUnrealCache],
   pickers: [browseFolder],
   inputs: () => ({ overview: {} }),
   build: ({ overview }) => unrealPage(overview),

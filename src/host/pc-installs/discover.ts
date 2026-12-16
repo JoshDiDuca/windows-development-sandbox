@@ -15,6 +15,7 @@ import { steamInstalls } from './steam.js';
 import { unityInstalls } from './unity.js';
 import { unityAssets } from './unity-assets.js';
 import { unrealFolders, unrealInstalls } from './unreal.js';
+import { unrealDdc } from './unreal-ddc.js';
 import { unrealVault } from './unreal-vault.js';
 
 export type PcInstalls = Config['pcInstalls'];
@@ -27,6 +28,7 @@ export const PC_INSTALL_SOURCES: readonly PcInstallSource[] = [
   unrealFolders,
   unrealInstalls,
   unrealVault,
+  unrealDdc,
   steamInstalls,
   epicInstalls,
   unityInstalls,
@@ -41,6 +43,8 @@ export interface DiscoverOptions {
   readonly unrealOn?: boolean;
   /** This launch sets the sandbox up for Unity ("auto" maps this PC's editors and Asset Store downloads then). */
   readonly unityOn?: boolean;
+  /** toolchains.unreal.derivedDataCache is "pc": this PC's Unreal cache is mapped writable. */
+  readonly unrealDdc?: boolean;
 }
 
 export interface DiscoveredInstalls {
@@ -63,6 +67,7 @@ function wantedOf(
   setting: PcInstallSource['setting'],
   on: { readonly unreal: boolean; readonly unity: boolean },
 ): boolean | (string | number)[] {
+  if (setting === 'derivedDataCache') return false;
   const value = s[setting];
   if (value !== 'auto') return value;
   const follows = AUTO_FOLLOWS[setting];
@@ -74,13 +79,20 @@ export function discoverPcInstalls(s: PcInstalls, o: DiscoverOptions, pc: PcEnv 
   const items: Omit<PcInstall, 'host'>[] = [];
   const notes: string[] = [];
   for (const source of o.sources ?? PC_INSTALL_SOURCES) {
-    const wanted = wantedOf(s, source.setting, { unreal: o.unrealOn === true, unity: o.unityOn === true });
+    const wanted =
+      source.setting === 'derivedDataCache'
+        ? o.unrealDdc === true
+        : wantedOf(s, source.setting, { unreal: o.unrealOn === true, unity: o.unityOn === true });
     if (wanted === false || (Array.isArray(wanted) && !wanted.length)) continue;
     let found: PcInstall[] = [];
     try {
       found = source.find(wanted, pc);
     } catch (e) {
-      notes.push('pcInstalls.' + source.setting + ': could not look on this PC (' + errMsg(e) + ').');
+      notes.push(
+        source.setting === 'derivedDataCache'
+          ? "Unreal derived data cache: this PC's folder is not used, the sandbox keeps its own (" + errMsg(e) + ').'
+          : 'pcInstalls.' + source.setting + ': could not look on this PC (' + errMsg(e) + ').',
+      );
       continue;
     }
     for (const install of found) {

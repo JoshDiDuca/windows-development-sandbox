@@ -33,7 +33,7 @@ export function parseRegValue(text: string, name: string): string | null {
 
 /** A variable of this Windows user's saved environment, read with reg.exe (by its full path); null when unset. */
 function savedUserVariable(name: string): string | null {
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,100}$/.test(name)) return null;
+  if (!/^[A-Za-z_][A-Za-z0-9_-]{0,100}$/.test(name)) return null;
   refuseInSelfTest("read this PC's saved environment");
   const r = spawnSync(SYSTEM.reg(), ['query', 'HKCU\\Environment', '/v', name], {
     encoding: 'utf8',

@@ -73,9 +73,22 @@ they hold many DLLs that other programs would otherwise load. `UE_ROOT` is the e
 
 ## The derived data cache
 
-`toolchains.unreal.derivedDataCache` (default `"persisted"`) moves the engine's local derived data cache (compiled
-shaders; 10-50 GB) to `tools\unreal\ddc` on the data disk via `UE-LocalDataCachePath`, so later sandboxes do not
-rebuild it. `"local"` leaves Unreal's own place on the sandbox's disk (rebuilt every boot).
+`toolchains.unreal.derivedDataCache` chooses where Unreal's local derived data cache (compiled shaders; 10-100 GB) lives:
+
+- `"pc"` (default): this PC's own cache, so the PC's editor and the sandbox share one and clearing it on the PC clears
+  both. The folder is `UE-LocalDataCachePath` on this PC (saved user or machine environment) if set, else
+  `%LOCALAPPDATA%\UnrealEngine\Common\DerivedDataCache` of the user who launches (created when missing). It is mapped
+  writable at `C:\PcInstalls\unreal\DDC` and the sandbox sets `UE-LocalDataCachePath` to it. When the folder cannot be
+  used the launch notes say why and the sandbox keeps its own cache (`"persisted"`).
+- `"persisted"`: `tools\unreal\ddc` on the data disk, kept between sandboxes.
+- `"local"`: Unreal's own place on the sandbox's disk (rebuilt every boot).
+
+`toolchains.unreal.derivedDataCacheMaxGb` (default 20; 0 = never) keeps the `"pc"` or `"persisted"` folder small: each
+boot, in the background, the sandbox deletes files not used for 30 days, then the least recently used until the folder
+fits (links are never followed). Only the sandbox trims, so a shared `"pc"` folder is trimmed from one side. Unreal
+makes the files again, so only build time is lost. `sandbox unreal clear-cache` (also a button on the Unreal page and
+menu) empties the cache in use after asking. uv's package cache has the same cap, `toolchains.uv.cacheMaxGb` (default
+10), trimmed with `uv cache prune` and then `uv cache clean`.
 
 ## Vault assets (Fab and Marketplace)
 

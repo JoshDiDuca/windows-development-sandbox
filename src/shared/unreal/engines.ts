@@ -407,10 +407,11 @@ export function engineVars(engine: UnrealEngine): Record<string, string> {
 
 /**
  * The derived data cache: UE-LocalDataCachePath moves the local cache (and from 5.4 the Zen store, in its Zen
- * subfolder) out of the engine and off the sandbox's disk. "local" leaves Unreal's own place (the sandbox's disk).
+ * subfolder) out of the engine and off the sandbox's disk: "pc" is this PC's own cache folder (mapped), "persisted" a
+ * folder on the data disk. "local" leaves Unreal's own place (the sandbox's disk).
  */
-export function ddcVars(mode: 'persisted' | 'local', ddcDir: string): Record<string, string> {
-  return mode === 'persisted' ? { 'UE-LocalDataCachePath': ddcDir } : {};
+export function ddcVars(mode: 'pc' | 'persisted' | 'local', ddcDir: string): Record<string, string> {
+  return mode === 'local' ? {} : { 'UE-LocalDataCachePath': ddcDir };
 }
 
 /** The editor's MCP server (Unreal 5.8's ModelContextProtocol plugin): its default address. */

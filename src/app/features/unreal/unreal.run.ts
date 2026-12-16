@@ -2,6 +2,7 @@
 // with its schema and its text made safe), what this PC has that the next sandbox maps (its engines, the folders you
 // registered, the launcher's vault cache: bounded reads), registering an engine folder (pcInstalls.unrealEngineFolders)
 // and opening the Epic Games Launcher in the running sandbox (an exec request).
+import fs from 'node:fs';
 import path from 'node:path';
 import { humanBytes } from '../../../core/disk.js';
 import { assertNoLinks, errMsg, fail, safeText } from '../../../core/util/index.js';
@@ -15,8 +16,9 @@ import {
   pcSourceBuilds,
   unrealPcFiles,
 } from '../../../host/pc-installs/unreal.js';
+import { pcDdcDir } from '../../../host/pc-installs/unreal-ddc.js';
 import { PC_VAULT_FS, vaultDirs } from '../../../host/pc-installs/unreal-vault.js';
-import { readBoundedFile, readValid } from '../../../shared/io/index.js';
+import { emptyCache, gbText, readBoundedFile, readValid, scanCache } from '../../../shared/io/index.js';
 import { RunDir } from '../../../shared/channel/index.js';
 import {
   ORIGIN_LABELS,
@@ -30,6 +32,7 @@ import {
 import { implement } from '../../context.js';
 import { ConfigFile } from '../settings/index.js';
 import {
+  clearUnrealCache,
   forgetEngineFolder,
   openEpicLauncher,
   registerEngineFolder,
@@ -111,6 +114,7 @@ export function unrealOverviewOf(
     },
     debugger: sn(status?.debugger ?? null),
     ddc: sn(status?.ddc.dir ?? null),
+    ddcShared: status?.ddc.mode === 'pc',
     mcpUrl: sn(status?.mcpUrl ?? null),
     pc: { setting: settingText(config.pcInstalls.unrealEngines), engines: pc.engines, problem },
     vault: { setting: settingText(config.pcInstalls.unrealAssets), folders: pc.vault },
@@ -119,6 +123,7 @@ export function unrealOverviewOf(
       acceptLicense: config.toolchains.unreal.acceptLicense,
       persistEngines: config.toolchains.unreal.persistEngines,
       derivedDataCache: config.toolchains.unreal.derivedDataCache,
+      derivedDataCacheMaxGb: config.toolchains.unreal.derivedDataCacheMaxGb,
       visualStudio: config.toolchains.unreal.visualStudio,
     },
   };
@@ -259,5 +264,61 @@ export const openEpicLauncherRun = implement(openEpicLauncher, async (ctx, _inpu
   if (!result.ok && result.exitCode !== 1) fail('The sandbox could not open it: ' + safeText(result.message));
   return {
     message: 'The Epic Games Launcher opens in the sandbox window. Sign in once; engines install to the data disk.',
+  };
+});
+
+/** The derived data cache folder the sandbox uses, on this PC (or why there is none to clear). */
+export function ddcFolderOnPc(
+  mode: string,
+  dataPath: string,
+  pc: ReturnType<typeof pcEnv>,
+): { readonly dir: string; readonly what: string } | { readonly none: string } {
+  if (mode === 'local')
+    return {
+      none: 'The cache is on the sandbox\'s own disk (derivedDataCache "local"): it goes when the sandbox closes.',
+    };
+  if (mode === 'pc') {
+    const found = pcDdcDir(pc, {
+      isDir: (d) => fs.existsSync(d) && fs.lstatSync(d).isDirectory(),
+      mkdirp: () => undefined,
+    });
+    return 'dir' in found
+      ? { dir: found.dir, what: "this PC's own Unreal cache" }
+      : { none: "This PC's Unreal cache folder is not there yet, so there is nothing to clear." };
+  }
+  const dir = path.join(dataPath, 'tools', 'unreal', 'ddc');
+  try {
+    assertNoLinks(dataPath, dir);
+  } catch (e) {
+    return { none: errMsg(e) };
+  }
+  return fs.existsSync(dir)
+    ? { dir, what: 'the cache kept on the data disk' }
+    : { none: 'The kept cache is empty already.' };
+}
+
+export const clearUnrealCacheRun = implement(clearUnrealCache, async (ctx, _input, io) => {
+  requireOnPc('unreal clear-cache');
+  const target = ddcFolderOnPc(ctx.loaded.config.toolchains.unreal.derivedDataCache, ctx.dataPath, pcEnv());
+  if ('none' in target) return { message: target.none };
+  io.progress('Measuring ' + target.dir + '…');
+  const size = scanCache(target.dir).bytes;
+  const running = isSandboxRunning() ? ' A sandbox is running: files it is using stay until it stops.' : '';
+  const ok = await io.confirm({
+    title: 'Delete ' + gbText(size) + ' of ' + target.what + ' (' + target.dir + ')?' + running,
+    danger: true,
+    yes: 'Clear it',
+  });
+  if (!ok) return { message: 'Nothing changed.' };
+  io.progress('Deleting…');
+  const done = emptyCache(target.dir);
+  return {
+    message:
+      'Cleared ' +
+      gbText(done.freedBytes) +
+      ' of ' +
+      target.what +
+      (done.problems ? ' (' + done.problems + ' entries are in use and stay)' : '') +
+      '. Unreal builds it again when needed.',
   };
 });

@@ -180,7 +180,8 @@
       "components": [],
       "visualStudio": "full",
       "persistEngines": true,
-      "derivedDataCache": "persisted"
+      "derivedDataCache": "pc",
+      "derivedDataCacheMaxGb": 20
     },
     "unity": {
       "enabled": "auto",
@@ -297,7 +298,8 @@
       "enabled": "auto"
     },
     "uv": {
-      "enabled": "auto"
+      "enabled": "auto",
+      "cacheMaxGb": 10
     },
     "vcRuntime": {
       "enabled": false

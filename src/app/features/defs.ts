@@ -78,6 +78,7 @@ import {
 import {
   forgetEngineFolder,
   openEpicLauncher,
+  clearUnrealCache,
   registerEngineFolder,
   unrealOverview,
   unrealView,
@@ -175,6 +176,7 @@ export const OPERATIONS = [
   registerEngineFolder,
   forgetEngineFolder,
   openEpicLauncher,
+  clearUnrealCache,
   openUnityHub,
   unitySignIn,
   addEditorBridge,

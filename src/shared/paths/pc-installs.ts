@@ -6,7 +6,7 @@
 export const PC_INSTALLS_GUEST = 'C:\\PcInstalls';
 
 export type PcInstallKind =
-  'steam-game' | 'steam-library' | 'epic-game' | 'unreal' | 'unreal-vault' | 'unity' | 'unity-assets';
+  'steam-game' | 'steam-library' | 'epic-game' | 'unreal' | 'unreal-vault' | 'unreal-ddc' | 'unity' | 'unity-assets';
 
 export interface PcInstall {
   readonly kind: PcInstallKind;
@@ -48,6 +48,7 @@ const AREA: Readonly<Record<PcInstallKind, string>> = {
   'epic-game': 'epic',
   unreal: 'unreal',
   'unreal-vault': 'unreal',
+  'unreal-ddc': 'unreal',
   unity: 'unity',
   'unity-assets': 'unity',
 };

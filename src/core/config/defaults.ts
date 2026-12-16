@@ -102,7 +102,8 @@ export const DEFAULTS: Config = {
       components: [],
       visualStudio: 'full',
       persistEngines: true,
-      derivedDataCache: 'persisted',
+      derivedDataCache: 'pc',
+      derivedDataCacheMaxGb: 20,
     },
     unity: {
       enabled: 'auto',
@@ -157,7 +158,7 @@ export const DEFAULTS: Config = {
     pwsh: { enabled: 'auto' },
     cli: { gh: 'auto', zstd: false, openssl: 'auto' },
     bun: { enabled: 'auto' },
-    uv: { enabled: 'auto' },
+    uv: { enabled: 'auto', cacheMaxGb: 10 },
     vcRuntime: { enabled: false },
     mesa: { enabled: false, vulkan: false },
     vscode: { enabled: 'auto', setup: true, recommended: true, extensions: [] },

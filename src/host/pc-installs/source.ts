@@ -12,7 +12,9 @@ export interface PcInstallSource {
     | 'unrealEngineFolders'
     | 'unrealAssets'
     | 'unityEditors'
-    | 'unityAssets';
+    | 'unityAssets'
+    // Not a pcInstalls setting: toolchains.unreal.derivedDataCache "pc" (DiscoverOptions.unrealDdc).
+    | 'derivedDataCache';
   /** What is installed: everything (true) or the ones listed. Bounded reads only (registry, manifests). */
   find(wanted: true | readonly (string | number)[], pc: PcEnv): PcInstall[];
 }

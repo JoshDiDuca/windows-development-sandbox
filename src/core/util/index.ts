@@ -10,6 +10,7 @@ export {
   readSmallFile,
   tryReadJson,
   writeJson,
+  updateTextFile,
   realPath,
 } from './fs.js';
 export { xmlEscape, safeText, plainText } from './text.js';

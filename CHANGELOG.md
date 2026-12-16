@@ -10,6 +10,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 - **Several Claude accounts in one sandbox.** `claude-user add <name>` saves another account; `claude-user-<name>`
   starts Claude with it, sharing conversations and settings with the main login, so accounts can run in different tabs.
+- **Two launches can no longer clobber each other.** A launch takes a lock for its data folder; a second one waits a few
+  seconds, then stops with a message. A lock left by a dead process is taken over.
+- **Settings saves are safe against overlap and crashes.** Changing your settings file now takes a lock, re-reads the
+  file inside it, and writes through a temp file and a rename, so it is never left half-written.
 
 ## 1.31.5
 

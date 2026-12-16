@@ -9,10 +9,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ## Unreleased
 
 - **Toolchain steps no longer freeze each other.** Version checks, signature checks, helper compiles, registry reads and
-  big folder copies in the toolchain steps now run without blocking the other boot steps.
+  big folder copies in the toolchain steps now run without blocking the other boot steps. A failed or killed robocopy
+  is an error again, not a success.
 - **Boot stays fast.** A lint rule now refuses blocking process and copy calls (`spawnSync`, `execSync`, `cpSync` and
   the sync wrappers) in the sandbox's boot and daemon code. Existing ones sit on a list that only shrinks.
-- **Small boot saving.** An installed Unity Hub no longer downloads its installer first.
+- **Unity Hub downloads again.** The old installer address returned HTTP 404; the Hub now comes from
+  `UnityHubSetup-x64.exe` (same signer check). The live watcher test waits up to 10 seconds under load.
 
 ## 1.34.0
 

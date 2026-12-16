@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'jsonc-parser';
 import { DEFAULTS, loadConfig, machineConfigPath } from '../core/config/index.js';
+import { isInsideOrEqual } from '../core/util/index.js';
 import {
   MIGRATIONS,
   MigrationBackup,
@@ -209,7 +210,11 @@ export const migrateSuite: Suite = {
     t.section('follow-machine-storage');
     const follow = MIGRATIONS.find((m) => m.id === '2026-10-follow-machine-storage');
     if (!follow) return t.check(false, 'the follow-machine-storage migration exists');
+    // The runner points the machine folder into the temp folder; refuse to write if that ever stops being true.
     const machineFile = machineConfigPath();
+    if (!isInsideOrEqual(t.temp, machineFile)) {
+      return t.check(false, 'the machine config of this test is inside the temp folder, not the real PC', machineFile);
+    }
     const pinned = t.write(
       t.at('follow', 'pinned.json'),
       '// mine\n' + JSON.stringify({ storage: { root: DEFAULTS.storage.root, warnDataGb: 9 } }),
@@ -284,8 +289,8 @@ export const migrateSuite: Suite = {
         readText(clipOn).includes('"text"') &&
         clipNotes.length === 2 &&
         !clip.applies(ctx(t.at('clip'), clipOff)) &&
-        MIGRATIONS[MIGRATIONS.length - 1]?.id === '2026-11-clipboard-mode',
-      'a true / false clipboard becomes "text" / "off" with the comments kept, a mode or no file needs nothing, and it is the last migration',
+        new Set(MIGRATIONS.map((m) => m.id)).size === MIGRATIONS.length,
+      'a true / false clipboard becomes "text" / "off" with the comments kept, a mode or no file needs nothing, and migration ids are unique',
       clipApplies.join() + ' ' + readText(clipOff),
     );
 

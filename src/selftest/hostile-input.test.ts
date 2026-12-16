@@ -7,7 +7,9 @@ import { assertCmdSafePath } from '../host/sandbox/index.js';
 import { assertSafeMapping } from '../core/safe-paths.js';
 import { safeText } from '../core/util/index.js';
 import { isSafeFileName } from '../shared/paths/index.js';
-import { removeRefusal, safeRemove } from '../shared/io/index.js';
+import { removeRefusal, safeRemove, readGuestValid } from '../shared/io/index.js';
+import { RunDir } from '../shared/channel/index.js';
+import { z } from 'zod';
 import { rotateLog, writeJsonAtomic } from '../shared/io/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -61,6 +63,57 @@ export const hostileInputSuite: Suite = {
     t.write(path.join(allowedTarget, 'go.exe'), 'x');
     safeRemove(allowedTarget, root);
     t.check(!fs.existsSync(allowedTarget), 'a folder inside its root is deleted');
+    const outside = t.at('delete-outside');
+    t.write(path.join(outside, 'sub', 'precious.txt'), 'keep');
+    const linkRoot = t.at('delete-root');
+    fs.mkdirSync(linkRoot, { recursive: true });
+    let linkMade = true;
+    try {
+      fs.symlinkSync(outside, path.join(linkRoot, 'via'), 'junction');
+    } catch {
+      linkMade = false; // Mapped folders refuse links: the check below is skipped here.
+    }
+    if (linkMade) {
+      await t.throws(
+        () => safeRemove(path.join(linkRoot, 'via', 'sub'), linkRoot),
+        'is a link',
+        'a delete that goes through a link in the middle of the path is refused',
+      );
+    }
+    t.check(
+      fs.existsSync(path.join(outside, 'sub', 'precious.txt')),
+      'what a link in the path points at is untouched' + (linkMade ? '' : ' (no link could be made here: skipped)'),
+    );
+
+    t.section('files the sandbox wrote (bounded reads)');
+    const Small = z.object({ a: z.number() });
+    const guestDir = t.at('guest-files');
+    t.write(path.join(guestDir, 'ok.json'), '{"a":1}');
+    t.write(path.join(guestDir, 'big.json'), '{"a":1,"pad":"' + 'x'.repeat(2000) + '"}');
+    t.check(readGuestValid(Small, path.join(guestDir, 'ok.json'))?.a === 1, 'a small valid file is read');
+    t.check(
+      readGuestValid(Small, path.join(guestDir, 'big.json'), 1000) === null &&
+        readGuestValid(Small, path.join(guestDir, 'gone.json')) === null,
+      'an oversized or missing file reads as nothing',
+    );
+    let fileLinked = true;
+    try {
+      fs.symlinkSync(path.join(guestDir, 'ok.json'), path.join(guestDir, 'link.json'), 'file');
+    } catch {
+      fileLinked = false; // No links on this folder: skipped.
+    }
+    t.check(
+      !fileLinked || readGuestValid(Small, path.join(guestDir, 'link.json')) === null,
+      'a link is not followed when reading a file the sandbox wrote' + (fileLinked ? '' : ' (no link here: skipped)'),
+    );
+    const runData = t.at('guest-run');
+    const run = new RunDir(runData);
+    fs.mkdirSync(run.sessionsDir, { recursive: true });
+    for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(run.sessionsDir, 'junk' + i + '.json'), 'x');
+    t.check(
+      fs.readdirSync(run.sessionsDir).length === 700 && run.listSessions().length === 0,
+      'a folder the sandbox filled with junk is scanned without reading it all',
+    );
 
     t.section('text, mappings, state files, launch path');
     t.equal(

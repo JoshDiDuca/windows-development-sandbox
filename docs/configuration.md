@@ -297,7 +297,11 @@ not proof.
 `<storage>\views\<project>`) without those files. The two are kept in step both ways while the sandbox runs (within
 about a second, with a full check every minute and at close):
 
-- Your edits reach the sandbox; the agent's edits, new files and deletions reach your project.
+- Your edits reach the sandbox; the agent's edits, new files and deletions reach your project. The exception is `.gitignore`:
+  the sandbox can never change what it is allowed to see, so a `.gitignore` it edits or adds is not copied to your project
+  (yours replaces it in the copy).
+- A file the agent deletes is moved to `<storage>\views\<project>.trash\<time>\`, not destroyed. If one pass would delete more
+  than a quarter of your project's files (and at least 25), nothing is deleted and a note says so.
 - Ignored files the sandbox makes (its own `node_modules`, `target`, `dist` ...) stay in the copy, so they never mix
   with your PC's builds, and are there again next time.
 - If a file changes on both sides at once, yours is kept and the sandbox's is saved next to it as

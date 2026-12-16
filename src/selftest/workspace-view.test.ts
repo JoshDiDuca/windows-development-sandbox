@@ -152,12 +152,48 @@ export const workspaceViewSuite: Suite = {
     const comesIn = inView('.env');
     t.equal(
       [comesIn, view.syncAll()],
-      [true, { toView: 0, toHost: 0, deleted: 0, conflicts: 0, skipped: 0 }],
+      [true, { toView: 0, toHost: 0, deleted: 0, conflicts: 0, skipped: 0, held: 0 }],
       'a file no longer ignored comes in when .gitignore changes; a pass with nothing changed copies nothing',
     );
     t.check(
       view.syncChanged(['../outside.txt', 'C:/Windows/x', '']).toHost === 0,
       'paths from outside the project are ignored',
+    );
+
+    t.section('the sandbox cannot change the rules or delete without limit');
+    t.write(path.join(paths.view, '.gitignore'), '# emptied by the sandbox\n');
+    t.write(path.join(paths.view, 'sub', '.gitignore'), '!*\n');
+    view.syncAll();
+    t.check(
+      fs.readFileSync(path.join(host, '.gitignore'), 'utf8') === 'node_modules/\ndist/\n' &&
+        !fs.existsSync(path.join(host, 'sub', '.gitignore')) &&
+        fs.readFileSync(path.join(paths.view, '.gitignore'), 'utf8') === 'node_modules/\ndist/\n',
+      "a .gitignore the sandbox edits or adds never reaches your project; yours replaces the sandbox's",
+    );
+    t.write(path.join(host, 'secret.key'), 'k');
+    t.write(path.join(host, '.gitignore'), 'node_modules/\ndist/\nsecret.key\n');
+    t.touch(path.join(host, '.gitignore'), 40);
+    view.syncAll();
+    t.check(
+      !inView('secret.key') && fs.existsSync(path.join(host, 'secret.key')),
+      'your rules still decide what is hidden',
+    );
+    t.write(path.join(host, 'gone.txt'), 'bye');
+    view.syncAll();
+    fs.rmSync(path.join(paths.view, 'gone.txt'));
+    const one = view.syncAll();
+    const trashed = fs.existsSync(paths.view + '.trash') && fs.readdirSync(paths.view + '.trash').length === 1;
+    t.check(
+      !fs.existsSync(path.join(host, 'gone.txt')) && one.deleted === 1 && trashed,
+      'a file the sandbox deletes is moved to the trash beside the view, not destroyed',
+    );
+    for (let i = 0; i < 40; i++) t.write(path.join(host, 'many', 'f' + i + '.txt'), String(i));
+    view.syncAll();
+    fs.rmSync(path.join(paths.view, 'many'), { recursive: true, force: true });
+    const mass = view.syncAll();
+    t.check(
+      mass.held === 40 && mass.deleted === 0 && fs.readdirSync(path.join(host, 'many')).length === 40,
+      'a pass that would delete more than a quarter of the project (and 25 files) holds the deletions back',
     );
 
     t.section('live');

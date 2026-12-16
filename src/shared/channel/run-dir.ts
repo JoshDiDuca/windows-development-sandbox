@@ -25,7 +25,10 @@ import type {
   SessionStatus,
   VpnStatus,
 } from './schema.js';
-import { readValid } from '../io/index.js';
+import { readGuestValid } from '../io/index.js';
+
+/** Most message files one scan looks at: the sandbox can fill a folder, the host reads a bounded number. */
+const MAX_SCAN_FILES = 512;
 
 /** Ids become file names, so only a strict alphabet is allowed (no separators, no dots). */
 export function safeId(id: string): string {
@@ -41,9 +44,9 @@ const scan = <S extends z.ZodType>(schema: S, dir: string): { valid: z.output<S>
   if (!fs.existsSync(dir)) return { valid: [], invalid: [] };
   const valid: z.output<S>[] = [];
   const invalid: string[] = [];
-  for (const name of fs.readdirSync(dir)) {
+  for (const name of fs.readdirSync(dir).slice(0, MAX_SCAN_FILES)) {
     if (name.endsWith('.tmp')) continue;
-    const message = /^[A-Za-z0-9_-]{1,64}\.json$/.test(name) ? readValid(schema, path.join(dir, name)) : null;
+    const message = /^[A-Za-z0-9_-]{1,64}\.json$/.test(name) ? readGuestValid(schema, path.join(dir, name)) : null;
     if (message) valid.push(message);
     else invalid.push(path.join(dir, name));
   }
@@ -139,28 +142,28 @@ export class RunDir {
   }
 
   readSandboxStatus(): SandboxStatus | null {
-    return readValid(SandboxStatusSchema, this.sandboxFile);
+    return readGuestValid(SandboxStatusSchema, this.sandboxFile);
   }
   readVpnStatus(): VpnStatus | null {
-    return readValid(VpnStatusSchema, this.vpnFile);
+    return readGuestValid(VpnStatusSchema, this.vpnFile);
   }
   readPressure(): PressureStatus | null {
-    return readValid(PressureStatusSchema, this.pressureFile);
+    return readGuestValid(PressureStatusSchema, this.pressureFile);
   }
   readHeartbeat(): Heartbeat | null {
-    return readValid(HeartbeatSchema, this.heartbeatFile);
+    return readGuestValid(HeartbeatSchema, this.heartbeatFile);
   }
   readSession(id: string): SessionStatus | null {
-    return readValid(SessionStatusSchema, this.sessionFile(id));
+    return readGuestValid(SessionStatusSchema, this.sessionFile(id));
   }
   readResponse(id: string): GuestResponse | null {
-    return readValid(GuestResponseSchema, this.responseFile(id));
+    return readGuestValid(GuestResponseSchema, this.responseFile(id));
   }
   listSessions(): SessionStatus[] {
     return scan(SessionStatusSchema, this.sessionsDir).valid.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   }
   readProjectStatus(name: string): ProjectStatus | null {
-    return readValid(ProjectStatusSchema, this.projectFile(name));
+    return readGuestValid(ProjectStatusSchema, this.projectFile(name));
   }
   listProjectStatus(): ProjectStatus[] {
     return scan(ProjectStatusSchema, this.projectsDir).valid.slice(0, 64);

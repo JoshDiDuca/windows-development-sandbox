@@ -117,11 +117,16 @@ never off. The installer checks its own package the same way ([install](install.
 
 `provisioning.git.access`, which a project can set (only stricter):
 
-|                  |                                                              |
-| ---------------- | ------------------------------------------------------------ |
-| `full` (default) | git as normal                                                |
-| `readonly`       | status, log, diff, show, blame and listing branches and tags |
-| `none`           | no git; the repository is invisible                          |
+|                  |                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `full` (default) | git as normal                                                                     |
+| `readonly`       | status, log, diff, show, blame and listing branches and tags                      |
+| `none`           | no git for the agent: the `git` command reports no repository                     |
+
+`readonly` and `none` are a convention for a well-behaved agent, not a wall. They work through a `git` wrapper put first
+on PATH and environment variables; the real `git.exe` stays installed (in `readonly` its path is in `AGENT_REAL_GIT`).
+A program that calls it directly has full git on the mapped repository. With `workspaceFilter` on, `none` also leaves
+`.git` out of the mapping.
 
 `ssh` comes with Git, but no keys are copied in and your LAN is blocked, so deploys stay on your PC.
 

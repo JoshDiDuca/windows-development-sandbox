@@ -71,12 +71,34 @@ export function removeRefusal(target: string, root: string): string | null {
 }
 
 /**
+ * The first folder between `root` and `target` (the target itself excluded) that is a link or junction, or null.
+ * Deleting through one would remove what it points at, outside the root. A folder that does not exist ends the walk.
+ */
+export function linkOnPath(target: string, root: string): string | null {
+  const base = path.resolve(root);
+  const parts = path.relative(base, path.resolve(target)).split(path.sep).filter(Boolean).slice(0, -1);
+  let current = base;
+  for (const part of parts) {
+    current = path.join(current, part);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) return current;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Deletes `target` (a folder tree or file) only when it is strictly inside `root` and nothing protected; a link is
- * removed itself, never followed. Throws instead of deleting anything else.
+ * removed itself, never followed, and a link anywhere between `root` and `target` refuses the delete. Throws instead of
+ * deleting anything else.
  */
 export function safeRemove(target: string, root: string): void {
   const refusal = removeRefusal(target, root);
   if (refusal) throw new Error('Refusing to delete ' + target + ': ' + refusal);
+  const link = linkOnPath(target, root);
+  if (link) throw new Error('Refusing to delete ' + target + ': ' + link + ' is a link');
   assertTestWritable(target);
   let stat: fs.Stats;
   try {

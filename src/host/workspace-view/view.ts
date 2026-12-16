@@ -8,6 +8,10 @@
 // side is copied to the other, a deletion is repeated, and a file changed on both sides keeps yours in the project and
 // the sandbox's next to it as <name>.sandbox-conflict-<time><ext>. Copies keep the file time, so an unchanged file is
 // never copied again. Links are never followed or created on either side.
+//
+// Two limits protect the project: the sandbox never changes the rules that decide what it may see (a .gitignore is
+// never copied from the view to the project; the project's copy wins), and what the sandbox deletes is moved to
+// <view>.trash, never lost, and a pass that would delete a large share of the project stops and reports instead.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -38,11 +42,25 @@ export interface SyncStats {
   deleted: number;
   conflicts: number;
   skipped: number;
+  /** Deletions toward the project that were held back (too many at once). */
+  held: number;
 }
+
+/** Most deletions toward the project one pass may make: the larger of this and a quarter of the files. */
+const MIN_DELETE_BUDGET = 25;
+const DELETE_SHARE = 0.25;
+
+/** Thrown for a deletion the pass holds back; it is counted, not reported one by one. */
+class HeldDelete extends Error {}
+
+/** Files that decide what the sandbox may see: only the project's copy counts, whatever the sandbox writes. */
+const isRuleFile = (rel: string): boolean => path.posix.basename(rel).toLowerCase() === '.gitignore';
 
 export class WorkspaceView {
   readonly rules: IgnoreRules;
   private seen: Record<string, Seen>;
+  /** True while a pass holds back deletions toward the project. */
+  private holdDeletes = false;
   private readonly stateFile: JsonFile<Record<string, Seen>>;
 
   constructor(private readonly o: ViewOptions) {
@@ -142,8 +160,10 @@ export class WorkspaceView {
   }
 
   private syncPaths(rels: Iterable<string>): SyncStats {
-    const stats: SyncStats = { toView: 0, toHost: 0, deleted: 0, conflicts: 0, skipped: 0 };
-    for (const rel of rels) {
+    const stats: SyncStats = { toView: 0, toHost: 0, deleted: 0, conflicts: 0, skipped: 0, held: 0 };
+    const list = [...rels];
+    this.holdDeletes = this.plannedHostDeletes(list) > this.deleteBudget();
+    for (const rel of list) {
       if (this.rules.isIgnored(rel)) {
         delete this.seen[rel];
         continue;
@@ -151,12 +171,42 @@ export class WorkspaceView {
       try {
         this.syncOne(rel, stats);
       } catch (e) {
+        if (e instanceof HeldDelete) {
+          stats.held++;
+          continue;
+        }
         stats.skipped++;
         this.o.note?.('could not sync ' + rel + ': ' + (e instanceof Error ? e.message : String(e)));
       }
     }
     this.stateFile.write(this.seen);
+    if (stats.held)
+      this.o.note?.(
+        'held back ' +
+          stats.held +
+          ' deletions in your project: the sandbox removed more than ' +
+          this.deleteBudget() +
+          ' files at once. Nothing was deleted; check the sandbox, or delete them yourself.',
+      );
     return stats;
+  }
+
+  /** How many files the sandbox removed that this pass would now remove from the project. */
+  private plannedHostDeletes(rels: string[]): number {
+    let count = 0;
+    for (const rel of rels) {
+      const before = this.seen[rel];
+      if (!before || isRuleFile(rel) || this.rules.isIgnored(rel)) continue;
+      const [hs, hm] = stamp(this.abs(this.o.host, rel));
+      const [vs] = stamp(this.abs(this.o.view, rel));
+      if (vs < 0 && hs >= 0 && before[0] === hs && before[1] === hm) count++;
+    }
+    return count;
+  }
+
+  private deleteBudget(): number {
+    const known = Object.values(this.seen).filter((s) => s[0] >= 0).length;
+    return Math.max(MIN_DELETE_BUDGET, Math.floor(known * DELETE_SHARE));
   }
 
   private syncOne(rel: string, stats: SyncStats): void {
@@ -178,6 +228,15 @@ export class WorkspaceView {
     const hostChanged = !before || before[0] !== hs || before[1] !== hm;
     const viewChanged = !before || before[2] !== vs || before[3] !== vm;
     if (!hostChanged && !viewChanged) return;
+    if (isRuleFile(rel)) {
+      // The project's copy wins: the sandbox's edit is undone, and a rule file only the sandbox has stays in the view.
+      if (hs >= 0 && (vs !== hs || !sameContent(hostFile, viewFile)))
+        this.carry(hostFile, viewFile, false, stats, 'toView');
+      else if (hs < 0 && vs >= 0)
+        this.o.note?.(rel + ' stays in the sandbox only: rule files are never copied to your project');
+      record();
+      return;
+    }
     if (hostChanged && !viewChanged) {
       this.carry(hostFile, viewFile, hs < 0, stats, 'toView');
       record();
@@ -221,7 +280,10 @@ export class WorkspaceView {
   private carry(from: string, to: string, deleted: boolean, stats: SyncStats, way: 'toView' | 'toHost'): void {
     if (deleted) {
       if (stamp(to)[0] < 0) return;
-      fs.rmSync(to, { force: true });
+      if (way === 'toHost') {
+        if (this.holdDeletes) throw new HeldDelete();
+        this.toTrash(to);
+      } else fs.rmSync(to, { force: true });
       this.pruneEmpty(path.dirname(to), way === 'toView' ? this.o.view : this.o.host);
       stats.deleted++;
       return;
@@ -237,6 +299,21 @@ export class WorkspaceView {
     const t = fs.statSync(from).mtime;
     fs.utimesSync(to, t, t);
     stats[way]++;
+  }
+
+  /** Moves a project file the sandbox deleted to <view>.trash\<time>\ so it can be brought back. */
+  private toTrash(file: string): void {
+    const rel = path.relative(this.o.host, file);
+    const stampDir = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const kept = path.join(this.o.view + '.trash', stampDir, rel);
+    fs.mkdirSync(path.dirname(kept), { recursive: true });
+    try {
+      fs.renameSync(file, kept);
+    } catch {
+      // Another drive: copy, then remove (only after the copy worked).
+      fs.copyFileSync(file, kept);
+      fs.rmSync(file, { force: true });
+    }
   }
 
   private pruneEmpty(dir: string, root: string): void {

@@ -68,7 +68,7 @@ export interface Viewer {
 /** Connects like a terminal tab would (`token` can be wrong on purpose) and says hello. */
 export async function openViewer(
   attach: Endpoint,
-  options: { token?: string; cols?: number; rows?: number } = {},
+  options: { token?: string; cols?: number; rows?: number; flags?: number } = {},
 ): Promise<Viewer> {
   const socket = await connectPatiently({ ...attach, addresses: ['127.0.0.1'] });
   const reader = new FrameReader();
@@ -87,7 +87,7 @@ export async function openViewer(
   socket.on('close', () => {
     closed = true;
   });
-  socket.write(helloFrame(options.token ?? attach.token, options.cols ?? 100, options.rows ?? 30));
+  socket.write(helloFrame(options.token ?? attach.token, options.cols ?? 100, options.rows ?? 30, options.flags ?? 0));
   return {
     socket,
     output: () => output,

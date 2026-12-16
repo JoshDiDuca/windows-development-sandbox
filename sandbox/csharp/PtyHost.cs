@@ -352,6 +352,8 @@ sealed class Client
     public readonly ManualResetEvent Finished = new ManualResetEvent(false);
     public bool ControlOnly;
     public bool Query;
+    /// <summary>A viewer that never sets the size and never types (HELLO flag 4).</summary>
+    public bool Watch;
     public short Cols;
     public short Rows;
     private long lastSeen = DateTime.UtcNow.Ticks;
@@ -494,6 +496,7 @@ sealed class ClientHub
         client.Rows = BitConverter.ToInt16(hello, 2);
         client.ControlOnly = (hello[4] & 3) != 0;
         client.Query = (hello[4] & 2) != 0;
+        client.Watch = (hello[4] & 4) != 0;
         if (client.Query)
         {
             return true;
@@ -542,7 +545,7 @@ sealed class ClientHub
         {
             owned = sizeOwner != null;
         }
-        if (!passthrough || !owned)
+        if (!client.Watch && (!passthrough || !owned))
         {
             TakeOwnership(client);
         }
@@ -551,7 +554,7 @@ sealed class ClientHub
 
     public void Input(Client client, byte[] data)
     {
-        if (client.ControlOnly)
+        if (client.ControlOnly || client.Watch)
         {
             return;
         }
@@ -573,7 +576,7 @@ sealed class ClientHub
     /// <summary>A viewer being resized is the one being looked at, so it takes over the size.</summary>
     public void Resize(Client client, short width, short height)
     {
-        if (client.ControlOnly)
+        if (client.ControlOnly || client.Watch)
         {
             return;
         }
@@ -695,7 +698,7 @@ sealed class ClientHub
                 sizeOwner = null;
                 for (int i = clients.Count - 1; i >= 0 && next == null; i--)
                 {
-                    if (!clients[i].ControlOnly)
+                    if (!clients[i].ControlOnly && !clients[i].Watch)
                     {
                         next = clients[i];
                     }

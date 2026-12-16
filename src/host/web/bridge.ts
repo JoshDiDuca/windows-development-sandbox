@@ -10,6 +10,7 @@ import {
   FrameReader,
   FrameType,
   helloFrame,
+  HelloFlag,
   MOUSE_OFF,
   OutputFilter,
   PING_INTERVAL_MS,
@@ -77,7 +78,7 @@ export class TerminalBridge {
     socket.on('data', (chunk: Buffer) => this.fromSession(chunk));
     socket.on('error', () => this.finish(1011, 'session connection failed'));
     socket.on('close', () => this.finish(1011, 'session connection closed'));
-    socket.write(helloFrame(this.endpoint.token, this.cols, this.rows));
+    socket.write(helloFrame(this.endpoint.token, this.cols, this.rows, this.readOnly ? HelloFlag.Watch : 0));
     // The session drops a viewer it has not heard from in 15 s.
     this.pinger = setInterval(() => this.socket?.write(encodeFrame(FrameType.Ping)), PING_INTERVAL_MS);
     this.tell(this.readOnly ? { t: 'ready', readOnly: true } : { t: 'ready' });

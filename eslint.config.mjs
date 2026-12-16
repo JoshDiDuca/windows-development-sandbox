@@ -53,30 +53,6 @@ const BLOCKING_DEBT = [
   'src/guest/sessions/pty-host.ts', // :5
   'src/guest/setup/environment.ts', // :7
   'src/guest/setup/github-token.ts', // :5, :8
-  'src/guest/toolchains/fivem/fivem.ts', // :16
-  'src/guest/toolchains/installers.ts', // :9
-  'src/guest/toolchains/languages/go.ts', // :11
-  'src/guest/toolchains/languages/node.ts', // :9
-  'src/guest/toolchains/languages/php.ts', // :7
-  'src/guest/toolchains/languages/ruby.ts', // :12
-  'src/guest/toolchains/managers.ts', // :14
-  'src/guest/toolchains/native/cpp.ts', // :7
-  'src/guest/toolchains/native/debuggers.ts', // :8
-  'src/guest/toolchains/native/dotnet.ts', // :12, :128
-  'src/guest/toolchains/native/mesa.ts', // :7
-  'src/guest/toolchains/native/msvc/environment.ts', // :7
-  'src/guest/toolchains/native/msvc/packages.ts', // :103
-  'src/guest/toolchains/native/rust-extras.ts', // :7, :8
-  'src/guest/toolchains/native/rust.ts', // :8
-  'src/guest/toolchains/native/visual-studio.ts', // :14
-  'src/guest/toolchains/runtimes.ts', // :6
-  'src/guest/toolchains/signature.ts', // :4
-  'src/guest/toolchains/steam/client.ts', // :13
-  'src/guest/toolchains/steam/steamcmd.ts', // :6
-  'src/guest/toolchains/tool-env.ts', // :4
-  'src/guest/toolchains/tools/cli.ts', // :15
-  'src/guest/toolchains/tools/git.ts', // :9, :13
-  'src/guest/toolchains/tools/vscode.ts', // :14
   'src/guest/vpn/openvpn.ts', // :13
 ];
 /**

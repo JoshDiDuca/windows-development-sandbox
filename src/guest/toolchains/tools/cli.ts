@@ -12,7 +12,7 @@ import { projectWorkspace } from '../../runtime/project-context.js';
 import { CLI_TOOLS, decideCli, type CliName, type CliSettings, type CliTool } from '../catalogue.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { setupSingleExe } from '../runtimes.js';
-import { ensureCompiled } from '../../runtime/csc.js';
+import { ensureCompiledAsync } from '../../runtime/csc.js';
 
 /** gh keeps `gh auth login` here, under the agent state (persists like Claude's login; never copied from the PC). */
 export function ghConfigDir(): string {
@@ -68,13 +68,13 @@ const toolVars: Partial<Record<CliName, () => Record<string, string>>> = {
  * programs that call CreateProcess directly (Rust's Command::new("openssl")) find it, and only the shim is on PATH:
  * mingw64\bin itself would bring Git's runtime DLLs along and could shadow MinGW's gcc from the C/C++ step.
  */
-const shimOpenssl = (env: ToolEnv): void => {
+const shimOpenssl = async (env: ToolEnv): Promise<void> => {
   if (!exists(tool('git', 'mingw64', 'bin', 'openssl.exe'))) {
     env.summary.push('openssl: not in this Git for Windows (skipped)');
     return;
   }
   const shims = mkdirp(tool('shims'));
-  fs.copyFileSync(ensureCompiled('openssl'), path.join(shims, 'openssl.exe'));
+  fs.copyFileSync(await ensureCompiledAsync('openssl'), path.join(shims, 'openssl.exe'));
   // An earlier version wrote a .cmd; it would still win for shells that prefer it.
   fs.rmSync(path.join(shims, 'openssl.cmd'), { force: true });
   env.prepend.push(shims);
@@ -132,7 +132,7 @@ export async function setupCli(
   }
   if (decisions.openssl.on) {
     try {
-      shimOpenssl(env);
+      await shimOpenssl(env);
     } catch (e) {
       warn('openssl could not be set up and is skipped (Git Bash still has its own). Reason: ' + errMsg(e));
       env.summary.push('openssl: FAILED');

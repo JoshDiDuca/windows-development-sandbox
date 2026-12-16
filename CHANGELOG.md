@@ -19,6 +19,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   audit's event-log reads run without stopping the other steps (same rules, same order).
 - **The session daemon answers its first request at once.** It no longer builds its C# helpers (memory governor,
   clipboard, live folders) before it starts listening; they build in the background, the memory governor first.
+- **Small boot savings.** An installed Unity Hub no longer downloads its installer first, and the sandbox's trust
+  settings are one registry import instead of about 27 separate `reg.exe` runs before the window opens.
 
 ## 1.33.0
 

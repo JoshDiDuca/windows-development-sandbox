@@ -41,8 +41,7 @@ const discoverExemptIps = async (): Promise<string[]> => {
   } catch {
     /* fall back below */
   }
-  if (!servers.length)
-    servers = parseDnsServers((await execResultAsync(SYSTEM.ipconfig(), ['/all'])).stdout);
+  if (!servers.length) servers = parseDnsServers((await execResultAsync(SYSTEM.ipconfig(), ['/all'])).stdout);
   return [...parseDefaultGateways(route.stdout), ...servers];
 };
 

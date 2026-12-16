@@ -93,6 +93,7 @@ export const allowDevice = defineOperation({
   }),
   access: 'owner',
   keepResult: true,
+  resultView: 'dialog',
   text: (o) =>
     'Code ' +
     o.code +

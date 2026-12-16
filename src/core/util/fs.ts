@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { writeJsonAtomic } from '../../shared/io/index.js';
+import { type FileLockOptions, withFileLock, writeFileAtomic, writeJsonAtomic } from '../../shared/io/index.js';
+import { UserError } from './errors.js';
 
 export function ensureDir(p: string): void {
   fs.mkdirSync(p, { recursive: true });
@@ -65,4 +66,27 @@ export function realPath(p: string): string {
   } catch {
     return p;
   }
+}
+
+/**
+ * Changes a user file (your settings) safely: one writer at a time (a lock file next to it), the current text read
+ * inside the lock, and the result written through a temp file and a rename. `change` returns the new text, or null to
+ * leave the file alone.
+ */
+export function updateTextFile<T>(
+  file: string,
+  change: (current: string) => { text: string | null; result: T },
+  options?: FileLockOptions,
+): T {
+  return withFileLock(
+    file + '.lock',
+    () => {
+      const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+      const { text, result } = change(current);
+      if (text !== null && text !== current) writeFileAtomic(file, text);
+      return result;
+    },
+    () => new UserError('Another command is changing ' + file + ' right now.', 'Run the command again in a moment.'),
+    { waitMs: 5000, ...options },
+  );
 }

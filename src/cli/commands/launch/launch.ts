@@ -12,6 +12,7 @@ import {
   type StorageProvider,
 } from '../../../host/storage/index.js';
 import {
+  acquireLaunchLock,
   generateSandbox,
   GUEST,
   newLaunchId,
@@ -115,17 +116,26 @@ class Launcher {
       const setUp = await offerSetupWhenOff(this.ctx);
       if (setUp !== undefined) return setUp;
     }
-    if (!generateOnly && sandboxRunningOrFail()) {
-      // Another user's sandbox: an agent session in a project it has, when it is shared; nothing else.
-      const ctx = await useSharedSandbox(
-        this.ctx,
-        options.noAgent ? { kind: 'owner-only', what: 'start a sandbox' } : { kind: 'use' },
-      );
-      return options.noAgent ? startIntoRunning(ctx, RELAUNCHER) : launchIntoRunning(ctx, RELAUNCHER);
+    // One launch at a time per data folder: released once the sandbox has started (or the launch failed).
+    if (!generateOnly) this.releaseLaunchLock = acquireLaunchLock(this.ctx.storageRoot, this.ctx.dataPath);
+    try {
+      if (!generateOnly && sandboxRunningOrFail()) {
+        this.releaseLaunchLock();
+        // Another user's sandbox: an agent session in a project it has, when it is shared; nothing else.
+        const ctx = await useSharedSandbox(
+          this.ctx,
+          options.noAgent ? { kind: 'owner-only', what: 'start a sandbox' } : { kind: 'use' },
+        );
+        return options.noAgent ? startIntoRunning(ctx, RELAUNCHER) : launchIntoRunning(ctx, RELAUNCHER);
+      }
+      if (options.sessions.length) return await this.launchSessions();
+      return await this.launchHere();
+    } finally {
+      this.releaseLaunchLock();
     }
-    if (options.sessions.length) return this.launchSessions();
-    return this.launchHere();
   }
+
+  private releaseLaunchLock: () => void = () => undefined;
 
   /** agentCommands follows the config: a setting changed in the file takes effect here too. Never blocks. */
   private syncAgentCommands(): void {
@@ -328,6 +338,7 @@ class Launcher {
       this.record(run, generated);
       this.share(generated);
       await engine.start(generated.enginePlan);
+      this.releaseLaunchLock();
     } catch (e) {
       // No sandbox will read the one-shot file (logins, the GitHub token): it does not wait for the next launch.
       clearSecrets(ctx.storageRoot, run.dataPath);

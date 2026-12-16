@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import _ from 'lodash';
+import { updateTextFile } from '../../../core/util/index.js';
 import { DEFAULTS, loadConfig, mergeConfig, userConfigPath } from '../../../core/config/index.js';
 import { LOCAL_CONFIG_NAME } from '../../../core/local-config/index.js';
 import { ConfigSchema, describeIssues, LocalOverridesSchema } from '../../../core/schema/index.js';
@@ -49,6 +50,8 @@ export interface SettingChange {
   readonly key: string[];
   readonly value: unknown;
 }
+
+type SettingsOutcome = 'unchanged' | 'saved' | { problems: string[] };
 
 export class ConfigFile {
   readonly schema: SchemaNode;
@@ -128,21 +131,22 @@ export class ConfigFile {
 
   /** Saves several settings with one write, keeping comments; nothing is written unless every change is valid. */
   setMany(changes: readonly SettingChange[]): 'unchanged' | 'saved' | { problems: string[] } {
-    const original = this.text();
-    let text = original;
     const config = this.isProject ? undefined : this.userConfig();
-    for (const { key, value } of changes) {
-      const next = !this.isProject && value !== undefined && _.isEqual(value, this.defaultOf(key)) ? undefined : value;
-      if (_.isEqual(next, fileValue(text, key)) && (config === undefined || _.isEqual(value, _.get(config, key))))
-        continue;
-      const result = editConfigText(text, key, next, this.target);
-      if ('problems' in result) return result;
-      text = result.text;
-    }
-    if (text === original) return 'unchanged';
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, text, 'utf8');
     this.snapshot = undefined;
-    return 'saved';
+    const outcome = updateTextFile<SettingsOutcome>(this.file, (original) => {
+      let text = original;
+      for (const { key, value } of changes) {
+        const next =
+          !this.isProject && value !== undefined && _.isEqual(value, this.defaultOf(key)) ? undefined : value;
+        if (_.isEqual(next, fileValue(text, key)) && (config === undefined || _.isEqual(value, _.get(config, key))))
+          continue;
+        const result = editConfigText(text, key, next, this.target);
+        if ('problems' in result) return { text: null, result };
+        text = result.text;
+      }
+      return { text, result: text === original ? ('unchanged' as const) : ('saved' as const) };
+    });
+    this.snapshot = undefined;
+    return outcome;
   }
 }

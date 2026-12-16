@@ -212,6 +212,15 @@ install on first use (`sbx-agent list` shows which). They update to their latest
 ([agent settings](configuration.md#agent-settings)). Add your own under `harnesses` in your settings
 ([agent settings](configuration.md#agent-settings)).
 
+### Several Claude accounts
+
+`claude-user add <name>` signs in another Claude account (a browser sign-in, then you paste the token that
+`claude setup-token` prints) and saves it. Then `claude-user-<name>` (or `claude-user <name>`) starts Claude with that
+account in the current tab. All accounts share the same Claude folder, so conversations, settings and the sandbox are the
+same; only the login differs, so two accounts can run at once in two tabs. `claude-user list` shows them and
+`claude-user remove <name>` deletes one. Tokens live in the persistent agent state, next to Claude's own login, and are
+never printed.
+
 ## Apps and tools
 
 Optional desktop apps and command-line tools. Pick them in the menu (**Apps**: by category, searchable, with sizes) or

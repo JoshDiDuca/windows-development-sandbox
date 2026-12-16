@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.35.0
 
 - **Toolchain steps no longer freeze each other.** Version checks, signature checks, helper compiles, registry reads and
   big folder copies in the toolchain steps now run without blocking the other boot steps. A failed or killed robocopy

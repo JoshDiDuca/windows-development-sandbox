@@ -9,7 +9,7 @@ import { exists } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
 import { installOnce } from '../package-ledger.js';
 import { resolveCached } from '../version-cache.js';
-import { tool, versionOf, type ToolEnv } from '../tool-env.js';
+import { tool, versionOfAsync, type ToolEnv } from '../tool-env.js';
 import { versionFromFiles } from '../detect.js';
 import { pickPackageVersion } from '../../../core/detect/versions.js';
 
@@ -74,7 +74,7 @@ export async function setupRuby(env: ToolEnv, config: Toolchains['ruby']): Promi
   env.prepend.push(path.join(home, 'bin'), path.join(gems, 'bin'));
   env.summary.push(
     'ruby: ' +
-      versionOf(path.join(home, 'bin', 'ruby.exe')) +
+      (await versionOfAsync(path.join(home, 'bin', 'ruby.exe'))) +
       ' (from ' +
       wantedSpec.source +
       '; gems with C extensions need MSYS2, not included)',

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { dryRun, localDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log } from '../runtime/log.js';
-import { arch, tool, versionOf, type ToolEnv } from './tool-env.js';
+import { arch, tool, versionOfAsync, type ToolEnv } from './tool-env.js';
 import { installFromGithub } from './install.js';
 
 export interface SingleExeOptions {
@@ -44,7 +44,7 @@ export async function setupSingleExe(
   }
   if (!exists(exe)) throw new Error(exeName + ' missing after installing ' + name);
   env.prepend.push(bin);
-  env.summary.push(name + ': ' + versionOf(exe, options.versionArgs) + (options.note ?? ''));
+  env.summary.push(name + ': ' + (await versionOfAsync(exe, options.versionArgs)) + (options.note ?? ''));
 }
 
 export async function setupBun(env: ToolEnv): Promise<void> {

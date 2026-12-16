@@ -11,7 +11,7 @@ import { log, warn } from '../runtime/log.js';
 import { session } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
 import { projectWorkspace } from '../runtime/project-context.js';
-import { arch, tool, versionOf, type ToolEnv } from './tool-env.js';
+import { arch, tool, versionOfAsync, type ToolEnv } from './tool-env.js';
 import { installFromGithub } from './install.js';
 import { resolveCached } from './version-cache.js';
 
@@ -85,7 +85,7 @@ export async function setupVolta(env: ToolEnv): Promise<void> {
   const note = pinned.length
     ? ' (pins from package.json: ' + pinned.join(', ') + ')'
     : " (no pins in this project; nvm's node is the default)";
-  env.summary.push('volta: ' + versionOf(volta) + note);
+  env.summary.push('volta: ' + (await versionOfAsync(volta)) + note);
 }
 
 /**

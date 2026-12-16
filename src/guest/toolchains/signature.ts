@@ -1,13 +1,13 @@
 // A file's Authenticode signature (sandbox\scripts\get-signature.ps1) checked against the signer a download names.
 import { z } from 'zod';
 import { signerMatches, type AppSigner, type Signature } from '../../shared/signer.js';
-import { scriptOutput, scriptOutputAsync } from '../runtime/process.js';
+import { scriptOutputAsync } from '../runtime/process.js';
 
 const SignatureSchema = z.object({ subject: z.string().max(4096), issuer: z.string().max(4096) });
 
 /** The names on a file's valid signature, or null when it is unsigned, tampered with, or cannot be read. */
-export function signatureOf(file: string): Signature | null {
-  return parseSignature(scriptOutput('get-signature.ps1', ['-Path', file]));
+export async function signatureOfAsync(file: string): Promise<Signature | null> {
+  return parseSignature(await scriptOutputAsync('get-signature.ps1', ['-Path', file]));
 }
 
 function parseSignature(output: string): Signature | null {
@@ -21,12 +21,7 @@ function parseSignature(output: string): Signature | null {
   }
 }
 
-/** Whether a file's valid signature is the expected signer's. */
-export function signedBy(file: string, signer: AppSigner): boolean {
-  return signerMatches(signatureOf(file), signer);
-}
-
-/** signedBy without blocking the event loop: a boot check of a big download must not stall the other tasks. */
+/** Whether a file's valid signature is the expected signer's (without blocking the event loop). */
 export async function signedByAsync(file: string, signer: AppSigner): Promise<boolean> {
-  return signerMatches(parseSignature(await scriptOutputAsync('get-signature.ps1', ['-Path', file])), signer);
+  return signerMatches(await signatureOfAsync(file), signer);
 }

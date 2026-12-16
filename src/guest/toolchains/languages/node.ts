@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import type { Toolchains, ToolVersions } from '../../../core/types.js';
 import { downloader, fetchJson, githubAsset } from '../../../shared/download/index.js';
 import { safeRemove } from '../../../shared/io/safe-remove.js';
-import { copyNode } from '../../runtime/process.js';
+import { copyNodeAsync } from '../../runtime/process.js';
 import { execHeavy as execAsync } from '../../runtime/pools.js';
 import { dryRun, hostToolsDir, localDir } from '../../runtime/paths.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
@@ -98,13 +98,13 @@ const installNodeVersion = async (version: string): Promise<void> => {
   if (exists(path.join(dir, 'node.exe'))) return;
   if (exists(path.join(fromHost, 'node.exe'))) {
     log('Copying Node ' + version + " from this PC's nvm (without global packages) ...");
-    copyNode(fromHost, dir);
+    await copyNodeAsync(fromHost, dir);
     return;
   }
   const hostNode = hostNodeFolder(version);
   if (hostNode) {
     log('Copying Node ' + version + ' from this PC (without global packages) ...');
-    copyNode(hostNode, dir);
+    await copyNodeAsync(hostNode, dir);
     return;
   }
   log('Downloading Node ' + version + ' (~30 MB once) ...');

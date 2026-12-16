@@ -1,7 +1,7 @@
 // Shared plumbing for the toolchain installers. Everything lives in C:\AgentData\tools (persistent), so only the first
 // boot downloads; later boots only put things on PATH.
 import path from 'node:path';
-import { execOutput } from '../runtime/process.js';
+import { execOutputAsync } from '../runtime/process.js';
 import { toolsDir } from '../runtime/paths.js';
 
 /** What the toolchains contribute to the agent's environment. */
@@ -21,6 +21,6 @@ export function tool(...parts: string[]): string {
 }
 
 /** First x.y.z in a tool's `--version` output. */
-export function versionOf(exe: string, args: string[] = ['--version'], options = {}): string {
-  return /\d+\.\d+\.\d+\S*/.exec(execOutput(exe, args, options))?.[0] ?? 'installed';
+export async function versionOfAsync(exe: string, args: string[] = ['--version'], options = {}): Promise<string> {
+  return /\d+\.\d+\.\d+\S*/.exec(await execOutputAsync(exe, args, options))?.[0] ?? 'installed';
 }

@@ -59,7 +59,7 @@ export async function setupSteam(env: ToolEnv, config: Toolchains['steam'], ctx:
       'steam: ' + fromPc.length + " of this PC's games or libraries, read-only in C:\\PcInstalls\\steam",
     );
   if (!config.client) return;
-  if (ctx.duringSession && !installedSteamClient()) {
+  if (ctx.duringSession && !(await installedSteamClient())) {
     env.summary.push('steam client: restart the sandbox to install it');
     return;
   }

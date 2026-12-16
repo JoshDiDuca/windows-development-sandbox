@@ -4,6 +4,7 @@ import { BootRunner, checkGraph, duration, type BootTaskDef, type RunnerOptions 
 import { BOOT_TASKS, STAGES, stageTitle } from '../guest/boot/graph.js';
 import { backgroundNames, mergeParts, nodeHeapVars, runSplit } from '../guest/toolchains/split.js';
 import { StepScheduler, type SchedulerSink } from '../guest/toolchains/step-scheduler.js';
+import { StallLedger, watchLoop } from '../guest/boot/stalls.js';
 import type { ToolchainStep } from '../guest/toolchains/step.js';
 import { type ToolEnv } from '../guest/toolchains/tool-env.js';
 import os from 'node:os';
@@ -619,6 +620,94 @@ export const bootRunnerSuite: Suite = {
       t.check(merged.vars.X === '1', "the config's own variables are merged in");
       t.equal(nodeHeapVars(8192), { NODE_OPTIONS: '--max-old-space-size=8192' }, 'node.maxHeapMb sets NODE_OPTIONS');
       t.equal(nodeHeapVars(0), {}, "node.maxHeapMb 0 leaves Node's own default");
+    }
+    {
+      const events: string[] = [];
+      const steps = [step('One', { install: () => sleep(40) }), step('Two', { install: () => sleep(10) })];
+      const seen: { step: string; phase: string; slotWaitMs?: number }[] = [];
+      await new StepScheduler(sink(), 1).run(steps, {
+        trace: (e) => {
+          seen.push(e);
+          events.push(e.step + ' ' + e.phase);
+        },
+      });
+      const doneTwo = seen.find((e) => e.step === 'Two' && e.phase === 'done');
+      t.check(
+        (doneTwo?.slotWaitMs ?? 0) > 0,
+        'trace: the second of two steps with one slot reports how long it waited for the slot',
+        JSON.stringify(doneTwo),
+      );
+      t.check(
+        steps.every((s) => events.indexOf(s.name + ' started') < events.indexOf(s.name + ' done')),
+        'trace: each step is reported started before done',
+        events.join(', '),
+      );
+    }
+
+    t.section('stalls: who held a task up');
+    {
+      const ledger = new StallLedger();
+      ledger.add({ from: 1000, to: 6000, owner: 'A', what: 'copy' });
+      t.equal(ledger.heldUp('A', 0, 10000).ms, 0, "a task's own blocking work is not held against it");
+      t.equal(ledger.heldUp('B', 0, 10000), { ms: 5000, by: ['A'] }, "another task's blocking work is");
+      t.equal(ledger.heldUp('B', 5000, 10000).ms, 1000, 'only the part inside the task counts');
+      // A watchdog tick that saw the same freeze (overlap by half or more) is dropped; a different one is kept.
+      ledger.add({ from: 1100, to: 6000, owner: null, what: null });
+      t.equal(ledger.all().length, 1, 'an unnamed stall that overlaps a named one is the same freeze');
+      ledger.add({ from: 8000, to: 9000, owner: null, what: null });
+      t.equal(
+        ledger.heldUp('B', 0, 10000),
+        { ms: 6000, by: ['A', 'unnamed blocking work'] },
+        'disjoint stalls add up; owners are listed once, in order, and an unknown one is named',
+      );
+      ledger.add({ from: 7000, to: 7500, owner: 'C', what: 'netsh' });
+      t.equal(ledger.heldUp('B', 0, 10000).by, ['A', 'C', 'unnamed blocking work'], 'owners come in time order');
+    }
+    {
+      const spans: [number, number][] = [];
+      const stop = watchLoop({ now: () => Date.now(), stalled: (a, b) => void spans.push([a, b]), tickMs: 20 });
+      await sleep(60);
+      for (const end = Date.now() + 800; Date.now() < end;) {
+        /* freeze the loop on purpose */
+      }
+      await sleep(80);
+      stop();
+      t.check(
+        spans.length === 1 && spans[0][1] - spans[0][0] >= 600,
+        'watchLoop reports one stall of at least 600 ms after the loop was frozen for 800 ms',
+        JSON.stringify(spans),
+      );
+    }
+    {
+      const f = fixture();
+      const lines = f.lines;
+      const runner = new BootRunner(
+        [def('a')],
+        { a: () => sleep(5) },
+        f.options({
+          heldUp: () => ({ ms: 19000, by: ['B'] }),
+          now: (() => {
+            const times = [0, 21400];
+            return () => times.shift() ?? 21400;
+          })(),
+        }),
+      );
+      await runner.run('foreground');
+      const outcome = runner.results()[0];
+      t.check(
+        lines.some((l) => l.includes('done in 21.4s (19.0s of it held up by B)')) &&
+          outcome.ownMs === 2400 &&
+          outcome.heldBy?.join() === 'B',
+        'a held-up task says so and keeps its own time',
+        lines.join(' | ') + ' ' + outcome.ownMs,
+      );
+      const plain = fixture();
+      const again = new BootRunner([def('a')], { a: () => undefined }, plain.options());
+      await again.run('foreground');
+      t.check(
+        again.results()[0].ownMs === undefined && plain.lines.every((l) => !l.includes('held up')),
+        'without a ledger the line and the outcome are as before',
+      );
     }
   },
 };

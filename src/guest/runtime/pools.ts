@@ -6,6 +6,10 @@ import { heavy, installer, net, INSTALLER_WAIT_MS, installerRetry } from '../../
 import { downloader, limitExtraction, lowerPriority, type SpawnAsyncOptions } from '../../shared/download/index.js';
 import { log } from './log.js';
 import { execAsync } from './process.js';
+import { duration } from '../boot/runner.js';
+
+/** A wait for the installer slot this long or longer is logged. */
+const INSTALLER_LOG_MS = 1000;
 
 export { net, heavy, installer };
 
@@ -33,9 +37,13 @@ export interface InstallerOptions {
  */
 export async function runInstaller(file: string, args: string[], o: InstallerOptions = {}): Promise<number> {
   for (let attempt = 1; ; attempt++) {
+    const asked = Date.now();
     const code = await installer.run(
       () =>
         new Promise<number>((resolve, reject) => {
+          const waited = Date.now() - asked;
+          if (waited >= INSTALLER_LOG_MS)
+            log(path.basename(file) + ': waited ' + duration(waited) + ' for another installer');
           const child = spawn(file, args, {
             stdio: o.stdio ?? 'ignore',
             windowsHide: true,

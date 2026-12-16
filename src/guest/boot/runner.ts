@@ -21,6 +21,10 @@ export interface TaskOutcome {
   readonly title: string;
   readonly state: 'done' | 'failed' | 'skipped';
   readonly ms: number;
+  /** The task's own time: `ms` minus the time other tasks' blocking work froze the loop (only when it was held up). */
+  readonly ownMs?: number;
+  /** Who held the task up. */
+  readonly heldBy?: readonly string[];
   readonly error?: string;
 }
 
@@ -64,10 +68,14 @@ export interface RunnerOptions {
   observer?: RunnerObserver;
   /** Runs a task's work so that its log lines carry the task (its stage and title, and whether they stay quiet). */
   inContext?<T>(ctx: TaskContext, work: () => T): T;
+  /** Time inside [from, to] that other tasks' synchronous work froze the loop, and whose it was. */
+  heldUp?(title: string, from: number, to: number): { readonly ms: number; readonly by: readonly string[] };
 }
 
 const PARALLEL = 4;
 const MINUTE = 60000;
+/** A task is "held up" only when others froze the loop for at least this long during it. */
+const HELD_MS = 100;
 
 /** "4.6s" under a minute, "7m02s" from there. */
 export function duration(ms: number): string {
@@ -240,16 +248,24 @@ export class BootRunner<Id extends string> {
   private finish(d: BootTaskDef<Id>, began: number, quiet: boolean, error: unknown): void {
     const ms = this.o.now() - began;
     const message = error === undefined ? undefined : error instanceof Error ? error.message : String(error);
+    const held = this.o.heldUp?.(d.title, began, began + ms);
+    const heldUp = held !== undefined && held.ms >= HELD_MS;
     const outcome: TaskOutcome = {
       id: d.id,
       title: d.title,
       state: message === undefined ? 'done' : 'failed',
       ms,
+      ...(heldUp ? { ownMs: Math.max(0, ms - held.ms), heldBy: held.by } : {}),
       ...(message === undefined ? {} : { error: message }),
     };
     this.state.set(d.id, outcome.state);
     this.outcomes.set(d.id, outcome);
-    this.o.trace(this.tag(d) + (message === undefined ? ': done in ' : ': FAILED in ') + duration(ms));
+    this.o.trace(
+      this.tag(d) +
+        (message === undefined ? ': done in ' : ': FAILED in ') +
+        duration(ms) +
+        (heldUp ? ' (' + duration(held.ms) + ' of it held up by ' + held.by.join(', ') + ')' : ''),
+    );
     // A soft failure is a warning and the boot goes on; a critical one stops the boot, which shows that error.
     if (message !== undefined && !d.critical) this.o.warn(d.title + ' failed (continuing): ' + message, quiet);
     if (message !== undefined && d.critical) this.o.trace(this.tag(d) + ': ' + message);

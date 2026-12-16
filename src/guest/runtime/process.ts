@@ -14,6 +14,12 @@ import { robocopyErrors, robocopyFailed, robocopyMeaning } from '../../shared/io
 import { SYSTEM } from '../../shared/system.js';
 import { scriptArgs } from '../../shared/scripts.js';
 import { isWin } from './paths.js';
+import { timedSync } from './blocking.js';
+
+/** What a blocking call is named in the log: the program and its first argument. */
+function label(file: string, args: readonly string[]): string {
+  return [path.basename(file), ...args.slice(0, 1)].join(' ');
+}
 
 /** Takes the output of the programs started while the boot draws its progress (boot/boot-console.ts). */
 export interface OutputSink {
@@ -60,12 +66,14 @@ function logLines(stream: NodeJS.ReadableStream | null): void {
 export function exec(file: string, args: string[], options: SpawnSyncOptions = {}): void {
   // While the boot draws its progress, the program's output goes to the log (it would break the drawing).
   const capture = captureOutput();
-  const result = spawnSync(file, args, {
-    stdio: capture ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-    windowsHide: true,
-    ...(capture ? { maxBuffer: CAPTURE_BYTES } : {}),
-    ...options,
-  });
+  const result = timedSync(label(file, args), () =>
+    spawnSync(file, args, {
+      stdio: capture ? ['inherit', 'pipe', 'pipe'] : 'inherit',
+      windowsHide: true,
+      ...(capture ? { maxBuffer: CAPTURE_BYTES } : {}),
+      ...options,
+    }),
+  );
   if (capture) logOutput(String(result.stdout ?? '') + '\n' + String(result.stderr ?? ''));
   if (result.error) throw result.error;
   if (result.status !== 0)
@@ -97,19 +105,23 @@ function scriptErrors(errors: string): void {
 }
 
 export function execOutput(file: string, args: string[], options: SpawnSyncOptions = {}): string {
-  const result = spawnSync(file, args, { encoding: 'utf8', windowsHide: true, ...options });
+  const result = timedSync(label(file, args), () =>
+    spawnSync(file, args, { encoding: 'utf8', windowsHide: true, ...options }),
+  );
   return result.status === 0 ? String(result.stdout ?? '').trim() : '';
 }
 
 /** Runs sandbox\scripts\<name> (a .ps1 in the launch folder) with `args`; throws when it fails. */
 export function runScript(name: string, args: readonly string[] = []): void {
   const capture = captureOutput();
-  const result = spawnSync(SYSTEM.powershell(), scriptArgs(name, args), {
-    stdio: ['inherit', capture ? 'pipe' : 'inherit', 'pipe'],
-    encoding: 'utf8',
-    windowsHide: true,
-    ...(capture ? { maxBuffer: CAPTURE_BYTES } : {}),
-  });
+  const result = timedSync(name, () =>
+    spawnSync(SYSTEM.powershell(), scriptArgs(name, args), {
+      stdio: ['inherit', capture ? 'pipe' : 'inherit', 'pipe'],
+      encoding: 'utf8',
+      windowsHide: true,
+      ...(capture ? { maxBuffer: CAPTURE_BYTES } : {}),
+    }),
+  );
   if (capture) logOutput(String(result.stdout ?? ''));
   if (result.error) throw result.error;
   const errors = String(result.stderr ?? '').trim();
@@ -198,6 +210,10 @@ export async function runScriptWithJsonAsync(
  * Copies a folder with robocopy (fast, restartable), or just the named files in it; exit codes below 8 mean success.
  */
 export function robocopy(from: string, to: string, files: string[] = []): void {
+  timedSync('robocopy ' + path.basename(from), () => robocopyNow(from, to, files));
+}
+
+function robocopyNow(from: string, to: string, files: string[]): void {
   if (!isWin) {
     if (!files.length) {
       fs.cpSync(from, to, { recursive: true });

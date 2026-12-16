@@ -37,6 +37,11 @@ export function withLogContext<T>(ctx: LogContext, work: () => T): T {
   return context.run(ctx, work);
 }
 
+/** The boot task whose work is running now (its title), if any. */
+export function currentTask(): string | undefined {
+  return context.getStore()?.task;
+}
+
 /** Runs `work` logging to the file only. */
 export function runQuiet<T>(work: () => T): T {
   return context.run({ ...context.getStore(), quiet: true }, work);

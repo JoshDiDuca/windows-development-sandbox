@@ -40,12 +40,14 @@ import { viewSession } from '../sessions/viewer.js';
 import { saveBootEnv } from './boot-env.js';
 import { BOOT_DEFS, STAGES, stageName, stageTitle, type BootTaskId, type StageWho } from './graph.js';
 import { BootRunner, duration, type RunnerStatus, type TaskRun } from './runner.js';
+import { StallLedger, watchLoop } from './stalls.js';
+import { onBlocking } from '../runtime/blocking.js';
 import { BootConsole } from './boot-console.js';
 import { stepsDetail } from './progress-view.js';
 import { installPools } from '../runtime/pools.js';
 import { primaryProject, saveProjectStatus } from './project-status.js';
 import { dryRun, isWin, localDir, logsDir, run, toolsDir } from '../runtime/paths.js';
-import { log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
+import { currentTask, log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
 import { mkdirp } from '../runtime/fs.js';
 import { session, stateDir, workspace } from '../runtime/session.js';
 import { ClaudeUserStore, claudeUserCommandText, syncAccountShims } from '../agents/claude-users.js';
@@ -217,6 +219,8 @@ export class Boot {
     BOOT_DEFS.filter((d) => !d.background),
     { plain: dryRun },
   );
+  /** Stops the event-loop watchdog and the blocking-work listener (the boot's tasks are done). */
+  private stopLoopWatch: () => void = () => undefined;
   private openGate: () => void = () => undefined;
   private readonly gate = new Promise<void>((resolve) => {
     this.openGate = resolve;
@@ -235,6 +239,7 @@ export class Boot {
     try {
       runner = await this.foreground();
     } catch (e) {
+      this.stopWatching();
       this.progress.release(null);
       throw e;
     }
@@ -247,7 +252,11 @@ export class Boot {
     if (dryRun) {
       // Same graph, one task at a time: the background tasks run in place, right after the session.
       this.openGate();
-      await runner.run('background');
+      try {
+        await runner.run('background');
+      } finally {
+        this.stopWatching();
+      }
       return;
     }
     this.openGate();
@@ -258,6 +267,7 @@ export class Boot {
       log('\nThis window stays open in ' + workspace + '. Other sessions keep running in their own tabs.');
     }
     await later.catch((e: unknown) => warn('Background work failed: ' + errMsg(e)));
+    this.stopWatching();
   }
 
   /** The prelude, then every foreground task (the console shows them). */
@@ -273,7 +283,25 @@ export class Boot {
     prepareGithubFolder(this.secrets.githubToken);
     installPools();
 
+    // Names what froze the event loop, so a task's "done in" can show its own time (boot/stalls.ts).
+    const ledger = new StallLedger();
+    onBlocking((what, from, to) => {
+      const owner = currentTask() ?? null;
+      ledger.add({ from, to, owner, what });
+      record('Blocked every task for ' + duration(to - from) + ': ' + what + (owner ? ' (' + owner + ')' : ''));
+    });
+    this.stopLoopWatch = watchLoop({
+      now: () => Date.now(),
+      stalled: (from, to) => {
+        const before = ledger.all().length;
+        ledger.add({ from, to, owner: null, what: null });
+        if (ledger.all().length > before)
+          record('Event loop frozen for ' + duration(to - from) + ' (unnamed blocking work)');
+      },
+    });
+
     const runner = new BootRunner<BootTaskId>(BOOT_DEFS, this.tasks(), {
+      heldUp: (title, from, to) => ledger.heldUp(title, from, to),
       trace: (line) => record(line),
       warn: (line, quiet) => (quiet ? runQuiet(() => warn(line)) : warn(line)),
       now: () => Date.now(),
@@ -289,6 +317,11 @@ export class Boot {
     });
     await runner.run('foreground');
     return runner;
+  }
+
+  private stopWatching(): void {
+    this.stopLoopWatch();
+    onBlocking(null);
   }
 
   private stageTitle(n: number): string {
@@ -461,6 +494,19 @@ export class Boot {
           this.stepsDone = p.done;
           this.stepsTotal = p.total;
           this.publish();
+        },
+        trace: (e) => {
+          if (e.phase === 'started') record('Step ' + e.step + ': started');
+          else
+            record(
+              'Step ' +
+                e.step +
+                ': done in ' +
+                duration(e.ms ?? 0) +
+                (e.slotWaitMs !== undefined && e.slotWaitMs >= 500
+                  ? ' (waited ' + duration(e.slotWaitMs) + ' for a slot)'
+                  : ''),
+            );
         },
         // Headroom is installed by the Apps step on a first boot: start it as soon as that step is done.
         onDone: (name) => {

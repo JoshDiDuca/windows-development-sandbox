@@ -166,10 +166,10 @@ export function stepsDetail(active: readonly string[], done: number, total: numb
 /** "Ready in 46.8s (slowest: ...)" and, when work goes on, the line that says what still installs. */
 export function readyLines(info: ReadyInfo): string[] {
   const slowest = [...info.outcomes]
-    .filter((o) => o.state !== 'skipped' && o.ms >= SLOW_MS)
-    .sort((a, b) => b.ms - a.ms)
+    .filter((o) => o.state !== 'skipped' && (o.ownMs ?? o.ms) >= SLOW_MS)
+    .sort((a, b) => (b.ownMs ?? b.ms) - (a.ownMs ?? a.ms))
     .slice(0, 3)
-    .map((o) => o.title + ' ' + duration(o.ms));
+    .map((o) => o.title + ' ' + duration(o.ownMs ?? o.ms));
   const later = info.background;
   const names =
     later.length > 3 ? later.slice(0, 3).join(', ') + ' and ' + (later.length - 3) + ' more' : later.join(', ');

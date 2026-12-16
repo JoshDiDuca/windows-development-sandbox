@@ -8,6 +8,7 @@ import { claudeDir, session, workspace } from '../runtime/session.js';
 import { launchDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
+import { timedSync } from '../runtime/blocking.js';
 
 /** The sandbox keeps its own login and global state; everything else is refreshed from this PC each boot. */
 const KEEP_SANDBOX_COPY = ['.claude.json', '.credentials.json'];
@@ -98,7 +99,7 @@ export function syncClaudeProfile(credentials?: string): void {
     }
     // Folders (skills, commands, plugins) are mirrored: what was removed on this PC goes here too.
     if (fs.statSync(from).isDirectory()) safeRemove(to, claudeDir);
-    fs.cpSync(from, to, { recursive: true, force: true });
+    timedSync('copy ' + name, () => fs.cpSync(from, to, { recursive: true, force: true }));
     log('Claude settings: copied ' + name + ' from this PC');
   }
   fixPluginPaths(profile.hostConfigDir);

@@ -27,6 +27,8 @@ export interface RunOptions {
   progress?: (p: { active: { name: string; percent?: number }[]; done: number; total: number }) => void;
   /** A step finished (installed, failed or reused). */
   onDone?: (name: string) => void;
+  /** A step got its slot ('started') and finished ('done': its own time and how long it waited for the slot). */
+  trace?: (e: { step: string; phase: 'started' | 'done'; ms?: number; slotWaitMs?: number }) => void;
 }
 
 /** Runs one installer; a failure is reported and skipped so it never blocks the other toolchains. */
@@ -123,9 +125,13 @@ export class StepScheduler {
           // Its download (started above, before the dependencies finished) is in by now, or still coming.
           await this.fetches.get(s.name);
           this.fetches.delete(s.name);
+          const ready = Date.now();
           while (running.size >= this.parallel) await new Promise<void>((r) => waiting.push(r));
+          const began = Date.now();
+          const slotWaitMs = began - ready;
           running.add(s.name);
           report();
+          o.trace?.({ step: s.name, phase: 'started', slotWaitMs });
           try {
             await this.currentStep.run(s.name, () =>
               this.exclusive(s.name, () => runReported(this.sink, s.name, env, async () => s.install(env))),
@@ -133,6 +139,7 @@ export class StepScheduler {
           } finally {
             running.delete(s.name);
             percent.delete(s.name);
+            o.trace?.({ step: s.name, phase: 'done', ms: Date.now() - began, slotWaitMs });
             done++;
             report();
             waiting.shift()?.();

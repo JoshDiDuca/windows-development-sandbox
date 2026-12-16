@@ -7,11 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SYSTEM } from '../../shared/system.js';
+import { spawnAsync } from '../../shared/download/index.js';
 import { Attributor, parseProcessEvents, type SessionRoot } from './parse.js';
 import { dryRun, isWin, run } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
 import { mkdirp } from '../runtime/fs.js';
-import { timedSync } from '../runtime/blocking.js';
 import { session } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
 
@@ -22,32 +22,32 @@ const MAX_PER_PASS = 2000;
 const auditOn = (): boolean => Boolean(session.auditProcesses) && isWin && !dryRun;
 
 /** Turns on process-creation auditing with command lines (the registry is new every boot). */
-export function enableProcessAudit(): void {
+export async function enableProcessAudit(): Promise<void> {
   if (!auditOn()) return;
-  timedSync('auditpol /set', () =>
-    spawnSync(
-      path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'auditpol.exe'),
-      ['/set', '/subcategory:' + PROCESS_CREATION, '/success:enable'],
-      { windowsHide: true, stdio: 'ignore' },
-    ),
-  );
-  timedSync('reg add', () =>
-    spawnSync(
-      SYSTEM.reg(),
-      [
-        'add',
-        'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit',
-        '/v',
-        'ProcessCreationIncludeCmdLine_Enabled',
-        '/t',
-        'REG_DWORD',
-        '/d',
-        '1',
-        '/f',
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    ),
-  );
+  // In series; a program that cannot start is ignored, as the synchronous calls did.
+  const quiet = async (file: string, args: string[]): Promise<void> => {
+    try {
+      await spawnAsync(file, args, { windowsHide: true, stdio: 'ignore' });
+    } catch {
+      // Auditing is best effort: the boot goes on without it.
+    }
+  };
+  await quiet(path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'auditpol.exe'), [
+    '/set',
+    '/subcategory:' + PROCESS_CREATION,
+    '/success:enable',
+  ]);
+  await quiet(SYSTEM.reg(), [
+    'add',
+    'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit',
+    '/v',
+    'ProcessCreationIncludeCmdLine_Enabled',
+    '/t',
+    'REG_DWORD',
+    '/d',
+    '1',
+    '/f',
+  ]);
   log('Audit: programs started in the sandbox are recorded (audit.processes).');
 }
 

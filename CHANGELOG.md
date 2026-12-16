@@ -6,6 +6,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Faster boot, part 2.** The session host, process audit, desktop look and browser policies no longer freeze the other
+  boot steps, and the C# helpers compile in the background from the first second, so the network step starts at once.
+
 ## 1.33.0
 
 - **Faster boot.** Claude's settings, skills and plugins are copied without freezing the rest of the boot, and only what

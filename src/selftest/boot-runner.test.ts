@@ -18,6 +18,7 @@ import {
   installer,
 } from '../shared/concurrency/index.js';
 import { spawnAsync } from '../shared/download/index.js';
+import { onceEach } from '../shared/concurrency/once-each.js';
 import type { Suite } from './support/suite.js';
 
 interface Deferred {
@@ -345,6 +346,28 @@ export const bootRunnerSuite: Suite = {
       throws(() => new BootRunner([def('a', ['a'])], { a: () => undefined }, fixture().options())).length > 0,
       'the constructor runs the same checks',
     );
+
+    t.section('onceEach');
+    {
+      let made = 0;
+      const gate = deferred();
+      const once = onceEach(async (k: string) => {
+        made++;
+        await gate.promise;
+        return k + '!';
+      });
+      const [a, b] = [once('x'), once('x')];
+      gate.resolve();
+      t.check(a === b && (await a) === 'x!' && made === 1, 'two calls with one key run the job once and share it');
+      t.check((await once('y')) === 'y!' && made === 2, 'another key runs its own job');
+      let tries = 0;
+      const flaky = onceEach(async (k: string) => {
+        if (++tries === 1) throw new Error('first try fails');
+        return k;
+      });
+      await flaky('z').catch(() => undefined);
+      t.check((await flaky('z')) === 'z' && tries === 2, 'a rejected job is forgotten: the next call tries again');
+    }
 
     t.section('pools');
     {

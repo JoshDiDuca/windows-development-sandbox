@@ -6,3 +6,4 @@ export {
   installerRetry,
 } from './installer-retry.js';
 export { net, heavy, installer } from './pools.js';
+export { onceEach } from './once-each.js';

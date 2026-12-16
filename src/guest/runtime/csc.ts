@@ -7,10 +7,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { exists, mkdirp } from './fs.js';
 import { launchDir } from './paths.js';
 import { timedSync } from './blocking.js';
+import { onceEach } from '../../shared/concurrency/once-each.js';
 
 const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 
@@ -40,22 +41,109 @@ function sourceHash(name: Helper): string {
   return hash.digest('hex').slice(0, 12);
 }
 
-/** %TEMP%\agent-sandbox\<name>-<hash>.exe, compiled from this launch's source the first time it is needed. */
-export function ensureCompiled(name: Helper): string {
-  const exe = path.join(os.tmpdir(), 'agent-sandbox', name + '-' + sourceHash(name) + '.exe');
-  if (exists(exe)) return exe;
+function exePath(name: Helper): string {
+  return path.join(os.tmpdir(), 'agent-sandbox', name + '-' + sourceHash(name) + '.exe');
+}
+
+function compileArgs(name: Helper, out: string): string[] {
+  return ['/nologo', '/optimize', '/target:exe', '/out:' + out, ...sourceOf(name)];
+}
+
+/**
+ * Compiles to <exe>.<pid>.tmp and renames it into place: the boot and the daemon are two processes sharing this
+ * folder. When the rename fails and the exe exists, the other process won: ours is dropped.
+ */
+function place(tmp: string, exe: string): void {
+  try {
+    fs.renameSync(tmp, exe);
+  } catch (e) {
+    if (!exists(exe)) throw e;
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+let tmpCount = 0;
+/** <exe>.<pid>.<n>.tmp: the sync and the async compile of one helper in this process never share a file. */
+function tmpName(exe: string): string {
+  return exe + '.' + process.pid + '.' + tmpCount++ + '.tmp';
+}
+
+function failure(name: Helper, output: string): Error {
+  return new Error('Compiling ' + name + ' failed: ' + output.trim().slice(0, 1500));
+}
+
+function checkCompiler(): void {
   if (!exists(CSC))
     throw new Error('The .NET Framework C# compiler was not found at ' + CSC + ' (it ships with Windows 10/11).');
+}
+
+/** %TEMP%\agent-sandbox\<name>-<hash>.exe, compiled from this launch's source the first time it is needed. */
+export function ensureCompiled(name: Helper): string {
+  const exe = exePath(name);
+  if (exists(exe)) return exe;
+  checkCompiler();
   mkdirp(path.dirname(exe));
+  const tmp = tmpName(exe);
   const result = timedSync('csc ' + name, () =>
-    spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, ...sourceOf(name)], {
-      encoding: 'utf8',
-      windowsHide: true,
-    }),
+    spawnSync(CSC, compileArgs(name, tmp), { encoding: 'utf8', windowsHide: true }),
   );
-  if (result.status !== 0)
-    throw new Error(
-      'Compiling ' + name + ' failed: ' + ((result.stdout ?? '') + (result.stderr ?? '')).trim().slice(0, 1500),
-    );
+  if (result.status !== 0) {
+    fs.rmSync(tmp, { force: true });
+    throw failure(name, (result.stdout ?? '') + (result.stderr ?? ''));
+  }
+  place(tmp, exe);
   return exe;
+}
+
+const compiling = onceEach(
+  (name: Helper): Promise<string> =>
+    new Promise((resolve, reject) => {
+      try {
+        const exe = exePath(name);
+        if (exists(exe)) return resolve(exe);
+        checkCompiler();
+        mkdirp(path.dirname(exe));
+        const tmp = tmpName(exe);
+        let output = '';
+        const child = spawn(CSC, compileArgs(name, tmp), { windowsHide: true });
+        child.stdout.setEncoding('utf8').on('data', (c: string) => (output += c));
+        child.stderr.setEncoding('utf8').on('data', (c: string) => (output += c));
+        child.once('error', (e) => reject(e));
+        child.once('close', (code) => {
+          try {
+            if (code !== 0) {
+              fs.rmSync(tmp, { force: true });
+              return reject(failure(name, output));
+            }
+            place(tmp, exe);
+            resolve(exe);
+          } catch (e) {
+            reject(e instanceof Error ? e : new Error(String(e)));
+          }
+        });
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    }),
+);
+
+/** ensureCompiled without blocking; one compile per helper per process (callers share the promise). */
+export function ensureCompiledAsync(name: Helper): Promise<string> {
+  return compiling(name);
+}
+
+/**
+ * Starts compiling these helpers now, one after another, in the background (errors ignored: the caller compiles again
+ * and reports). Never takes a pool: a toolchain step may await a helper while it holds a slot.
+ */
+export function warmHelpers(names: readonly Helper[]): void {
+  void (async () => {
+    for (const name of names) {
+      try {
+        await ensureCompiledAsync(name);
+      } catch {
+        // The first real use compiles again and reports the error.
+      }
+    }
+  })();
 }

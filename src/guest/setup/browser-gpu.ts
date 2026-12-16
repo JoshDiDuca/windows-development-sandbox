@@ -7,15 +7,15 @@ import path from 'node:path';
 import { SYSTEM } from '../../shared/system.js';
 import { browserPolicies } from '../../shared/browser-policy.js';
 import { dataDir, dryRun, isWin } from '../runtime/paths.js';
-import { exec } from '../runtime/process.js';
+import { execAsync } from '../runtime/process.js';
 import { log } from '../runtime/log.js';
 import { mkdirp } from '../runtime/fs.js';
 
-export function keepBrowsersOffGpu(): void {
+export async function keepBrowsersOffGpu(): Promise<void> {
   if (dryRun || !isWin) return;
   const downloads = path.join(dataDir, 'downloads');
   mkdirp(downloads);
   for (const p of browserPolicies({ downloads }))
-    exec(SYSTEM.reg(), ['add', p.key, '/v', p.name, '/t', p.type, '/d', p.data, '/f'], { stdio: 'ignore' });
+    await execAsync(SYSTEM.reg(), ['add', p.key, '/v', p.name, '/t', p.type, '/d', p.data, '/f'], { stdio: 'ignore' });
   log('Browsers draw without the GPU and download to ' + downloads + '.');
 }

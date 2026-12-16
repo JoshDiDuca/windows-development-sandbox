@@ -27,7 +27,8 @@ import { setupGitConfig } from '../setup/git-identity.js';
 import { loginGithub, prepareGithubFolder } from '../setup/github-token.js';
 import { applyServiceAccounts } from '../accounts/apply.js';
 import { devToolsFor } from '../devtools/registry.js';
-import { ensurePtyHost } from '../sessions/pty-host.js';
+import { ensurePtyHostAsync } from '../sessions/pty-host.js';
+import { warmHelpers } from '../runtime/csc.js';
 import { trimKeptCaches } from '../toolchains/kept-caches.js';
 import { pruneToolLeftovers } from '../toolchains/leftovers.js';
 import { wanted } from '../toolchains/detect.js';
@@ -282,6 +283,17 @@ export class Boot {
     applyBootEnvironment(this.secrets.harnessEnvironment);
     prepareGithubFolder(this.secrets.githubToken);
     installPools();
+    // Compile the C# helpers in the background, one after another, ptyhost first (the clipboard bridge is
+    // wanted when session.clipboard.bridge is on, as in daemon/clipboard.ts).
+    if (isWin && !dryRun)
+      warmHelpers([
+        ...(session.attach.enabled ? (['ptyhost'] as const) : []),
+        'pathsync',
+        'gitshim',
+        'openssl',
+        'memgov',
+        ...(session.clipboard?.bridge ? (['clipboardbridge'] as const) : []),
+      ]);
 
     // Names what froze the event loop, so a task's "done in" can show its own time (boot/stalls.ts).
     const ledger = new StallLedger();
@@ -382,8 +394,8 @@ export class Boot {
   private tasks(): Record<BootTaskId, TaskRun> {
     return {
       // 1 - network and session host
-      ptyhost: () => {
-        if (isWin && !dryRun && session.attach.enabled) this.ptyHost = ensurePtyHost();
+      ptyhost: async () => {
+        if (isWin && !dryRun && session.attach.enabled) this.ptyHost = await ensurePtyHostAsync();
       },
       network: async () => {
         this.lan = await applyNetworkPolicy(this.ptyHost);

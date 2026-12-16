@@ -2,13 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { ensureCompiled } from '../runtime/csc.js';
+import { ensureCompiled, ensureCompiledAsync } from '../runtime/csc.js';
 import { portOpen } from '../runtime/ports.js';
 import { logsDir, run, toolsDir } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
 
 export function ensurePtyHost(): string {
   return ensureCompiled('ptyhost');
+}
+
+export function ensurePtyHostAsync(): Promise<string> {
+  return ensureCompiledAsync('ptyhost');
 }
 
 /** Resolves when ptyhost listens; rejects early if it exits first (e.g. the agent could not be started). */

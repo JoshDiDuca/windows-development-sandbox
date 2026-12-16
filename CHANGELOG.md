@@ -8,6 +8,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Dart SDK.** `toolchains.dart` now installs the Dart SDK (`stable`, `beta` or a pinned version) from dart-archive,
+  checked against its published SHA-256, into `tools\dart\<version>` with `dart` on PATH and `PUB_CACHE` on the data
+  disk. `auto` turns it on for a `pubspec.yaml` that is not a Flutter one.
 - **Kotlin compiler.** `toolchains.java.kotlin: true` now installs `kotlinc` from JetBrains' latest GitHub release
   (sha256-checked) into `tools\kotlin\<version>`, with `KOTLIN_HOME` and `kotlinc` on PATH, instead of doing nothing.
 

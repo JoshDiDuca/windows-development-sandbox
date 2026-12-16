@@ -138,3 +138,15 @@ export function cmakeTooOld(version: string): boolean {
 export function kotlinVersionOf(assetName: string): string | null {
   return /^kotlin-compiler-(\d+\.\d+\.\d+)\.zip$/.exec(assetName)?.[1] ?? null;
 }
+
+/** The dart-archive channel a Dart version is published in: "3.6.0-216.1.beta" -> beta, ".dev" -> dev, else stable. */
+export function dartChannelOf(version: string): 'stable' | 'beta' | 'dev' {
+  if (/-.*\.beta\b/.test(version)) return 'beta';
+  if (/-.*\.dev\b/.test(version)) return 'dev';
+  return 'stable';
+}
+
+/** The sha-256 in a `.sha256sum` file ("<64 hex> *file.zip"); null when the first token is not one. */
+export function parseSha256Sum(text: string): string | null {
+  return /^[0-9a-f]{64}$/i.exec(text.trim().split(/\s+/)[0] ?? '')?.[0].toLowerCase() ?? null;
+}

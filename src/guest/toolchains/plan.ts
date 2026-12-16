@@ -40,7 +40,7 @@ import { prefetchUnityCli } from './engines/unity-cli.js';
 import { setupFivem } from './fivem/fivem.js';
 import { setupAndroid } from './mobile/android.js';
 import { setupFlutter } from './mobile/flutter.js';
-import { setupDart } from './mobile/dart.js';
+import { setupDart } from './languages/dart.js';
 import { setupReactNative } from './mobile/react-native.js';
 import { setupKotlin } from './languages/kotlin.js';
 import {
@@ -187,7 +187,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       after: ['Visual Studio', 'Android SDK'],
       install: (env) => setupFlutter(env, config.flutter, ctx),
     },
-    { name: 'Dart', enabled: wanted(config.dart.enabled, 'dart'), install: (env) => setupDart(env, config.dart, ctx) },
+    { name: 'Dart', enabled: wanted(config.dart.enabled, 'dart'), install: (env) => setupDart(env, config.dart) },
     {
       name: 'React Native',
       enabled: wanted(config.reactNative.enabled, 'reactNative'),

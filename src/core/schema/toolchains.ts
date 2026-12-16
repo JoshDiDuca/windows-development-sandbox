@@ -296,7 +296,7 @@ export const ToolchainsSchema = z.strictObject({
   dart: z.strictObject({
     enabled: enabled(
       'The Dart SDK (without Flutter), checked against its published SHA-256.',
-      'a pubspec.yaml without a flutter: section',
+      'a pubspec.yaml (not a Flutter one)',
     ),
     version: z.string().min(1).describe('"stable", "beta" or a version such as "3.5.4".'),
   }),

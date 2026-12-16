@@ -1292,7 +1292,7 @@
                   "const": "auto"
                 }
               ],
-              "description": "The Dart SDK (without Flutter), checked against its published SHA-256. true, false, or \"auto\" = only when the project has a pubspec.yaml without a flutter: section."
+              "description": "The Dart SDK (without Flutter), checked against its published SHA-256. true, false, or \"auto\" = only when the project has a pubspec.yaml (not a Flutter one)."
             },
             "version": {
               "type": "string",

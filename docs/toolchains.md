@@ -115,6 +115,7 @@ Unity is set up (see [Unity](unity.md)). The others are in place; their installs
 | FiveM / RedM ([fivem](fivem.md)) | the FXServer with txAdmin and `sbx-fivem`                | `fxmanifest.lua`, `__resource.lua`                        |
 | Android ([android](android.md)) | the SDK and a JDK (no emulator), `sbx-android`            | Gradle's `com.android`, `AndroidManifest.xml`, Flutter, React Native |
 | Flutter, Dart, React Native ([mobile](mobile.md)) | the SDKs, `eas-cli`                     | `pubspec.yaml`, `package.json` with `react-native` / `expo` |
+| Dart                       | the Dart SDK (`toolchains.dart`: `stable`, `beta` or a version), `PUB_CACHE` on the data disk | a `pubspec.yaml` that is not a Flutter one |
 | Kotlin                     | `kotlinc` (`toolchains.java.kotlin`, off by default)           | `*.kt` turns Java on                                      |
 
 Flutter and React Native bring the Android SDK, and the Android SDK brings a JDK. Sign-ins these tools use (Steam,

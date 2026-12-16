@@ -3,8 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  dartChannelOf,
   javaMajorFrom,
   kotlinVersionOf,
+  parseSha256Sum,
   pickGoRelease,
   pickNodeVersion,
   pickPackageVersion,
@@ -39,6 +41,8 @@ import {
   RTK_VERSION,
   withAddonMcpServers,
 } from '../shared/apps/index.js';
+import { dartHints } from '../host/launch/hints/dart.js';
+import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -94,6 +98,35 @@ export const toolchainsSuite: Suite = {
       ],
       ['2.5.0', null, null, null],
       'Kotlin compiler assets: only the plain kotlin-compiler zip gives a version',
+    );
+    t.equal(
+      [
+        dartChannelOf('3.5.4'),
+        dartChannelOf('3.6.0-216.1.beta'),
+        dartChannelOf('3.6.0-216.0.dev'),
+        parseSha256Sum('a'.repeat(64) + ' *dartsdk-windows-x64-release.zip\n'),
+        parseSha256Sum('<html>not found</html>'),
+      ],
+      ['stable', 'beta', 'dev', 'a'.repeat(64), null],
+      'Dart: the channel of a version and the sha-256 in a .sha256sum file',
+    );
+    const dartSettings = structuredClone(DEFAULTS.toolchains);
+    const plainDart = t.dir('dart-hint-plain');
+    t.write(path.join(plainDart, 'pubspec.yaml'), 'name: tool\nenvironment:\n  sdk: ^3.5.0\n');
+    const flutterDart = t.dir('dart-hint-flutter');
+    t.write(path.join(flutterDart, 'pubspec.yaml'), 'name: app\ndependencies:\n  flutter:\n    sdk: flutter\n');
+    const bigDart = t.dir('dart-hint-big');
+    t.write(path.join(bigDart, 'pubspec.yaml'), 'name: big\n# ' + 'x'.repeat(300 * 1024) + '\n');
+    t.equal(
+      [
+        dartHints(plainDart, dartSettings),
+        dartHints(flutterDart, dartSettings),
+        dartHints(bigDart, dartSettings),
+        dartHints(t.dir('dart-hint-none'), dartSettings),
+        dartHints(plainDart, { ...dartSettings, dart: { ...dartSettings.dart, enabled: true } }),
+      ],
+      [{ dart: 'pubspec.yaml' }, {}, {}, {}, {}],
+      'Dart: a plain pubspec.yaml is a hint; a Flutter one, a huge one, none, or a non-auto setting are not',
     );
     t.equal(
       [

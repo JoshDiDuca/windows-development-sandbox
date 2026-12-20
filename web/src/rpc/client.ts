@@ -168,8 +168,10 @@ export class RpcClient {
         return;
       }
       // Retry with jitter, but stop polling after five minutes so abandoned pages go quiet.
-      // Time the page was hidden or the phone offline does not count: a phone that slept comes back to a full try.
-      if (!this.reconnectSince || document.hidden || !navigator.onLine) this.reconnectSince = Date.now();
+      // A hidden page does not retry at all: showing it again calls retryNow(), from the start, with no banner.
+      if (this.hidden || document.hidden) return;
+      // Time the phone was offline does not count: a phone that slept comes back to a full try.
+      if (!this.reconnectSince || !navigator.onLine) this.reconnectSince = Date.now();
       if (Date.now() - this.reconnectSince >= GIVE_UP_MS) {
         this.listeners.forEach((l) => l('offline'));
         return;

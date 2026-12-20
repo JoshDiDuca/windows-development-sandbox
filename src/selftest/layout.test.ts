@@ -30,6 +30,7 @@ const PURE_GUEST = [
   'guest/setup/attribution.js',
   'guest/setup/save-schedule.js',
   'guest/setup/claude-keybindings.js',
+  'guest/agents/checked-marker.js',
   'guest/boot/guide-lines.js',
   'guest/boot/project-env.js',
   'guest/boot/runner.js',

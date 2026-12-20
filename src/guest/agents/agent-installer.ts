@@ -10,7 +10,8 @@ import { fetchRetry } from '../../shared/download/index.js';
 import { SYSTEM } from '../../shared/system.js';
 import { setupUv, uvVars } from '../toolchains/runtimes.js';
 import { emptyEnv } from '../toolchains/tool-env.js';
-import { dryRun, hostToolsDir, isWin, toolsDir } from '../runtime/paths.js';
+import { dryRun, hostToolsDir, isWin, run, toolsDir } from '../runtime/paths.js';
+import { markChecked, programStamp, recentlyChecked } from './checked-marker.js';
 import { execHeavy as execAsync } from '../runtime/pools.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
@@ -137,9 +138,14 @@ export class AgentInstaller {
   ): Promise<void> {
     const current = this.installing.get(name);
     if (current) return current;
+    let cachedBefore = false;
     const work = linkHarnessProfileAsync(name, harness)
-      .then(() => this.install(name, harness, env, refresh))
-      .then(() => this.updateAtLaunch(name, harness, env))
+      .then(() => {
+        cachedBefore = installed(agentPaths(name, harness));
+        return this.install(name, harness, env, refresh);
+      })
+      // A cached Claude starts as it is; the newer one is only downloaded (staged) in the background.
+      .then(() => this.updateAtLaunch(name, harness, env, cachedBefore && !refresh))
       .then(() => putOnPath(agentPaths(name, harness).dir, env))
       .finally(() => this.installing.delete(name));
     this.installing.set(name, work);
@@ -167,33 +173,61 @@ export class AgentInstaller {
    * Brings an agent to its latest release: Claude Code from Anthropic's releases (staged as claude.exe.new while a
    * copy runs), npm and uv agents with their installer. Returns what happened, in words.
    */
-  update(name: string, harness: Harness, env: NodeJS.ProcessEnv): Promise<string> {
+  update(name: string, harness: Harness, env: NodeJS.ProcessEnv, stageOnly = false): Promise<string> {
     const current = this.updating.get(name);
     if (current) return current;
-    const work = this.updateNow(name, harness, env).finally(() => this.updating.delete(name));
+    const work = this.updateNow(name, harness, env, stageOnly).finally(() => this.updating.delete(name));
     this.updating.set(name, work);
     return work;
   }
 
-  /** provisioning.updateAgents: the update check when an agent is first provisioned in this process; never fatal. */
-  private async updateAtLaunch(name: string, harness: Harness, env: NodeJS.ProcessEnv): Promise<void> {
+  /**
+   * provisioning.updateAgents: the update check when an agent is first provisioned in this process; never fatal.
+   * `background`: the agent is cached, so it starts now and (Claude Code) the newer program is only downloaded; the
+   * next session start or boot puts it in place. A check the boot made a moment ago is not repeated by the daemon.
+   */
+  private async updateAtLaunch(
+    name: string,
+    harness: Harness,
+    env: NodeJS.ProcessEnv,
+    background: boolean,
+  ): Promise<void> {
     if (session.provisioning.updateAgents === false || dryRun || this.checked.has(name)) return;
     this.checked.add(name);
+    const p = agentPaths(name, harness);
+    const stamp = programStamp(p.exe ?? p.cmd);
+    const marker = run.agentCheckedFile;
+    if (stamp && recentlyChecked(marker, name, stamp, Date.now())) {
+      log(name + ': updates were checked a moment ago; not checking again');
+      return;
+    }
+    if (stamp) markChecked(marker, name, stamp, Date.now());
+    if (background && nativeClaude(p)) {
+      log('Update check for ' + name + ' runs in the background; it starts with the installed version.');
+      void this.update(name, harness, env, true).then(
+        (what) => log(what),
+        (e: unknown) => warn('Could not update ' + name + ' (' + errMsg(e) + '); it starts with the installed version.'),
+      );
+      return;
+    }
     try {
       log(await this.update(name, harness, env));
+      // An update that was put in place changed the program: the marker follows it.
+      const after = programStamp(p.exe ?? p.cmd);
+      if (after && after !== stamp) markChecked(marker, name, after, Date.now());
     } catch (e) {
       warn('Could not update ' + name + ' (' + errMsg(e) + '); it starts with the installed version.');
     }
   }
 
-  private async updateNow(name: string, harness: Harness, env: NodeJS.ProcessEnv): Promise<string> {
+  private async updateNow(name: string, harness: Harness, env: NodeJS.ProcessEnv, stageOnly: boolean): Promise<string> {
     const p = agentPaths(name, harness);
     if (!installed(p)) {
       this.checked.add(name); // a fresh install is the latest: provision must not wait for this update
       await this.provision(name, harness, env, false);
       return name + ' installed.';
     }
-    if (nativeClaude(p)) return this.updateClaude(name, p.exe!, env);
+    if (nativeClaude(p)) return this.updateClaude(name, p.exe!, env, stageOnly);
     if (harness.npmPackage) {
       const { name: pkg, tag } = npmSpec(harness.npmPackage);
       if (!tag) return name + ' is pinned to ' + harness.npmPackage + '; change npmPackage to update it.';
@@ -214,8 +248,9 @@ export class AgentInstaller {
   }
 
   /** Claude Code: compares with the latest release and downloads it (checked against its manifest) when newer. */
-  private async updateClaude(name: string, exe: string, env: NodeJS.ProcessEnv): Promise<string> {
-    applyPendingUpdate(exe);
+  private async updateClaude(name: string, exe: string, env: NodeJS.ProcessEnv, stageOnly: boolean): Promise<string> {
+    // stageOnly: a session may be starting this very program, so it is never swapped here (resolveLaunch does that).
+    if (!stageOnly) applyPendingUpdate(exe);
     const [from, latest] = [await exeVersion(exe, env), await latestClaudeVersion()];
     if (!isNewer(latest, from)) return name + ' is up to date (' + from + ').';
     const pending = pendingPath(exe);
@@ -223,6 +258,7 @@ export class AgentInstaller {
       log('Downloading Claude Code ' + latest + ' (' + (from ?? 'unknown version') + ' installed)...');
       await downloadClaude(latest, pending);
     }
+    if (stageOnly) return name + ' ' + latest + ' is downloaded; the next session start puts it in place.';
     if (applyPendingUpdate(exe)) return name + ' updated: ' + (from ?? 'unknown') + ' -> ' + latest + '.';
     return (
       name +

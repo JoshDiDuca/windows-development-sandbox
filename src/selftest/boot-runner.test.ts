@@ -8,6 +8,14 @@ import { StallLedger, watchLoop } from '../guest/boot/stalls.js';
 import type { ToolchainStep } from '../guest/toolchains/step.js';
 import { type ToolEnv } from '../guest/toolchains/tool-env.js';
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  CHECKED_MAX_AGE_MS,
+  markChecked,
+  programStamp,
+  recentlyChecked,
+} from '../guest/agents/checked-marker.js';
 import {
   Limiter,
   asBackground,
@@ -524,6 +532,23 @@ export const bootRunnerSuite: Suite = {
           stageTitle(4) === 'VPN (off)',
         'there are nine stage titles, the VPN one names the server or says off',
       );
+    }
+    t.section('agent-checked marker');
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsbx-marker-'));
+      const file = path.join(dir, 'agent-checked.json');
+      const exe = path.join(dir, 'claude.exe');
+      fs.writeFileSync(exe, 'a');
+      const stamp = programStamp(exe)!;
+      t.check(!recentlyChecked(file, 'claude', stamp, 1000), 'no marker: the agent is checked');
+      markChecked(file, 'claude', stamp, 1000);
+      t.check(recentlyChecked(file, 'claude', stamp, 1000 + 60000), 'a check a minute ago is not repeated');
+      t.check(!recentlyChecked(file, 'claude', stamp, 1000 + CHECKED_MAX_AGE_MS), 'a check 10 minutes ago is repeated');
+      t.check(!recentlyChecked(file, 'claude', 'other', 2000), 'a changed program is checked again');
+      t.check(!recentlyChecked(file, 'codex', stamp, 2000), 'another agent is checked');
+      fs.writeFileSync(file, '{bad');
+      t.check(!recentlyChecked(file, 'claude', stamp, 2000), 'a damaged marker means check');
+      fs.rmSync(dir, { recursive: true, force: true });
     }
     t.equal(
       [duration(0), duration(4630), duration(59949), duration(60000), duration(422400)],

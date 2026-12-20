@@ -1,5 +1,7 @@
 # Clipboard fix (plan, 2026-12-20)
 
+Status: done in 1.37.0 (packages A and B).
+
 Owner's complaint: "the clipboard, its annoying as fuck, its completely glitchy and broken, even when I allow
 clipboard, it doesnt work properly, ctrl + c kills the agent sometimes too" and "Copy that never arrives, sometimes ill
 paste and then paste again it works".

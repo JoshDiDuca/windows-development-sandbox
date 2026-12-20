@@ -1,5 +1,6 @@
 // Remote access (docs/design/remote-access.md): the access list (one-time codes, sealed token hashes, expiry,
-// revocation), roles failing closed on every RPC call, Windows sign-in with a fake helper (bound cookies, refusals),
+// revocation), roles failing closed on every RPC call, web users (password hashes, the table, limits, sign-in and
+// sign-out with a fake helper, bound cookies),
 // device sign-in on the LAN listener (cookies, limits, what each listener accepts), the LAN address and peer rules, the
 // certificate, the firewall script's checks (dry run), the server identity check, and that a repo cannot turn any of
 // it on.
@@ -12,9 +13,20 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { OPERATIONS, QUERIES } from '../app/features/defs.js';
 import { controlSettingAccess } from '../app/features/settings/index.js';
-import { accessNeeded, allows, callerKey, OWNER, type Caller, type RpcHost } from '../app/kernel/index.js';
+import { accessNeeded, allows, callerKey, fakeIO, OWNER, type Caller, type RpcHost } from '../app/kernel/index.js';
+import {
+  addWebUserWork,
+  removeWebUserWork,
+  setWebPasswordWork,
+  signOutWebUserWork,
+  webUsersOf,
+  type WebUserStores,
+} from '../app/features/access/index.js';
+import { parseCli } from '../cli/args.js';
+import { cliInput, definitionFor } from '../cli/operations/index.js';
 import { createRpcHost } from '../app/registry.js';
 import { DEFAULTS } from '../core/config/index.js';
+import { sleep } from '../core/util/index.js';
 import { normalizeOverrides } from '../core/local-config/overrides.js';
 import type { WebRemote } from '../core/schema/web.js';
 import { AuditLog } from '../host/audit/index.js';
@@ -28,19 +40,22 @@ import {
   deviceName,
   FIREWALL_RULE_NAME,
   isPrivateIPv4,
-  knockProblem,
   lanPeerProblem,
   makeCertificate,
   networkProblem,
   normalizeCode,
-  parseDoorAnswer,
   parseHelperLine,
+  PasswordHashSchema,
   RemoteGate,
   removeRuleRequest,
+  hashPassword,
+  SignInLimits,
   spawnRunner,
   TlsStore,
+  UserStore,
+  verifyPassword,
+  WRONG_WINDOW_MS,
   type Interfaces,
-  type Knock,
   type RemoteAuditEntry,
   type RouteIO,
   type WindowsAccount,
@@ -48,7 +63,7 @@ import {
 } from '../host/remote/index.js';
 import { SecretStore } from '../host/secrets/index.js';
 import { WebControl, WebServer, WebStore, type WebBackend } from '../host/web/index.js';
-import { CSRF_HEADER, CSRF_VALUE } from '../shared/web/index.js';
+import { CSRF_HEADER, CSRF_VALUE, normalizeUserName, passwordProblem, userNameProblem } from '../shared/web/index.js';
 import type { Suite } from './support/suite.js';
 
 const TOKEN = 'b'.repeat(64);
@@ -61,14 +76,9 @@ const DAY = 86_400_000;
 /** A Windows helper stand-in: whoever the test says is at the other end of the next connection. */
 class FakeHelper implements WindowsHelper {
   current: WindowsAccount | null = null;
-  readonly names: Record<string, WindowsAccount> = { bob: BOB, alice: { sid: OWNER_SID, user: 'PC\\alice' } };
   peer(): Promise<WindowsAccount | null> {
     return Promise.resolve(this.current);
   }
-  lookup(name: string): Promise<WindowsAccount | null> {
-    return Promise.resolve(this.names[name.toLowerCase().replace(/^pc\\/, '')] ?? null);
-  }
-  onKnock(): void {}
   onProblem(): void {}
   stop(): void {}
 }
@@ -216,7 +226,7 @@ const IFACES: Interfaces = {
 
 export const remoteSuite: Suite = {
   name: 'remote',
-  title: 'remote access: codes, devices, Windows sign-in, roles, LAN rules, certificate, firewall checks',
+  title: 'remote access: codes, devices, web users, roles, LAN rules, certificate, firewall checks',
   run: async (t) => {
     t.section('defaults and repo files');
     const r = DEFAULTS.web.remote;
@@ -297,16 +307,16 @@ export const remoteSuite: Suite = {
     t.check(d2.ok && store.revoke(d2.device.id) && store.device(cred2) === null, 'revoking a device ends it');
     const c3 = store.newDeviceCode('view');
     const d3 = store.redeem(c3.code, 'Laptop', '192.168.1.8', 30);
-    const win = store.issueWindows(BOB_SID, 'PC\\bob', 30);
+    const sess = store.issueSession('0123456789abcdef', 30, undefined);
     store.newDeviceCode('view');
     store.revokeAll();
     t.check(
       d3.ok &&
         store.device(d3.credential) === null &&
-        store.windowsGrant(win) === null &&
+        store.session(sess) === null &&
         !store.codePending() &&
         store.read().epoch === 1,
-      'revoke all ends every device and Windows sign-in, voids the pending code and moves the epoch',
+      'revoke all ends every device and web user sign-in, voids the pending code and moves the epoch',
     );
     const foreign = new AccessStore(dir, SecretStore.dpapi());
     t.check(foreign.read().devices.length === 0, 'a list sealed by another box lets nobody in');
@@ -338,6 +348,10 @@ export const remoteSuite: Suite = {
       callerKey(OWNER) === 'owner' &&
         callerKey({ kind: 'windows', user: 'Bob', role: 'view' }) ===
           callerKey({ kind: 'windows', user: 'bob', role: 'control' }) &&
+        callerKey({ kind: 'user', id: 'a', name: 'bob', role: 'view' }) ===
+          callerKey({ kind: 'user', id: 'a', name: 'bob', role: 'control' }) &&
+        callerKey({ kind: 'user', id: 'a', name: 'bob', role: 'view' }) !==
+          callerKey({ kind: 'user', id: 'b', name: 'bob', role: 'view' }) &&
         callerKey({ kind: 'device', id: 'a', name: 'x', role: 'view' }) !==
           callerKey({ kind: 'device', id: 'b', name: 'x', role: 'view' }) &&
         callerKey(OWNER) !== callerKey({ kind: 'windows', user: 'owner', role: 'view' }),
@@ -409,58 +423,180 @@ export const remoteSuite: Suite = {
       'createRpcHost refuses a call the role does not reach, before it runs',
     );
 
-    t.section('Windows sign-in (fake helper): the pipe, bound cookies, roles on every call');
+    t.section('web users: password hashes');
+    const h = await hashPassword('correct horse 1');
+    t.check(
+      h.algo === 'scrypt' &&
+        h.n === 32768 &&
+        h.r === 8 &&
+        h.p === 1 &&
+        Buffer.from(h.salt, 'base64').length === 16 &&
+        Buffer.from(h.hash, 'base64').length === 32 &&
+        PasswordHashSchema.safeParse(h).success,
+      'a hash is scrypt N=2^15, r=8, p=1 with a 16-byte salt and a 32-byte key',
+    );
+    const h2 = await hashPassword('correct horse 1');
+    t.check(h2.salt !== h.salt && h2.hash !== h.hash, 'every hash has its own salt');
+    t.check(
+      (await verifyPassword('correct horse 1', h)) &&
+        !(await verifyPassword('correct horse 2', h)) &&
+        !(await verifyPassword('', h)),
+      'the right password matches, others do not',
+    );
+    t.check(
+      await verifyPassword('caf\u00e9-pass1', await hashPassword('cafe\u0301-pass1')),
+      'passwords are compared after NFC normalisation',
+    );
+    t.check(
+      !PasswordHashSchema.safeParse({ ...h, n: 3 }).success &&
+        !PasswordHashSchema.safeParse({ ...h, n: 2 ** 21 }).success &&
+        !PasswordHashSchema.safeParse({ ...h, r: 64 }).success &&
+        !(await verifyPassword('correct horse 1', { ...h, n: 2 ** 21 })),
+      'a stored hash cannot ask for too much memory',
+    );
+    t.check(
+      passwordProblem('short', 'bob') === 'At least 8 characters.' &&
+        passwordProblem('x'.repeat(257), 'bob') === 'At most 256 characters.' &&
+        passwordProblem('Bobbybob1', 'bobbybob1') === 'Not the same as the name.' &&
+        passwordProblem('long enough', 'bob') === null,
+      'password rules: length, and not the name',
+    );
+    t.check(
+      (userNameProblem('owner') ?? '').includes('kept for the system') &&
+        userNameProblem('bad name') !== null &&
+        userNameProblem('-x') !== null &&
+        userNameProblem('sam.lee_1') === null &&
+        normalizeUserName('  Bob ') === 'bob',
+      'name rules: letters, digits, dots, dashes; reserved names refused',
+    );
+
+    t.section('web users: the table');
+    const usersDir = t.dir('users');
+    const table = new UserStore(usersDir, SecretStore.memory());
+    const bob0 = table.add('Bob', 'view', h);
+    t.check(
+      bob0.name === 'bob' && table.find('BOB')?.id === bob0.id && table.find('a b') === null,
+      'names are kept lower case; find never throws',
+    );
+    t.includes(
+      await t.thrownMessage(() => table.add('bob', 'view', h)),
+      'There is already a web user called bob.',
+      'a name is added once',
+    );
+    t.check((await t.thrownMessage(() => table.add('owner', 'view', h))) !== '', 'a reserved name is refused');
+    const sealedFile = fs.readFileSync(path.join(usersDir, 'users.json'), 'utf8');
+    t.check(
+      !sealedFile.includes('bob') &&
+        !sealedFile.includes(h.hash) &&
+        SecretStore.isSealed((JSON.parse(sealedFile) as { sealed: unknown }).sealed),
+      'the table is sealed: no names or hashes in the file',
+    );
+    const table2 = new UserStore(usersDir, SecretStore.memory());
+    t.check(table2.find('bob') !== null, 'a second store on the same folder sees the table');
+    await sleep(30);
+    table2.setPassword('bob', h2);
+    t.check(
+      table.find('bob')?.password.salt === h2.salt,
+      'a new password is seen by the other store (re-read by stamp)',
+    );
+    table.remove('bob');
+    t.check(
+      table.list().length === 0 &&
+        (await t.thrownMessage(() => table.setPassword('nobody', h))).startsWith('There is no web user called nobody.'),
+      'a user is removed; an unknown name is refused',
+    );
+    fs.writeFileSync(path.join(usersDir, 'users.json'), '{"version":1,"sealed":"mem1:bm9wZQ=="}');
+    t.check(new UserStore(usersDir, SecretStore.memory()).list().length === 0, 'a damaged table lets nobody in');
+
+    t.section('web users: limits');
+    let lclock = 10_000;
+    const lim = new SignInLimits(() => lclock);
+    for (let i = 0; i < 4; i++) {
+      lim.blocked('bob');
+      lim.failed('bob');
+    }
+    const fifthOk = lim.blocked('bob') === null;
+    lim.failed('bob');
+    t.check(
+      fifthOk && (lim.blocked('bob')?.text ?? '').startsWith('Too many wrong passwords for bob.'),
+      '5 wrong passwords lock the name',
+    );
+    t.check(lim.blocked('kim') === null, 'another name is not locked');
+    lclock += 1000;
+    t.check(lim.blocked('bob', lclock) === null, 'a new password unlocks it');
+    lclock += WRONG_WINDOW_MS + 1;
+    t.check(lim.blocked('bob') === null, 'the lock ends after 15 minutes');
+    const lim2 = new SignInLimits(() => lclock);
+    for (let i = 0; i < 4; i++) lim2.failed('amy');
+    lim2.succeeded('amy');
+    for (let i = 0; i < 4; i++) lim2.failed('amy');
+    t.check(lim2.blocked('amy') === null, 'a right password clears the wrong ones');
+    const lim3 = new SignInLimits(() => lclock);
+    let allowed = 0;
+    for (let i = 0; i < 30; i++) if (lim3.blocked('n' + i) === null) allowed++;
+    const thirtyFirst = lim3.blocked('n31');
+    lclock += 60_001;
+    t.check(
+      allowed === 30 &&
+        (thirtyFirst?.text ?? '').includes('Too many sign-ins on this PC') &&
+        lim3.blocked('n32') === null,
+      '30 sign-ins a minute for the whole server, then it waits',
+    );
+
+    t.section('web users: sign in on loopback, bound cookies, roles on every call');
     const helper = new FakeHelper();
-    let settings = remoteSettings({ windowsSignIn: true, users: [{ name: 'bob', role: 'view' }] });
+    let wclock = Date.now();
+    const tick = (ms = 2000): void => {
+      wclock += ms;
+    };
     const audit: RemoteAuditEntry[] = [];
+    const users = new UserStore(t.dir('users2'), SecretStore.memory(), { now: () => wclock });
+    users.add('bob', 'view', await hashPassword('password-one'));
+    users.add('kim', 'control', await hashPassword('kim-password'));
+    const wstore = new AccessStore(t.dir('web2'), SecretStore.memory(), { now: () => wclock });
     const gate = new RemoteGate({
-      store: new AccessStore(t.dir('web2'), SecretStore.memory()),
-      settings: () => settings,
+      store: wstore,
+      users,
+      limits: new SignInLimits(() => wclock),
+      settings: () => remoteSettings(),
       ownerSid: OWNER_SID,
       helper,
       audit: (e) => audit.push(e),
-      port: () => 0,
+      now: () => wclock,
     });
-    const knock = (k: Partial<Knock>): Promise<string> =>
-      gate.knock({ sid: BOB_SID, user: 'PC\\bob', integrity: 0x2000, appContainer: false, ...k });
-    t.check(
-      (await knock({ integrity: 0x1000 })).startsWith('refused') &&
-        (await knock({ appContainer: true })).startsWith('refused') &&
-        (await knock({ sid: OWNER_SID })).startsWith('refused') &&
-        (await knock({ sid: 'S-1-5-18' })).startsWith('refused') &&
-        (await knock({ sid: MALLORY_SID, user: 'PC\\mallory' })).startsWith('refused'),
-      'low integrity, AppContainers, services, the owner and users not on the list are refused',
-    );
-    settings = remoteSettings({ windowsSignIn: false, users: [{ name: 'bob', role: 'view' }] });
-    t.check(
-      (await knock({})).includes('Windows sign-in is off'),
-      'with web.remote.windowsSignIn off everyone is refused',
-    );
-    settings = remoteSettings({ windowsSignIn: true, users: [{ name: 'bob', role: 'view' }] });
-    const answer = await knock({});
-    const once = /^ok ([0-9a-f]{64}) \d+ view$/.exec(answer)?.[1] ?? '';
-    t.check(once !== '', 'a listed user gets a one-time link with their role');
-    t.check(
-      audit.some((a) => a.outcome === 'refused' && a.who.includes('mallory')),
-      'refused knocks are in the audit log',
-    );
-
     const { host, ran } = fakeHost();
     const server = new WebServer({ port: 0, token: TOKEN, backend, staticRoot: t.dir('static'), rpc: host, gate });
     await server.start();
     try {
       const port = server.port;
-      helper.current = { sid: MALLORY_SID, user: 'PC\\mallory' };
-      const stolen = await send(port, 'POST', '/api/login/once', sameSite(port), JSON.stringify({ token: once }));
-      t.check(stolen.status === 403, 'the one-time link only works for the Windows user it was made for');
-      const again = await knock({});
-      const once2 = /^ok ([0-9a-f]{64})/.exec(again)?.[1] ?? '';
+      const loginAs = (name: string, password: string, headers = sameSite(port)): Promise<Reply> =>
+        send(port, 'POST', '/api/login/user', headers, JSON.stringify({ name, password }));
+      const cookieOf = (r: Reply): string => String((r.headers['set-cookie'] ?? [])[0] ?? '').split(';')[0];
+      const errorOf = (r: Reply): string => (JSON.parse(r.body) as { error?: string }).error ?? '';
       helper.current = BOB;
-      const login = await send(port, 'POST', '/api/login/once', sameSite(port), JSON.stringify({ token: once2 }));
-      const setCookie = (login.headers['set-cookie'] ?? [])[0] ?? '';
       t.check(
-        login.status === 200 && /^sbxwin=[0-9a-f]{16}\.[0-9a-f]{64};/.test(setCookie),
-        'Bob signs in with the link',
+        (await loginAs('bob', 'password-one', { 'Content-Type': 'application/json' })).status === 403 &&
+          (await loginAs('bob', 'password-one', { ...sameSite(port), Origin: 'http://evil' })).status === 403,
+        'sign-in needs the CSRF header and our Origin',
+      );
+      tick();
+      const wrong = await loginAs('bob', 'password-two');
+      const unknown = await loginAs('nobody', 'password-two');
+      t.check(
+        wrong.status === 401 &&
+          unknown.status === 401 &&
+          errorOf(wrong) === 'Wrong name or password.' &&
+          errorOf(unknown) === 'Wrong name or password.',
+        'a wrong password and an unknown name get the same answer',
+      );
+      tick();
+      const good = await loginAs('bob', 'password-one');
+      const setCookie = (good.headers['set-cookie'] ?? [])[0] ?? '';
+      t.check(
+        good.status === 200 &&
+          JSON.stringify(JSON.parse(good.body)) === JSON.stringify({ ok: true, name: 'bob', role: 'view' }) &&
+          /^sbxuser=[0-9a-f]{16}\.[0-9a-f]{64};/.test(setCookie),
+        'Bob signs in with his name and password',
       );
       t.check(
         /HttpOnly/.test(setCookie) &&
@@ -469,15 +605,20 @@ export const remoteSuite: Suite = {
           !/Secure/.test(setCookie),
         'his cookie: HttpOnly, SameSite=Strict, remembered 30 days (no Secure on plain loopback)',
       );
-      const reuse = await send(port, 'POST', '/api/login/once', sameSite(port), JSON.stringify({ token: once2 }));
-      t.check(reuse.status === 401, 'the link works once');
       const cookie = setCookie.split(';')[0];
-      const me = await send(port, 'GET', '/api/me', { Cookie: cookie });
-      t.check(me.status === 200 && JSON.parse(me.body).access === 'view', '/api/me says view');
+      const me = JSON.parse((await send(port, 'GET', '/api/me', { Cookie: cookie })).body) as Record<string, unknown>;
+      t.check(
+        me.kind === 'user' && me.who === 'web user bob' && me.name === 'bob' && me.access === 'view',
+        '/api/me says who he is and that he may view',
+      );
+      t.check(
+        !JSON.stringify(wstore.read()).includes(cookie.split('.')[1]) && wstore.read().sessions.at(-1)?.sid === BOB_SID,
+        'only the token hash is kept, with the Windows account that signed in',
+      );
       helper.current = { sid: MALLORY_SID, user: 'PC\\mallory' };
       t.check(
         (await send(port, 'GET', '/api/me', { Cookie: cookie })).status === 401,
-        "Bob's cookie is refused from another Windows user's connection",
+        "Bob's cookie is refused from another Windows account's connection",
       );
       helper.current = BOB;
       const read = await rpcCall(port, cookie, 'test.read');
@@ -497,13 +638,19 @@ export const remoteSuite: Suite = {
         (await send(port, 'POST', '/api/stop', { ...sameSite(port), Cookie: cookie }, '{}')).status === 403,
         'only the owner stops the web UI',
       );
-      settings = remoteSettings({ windowsSignIn: true, users: [{ name: 'bob', role: 'control' }] });
-      const work2 = await rpcCall(port, cookie, 'test.work');
-      const admin2 = await rpcCall(port, cookie, 'test.admin');
-      t.check(work2.t === 'result' && admin2.t === 'error', 'control: control operations run, owner operations do not');
+      tick();
+      const kim = await loginAs('kim', 'kim-password');
+      const kimCookie = cookieOf(kim);
+      const kimWork = await rpcCall(port, kimCookie, 'test.work');
+      const kimAdmin = await rpcCall(port, kimCookie, 'test.admin');
       t.check(
-        audit.some((a) => a.what === 'test.work' && a.outcome === 'ok'),
-        'what a remote user did is in the audit log',
+        kim.status === 200 && kimWork.t === 'result' && kimAdmin.t === 'error',
+        'control: control operations run, owner operations do not',
+      );
+      t.check(
+        audit.some((a) => a.what === 'test.work' && a.outcome === 'ok' && a.who === 'web user kim') &&
+          audit.some((a) => a.what === 'sign in' && a.outcome === 'ok' && a.who === 'web user bob'),
+        'sign-ins and what a web user did are in the audit log',
       );
 
       // The page limit counts per person: Bob's tabs never push the owner's page out.
@@ -537,22 +684,87 @@ export const remoteSuite: Suite = {
       );
       for (const p of bobPages) p.ws.close();
       ownerPage.close();
+      // Five wrong passwords lock the name; the owner's token login is a separate counter.
+      for (let i = 0; i < 5; i++) {
+        tick();
+        await loginAs('bob', 'wrong-' + i);
+      }
+      tick();
+      const locked = await loginAs('bob', 'password-one');
+      t.check(
+        locked.status === 429 &&
+          errorOf(locked).startsWith('Too many wrong passwords for bob.') &&
+          audit.some((a) => a.what === 'sign in (locked after 5 wrong passwords)'),
+        '5 wrong passwords lock the name, even for the right password; the lock is in the audit log',
+      );
+      helper.current = { sid: OWNER_SID, user: 'PC\\alice' };
+      t.check(
+        (await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }))).status === 200,
+        'the lock does not touch the owner: the token login still works',
+      );
+      helper.current = BOB;
+      tick();
+      users.setPassword('bob', await hashPassword('password-two'));
+      tick();
+      const reset = await loginAs('bob', 'password-two');
+      t.check(
+        reset.status === 200 && (await send(port, 'GET', '/api/me', { Cookie: cookie })).status === 401,
+        'a new password unlocks the name and ends the old sign-ins',
+      );
+      const newCookie = cookieOf(reset);
+
+      helper.current = null;
+      tick();
+      const unchecked = await loginAs('kim', 'kim-password');
+      t.check(
+        unchecked.status === 403 && audit.some((a) => a.what === 'sign in (could not check the connection)'),
+        'with the helper running but unable to tell who connects, sign-in is refused',
+      );
+      helper.current = BOB;
 
       // An open socket ends with the access.
       const ws = new WebSocket('ws://127.0.0.1:' + port + '/api/rpc', {
-        headers: { Cookie: cookie, Origin: 'http://127.0.0.1:' + port },
+        headers: { Cookie: newCookie, Origin: 'http://127.0.0.1:' + port },
       });
       let closedWith = 0;
       ws.on('close', (c: number) => (closedWith = c));
       ws.on('error', () => undefined);
       await t.waitFor(() => ws.readyState === WebSocket.OPEN, 3000);
-      settings = remoteSettings({ windowsSignIn: true, users: [] });
+      users.remove('bob');
       await gate.recheck();
       await t.waitFor(() => closedWith !== 0, 3000);
-      t.check(closedWith === 4001, 'taking a user off the list closes their open pages');
+      t.check(closedWith === 4001, 'removing a web user closes their open pages');
       t.check(
-        (await send(port, 'GET', '/api/me', { Cookie: cookie })).status === 401,
+        (await send(port, 'GET', '/api/me', { Cookie: newCookie })).status === 401,
         '...and their cookie no longer works',
+      );
+
+      const out2 = await send(port, 'POST', '/api/logout', { ...sameSite(port), Cookie: kimCookie }, '{}');
+      const gone = String((out2.headers['set-cookie'] ?? [])[0] ?? '');
+      t.check(
+        out2.status === 200 &&
+          gone.includes('sbxuser=;') &&
+          gone.includes('Max-Age=0') &&
+          (await send(port, 'GET', '/api/me', { Cookie: kimCookie })).status === 401 &&
+          audit.some((a) => a.what === 'sign out' && a.who === 'web user kim'),
+        'sign out ends the session and the cookie',
+      );
+
+      for (let i = 0; i < 8; i++)
+        await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: 'wrong' }));
+      helper.current = { sid: MALLORY_SID, user: 'PC\\mallory' };
+      const mallory = await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }));
+      helper.current = { sid: OWNER_SID, user: 'PC\\alice' };
+      const ownerOk = await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }));
+      t.check(
+        mallory.status === 429 && ownerOk.status === 200,
+        "wrong tokens from other accounts never lock the owner's own account out",
+      );
+      for (let i = 0; i < 8; i++)
+        await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: 'wrong' }));
+      t.check(
+        (await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }))).status === 200,
+        "the owner's own wrong tokens are not counted either",
       );
 
       helper.current = { sid: OWNER_SID, user: 'PC\\alice' };
@@ -596,14 +808,15 @@ export const remoteSuite: Suite = {
 
     t.section('devices on the LAN listener (routes on a fake TLS request)');
     const lanStore = new AccessStore(t.dir('web3'), SecretStore.memory());
+    const lanUsers = new UserStore(t.dir('users3'), SecretStore.memory());
     const lanAudit: RemoteAuditEntry[] = [];
     const lanGate = new RemoteGate({
       store: lanStore,
+      users: lanUsers,
       settings: () => remoteSettings({ lan: { enabled: true, port: 47801, address: '192.168.1.20' } }),
       ownerSid: OWNER_SID,
       helper: null,
       audit: (e) => lanAudit.push(e),
-      port: () => 47800,
     });
     const out: { last?: Answered } = {};
     t.check(
@@ -652,6 +865,20 @@ export const remoteSuite: Suite = {
     }
     await lanGate.route(loop, '/api/pair', routeIO({ code: 'x' }, out));
     t.check(out.last?.status === 404, 'devices are not allowed through loopback');
+    const lanUser = lanUsers.add('bob', 'view', await hashPassword('password-one'));
+    await lanGate.route(lanRequest('192.168.1.50'), '/api/login/user', routeIO({ name: 'bob', password: 'x' }, out));
+    t.check(out.last?.status === 404, 'the LAN listener has no password sign-in');
+    const userValue = lanStore.issueSession(lanUser.id, 30, undefined);
+    const userCookie = { cookie: 'sbxuser=' + userValue };
+    const userOnLoop = {
+      headers: userCookie,
+      socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' },
+    } as unknown as http.IncomingMessage;
+    t.check(
+      (await lanGate.caller(lanRequest('192.168.1.50', userCookie, 'GET'), false)) === null &&
+        (await lanGate.caller(userOnLoop, false))?.kind === 'user',
+      "a web user's cookie is taken on loopback only, never on the LAN listener",
+    );
     t.check(
       lanGate.lanHostAllowed(undefined) === false &&
         lanGate.lanOriginAllowed('https://192.168.1.20:47801', 'evil:1') === false,
@@ -717,6 +944,7 @@ export const remoteSuite: Suite = {
       const lanTls = new TlsStore(t.dir('tls'), SecretStore.memory());
       const probeGate = new RemoteGate({
         store: new AccessStore(t.dir('web4'), SecretStore.memory()),
+        users: new UserStore(t.dir('users4'), SecretStore.memory()),
         settings: () =>
           remoteSettings({
             lan: { enabled: true, port: 40000 + Math.floor(Math.random() * 20000), address: real.address },
@@ -726,7 +954,6 @@ export const remoteSuite: Suite = {
         audit: () => undefined,
         tls: lanTls,
         profile: () => Promise.resolve({ found: true, category: 'Private', name: 'Test' }),
-        port: () => 47800,
       });
       let served = 0;
       await probeGate.startLan({ request: (_q, res) => (served++, res.end('x')), upgrade: () => undefined });
@@ -844,28 +1071,132 @@ export const remoteSuite: Suite = {
       'the self-test never changes the firewall',
     );
 
-    t.section('helper and door lines');
+    t.section('helper lines');
     t.check(
       parseHelperLine('peer\t3\tok\t' + BOB_SID + '\tPC\\bob')?.kind === 'peer' &&
         parseHelperLine('peer\t3\tnone\tservice session')?.kind === 'peer' &&
-        parseHelperLine('door\t1\t' + BOB_SID + '\t8192\t0\tPC\\bob')?.kind === 'door' &&
         parseHelperLine('peer\tx\tok\tnot-a-sid\tbob') === null &&
-        parseHelperLine('door\t1\tS-1-5\t8192\t0') === null &&
+        parseHelperLine('error\t1\tboom')?.kind === 'problem' &&
         parseHelperLine('anything') === null,
       "only the helper's own lines are read, SIDs checked",
     );
+
+    t.section('web users: the operations');
+    const opsDir = t.dir('ops');
+    const stores: WebUserStores = {
+      users: new UserStore(opsDir, SecretStore.memory()),
+      access: new AccessStore(opsDir, SecretStore.memory()),
+    };
+    const address = 'http://127.0.0.1:47800/';
+    const firstIo = fakeIO(['password-one', 'password-one']);
+    const added = await addWebUserWork(stores, { name: 'sam', role: 'view' }, firstIo.io, address);
+    const sam = stores.users.find('sam');
     t.check(
-      knockProblem({ sid: BOB_SID, user: 'b', integrity: 0x2000, appContainer: false }, OWNER_SID) === null,
-      'a normal process of another user may knock',
+      added.message.startsWith('Added sam (view).') &&
+        sam !== null &&
+        (await verifyPassword('password-one', sam.password)),
+      'a web user is added with the password typed twice',
     );
-    const okAnswer = parseDoorAnswer('ok ' + 'c'.repeat(64) + ' 47800 control', 0, 'alice');
-    t.check(okAnswer.ok && okAnswer.port === 47800 && okAnswer.role === 'control', 'the door answer is read');
     t.check(
-      !parseDoorAnswer('', 3, 'alice').ok &&
-        !parseDoorAnswer('', 4, 'alice').ok &&
-        !parseDoorAnswer('ok short 47800 view', 0, 'alice').ok &&
-        !parseDoorAnswer('ok ' + 'c'.repeat(64) + ' 80 view', 0, 'alice').ok,
-      'a squatted pipe, no pipe, or a malformed answer is refused',
+      !JSON.stringify(firstIo.seen.logs).includes('password-one') && !added.message.includes('password-one'),
+      'the password is in no log line and not in the message',
+    );
+    const mismatch = fakeIO(['aaaaaaaa1', 'bbbbbbbb1', 'password-two', 'password-two']);
+    await addWebUserWork(stores, { name: 'ann', role: 'control' }, mismatch.io, address);
+    t.check(
+      stores.users.find('ann') !== null &&
+        mismatch.seen.logs.some((l) => l.text === 'The two passwords are not the same. Type them again.'),
+      'two passwords that differ are asked again',
+    );
+    t.includes(
+      await t.thrownMessage(() =>
+        addWebUserWork(
+          stores,
+          { name: 'bob', role: 'view' },
+          fakeIO(['aaaaaaaa1', 'bbbbbbbb1', 'cccccccc1', 'dddddddd1', 'eeeeeeee1', 'ffffffff1']).io,
+          address,
+        ),
+      ),
+      'The two passwords were not the same three times.',
+      'three mismatches end it',
+    );
+    const cancel = fakeIO([undefined]);
+    t.check(
+      (await t.thrownMessage(() => addWebUserWork(stores, { name: 'cat', role: 'view' }, cancel.io, address))) !== '' &&
+        stores.users.find('cat') === null,
+      'declining the question adds nobody',
+    );
+    const shortOne = fakeIO(['short', 'password-one', 'password-one']);
+    await addWebUserWork(stores, { name: 'dan', role: 'view' }, shortOne.io, address);
+    const reAsked = shortOne.seen.questions[1];
+    t.check(
+      reAsked?.kind === 'secret' && reAsked.problem === 'At least 8 characters.',
+      'a short password is asked again with the reason',
+    );
+    const again = fakeIO([]);
+    t.check(
+      (await t.thrownMessage(() => addWebUserWork(stores, { name: 'sam', role: 'view' }, again.io, address))).includes(
+        'already',
+      ) && again.seen.questions.length === 0,
+      'adding a name that is there asks nothing',
+    );
+    const samSession = stores.access.issueSession(sam!.id, 30, undefined);
+    const pw = await setWebPasswordWork(stores, { name: 'sam' }, fakeIO(['password-new', 'password-new']).io);
+    t.check(
+      pw.message.startsWith('New password set for sam.') &&
+        stores.access.session(samSession) === null &&
+        stores.access.liveSessionsOf(sam!.id).length === 0,
+      'a new password signs the user out everywhere',
+    );
+    stores.access.issueSession(sam!.id, 30, undefined);
+    const listed = webUsersOf(stores, address).users.find((u) => u.name === 'sam');
+    const out1 = signOutWebUserWork(stores, { name: 'sam' });
+    const out2 = signOutWebUserWork(stores, { name: 'sam' });
+    t.check(
+      listed?.signedIn === 1 &&
+        listed.lastSignIn !== null &&
+        out1.message.includes('signed out') &&
+        out2.message === 'sam was not signed in.' &&
+        stores.users.find('sam') !== null,
+      'sign out ends a web user’s sign-ins and keeps the user',
+    );
+    const decline = fakeIO([false]);
+    t.check(
+      (await t.thrownMessage(() => removeWebUserWork(stores, { name: 'sam' }, decline.io))) !== '' &&
+        stores.users.find('sam') !== null,
+      'declining removal keeps the user',
+    );
+    stores.access.issueSession(sam!.id, 30, undefined);
+    await removeWebUserWork(stores, { name: 'sam' }, fakeIO([true]).io);
+    t.check(
+      stores.users.find('sam') === null && stores.access.liveSessionsOf(sam!.id).length === 0,
+      'removing a user signs them out',
+    );
+    t.check(
+      webUsersOf(stores, address)
+        .users.map((u) => u.name)
+        .join(',') === 'ann,dan',
+      'the list is by name',
+    );
+    const userDefs = [
+      'access.users',
+      'access.addUser',
+      'access.setPassword',
+      'access.signOutUser',
+      'access.removeUser',
+    ];
+    const defs = [...OPERATIONS, ...QUERIES].filter((d) => userDefs.includes(d.id));
+    t.check(
+      defs.length === userDefs.length &&
+        defs.every((d) => accessNeeded(d, {}) === 'owner') &&
+        defs.every((d) => !Object.keys((d.input as unknown as { shape: object }).shape).includes('password')),
+      'the web user operations are the owner’s and passwords are never inputs',
+    );
+    const addDef = definitionFor('web', ['user-add', 'sam'])!;
+    t.check(
+      JSON.stringify(cliInput(addDef, parseCli(['web', 'user-add', 'sam', '--role', 'control']))) ===
+        JSON.stringify({ name: 'sam', role: 'control' }),
+      'sandbox web user-add <name> --role control reads its input',
     );
 
     t.section('remote actions in the audit log');

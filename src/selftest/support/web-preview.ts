@@ -19,6 +19,7 @@ import { updatesStatus } from '../../app/features/updates/index.js';
 import { containedStatus, showStorage } from '../../app/features/storage/index.js';
 import { listSessions } from '../../app/features/sessions/index.js';
 import { auditListing, listAudit } from '../../app/features/audit/index.js';
+import type { WebUsers } from '../../app/features/defs.js';
 import { AuditLog, type AuditEvent } from '../../host/audit/index.js';
 import { cancelled, type OperationIO, type RpcHost } from '../../app/kernel/index.js';
 import { runDefinition } from '../../app/registry.js';
@@ -702,6 +703,32 @@ export function sampleAccess(): unknown {
   };
 }
 
+/** Web users: a viewer who is signed in now, a controller who is not. */
+export function sampleWebUsers(): WebUsers {
+  const at = (hours: number): string => new Date(Date.now() + hours * 3_600_000).toISOString();
+  return {
+    users: [
+      {
+        name: 'sam',
+        role: 'view',
+        createdAt: at(-24 * 9),
+        passwordSetAt: at(-24 * 9),
+        signedIn: 1,
+        lastSignIn: at(-2),
+      },
+      {
+        name: 'kim',
+        role: 'control',
+        createdAt: at(-24 * 30),
+        passwordSetAt: at(-24 * 3),
+        signedIn: 0,
+        lastSignIn: null,
+      },
+    ],
+    address: 'http://127.0.0.1:47800/',
+  };
+}
+
 /** The real features where they only touch the temp folder, sample data for the rest. */
 function previewRpc(ctx: AppContext, state: { running: boolean; vpnLogin: 'none' | 'saved' }): RpcHost {
   const auditDir = path.join(ctx.storageRoot, 'audit', 'preview');
@@ -720,6 +747,13 @@ function previewRpc(ctx: AppContext, state: { running: boolean; vpnLogin: 'none'
         return sampleStatus(state.running);
       case 'access.status':
         return sampleAccess();
+      case 'access.users':
+        return sampleWebUsers();
+      case 'access.addUser':
+      case 'access.setPassword':
+      case 'access.signOutUser':
+      case 'access.removeUser':
+        return { message: 'Done (preview: nothing was changed).' };
       case 'access.allowDevice':
         return {
           code: 'K7QD-M2XP',
@@ -999,6 +1033,11 @@ function previewRpc(ctx: AppContext, state: { running: boolean; vpnLogin: 'none'
     'engine.leftovers': 'query',
     'audit.list': 'query',
     'access.status': 'query',
+    'access.users': 'query',
+    'access.addUser': 'operation',
+    'access.setPassword': 'operation',
+    'access.signOutUser': 'operation',
+    'access.removeUser': 'operation',
     'access.allowDevice': 'operation',
     'access.revoke': 'operation',
     'access.revokeAll': 'operation',

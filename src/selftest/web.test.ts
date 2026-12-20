@@ -203,6 +203,12 @@ export const webSuite: Suite = {
     t.check(!locked.ok && locked.status === 429, 'too many wrong tokens lock logging in, even for the right one');
     clock += 61 * 1000;
     t.check(limited.login(TOKEN).ok, 'the lock ends after a minute');
+    const owner = new WebAuth(TOKEN, () => clock);
+    for (let i = 0; i < 8; i++) owner.login('wrong', false);
+    t.check(
+      owner.login(TOKEN, false).ok && owner.login(TOKEN).ok,
+      "the owner's own tries are not counted and never lock them out",
+    );
     t.equal(cookieValue('a=1; sbxweb=abc; b=2'), 'abc', 'the cookie is found among others');
 
     t.section('Host, Origin and CSRF checks');

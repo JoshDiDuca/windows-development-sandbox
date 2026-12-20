@@ -85,6 +85,10 @@ targeting packs, Visual Studio's Unreal support, the Epic Games Launcher, and th
   ([game engines](game-engines.md)).
 - Visual Studio is shared with the other toolchains that need it (Unity's `windows-il2cpp` module gets its Build
   Tools, under `toolchains.msvc.acceptLicense`): one install serves both.
+- The VC++ runtime comes from the newest of the kept installer and the engines' own redistributable. The kept installer
+  is refreshed after 60 days, and `vctip.exe` (Microsoft's telemetry helper) is removed from the kept Visual Studio.
+- GPU: Vulkan through Dozen already prefers the discrete GPU, and the boot summary names it. OpenGL stays software
+  (Mesa llvmpipe). CUDA, NVAPI and DirectX Raytracing are not available in the sandbox.
 
 #### C/C++ and Visual Studio: what persists
 

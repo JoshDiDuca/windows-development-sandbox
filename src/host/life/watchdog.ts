@@ -1,20 +1,20 @@
-// The host watchdog: while a sandbox runs, the background sync samples this PC's memory and CPU and, when the PC itself
-// runs low (before Windows has to close the sandbox or the PC locks up), asks the sandbox to slow its builds down.
+// The host watchdog: while a sandbox runs, the background sync samples this PC's memory and disks and, when the PC
+// itself runs low (before Windows has to close the sandbox or the PC locks up), asks the sandbox for relief: a lower
+// priority for its build programs (low memory, busy disks), or, only when this PC is nearly out of memory, the hold.
+// A busy CPU is normal for a build and never a reason.
 // The decision is pure (watchdogStep); watcher.ts samples, carries it out and logs it. Never blocks.
 import type os from 'node:os';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOST_THRESHOLDS, type HostThresholds, type LoadProfile } from '../../shared/memory/index.js';
+import { HOST_THRESHOLDS, type HostThresholds } from '../../shared/memory/index.js';
 import { hostMemoryLine, type HostMemory } from './host-memory.js';
 
 export interface WatchdogState {
   readonly low: boolean;
-  /** Nearly out of memory: the request asks for the governor's last step. */
+  /** Nearly out of memory: the request asks for the hold. */
   readonly severe: boolean;
   readonly calm: number;
-  /** Seconds the CPU has been above the limit. */
-  readonly cpuHighSeconds: number;
   /** Seconds the disk queue has been above the limit. */
   readonly diskHighSeconds: number;
   /** Seconds the disk queue has been at or above twice the limit (for the severe step). */
@@ -27,7 +27,6 @@ export const WATCHDOG_START: WatchdogState = {
   low: false,
   severe: false,
   calm: 0,
-  cpuHighSeconds: 0,
   diskHighSeconds: 0,
   diskSevereSeconds: 0,
   lastSentAt: 0,
@@ -40,12 +39,11 @@ export const REQUEST_SECONDS = 90;
 export interface WatchdogInput {
   /** Null when memory could not be read this time (only the CPU counts then). */
   readonly memory: HostMemory | null;
-  /** Total CPU use since the last sample (percent), null when unknown. */
+  /** Total CPU use since the last sample (percent), null when unknown. Logged by the caller; never a trigger. */
   readonly cpuPercent: number | null;
   readonly intervalSeconds: number;
   readonly nowMs: number;
   readonly reserveHostMb: number;
-  readonly profile: LoadProfile;
 }
 
 export interface WatchdogStep {
@@ -54,7 +52,7 @@ export interface WatchdogStep {
   readonly send: boolean;
   /** Why the PC is low (plain words), empty when it is not. */
   readonly reason: string;
-  /** Nearly out of memory: builds go to the governor's last step. */
+  /** Nearly out of memory: the biggest growing build waits. */
   readonly severe: boolean;
   /** The state changed (the log says so). */
   readonly changed: boolean;
@@ -62,7 +60,7 @@ export interface WatchdogStep {
 
 /**
  * Why this PC counts as low, for these numbers ("" when it does not). Low = available RAM under max(4 GB, 12 % of RAM)
- * or available commit under 15 % of the commit limit or half the reserve (the gentle profile: 6 GB, 15 %, 20 %).
+ * or available commit under 15 % of the commit limit or half the reserve.
  * `scale` widens the limits (1.25 = the level it must climb back above).
  */
 export function lowReason(memory: HostMemory, reserveHostMb: number, t: HostThresholds, scale: number): string {
@@ -76,7 +74,7 @@ export function lowReason(memory: HostMemory, reserveHostMb: number, t: HostThre
 
 /**
  * Nearly out of memory on this PC: under 1.5 GB of RAM free, or commit within max(2 GB, 4 %) of its limit. Then the
- * sandbox's builds go to the governor's last step at once (one compiler at a time, 15 % CPU) until it passes.
+ * sandbox holds its biggest growing build at once until it passes.
  */
 export function severeHost(memory: HostMemory): boolean {
   return (
@@ -91,13 +89,9 @@ const SEVERE_COMMIT_PERCENT = 4;
 
 /** One watchdog step. Hysteresis: low starts at the limits and ends above 1.25 times them for calmSamples samples. */
 export function watchdogStep(prev: WatchdogState, input: WatchdogInput): WatchdogStep {
-  const t = HOST_THRESHOLDS[input.profile];
+  const t = HOST_THRESHOLDS;
   let reason = '';
   if (input.memory) reason = lowReason(input.memory, input.reserveHostMb, t, 1);
-  const cpuHigh =
-    input.cpuPercent !== null && input.cpuPercent >= t.cpuPercent ? prev.cpuHighSeconds + input.intervalSeconds : 0;
-  if (!reason && cpuHigh >= t.cpuSeconds)
-    reason = "this PC's CPU has been above " + t.cpuPercent + '% for ' + cpuHigh + ' seconds';
   const diskQueue = input.memory?.diskQueue;
   const diskHigh =
     diskQueue !== undefined && diskQueue >= t.diskQueue ? prev.diskHighSeconds + input.intervalSeconds : 0;
@@ -115,13 +109,14 @@ export function watchdogStep(prev: WatchdogState, input: WatchdogInput): Watchdo
     low = true;
     calm = 0;
   } else if (prev.low) {
-    calm = calmNow && cpuHigh === 0 && diskHigh === 0 ? prev.calm + 1 : 0;
+    calm = calmNow && diskHigh === 0 ? prev.calm + 1 : 0;
     if (calm >= t.calmSamples) {
       low = false;
       calm = 0;
     }
   }
-  const severe = low && ((input.memory !== null && severeHost(input.memory)) || diskSevere);
+  // Only memory asks for the hold; busy disks ask for the lower priority at most.
+  const severe = low && input.memory !== null && severeHost(input.memory);
   // Getting severe is sent at once; otherwise the request is repeated every RESEND_MS while the PC stays low.
   const send = low && (input.nowMs - prev.lastSentAt >= RESEND_MS || (severe && !prev.severe));
   return {
@@ -129,7 +124,6 @@ export function watchdogStep(prev: WatchdogState, input: WatchdogInput): Watchdo
       low,
       severe,
       calm,
-      cpuHighSeconds: cpuHigh,
       diskHighSeconds: diskHigh,
       diskSevereSeconds: diskDouble,
       lastSentAt: send ? input.nowMs : prev.lastSentAt,
@@ -173,14 +167,12 @@ export function appendHostMemory(file: string, memory: HostMemory, cpuPercent: n
   }
 }
 
-/** What the launch decided for the watchdog (host-only, in <storage>\run): the load profile and the PC's reserve. */
+/** What the launch decided for the watchdog (host-only, in <storage>\run): the PC's reserve. */
 export interface LoadSettings {
-  readonly profile: LoadProfile;
   readonly reserveHostMb: number;
   readonly pressureResponse: boolean;
 }
 const LoadSettingsSchema = z.object({
-  profile: z.enum(['normal', 'gentle']),
   reserveHostMb: z.number().int().nonnegative(),
   pressureResponse: z.boolean().default(true),
 });
@@ -195,12 +187,12 @@ export function writeLoadSettings(storageRoot: string, dataPath: string, setting
   fs.writeFileSync(file, JSON.stringify(settings));
 }
 
-/** The settings of the running launch; the defaults (normal profile, 8 GB reserve) when none were written. */
+/** The settings of the running launch; the defaults (8 GB reserve) when none were written. */
 export function readLoadSettings(storageRoot: string, dataPath: string): LoadSettings {
   try {
     return LoadSettingsSchema.parse(JSON.parse(fs.readFileSync(loadFile(storageRoot, dataPath), 'utf8')));
   } catch {
     // Not written (an older launch) or damaged: the defaults.
-    return { profile: 'normal', reserveHostMb: 8192, pressureResponse: true };
+    return { reserveHostMb: 8192, pressureResponse: true };
   }
 }

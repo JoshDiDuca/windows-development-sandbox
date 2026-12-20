@@ -33,6 +33,15 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Perplexity desktop app installs again.** Your PC now downloads its package straight from Microsoft's public Store
   servers (no Microsoft sign-in, no winget) instead of `winget download --source msstore`, which needs a signed-in
   account and failed, with a warning, on every boot. The app installs and starts in the sandbox.
+- **Memory protection only at the very edge; the paging file grows like Windows'.** Builds no longer slow down in
+  steps, take turns or wait for a burst gate (it fired on every normal compile wave). The paging file starts at up to
+  8 GB (12 GB of C: kept free, no longer 26 GB) and grows by 4 GB when free commit falls under 12 %, while C: keeps
+  10 GB free. Only under 8 % free commit do builds get below-normal priority, and under 3 % the biggest growing build
+  waits until 6 %. The last-resort job limit keeps max(1 GB, 2 %) of headroom (was 1.5 GB / 3 %). The vGPU "gentle"
+  profile (lower CPU cap, forced step 2, compiler cap) is gone. The PC watchdog no longer reacts to a busy CPU, and
+  busy disks ask only for the priority hint. memgov and the heartbeat now measure memory also with
+  `sandbox.pressureResponse` off (the setting only switches the edge actions).
+
 - **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off
   under the key bar, and the key bar keeps full labels and scrolls sideways. Tapping a key no longer raises the phone
   keyboard or resizes the session. Smaller text, Larger text, Detach and End session sit behind a "..." menu on narrow

@@ -372,7 +372,6 @@ export class Watcher {
         intervalSeconds: WATCHDOG_MS / 1000,
         nowMs,
         reserveHostMb: settings.reserveHostMb,
-        profile: settings.profile,
       });
       this.watchdog = step.state;
       if (memory && (step.state.low || nowMs - this.lastHostLog >= HOST_LOG_EVERY_MS)) {

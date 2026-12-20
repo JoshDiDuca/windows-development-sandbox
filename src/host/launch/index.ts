@@ -10,7 +10,7 @@ export {
   residentNote,
   resolveMemoryMb,
 } from './wsb-file.js';
-export { GENTLE_NOTE, vgpuSource, vgpuWarning } from './risk-notes.js';
+export { vgpuSource, vgpuWarning } from './risk-notes.js';
 export { buildLaunchPlan, buildWsb } from './launch-plan.js';
 export { MAX_BOOT_PROJECTS, planBootProjects, shownByRoot, type BootProjects } from './boot-projects.js';
 export { databaseCatalog, planDatabases } from './database-plan.js';

@@ -353,7 +353,7 @@ export const liveTerminalSuite: Suite = {
         }
       }
     }
-    t.section('the memory gate: a burst is held at once and let go in turn');
+    t.section('the edge rule: a memory burst is not held (builds run at full speed)');
     {
       // A job of the test's own (never the agents' real one) for both ptyhosts and memgov.
       const jobName = 'Local\\AgentSandboxAgentsJobTest' + process.pid + '-gate-' + Date.now();
@@ -380,15 +380,11 @@ export const liveTerminalSuite: Suite = {
           hosts.push(await startHost(holder, 'gate-a.log'));
           await t.waitFor(() => read(t.at('gate-a.log')).includes('agent job:'), WAIT.screen);
 
-          memgov = spawn(
-            memgovExe,
-            ['serve', '--interval', '1', '--gate', '512:3000:800:4000', '--gate-names', 'memoryburst'],
-            {
-              env: { ...process.env, MEMGOV_JOB_NAME: jobName },
-              stdio: ['pipe', 'pipe', 'ignore'],
-              windowsHide: true,
-            },
-          );
+          memgov = spawn(memgovExe, ['serve', '--interval', '1', '--gate-names', 'memoryburst'], {
+            env: { ...process.env, MEMGOV_JOB_NAME: jobName },
+            stdio: ['pipe', 'pipe', 'ignore'],
+            windowsHide: true,
+          });
           let text = '';
           memgov.stdout!.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
           const events = (): GateEvent[] =>
@@ -406,8 +402,8 @@ export const liveTerminalSuite: Suite = {
           const ready = await t.waitFor(() => events().some((e) => e.kind === 'ready'), WAIT.screen);
           const readyEvent = events().find((e) => e.kind === 'ready');
           t.check(
-            Boolean(ready) && readyEvent?.kind === 'ready' && readyEvent.mode === 'notify',
-            "the gate listens to the job's notifications (no polling)",
+            Boolean(ready) && readyEvent?.kind === 'ready' && readyEvent.mode === 'edge',
+            'memgov starts the edge rule on the job',
             text.slice(-400),
           );
 
@@ -420,38 +416,15 @@ export const liveTerminalSuite: Suite = {
               return m ? [Number(m[1])] : [];
             });
           const all = events();
-          const trips = all.flatMap((e) => (e.kind === 'trip' ? [e] : []));
-          const releases = all.flatMap((e) => (e.kind === 'release' ? [e] : []));
           const evidence = text.slice(-1200) + '\nprogress: ' + marks.length + ' lines';
-          const firstTrip = trips[0];
           t.check(
-            trips.some((e) => e.held.some((h) => h.name === 'memoryburst')) &&
-              firstTrip !== undefined &&
-              firstTrip.grewMb >= 512 &&
-              firstTrip.grewMb <= 1024,
-            'a burst past the gate is held at once',
-            evidence,
-          );
-          const stalls: string[] = [];
-          for (const trip of trips) {
-            if (!trip.held.some((h) => h.name === 'memoryburst')) continue;
-            const release = releases.find((r) => r.at >= trip.at && r.name === 'memoryburst');
-            const until = release ? release.at : Infinity;
-            if (marks.some((m) => m > trip.at + 200 && m < until)) stalls.push('trip at ' + trip.at);
-          }
-          t.check(
-            stalls.length === 0,
-            'the held program made no progress more than 200 ms after the trip until it was let go',
-            stalls.join(', ') + '\n' + evidence,
-          );
-          t.check(
-            releases.length > 0 && releases.every((r) => r.heldMs <= 4500) && releases.some((r) => !r.forced),
-            'held programs go on in turn, never longer than the most allowed',
+            Boolean(finished) && marks.length > 0,
+            'a 1.5 GB burst of memory runs to its end: nothing holds it back',
             evidence,
           );
           t.check(
-            Boolean(finished) && trips.length >= 2,
-            'the burst program reached its end after at least 2 trips',
+            !all.some((e) => e.kind === 'release' || (e.kind === 'level' && e.level === 'hold')),
+            'with memory to spare the edge rule holds nothing',
             evidence,
           );
         } finally {
@@ -459,7 +432,7 @@ export const liveTerminalSuite: Suite = {
             memgov.stdin!.end();
             const ended = memgov;
             await t.waitFor(() => ended.exitCode !== null, 5000);
-            t.check(ended.exitCode === 0, 'memgov with the gate ends cleanly when its input closes');
+            t.check(ended.exitCode === 0, 'memgov with the edge rule ends cleanly when its input closes');
             try {
               if (ended.exitCode === null) ended.kill();
             } catch {

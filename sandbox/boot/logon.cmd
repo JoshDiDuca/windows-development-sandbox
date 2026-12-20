@@ -14,7 +14,8 @@ if not exist "%TOOLS%" "%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.ex
 if not exist "%TOOLS%" goto tools_done
 rem sandbox.cpuLimit: this window joins a CPU-capped job first, so everything started below inherits the cap.
 "%TOOLS%" cpu-cap
-rem sandbox.pageFileMb: room for many parallel builds (the sandbox starts with about 1 GB of paging file).
+rem sandbox.pageFileMb: the first paging file size (the sandbox starts with about 1 GB); the governor grows it later
+rem with "SandboxTools.exe page-file-grow <mb>" when free commit runs low.
 "%TOOLS%" page-file
 rem The memory state every 30 s into the persistent logs, so a crash leaves evidence.
 start "" "%TOOLS%" memory-log

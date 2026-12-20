@@ -136,7 +136,8 @@ export const PressureStatusSchema = z.object({
   level: z.enum(['ok', 'throttled', 'suspending']),
   /** The governor's dial, 0 (nothing wrong) to 4 (one compiler at a time). */
   step: z.number().int().min(0).max(4).optional(),
-  profile: z.enum(['normal', 'gentle']),
+  /** Old guest versions wrote the load profile; nothing reads it. */
+  profile: z.enum(['normal', 'gentle']).optional(),
   /** Share of the sandbox's RAM still free and of its commit limit in use (percent). */
   ramFreePercent: z.number().int().min(0).max(100),
   commitPercent: z.number().int().min(0).max(100),

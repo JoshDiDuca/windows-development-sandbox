@@ -28,7 +28,7 @@ import {
 import { agents } from '../agents/agent-installer.js';
 import { attributionEnvironment } from '../setup/attribution.js';
 import { agentArguments, agentEnvironment } from '../agents/agent-files.js';
-import { saveClaudeMem } from '../setup/claude-mem.js';
+import { flushClaudeMem } from '../setup/claude-mem.js';
 import { saveLocalState } from '../agents/local-state.js';
 import { projectHooks, runHooksAsync, type HookTarget } from '../setup/hooks.js';
 import { guestAddresses } from '../network/addresses.js';
@@ -527,7 +527,8 @@ export class SessionManager {
     void runHooksAsync('post-agent', place.hooks ? place.env : process.env, place.hooks ?? undefined).catch(
       (e: unknown) => warn('post-agent hooks failed: ' + errMsg(e)),
     );
-    safely('claude-mem save', saveClaudeMem);
+    // Forced (the agent just wrote its last): the owner may close the sandbox any moment. Not awaited.
+    void flushClaudeMem().catch((e: unknown) => warn('claude-mem save: ' + errMsg(e)));
     safely('agent databases save', saveLocalState);
     void flushAccounts();
     this.idle.check();

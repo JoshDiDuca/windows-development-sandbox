@@ -10,12 +10,14 @@ import { errMsg } from '../../core/util/errors.js';
 import { session } from '../runtime/session.js';
 import { safely } from './state.js';
 import { flushAccounts } from './accounts.js';
-import { markEnding } from './heartbeat.js';
+import { markEnding, resumeHeartbeat } from './heartbeat.js';
 
 /** How long the sandbox must stay idle before it shuts down. */
 const GRACE_MS = 15000;
 /** An account adapter that never answers must not keep the sandbox up. */
 const FLUSH_LIMIT_MS = 30000;
+/** The saves of claude-mem and the agents' databases: a stalled share must not keep a headless sandbox up forever. */
+const SAVE_LIMIT_MS = 120000;
 
 export class IdleShutdown {
   /** `busy`: a session runs or is starting. */
@@ -36,10 +38,21 @@ export class IdleShutdown {
     if (!(await this.idle())) return;
     log('Headless sandbox has no sessions left; shutting down.');
     safely('heartbeat', markEnding);
-    await Promise.all([flushClaudeMem(), flushLocalState()]);
+    let saveTimer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      saveTimer = setTimeout(() => resolve('timeout'), SAVE_LIMIT_MS);
+    });
+    const saved = Promise.all([flushClaudeMem(), flushLocalState()]).then(() => 'saved' as const);
+    // A save cut off by the shutdown is recovered at the next boot (clearSaveLeftovers).
+    if ((await Promise.race([saved, timedOut])) === 'timeout')
+      warn('Saving claude-mem and the agent databases took over ' + SAVE_LIMIT_MS / 1000 + ' s; shutting down anyway.');
+    clearTimeout(saveTimer);
     // Renewed sign-ins go to the PC, and a held one (a Unity seat) is let go, before Windows stops.
     await Promise.race([flushAccounts(true), new Promise<void>((resolve) => setTimeout(resolve, FLUSH_LIMIT_MS))]);
-    if (!(await this.idle())) return;
+    if (!(await this.idle())) {
+      resumeHeartbeat();
+      return;
+    }
     spawnSync(SYSTEM.shutdown(), ['/s', '/t', '5'], { windowsHide: true });
   }
 

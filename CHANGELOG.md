@@ -6,6 +6,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **claude-mem saves are safer.** A session end saves at once; a failed restore or a much smaller database never
+  replaces your stored one; a save cut off mid-replace is recovered at the next boot; restoring a backup keeps the vector
+  store; SQLite backups finish under steady writes; the idle shutdown waits at most 2 minutes for the saves.
+
 ## 1.37.0 (2026-12-20)
 
 - **The last sandbox's ending is explained:** closed on this PC, PC restarted, hung, or crashed (with the dump or report kept), and crash evidence survives the wipe.

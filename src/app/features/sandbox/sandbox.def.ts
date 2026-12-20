@@ -164,7 +164,12 @@ export const cleanUpSandbox = defineOperation({
     message: z.string(),
   }),
   text: (o) => o.message,
-  cli: { name: 'cleanup', group: 'Sessions' },
+  cli: {
+    name: 'cleanup',
+    group: 'Sessions',
+    flags: { service: { flag: '--service' } },
+    yes: 'do not ask before closing them',
+  },
 });
 
 export const vmDumps = defineOperation({

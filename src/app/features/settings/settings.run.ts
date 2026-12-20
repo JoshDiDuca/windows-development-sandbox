@@ -10,10 +10,10 @@ import { fail, safeText, writeJson } from '../../../core/util/index.js';
 import { hereDir } from '../../../cli/commands/projects/here.js';
 import { AgentCommandsService } from '../../../cli/services/agent-commands-service.js';
 import { implement, type AppContext } from '../../context.js';
-import { allowedText, cancelled, valueFromText } from '../../kernel/index.js';
+import { allowedText, cancelled, plural, valueFromText } from '../../kernel/index.js';
 import { CATEGORIES } from './categories.def.js';
 import { ConfigFile } from './settings-file.js';
-import { diffText, exportSettings, planImport, skippedLine, type ImportPlan } from './settings-share.js';
+import { diffText, exportSettings, loosening, planImport, skippedLine, type ImportPlan } from './settings-share.js';
 import { findSetting, masked, settingRows, type SettingsFiles } from './settings-rows.js';
 import {
   exportConfig,
@@ -209,17 +209,53 @@ export const importConfigRun = implement(importConfig, async (ctx, input, io) =>
   }
   const n = plan.changes.length;
   if (!n) return { changed: 0, message: 'Nothing to change: your settings already match the file.' };
-  io.log('This would change ' + n + ' setting' + (n === 1 ? '' : 's') + ':');
-  for (const line of diffText(plan.lines)) io.log('  ' + safeText(line));
-  const yes = await io.confirm({
-    title: 'Change your settings like this?',
-    yes: 'Change',
-    noTerminal: { message: 'Cannot ask here (no terminal).', fix: 'Add --yes to change them without asking.' },
-  });
-  if (!yes) cancelled('Nothing was changed.');
-  const changed = applyImport(ctx, plan);
+  // Loosening a protection is asked on its own: --yes answers the ordinary changes, never these.
+  const risky = loosening(plan, freshConfig(ctx));
+  const riskyKeys = new Set(risky.map((l) => l.key.join('.')));
+  const ordinary = plan.lines.filter((l) => !riskyKeys.has(l.key.join('.')));
+  const rest = n - risky.length;
+  let accepted = new Set(plan.lines.map((l) => l.key.join('.')));
+  if (rest) {
+    io.log('This would change ' + plural(rest, 'setting') + ':');
+    for (const line of diffText(ordinary)) io.log('  ' + safeText(line));
+    const yes = await io.confirm({
+      title: 'Change ' + plural(rest, 'setting') + ' like this?',
+      yes: 'Change',
+      noTerminal: { message: 'Cannot ask here (no terminal).', fix: 'Add --yes to change them without asking.' },
+    });
+    if (!yes) accepted = new Set(riskyKeys);
+  }
+  if (risky.length) {
+    io.log('These loosen a protection you have on:', 'warn');
+    for (const line of diffText(risky)) io.log('  ' + safeText(line));
+    const loosen = await io.confirm({
+      title: 'Also change ' + plural(risky.length, 'protection') + '?',
+      yes: 'Loosen',
+      danger: true,
+      skipWithYes: true,
+      noTerminal: { message: 'Protections were not changed.', fix: 'Run the import in a terminal to answer.' },
+    });
+    if (!loosen) for (const key of riskyKeys) accepted.delete(key);
+  }
+  const taken = withoutDeclined(plan, accepted);
+  if (!taken.changes.length) cancelled('Nothing was changed.');
+  const changed = applyImport(ctx, taken);
+  const skipped = plan.lines.filter((l) => !accepted.has(l.key.join('.')) && riskyKeys.has(l.key.join('.')));
   return {
     changed,
-    message: 'Imported ' + changed + ' setting' + (changed === 1 ? '' : 's') + '. New sandboxes use them.',
+    message:
+      'Imported ' +
+      plural(changed, 'setting') +
+      '. New sandboxes use them.' +
+      (skipped.length ? ' Protections not changed: ' + skipped.map((l) => l.key.join('.')).join(', ') + '.' : ''),
   };
 });
+
+/** The plan with only the settings that were accepted (by dotted key). */
+function withoutDeclined(plan: ImportPlan, accepted: ReadonlySet<string>): ImportPlan {
+  return {
+    ...plan,
+    changes: plan.changes.filter((c) => accepted.has(c.key.join('.'))),
+    lines: plan.lines.filter((l) => accepted.has(l.key.join('.'))),
+  };
+}

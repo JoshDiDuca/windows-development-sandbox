@@ -279,18 +279,9 @@ export async function startIntoRunning(ctx: Context, relauncher: Relauncher): Pr
     if (e instanceof NeedsRestart) return offerRestart(ctx, [e], () => startIntoRunning(ctx, relauncher), relauncher);
     throw e;
   }
-  const where = joined.spec
-    ? ' This folder is ready in it as ' +
-      joined.guestDir +
-      ' (sbx-shell ' +
-      joined.spec.name +
-      ' opens a terminal there inside).'
-    : '';
   console.log(
-    'A sandbox is already running' +
-      (showSandboxWindow(ctx.storageRoot) ? '; its window is in front now.' : '.') +
-      where +
-      ' Start an agent in it with sandbox claude (or sandbox <agent>); stop it with sandbox stop.',
+    'A sandbox is already running' + (showSandboxWindow(ctx.storageRoot) ? '; its window is in front now.' : '.'),
   );
+  if (joined.spec) console.log('This folder is in it as ' + joined.guestDir + '.');
   return 0;
 }

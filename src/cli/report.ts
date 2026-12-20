@@ -9,11 +9,20 @@ import { UserError, errMsg, plainText } from '../core/util/index.js';
 export const UNEXPECTED_LOG = path.join(os.tmpdir(), 'windows-development-sandbox-errors.log');
 const UNEXPECTED_LOG_MAX = 1024 * 1024;
 
+let unexpectedSeen = false;
+
+/** Whether background work threw during this run (the command then exits non-zero, see index.ts). */
+export function sawUnexpected(): boolean {
+  return unexpectedSeen;
+}
+
 /**
  * An error thrown by background work (a timer, a promise nobody awaited): written in full to UNEXPECTED_LOG and named
  * in one line, instead of ending the menu, the web server or a command half-way.
  */
 export function recordUnexpected(e: unknown, kind: string): void {
+  unexpectedSeen = true;
+  // Only the command word: the full line can hold a secret (an exec command, an agent's arguments).
   const text =
     new Date().toISOString() +
     ' ' +
@@ -21,7 +30,7 @@ export function recordUnexpected(e: unknown, kind: string): void {
     ' (pid ' +
     process.pid +
     ', ' +
-    process.argv.slice(2).join(' ') +
+    (process.argv[2] ?? 'menu') +
     ')\n' +
     (e instanceof Error && e.stack ? e.stack : errMsg(e)) +
     '\n\n';

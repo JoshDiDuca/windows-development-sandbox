@@ -6,7 +6,8 @@ import { parse, type ParseError } from 'jsonc-parser';
 import _ from 'lodash';
 import { DEFAULTS, mergeConfig } from '../../../core/config/index.js';
 import { ConfigSchema, describeIssues, secretPaths } from '../../../core/schema/index.js';
-import type { Config } from '../../../core/types.js';
+import { loosenedRequests } from '../../../core/local-config/index.js';
+import type { Config, Overrides } from '../../../core/types.js';
 import { pathKindOf } from '../../kernel/index.js';
 import type { SettingChange } from './settings-file.js';
 
@@ -159,10 +160,28 @@ export function planImport(text: string, current: Config): ImportPlan {
 function show(value: unknown): string {
   if (value === undefined) return '(not set)';
   const text = JSON.stringify(value);
-  return text.length > 60 ? text.slice(0, 57) + '...' : text;
+  // A long command or host list must be seen whole before it is accepted: cut only what is far past reading.
+  return text.length > 500 ? text.slice(0, 497) + '...' + ' (' + text.length + ' characters)' : text;
 }
 
 /** The diff as plain lines: `key: old -> new`. */
 export function diffText(lines: readonly DiffLine[]): string[] {
   return lines.map((l) => l.key.join('.') + ': ' + show(l.from) + ' -> ' + show(l.to));
+}
+
+/** Settings that let other people in: changing them from a file is always asked about on its own. */
+const OPENS_ACCESS: readonly string[] = ['sharing.', 'web.remote.'];
+
+/**
+ * The lines of an import that loosen a protection: what a project file may not do (`loosenedRequests`) and what lets
+ * other people in. These are asked apart, and `--yes` never answers them.
+ */
+export function loosening(plan: ImportPlan, current: Config): DiffLine[] {
+  const asked: Overrides = {};
+  for (const change of plan.changes) _.set(asked, change.key, change.value);
+  const loosened = new Set(loosenedRequests(current, asked).map((r) => r.key));
+  return plan.lines.filter((line) => {
+    const key = line.key.join('.');
+    return loosened.has(key) || OPENS_ACCESS.some((prefix) => key.startsWith(prefix));
+  });
 }

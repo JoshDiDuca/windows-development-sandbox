@@ -74,7 +74,7 @@ export const listSettings = defineQuery({
   summary: 'every setting with its value, by category',
   input: z.object({ scope: ScopeSchema.default('user') }),
   output: SettingsListSchema,
-  cli: { name: 'config', action: 'list', json: true },
+  cli: { name: 'config', action: 'list', json: true, flags: { scope: { flag: '--scope', value: 'user|project' } } },
 });
 
 export const getSetting = defineQuery({
@@ -117,7 +117,12 @@ export const setSetting = defineOperation({
   }),
   output: z.object({ key: z.string(), changed: z.boolean(), message: z.string() }),
   text: (o) => o.message,
-  cli: { name: 'config', action: 'set', positional: ['key', 'value'] },
+  cli: {
+    name: 'config',
+    action: 'set',
+    positional: ['key', 'value'],
+    flags: { scope: { flag: '--scope', value: 'user|project' } },
+  },
 });
 
 export const resetSetting = defineOperation({
@@ -128,7 +133,12 @@ export const resetSetting = defineOperation({
   input: z.object({ scope: ScopeSchema.default('user'), key: KeySchema }),
   output: z.object({ key: z.string(), changed: z.boolean(), message: z.string() }),
   text: (o) => o.message,
-  cli: { name: 'config', action: 'reset', positional: ['key'] },
+  cli: {
+    name: 'config',
+    action: 'reset',
+    positional: ['key'],
+    flags: { scope: { flag: '--scope', value: 'user|project' } },
+  },
 });
 
 const JsonFileSchema = z

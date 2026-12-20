@@ -8,7 +8,7 @@
     "win32"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "bin": {
     "sandbox": "dist/bin/sandbox.js",

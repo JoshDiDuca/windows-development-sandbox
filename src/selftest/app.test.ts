@@ -793,7 +793,7 @@ export const appSuite: Suite = {
     t.check(
       done.message.startsWith('Imported 1 setting') &&
         imported.seen.logs.some((l) => l.text.startsWith('  sandbox.memoryMb: ') && l.text.endsWith('-> 2048')) &&
-        imported.seen.questions[0]?.title === 'Change your settings like this?' &&
+        imported.seen.questions[0]?.title === 'Change 1 setting like this?' &&
         got2048.value === 2048,
       'settings.import logs the diff, asks once, and applies',
       done.message,

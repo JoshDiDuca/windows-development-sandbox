@@ -11,6 +11,7 @@ import { HealthService } from '../../services/index.js';
 import { createContext, defaultsContext, requireOnPc, type Context } from '../context.js';
 import { healthWith } from '../../../app/features/health/index.js';
 import { HealthPrinter } from './printer.js';
+import type { Summary } from './types.js';
 
 const interactive = (): boolean => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
@@ -20,6 +21,11 @@ const askFix = (question: string): Promise<boolean> => confirm({ message: questi
 
 function quote(n: number, what: string): string {
   return n + ' ' + what + (n === 1 ? '' : 's');
+}
+
+/** The exit code of doctor and repair: 1 when something still needs you. */
+export function healthExitCode(summary: Summary): number {
+  return summary.needsYou ? 1 : 0;
 }
 
 /** `sandbox doctor` */
@@ -36,14 +42,14 @@ export async function runDoctor(ctx: Context): Promise<number> {
     { mode: 'doctor', yes: ctx.options.fix, harness: ctx.options.harness },
     { events: printer, mayAsk: !json && interactive(), confirmFix: askFix },
   );
-  if (printJson(ctx, { checks: report.final, summary: report.summary, details })) return 0;
+  if (printJson(ctx, { checks: report.final, summary: report.summary, details })) return healthExitCode(report.summary);
   printer?.summary(report.final, report.summary);
   const left = report.final.filter((r) => r.fixable).length;
   if (left && !report.changed)
     printer?.line('\n' + quote(left, 'problem') + ' can be fixed: run sandbox repair (or sandbox doctor --fix).');
   printer?.line('\n' + 'Details');
   table(details);
-  return 0;
+  return healthExitCode(report.summary);
 }
 
 /** `sandbox repair` for a loaded context. */
@@ -61,7 +67,7 @@ export async function runRepair(ctx: Context, configError: UserError | null = nu
   );
   const stillFixable = report.final.filter((r) => r.fixable).length;
   if (printJson(ctx, { checks: report.final, summary: report.summary, changed: report.changed, log })) {
-    return report.summary.needsYou ? 1 : 0;
+    return healthExitCode(report.summary);
   }
   printer?.summary(report.final, report.summary);
   if (stillFixable && !ask && !yes)
@@ -71,7 +77,7 @@ export async function runRepair(ctx: Context, configError: UserError | null = nu
       ? '\nLog of what was found and changed: ' + log
       : '\nNo log was written (the storage folder does not exist yet).',
   );
-  return report.summary.needsYou ? 1 : 0;
+  return healthExitCode(report.summary);
 }
 
 /**

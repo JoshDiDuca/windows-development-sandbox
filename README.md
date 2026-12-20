@@ -31,7 +31,7 @@ unless you ask.
   restarts.
 - A new version that fails to start is rolled back for you. `sandbox update --rollback` goes back one version by hand.
 
-Needs Windows 10/11 **Pro, Enterprise or Education**. With Node.js 20+, `npm install -g windows-development-sandbox`
+Needs Windows 10/11 **Pro, Enterprise or Education**. With Node.js 22+, `npm install -g windows-development-sandbox`
 works too. More: [install options, upgrading, uninstall](docs/install.md).
 
 ## Use

@@ -2,6 +2,7 @@
 // session.json, the staged Claude profile, and the values read from this PC (git identity, free RAM).
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULTS } from '../core/config/index.js';
 import { LocalOverridesSchema } from '../core/schema/index.js';
 import {
   buildWsb,
@@ -12,6 +13,8 @@ import {
   resolveMemoryMb,
   stagePcLogs,
 } from '../host/launch/index.js';
+import { previousLaunchPath } from '../host/launch/generate.js';
+import { pluginTrimLevel, stageClaudeProfile } from '../host/profile/index.js';
 import { pcLogsGuideLine } from '../guest/boot/guide-lines.js';
 import type { Suite } from './support/suite.js';
 
@@ -149,6 +152,59 @@ export const generateSuite: Suite = {
       'Not enough memory left on this PC',
       "memory 'auto' refuses when current available commit cannot preserve the launch floor",
     );
+
+    t.section('plugins staged by linking unchanged files');
+    {
+      const claude = t.at('link-claude');
+      const plugins = path.join(claude, 'plugins');
+      t.write(path.join(plugins, 'cache', 'm', 'p', 'a.txt'), 'same');
+      t.write(path.join(plugins, 'cache', 'm', 'p', 'b.txt'), 'first');
+      t.write(path.join(plugins, 'cache', 'm', '.git', 'HEAD'), 'ref');
+      const outside = t.write(path.join(t.at('link-outside'), 'secret.txt'), 'not for the sandbox');
+      let linked = true;
+      try {
+        fs.symlinkSync(outside, path.join(plugins, 'cache', 'm', 'p', 'link.txt'));
+      } catch {
+        linked = false; // no right to make a symbolic link here
+      }
+      const profile = { ...DEFAULTS.claudeProfile, hostDir: claude, globalStateFile: '', include: ['plugins'] };
+      const storage = t.at('link-storage');
+      const launches = path.join(storage, 'launches');
+      const first = path.join(launches, '1700000000000-aaaaaa');
+      const second = path.join(launches, '1700000000001-bbbbbb');
+      stageClaudeProfile(
+        profile,
+        first,
+        'D:/Code/app',
+        DEFAULTS.secrets,
+        previousLaunchPath(storage, '1700000000000-aaaaaa'),
+      );
+      t.touch(t.write(path.join(plugins, 'cache', 'm', 'p', 'b.txt'), 'second!'), 20);
+      t.equal(previousLaunchPath(storage, '1700000000000-aaaaaa'), null, 'the first launch has no previous one');
+      stageClaudeProfile(profile, second, 'D:/Code/app', DEFAULTS.secrets, first);
+      const at = (launch: string, ...rest: string[]): string =>
+        path.join(launch, 'claude-profile', 'plugins', 'cache', 'm', 'p', ...rest);
+      t.check(
+        fs.statSync(at(second, 'a.txt')).nlink >= 2 && fs.readFileSync(at(second, 'a.txt'), 'utf8') === 'same',
+        'a file unchanged since the previous launch is linked, with the same content',
+      );
+      t.check(
+        fs.statSync(at(second, 'b.txt')).nlink === 1 && fs.readFileSync(at(second, 'b.txt'), 'utf8') === 'second!',
+        'a changed file is a copy with the new content',
+      );
+      t.check(fs.readFileSync(at(first, 'b.txt'), 'utf8') === 'first', 'the previous launch keeps its own content');
+      t.check(!linked || !fs.existsSync(at(second, 'link.txt')), 'a link inside your plugins folder is not staged');
+      t.check(
+        fs.existsSync(path.join(second, 'claude-profile', 'plugins', 'cache', 'm', '.git', 'HEAD')) &&
+          pluginTrimLevel(plugins) === 0,
+        'the git folders are staged when the folder fits, and it is not trimmed',
+      );
+      t.equal(
+        previousLaunchPath(storage, '1700000000001-bbbbbb'),
+        first,
+        'the previous launch is the newest earlier folder, found by its id',
+      );
+    }
 
     t.section('PC logs for developing the sandbox');
     const root = path.join(t.temp, 'pc-logs');

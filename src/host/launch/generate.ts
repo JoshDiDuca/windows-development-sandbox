@@ -64,6 +64,37 @@ export function newLaunchId(): string {
   return Date.now() + '-' + crypto.randomBytes(3).toString('hex');
 }
 
+/**
+ * The newest launch folder before `launchId` that has staged Claude settings: ids are `<ms>-<hex>`, so names sort by
+ * time. Only a real folder counts (a link there is never followed); null when there is none.
+ */
+export function previousLaunchPath(storageRoot: string, launchId: string): string | null {
+  const launches = path.join(storageRoot, 'launches');
+  let names: string[];
+  try {
+    names = fs.readdirSync(launches);
+  } catch {
+    return null;
+  }
+  const earlier = names.filter((name) => /^\d+-[0-9a-f]+$/.test(name) && compareLaunchIds(name, launchId) < 0);
+  earlier.sort(compareLaunchIds);
+  for (const name of earlier.reverse()) {
+    const folder = path.join(launches, name);
+    try {
+      if (fs.lstatSync(folder).isDirectory() && fs.lstatSync(path.join(folder, 'claude-profile')).isDirectory())
+        return folder;
+    } catch {
+      // No staged settings in that one: the one before it.
+    }
+  }
+  return null;
+}
+
+/** Launch ids by time (the number before the dash), then by name; a plain string sort breaks when the digits grow. */
+function compareLaunchIds(a: string, b: string): number {
+  return Number.parseInt(a, 10) - Number.parseInt(b, 10) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
 export function generateSandbox(
   given: GenerateOptions,
   /** The engine launch.ts opened (hcs needs a look at this PC first); Windows Sandbox when left out. */
@@ -119,7 +150,13 @@ export function generateSandbox(
 
   const profile =
     harnessName === 'claude'
-      ? stageClaudeProfile(config.claudeProfile, launchPath, workspaceHost, config.secrets)
+      ? stageClaudeProfile(
+          config.claudeProfile,
+          launchPath,
+          workspaceHost,
+          config.secrets,
+          previousLaunchPath(storageRoot, launchId),
+        )
       : NO_PROFILE;
   // This PC's Claude login leaves the launch folder for the one-shot file (with the agent environment and VPN login).
   const claudeCredentials = takeStagedCredentials(launchPath);

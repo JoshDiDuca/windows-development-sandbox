@@ -21,9 +21,19 @@ export interface Connection {
   readonly remotePort: number;
 }
 
+/**
+ * What the helper said about a connection. `none`: it answered and there is no account (a service, it changed while
+ * checking). `unavailable`: no answer (the helper is busy, too slow or gone), which says nothing about who is there:
+ * a flood of requests can make others' lookups unavailable, so it must never count as "another account".
+ */
+export type PeerAnswer =
+  | { readonly kind: 'account'; readonly account: WindowsAccount }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unavailable' };
+
 export interface WindowsHelper {
-  /** The Windows user of the process at the other end, or null (unknown, a service, it changed while checking). */
-  peer(c: Connection): Promise<WindowsAccount | null>;
+  /** The Windows user of the process at the other end. */
+  peer(c: Connection): Promise<PeerAnswer>;
   /** Problems worth a log line. */
   onProblem(listener: (text: string) => void): void;
   stop(): void;
@@ -33,6 +43,7 @@ const SID = /^S-1-[0-9-]{1,180}$/;
 /** Most requests waiting for the helper at once; more are answered "unknown" (a flood cannot pile up). */
 const MAX_WAITING = 64;
 const REQUEST_TIMEOUT_MS = 5000;
+const UNAVAILABLE: PeerAnswer = { kind: 'unavailable' };
 
 export type HelperLine =
   | { readonly kind: 'peer'; readonly id: string; readonly account: WindowsAccount | null }
@@ -55,10 +66,15 @@ export function parseHelperLine(line: string): HelperLine | null {
   return null;
 }
 
+/** The account of an answer, or null when there is none to name. */
+export function accountOf(answer: PeerAnswer): WindowsAccount | null {
+  return answer.kind === 'account' ? answer.account : null;
+}
+
 /** The real helper process. */
 export class HostToolsHelper implements WindowsHelper {
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly waiting = new Map<string, (account: WindowsAccount | null) => void>();
+  private readonly waiting = new Map<string, (answer: PeerAnswer) => void>();
   private next = 1;
   private problem: (text: string) => void = () => undefined;
 
@@ -80,7 +96,7 @@ export class HostToolsHelper implements WindowsHelper {
   }
 
   private failAll(): void {
-    for (const resolve of this.waiting.values()) resolve(null);
+    for (const resolve of this.waiting.values()) resolve(UNAVAILABLE);
     this.waiting.clear();
   }
 
@@ -90,30 +106,30 @@ export class HostToolsHelper implements WindowsHelper {
     if (parsed.kind === 'problem') return this.problem(parsed.text);
     const resolve = this.waiting.get(parsed.id);
     this.waiting.delete(parsed.id);
-    resolve?.(parsed.account);
+    resolve?.(parsed.account ? { kind: 'account', account: parsed.account } : { kind: 'none' });
   }
 
   private send(fields: readonly string[]): void {
     if (this.child.stdin.writable) this.child.stdin.write(fields.join('\t') + '\n');
   }
 
-  private ask(fields: readonly string[]): Promise<WindowsAccount | null> {
-    if (this.waiting.size >= MAX_WAITING || fields.some((f) => /[\t\r\n]/.test(f))) return Promise.resolve(null);
+  private ask(fields: readonly string[]): Promise<PeerAnswer> {
+    if (this.waiting.size >= MAX_WAITING || fields.some((f) => /[\t\r\n]/.test(f))) return Promise.resolve(UNAVAILABLE);
     const id = String(this.next++);
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        resolve(null);
+        resolve(UNAVAILABLE);
       }, REQUEST_TIMEOUT_MS);
-      this.waiting.set(id, (account) => {
+      this.waiting.set(id, (answer) => {
         clearTimeout(timer);
-        resolve(account);
+        resolve(answer);
       });
       this.send([fields[0], id, ...fields.slice(1)]);
     });
   }
 
-  peer(c: Connection): Promise<WindowsAccount | null> {
+  peer(c: Connection): Promise<PeerAnswer> {
     return this.ask(['peer', c.localAddress, String(c.localPort), c.remoteAddress, String(c.remotePort)]);
   }
 

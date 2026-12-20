@@ -81,6 +81,8 @@ export {
   HostToolsHelper,
   parseHelperLine,
   type Connection,
+  accountOf,
+  type PeerAnswer,
   type WindowsAccount,
   type WindowsHelper,
 } from './windows-helper.js';

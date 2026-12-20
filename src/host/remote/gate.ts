@@ -30,7 +30,7 @@ import { dummyHash, verifyPassword } from './password.js';
 import { SignInLimits } from './sign-in-limits.js';
 import type { TlsStore } from './tls-store.js';
 import type { UserStore } from './users-store.js';
-import type { WindowsAccount, WindowsHelper } from './windows-helper.js';
+import { accountOf, type PeerAnswer, type WindowsAccount, type WindowsHelper } from './windows-helper.js';
 
 export const USER_COOKIE = 'sbxuser';
 /** The Set-Cookie that ends a web user's cookie in the browser. */
@@ -170,20 +170,29 @@ export class RemoteGate {
   }
 
   /** The account at the other end of this loopback connection (asked once per TCP connection). */
-  private peer(socket: net.Socket): Promise<WindowsAccount | null> {
+  private peerAnswer(socket: net.Socket): Promise<PeerAnswer> {
     const helper = this.o.helper;
-    if (!helper) return Promise.resolve(null);
+    if (!helper) return Promise.resolve({ kind: 'unavailable' });
     let known = this.peers.get(socket);
     if (!known) {
-      known = helper.peer({
+      const asked = helper.peer({
         localAddress: plainIPv4(socket.localAddress),
         localPort: socket.localPort ?? 0,
         remoteAddress: plainIPv4(socket.remoteAddress),
         remotePort: socket.remotePort ?? 0,
       });
-      this.peers.set(socket, known);
+      known = asked;
+      this.peers.set(socket, asked);
+      // No answer (a busy helper) is not remembered: the next request on this connection asks again.
+      void asked.then((answer) => {
+        if (answer.kind === 'unavailable' && this.peers.get(socket) === asked) this.peers.delete(socket);
+      });
     }
     return known;
+  }
+
+  private async peer(socket: net.Socket): Promise<WindowsAccount | null> {
+    return accountOf(await this.peerAnswer(socket));
   }
 
   private sameSid(a: string, b: string): boolean {
@@ -250,11 +259,16 @@ export class RemoteGate {
     return this.lanHostAllowed(host) && origin === 'https://' + host;
   }
 
-  /** The connection is the owner's own Windows account (when the helper can tell): its token tries are not counted. */
+  /**
+   * The connection is the owner's own Windows account, or the helper gave no answer (busy, too slow): its token tries
+   * are not counted. Only an answer naming another account, or none, counts them, so a flood of lookups cannot take
+   * the owner's exemption away. The token is 256 bits: an uncounted try guesses nothing.
+   */
   async ownerConnection(socket: net.Socket): Promise<boolean> {
     if (!this.o.helper || !this.o.ownerSid || this.isLan(socket)) return false;
-    const account = await this.peer(socket);
-    return account !== null && this.sameSid(account.sid, this.o.ownerSid);
+    const answer = await this.peerAnswer(socket);
+    if (answer.kind === 'unavailable') return true;
+    return answer.kind === 'account' && this.sameSid(answer.account.sid, this.o.ownerSid);
   }
 
   /** Serves the remote sign-in routes; false when the path is not one of them. */

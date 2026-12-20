@@ -47,6 +47,7 @@ import {
   networkProblem,
   normalizeCode,
   parseHelperLine,
+  type PeerAnswer,
   PasswordHashSchema,
   RemoteGate,
   removeRuleRequest,
@@ -82,8 +83,11 @@ const SET_AT = '2026-01-01T00:00:00.000Z';
 /** A Windows helper stand-in: whoever the test says is at the other end of the next connection. */
 class FakeHelper implements WindowsHelper {
   current: WindowsAccount | null = null;
-  peer(): Promise<WindowsAccount | null> {
-    return Promise.resolve(this.current);
+  /** The helper gives no answer (busy, too slow): the lookup is unavailable. */
+  down = false;
+  peer(): Promise<PeerAnswer> {
+    if (this.down) return Promise.resolve({ kind: 'unavailable' });
+    return Promise.resolve(this.current ? { kind: 'account', account: this.current } : { kind: 'none' });
   }
   onProblem(): void {}
   stop(): void {}
@@ -1027,6 +1031,17 @@ export const remoteSuite: Suite = {
       t.check(
         (await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }))).status === 200,
         "the owner's own wrong tokens are not counted either",
+      );
+      helper.current = { sid: MALLORY_SID, user: 'PC\\mallory' };
+      for (let i = 0; i < 8; i++)
+        await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: 'wrong' }));
+      helper.down = true;
+      const flooded = await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }));
+      helper.down = false;
+      const stillLocked = await send(port, 'POST', '/api/login', sameSite(port), JSON.stringify({ token: TOKEN }));
+      t.check(
+        flooded.status === 200 && stillLocked.status === 429,
+        "a flood that leaves the helper without an answer does not take the owner's exemption away (nor lock the owner out)",
       );
 
       helper.current = { sid: OWNER_SID, user: 'PC\\alice' };

@@ -25,7 +25,7 @@ import type {
   SessionStatus,
   VpnStatus,
 } from './schema.js';
-import { readGuestValid } from '../io/index.js';
+import { readGuestValid, readGuestValidAsync } from '../io/index.js';
 
 /** Most message files one scan looks at: the sandbox can fill a folder, the host reads a bounded number. */
 const MAX_SCAN_FILES = 512;
@@ -47,6 +47,30 @@ const scan = <S extends z.ZodType>(schema: S, dir: string): { valid: z.output<S>
   for (const name of fs.readdirSync(dir).slice(0, MAX_SCAN_FILES)) {
     if (name.endsWith('.tmp')) continue;
     const message = /^[A-Za-z0-9_-]{1,64}\.json$/.test(name) ? readGuestValid(schema, path.join(dir, name)) : null;
+    if (message) valid.push(message);
+    else invalid.push(path.join(dir, name));
+  }
+  return { valid, invalid };
+};
+
+/** `scan` without blocking: the same files and the same split. */
+const scanAsync = async <S extends z.ZodType>(
+  schema: S,
+  dir: string,
+): Promise<{ valid: z.output<S>[]; invalid: string[] }> => {
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(dir);
+  } catch {
+    return { valid: [], invalid: [] };
+  }
+  const valid: z.output<S>[] = [];
+  const invalid: string[] = [];
+  for (const name of names.slice(0, MAX_SCAN_FILES)) {
+    if (name.endsWith('.tmp')) continue;
+    const message = /^[A-Za-z0-9_-]{1,64}\.json$/.test(name)
+      ? await readGuestValidAsync(schema, path.join(dir, name))
+      : null;
     if (message) valid.push(message);
     else invalid.push(path.join(dir, name));
   }
@@ -144,6 +168,9 @@ export class RunDir {
   readSandboxStatus(): SandboxStatus | null {
     return readGuestValid(SandboxStatusSchema, this.sandboxFile);
   }
+  readSandboxStatusAsync(): Promise<SandboxStatus | null> {
+    return readGuestValidAsync(SandboxStatusSchema, this.sandboxFile);
+  }
   readVpnStatus(): VpnStatus | null {
     return readGuestValid(VpnStatusSchema, this.vpnFile);
   }
@@ -155,6 +182,9 @@ export class RunDir {
   }
   readSession(id: string): SessionStatus | null {
     return readGuestValid(SessionStatusSchema, this.sessionFile(id));
+  }
+  readSessionAsync(id: string): Promise<SessionStatus | null> {
+    return readGuestValidAsync(SessionStatusSchema, this.sessionFile(id));
   }
   readResponse(id: string): GuestResponse | null {
     return readGuestValid(GuestResponseSchema, this.responseFile(id));
@@ -170,5 +200,8 @@ export class RunDir {
   }
   scanRequests(): { valid: GuestRequest[]; invalid: string[] } {
     return scan(GuestRequestSchema, this.requestsDir);
+  }
+  scanRequestsAsync(): Promise<{ valid: GuestRequest[]; invalid: string[] }> {
+    return scanAsync(GuestRequestSchema, this.requestsDir);
   }
 }

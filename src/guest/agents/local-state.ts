@@ -6,7 +6,8 @@ import path from 'node:path';
 import { SYSTEM } from '../../shared/system.js';
 import { dryRun, isWin, localDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
-import { execOutput } from '../runtime/process.js';
+import { execOutputAsync } from '../runtime/process.js';
+import { snapshotDatabase } from '../setup/sqlite-snapshot.js';
 import { log, warn } from '../runtime/log.js';
 import { session, stateDir } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
@@ -47,14 +48,38 @@ const databaseFiles = (dir: string, keep: (name: string) => boolean): string[] =
 };
 
 /** A database file that starts like SQLite (an empty or cut-off file must never replace a saved copy). */
-const looksLikeSqlite = (file: string): boolean => {
-  const fd = fs.openSync(file, 'r');
+const looksLikeSqlite = async (file: string): Promise<boolean> => {
+  const handle = await fs.promises.open(file, 'r');
   try {
     const head = Buffer.alloc(16);
-    return fs.readSync(fd, head, 0, 16, 0) === 16 && head.toString('latin1') === SQLITE_HEADER;
+    const { bytesRead } = await handle.read(head, 0, 16, 0);
+    return bytesRead === 16 && head.toString('latin1') === SQLITE_HEADER;
   } finally {
-    fs.closeSync(fd);
+    await handle.close();
   }
+};
+
+const existsAsync = (p: string): Promise<boolean> =>
+  fs.promises.access(p).then(
+    () => true,
+    () => false,
+  );
+
+/** databaseFiles without blocking (the save path runs on a timer; the boot path uses the synchronous one). */
+const databaseFilesAsync = async (dir: string, keep: (name: string) => boolean): Promise<string[]> => {
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory())
+      found.push(...(await databaseFilesAsync(path.join(dir, entry.name), keep)).map((c) => path.join(entry.name, c)));
+    else if (entry.isFile() && keep(entry.name)) found.push(entry.name);
+  }
+  return found;
 };
 
 const copyFiles = (from: string, to: string, names: readonly string[]): void => {
@@ -64,6 +89,16 @@ const copyFiles = (from: string, to: string, names: readonly string[]): void => 
     const destination = path.join(to, name);
     mkdirp(path.dirname(destination));
     fs.copyFileSync(path.join(from, name), destination);
+  }
+};
+
+const copyFilesAsync = async (from: string, to: string, names: readonly string[]): Promise<void> => {
+  await fs.promises.rm(to, { recursive: true, force: true });
+  await fs.promises.mkdir(to, { recursive: true });
+  for (const name of names) {
+    const destination = path.join(to, name);
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+    await fs.promises.copyFile(path.join(from, name), destination);
   }
 };
 
@@ -79,6 +114,20 @@ const swapIn = (incoming: string, store: string): void => {
     throw e;
   }
   fs.rmSync(previous, { recursive: true, force: true });
+};
+
+/** swapIn without blocking (the save path). */
+const swapInAsync = async (incoming: string, store: string): Promise<void> => {
+  const previous = store + '.previous';
+  await fs.promises.rm(previous, { recursive: true, force: true });
+  if (await existsAsync(store)) await fs.promises.rename(store, previous);
+  try {
+    await fs.promises.rename(incoming, store);
+  } catch (e) {
+    if (await existsAsync(previous)) await fs.promises.rename(previous, store);
+    throw e;
+  }
+  await fs.promises.rm(previous, { recursive: true, force: true });
 };
 
 /**
@@ -208,30 +257,26 @@ export function restoreLocalState(): void {
   }
 }
 
-/** True while one of the programs that open the databases runs. */
-function held(s: LocalState): boolean {
-  if (!isWin) return false;
-  return s.processes.some((image) =>
-    execOutput(SYSTEM.tasklist(), ['/FI', 'IMAGENAME eq ' + image, '/NH', '/FO', 'CSV'])
-      .toLowerCase()
-      .includes(image.toLowerCase()),
-  );
+/** Which of these program images run now (lower case): one process list for all of them. */
+async function heldBy(images: readonly string[]): Promise<Set<string>> {
+  if (!isWin || !images.length) return new Set();
+  const listing = (await execOutputAsync(SYSTEM.tasklist(), ['/NH', '/FO', 'CSV'])).toLowerCase();
+  return new Set(images.map((i) => i.toLowerCase()).filter((i) => listing.includes(i)));
 }
 
-const fingerprint = (dir: string): string =>
-  databaseFiles(dir, isCopyableDatabaseFile)
-    .sort()
-    .map((n) => {
-      const st = fs.statSync(path.join(dir, n));
-      return n + ':' + st.size + ':' + st.mtimeMs;
-    })
-    .join('|');
+const fingerprint = async (dir: string): Promise<string> => {
+  const parts: string[] = [];
+  for (const n of (await databaseFilesAsync(dir, isCopyableDatabaseFile)).sort()) {
+    const st = await fs.promises.stat(path.join(dir, n));
+    parts.push(n + ':' + st.size + ':' + st.mtimeMs);
+  }
+  return parts.join('|');
+};
 
 /** The working copies as of the last save by this process. */
 const saved = new Map<string, string>();
 
-/** Snapshots in progress (one per working folder) and whether the missing online backup was said already. */
-const snapshotting = new Set<string>();
+/** Whether the missing online backup was said already. */
 let saidNoBackup = false;
 
 /**
@@ -239,68 +284,94 @@ let saidNoBackup = false;
  * online backup writes a consistent snapshot into the staging folder, which is then swapped in. Needs node:sqlite
  * (newer Node); without it the save waits until the agent has exited.
  */
-function snapshotWhileRunning(s: LocalState, print: string): void {
-  if (snapshotting.has(s.local)) return;
-  snapshotting.add(s.local);
-  void (async () => {
-    try {
-      const sqlite = await import('node:sqlite').catch(() => null);
-      if (!sqlite || typeof sqlite.backup !== 'function') {
+async function snapshotWhileRunning(s: LocalState, print: string): Promise<void> {
+  const incoming = s.store + '.incoming';
+  try {
+    await fs.promises.rm(incoming, { recursive: true, force: true });
+    await fs.promises.mkdir(incoming, { recursive: true });
+    const names = await databaseFilesAsync(s.local, (n) => isCopyableDatabaseFile(n) && !/-wal$/i.test(n));
+    for (const name of names) {
+      if ((await snapshotDatabase(path.join(s.local, name), path.join(incoming, name))) === 'unavailable') {
         if (!saidNoBackup)
           log(s.agent + ': this Node has no SQLite online backup; its databases are saved when it exits.');
         saidNoBackup = true;
+        await fs.promises.rm(incoming, { recursive: true, force: true });
         return;
       }
-      const incoming = s.store + '.incoming';
-      fs.rmSync(incoming, { recursive: true, force: true });
-      mkdirp(incoming);
-      for (const name of databaseFiles(s.local, (n) => isCopyableDatabaseFile(n) && !/-wal$/i.test(n))) {
-        const destination = path.join(incoming, name);
-        mkdirp(path.dirname(destination));
-        const db = new sqlite.DatabaseSync(path.join(s.local, name), { readOnly: true });
-        try {
-          await sqlite.backup(db, destination);
-        } finally {
-          db.close();
-        }
-      }
-      swapIn(incoming, s.store);
-      saved.set(s.local, print);
-    } catch (e) {
-      warn(s.agent + ': could not snapshot its running databases: ' + errMsg(e));
-    } finally {
-      snapshotting.delete(s.local);
     }
-  })();
+    await swapInAsync(incoming, s.store);
+    saved.set(s.local, print);
+  } catch (e) {
+    warn(s.agent + ': could not snapshot its running databases: ' + errMsg(e));
+  }
 }
 
-/**
- * Copies the working databases back to persistent storage (staging folder + swap). While the agent runs they are
- * snapshotted with SQLite's online backup instead (see snapshotWhileRunning); nothing is done when nothing changed.
- */
-export function saveLocalState(): void {
+async function saveNow(): Promise<void> {
   if (dryRun) return;
-  for (const s of agentLocalStates()) {
+  const states = agentLocalStates();
+  let running: Set<string> | null = null;
+  for (const s of states) {
     try {
-      if (!exists(s.local)) continue;
-      const print = fingerprint(s.local);
-      if (!print || (saved.get(s.local) === print && exists(s.store))) continue;
-      if (held(s)) {
-        snapshotWhileRunning(s, print);
+      if (!(await existsAsync(s.local))) continue;
+      const print = await fingerprint(s.local);
+      if (!print || (saved.get(s.local) === print && (await existsAsync(s.store)))) continue;
+      running ??= await heldBy([...new Set(states.flatMap((state) => state.processes))]);
+      if (s.processes.some((image) => running?.has(image.toLowerCase()))) {
+        await snapshotWhileRunning(s, print);
         continue;
       }
-      const names = databaseFiles(s.local, isCopyableDatabaseFile);
-      const bad = names.filter((n) => !/-wal$/i.test(n) && !looksLikeSqlite(path.join(s.local, n)));
+      const names = await databaseFilesAsync(s.local, isCopyableDatabaseFile);
+      const bad: string[] = [];
+      for (const n of names) if (!/-wal$/i.test(n) && !(await looksLikeSqlite(path.join(s.local, n)))) bad.push(n);
       if (bad.length) {
         warn(s.agent + ': ' + bad.join(', ') + ' do not look like SQLite databases, so they were not saved.');
         continue;
       }
       const incoming = s.store + '.incoming';
-      copyFiles(s.local, incoming, names);
-      swapIn(incoming, s.store);
+      await copyFilesAsync(s.local, incoming, names);
+      await swapInAsync(incoming, s.store);
       saved.set(s.local, print);
     } catch (e) {
       warn(s.agent + ': could not save its databases: ' + errMsg(e));
     }
   }
+}
+
+let current: Promise<void> | null = null;
+let again = false;
+
+function startSave(): Promise<void> {
+  const work = (async (): Promise<void> => {
+    do {
+      again = false;
+      try {
+        await saveNow();
+      } catch (e) {
+        warn('agent databases save failed: ' + errMsg(e));
+      }
+    } while (again);
+  })();
+  current = work.finally(() => {
+    current = null;
+  });
+  return current;
+}
+
+/**
+ * Copies the working databases back to persistent storage without blocking (staging folder + swap). While the agent
+ * runs they are snapshotted with SQLite's online backup instead (see snapshotWhileRunning); nothing is done when
+ * nothing changed. One save at a time; a request that arrives meanwhile runs once more after it. Never throws.
+ */
+export function saveLocalState(): void {
+  if (current) {
+    again = true;
+    return;
+  }
+  void startSave();
+}
+
+/** Saves now and waits (idle shutdown); never rejects. */
+export async function flushLocalState(): Promise<void> {
+  while (current) await current;
+  await startSave();
 }

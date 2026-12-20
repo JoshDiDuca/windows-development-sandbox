@@ -55,3 +55,47 @@ export function readGuestValid<S extends z.ZodType>(
     return null;
   }
 }
+
+/** readBoundedFile without blocking: the same checks on the open handle (no `hooks` test seam). */
+export async function readBoundedFileAsync(file: string, max: number): Promise<Buffer | null> {
+  try {
+    if (!(await fs.promises.lstat(file)).isFile()) return null;
+  } catch {
+    return null;
+  }
+  let handle: fs.promises.FileHandle | null = null;
+  try {
+    handle = await fs.promises.open(file, 'r');
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > max) return null;
+    const limit = Math.min(max, stat.size + 4096);
+    const buffer = Buffer.alloc(limit + 1);
+    let total = 0;
+    while (total < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    return total > limit ? null : buffer.subarray(0, total);
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+/** readGuestValid without blocking. */
+export async function readGuestValidAsync<S extends z.ZodType>(
+  schema: S,
+  file: string,
+  max = MAX_MESSAGE_BYTES,
+): Promise<z.output<S> | null> {
+  const bytes = await readBoundedFileAsync(file, max);
+  if (!bytes) return null;
+  try {
+    const parsed = schema.safeParse(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}

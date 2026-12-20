@@ -1,9 +1,10 @@
 // The sandbox side of sandbox.clipboard "text": a copy here goes to <data>\clipboard\to-pc.json (the PC's watcher
 // decides whether it may land on the PC); the PC's text arrives in to-sandbox.json and is put on this clipboard.
 // Pure with ports (clipboard.ts has the real helper). Never logs or keeps the text beyond its hash.
+import fs from 'node:fs';
 import type { RunDir } from '../../shared/channel/run-dir.js';
 import { clipboardFile, takeClipboardFile } from '../../shared/clipboard/index.js';
-import { writeJsonAtomic } from '../../shared/io/index.js';
+import { writeJsonAtomicAsync } from '../../shared/io/index.js';
 
 export interface GuestClipboardHelper {
   onChange(listener: (text: string | null) => void): void;
@@ -18,6 +19,8 @@ export interface GuestBridgeOptions {
   readonly toSandbox: boolean;
   readonly open: () => GuestClipboardHelper | null;
   readonly log: (line: string) => void;
+  /** Wait before opening the helper again (default 60 s; tests use a short one). */
+  readonly reopenMs?: number;
 }
 
 const POLL_MS = 250;
@@ -54,6 +57,12 @@ export class GuestClipboardBridge {
 
   /** The PC's text, if it sent some: put on this clipboard. */
   async take(): Promise<boolean> {
+    // Only when the PC actually sent something does the (synchronous) take run.
+    try {
+      await fs.promises.stat(this.o.run.clipboardToSandboxFile);
+    } catch {
+      return false;
+    }
     const taken = takeClipboardFile(this.o.run.clipboardToSandboxFile);
     if (!taken || !this.o.toSandbox || !this.helper) return false;
     this.lastSet = taken.hash;
@@ -65,8 +74,12 @@ export class GuestClipboardBridge {
     if (!this.o.toPc || text === null) return;
     const file = clipboardFile(text);
     if (!file || file.sha256 === this.lastSet) return;
+    void this.send(file);
+  }
+
+  private async send(file: ReturnType<typeof clipboardFile>): Promise<void> {
     try {
-      writeJsonAtomic(this.o.run.clipboardToPcFile, file);
+      await writeJsonAtomicAsync(this.o.run.clipboardToPcFile, file);
     } catch {
       // The folder is not writable now: this copy stays here.
     }
@@ -87,17 +100,26 @@ export class GuestClipboardBridge {
   private openHelper(): void {
     if (this.stopped) return;
     const helper = this.o.open();
-    if (!helper) return;
+    if (!helper) {
+      this.ends++;
+      this.o.log('Clipboard: the helper did not start (' + this.ends + ').');
+      this.scheduleReopen();
+      return;
+    }
     helper.onChange((text) => this.changed(text));
     helper.onExit(() => {
       if (this.helper !== helper) return;
       this.helper = null;
       this.ends++;
       this.o.log('Clipboard: the helper ended (' + this.ends + ').');
-      if (this.ends > MAX_REOPENS || this.stopped) return;
-      this.reopenTimer = setTimeout(() => this.openHelper(), REOPEN_MS);
-      this.reopenTimer.unref();
+      this.scheduleReopen();
     });
     this.helper = helper;
+  }
+
+  private scheduleReopen(): void {
+    if (this.ends > MAX_REOPENS || this.stopped) return;
+    this.reopenTimer = setTimeout(() => this.openHelper(), this.o.reopenMs ?? REOPEN_MS);
+    this.reopenTimer.unref();
   }
 }

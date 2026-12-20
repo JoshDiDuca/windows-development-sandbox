@@ -9,3 +9,4 @@ export * from './disk.js';
 export * from './rotate-log.js';
 export * from './cache-trim.js';
 export * from './file-lock.js';
+export * from './coalescing-writer.js';

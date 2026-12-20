@@ -492,6 +492,8 @@ export const clipboardSuite: Suite = {
     {
       const g = guestOf('change');
       g.helper.emit('from the sandbox');
+      for (let i = 0; i < 100 && !fs.existsSync(g.run.clipboardToPcFile); i++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
       t.equal(
         openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8')))?.text,
         'from the sandbox',
@@ -519,6 +521,36 @@ export const clipboardSuite: Suite = {
       t.equal(await h.bridge.take(), false, 'toSandbox false does not set the clipboard');
       t.check(!fs.existsSync(h.run.clipboardToSandboxFile), 'and drops the file');
       h.bridge.stop();
+    }
+    {
+      // No file from the PC: take() answers false without touching anything.
+      const g = guestOf('nothing-sent');
+      t.equal(await g.bridge.take(), false, 'no file from the PC: nothing is taken');
+      t.equal(g.helper.writes, [], 'and the helper heard nothing');
+      g.bridge.stop();
+    }
+    {
+      // A helper that fails to open is tried again (a short wait here), like one that ended.
+      const run = new RunDir(dirOf('guest-reopen'));
+      fs.mkdirSync(run.clipboardDir, { recursive: true });
+      const helper = new FakeHelper();
+      const lines: string[] = [];
+      let opens = 0;
+      const bridge = new GuestClipboardBridge({
+        run,
+        toPc: true,
+        toSandbox: true,
+        open: () => (++opens === 1 ? null : helper),
+        log: (line) => lines.push(line),
+        reopenMs: 30,
+      });
+      bridge.start();
+      for (let i = 0; i < 100 && opens < 2; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      t.check(
+        opens === 2 && lines.some((l) => l.includes('did not start')),
+        'a helper that did not open is opened again later and the first failure is logged',
+      );
+      bridge.stop();
     }
     {
       const g = guestOf('invalid');

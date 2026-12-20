@@ -7,7 +7,14 @@ import { assertCmdSafePath } from '../host/sandbox/index.js';
 import { assertSafeMapping } from '../core/safe-paths.js';
 import { safeText } from '../core/util/index.js';
 import { isSafeFileName } from '../shared/paths/index.js';
-import { removeRefusal, safeRemove, readGuestValid } from '../shared/io/index.js';
+import {
+  CoalescingWriter,
+  readGuestValid,
+  readGuestValidAsync,
+  removeRefusal,
+  safeRemove,
+  writeFileAtomicAsync,
+} from '../shared/io/index.js';
 import { RunDir } from '../shared/channel/index.js';
 import { z } from 'zod';
 import { rotateLog, writeJsonAtomic } from '../shared/io/index.js';
@@ -106,6 +113,23 @@ export const hostileInputSuite: Suite = {
       !fileLinked || readGuestValid(Small, path.join(guestDir, 'link.json')) === null,
       'a link is not followed when reading a file the sandbox wrote' + (fileLinked ? '' : ' (no link here: skipped)'),
     );
+    t.check(
+      (await readGuestValidAsync(Small, path.join(guestDir, 'ok.json')))?.a === 1 &&
+        (await readGuestValidAsync(Small, path.join(guestDir, 'big.json'), 1000)) === null &&
+        (await readGuestValidAsync(Small, path.join(guestDir, 'gone.json'))) === null,
+      'the asynchronous read gives the same answers: valid, oversized and missing',
+    );
+    t.write(path.join(guestDir, 'bad.json'), '{"a":');
+    t.write(path.join(guestDir, 'wrong.json'), '{"a":"x"}');
+    t.check(
+      (await readGuestValidAsync(Small, path.join(guestDir, 'bad.json'))) === null &&
+        (await readGuestValidAsync(Small, path.join(guestDir, 'wrong.json'))) === null,
+      'the asynchronous read refuses invalid JSON and a wrong shape',
+    );
+    t.check(
+      !fileLinked || (await readGuestValidAsync(Small, path.join(guestDir, 'link.json'))) === null,
+      'the asynchronous read does not follow a link either' + (fileLinked ? '' : ' (no link here: skipped)'),
+    );
     const runData = t.at('guest-run');
     const run = new RunDir(runData);
     fs.mkdirSync(run.sessionsDir, { recursive: true });
@@ -166,6 +190,37 @@ export const hostileInputSuite: Suite = {
       'a .sandbox-config.json over 1 MB is refused before it is parsed',
     );
     fs.rmSync(path.join(repoDir, '.sandbox-config.json'));
+
+    t.section('status files written without blocking');
+    const asyncAtomicFile = t.at('atomic-async', 'status.json');
+    await writeFileAtomicAsync(asyncAtomicFile, 'one');
+    await writeFileAtomicAsync(asyncAtomicFile, 'two');
+    t.check(
+      fs.readFileSync(asyncAtomicFile, 'utf8') === 'two' &&
+        fs.readdirSync(path.dirname(asyncAtomicFile)).every((n) => !n.endsWith('.tmp')),
+      'an asynchronous atomic write creates and replaces a file and leaves no temp file',
+    );
+    class CountingWriter extends CoalescingWriter {
+      stores = 0;
+      protected override store(file: string, text: string): Promise<void> {
+        this.stores++;
+        return super.store(file, text);
+      }
+    }
+    const errors: string[] = [];
+    const writer = new CountingWriter((file) => errors.push(file));
+    const burstFile = t.at('coalesce', 'burst.json');
+    const burst: Promise<void>[] = [];
+    for (let i = 0; i < 50; i++) burst.push(writer.writeJson(burstFile, { n: i }));
+    await burst[49];
+    await Promise.all(burst);
+    t.check(
+      (JSON.parse(fs.readFileSync(burstFile, 'utf8')) as { n: number }).n === 49 &&
+        fs.readdirSync(path.dirname(burstFile)).every((n) => !n.endsWith('.tmp')) &&
+        writer.stores < 50 &&
+        errors.length === 0,
+      '50 quick writes leave the newest status, no temp file, and fewer than 50 real writes (' + writer.stores + ')',
+    );
 
     t.section('a log that grows for ever (Headroom appends to one on the data disk)');
     const logFile = t.at('rotate', 'proxy.log');

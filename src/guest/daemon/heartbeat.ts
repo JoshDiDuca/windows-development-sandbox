@@ -2,6 +2,7 @@
 // programs). When the whole sandbox vanishes, the host reads the last one to say what it was doing.
 import os from 'node:os';
 import { writeJsonAtomic } from '../../shared/io/json.js';
+import { CoalescingWriter } from '../../shared/io/coalescing-writer.js';
 import type { Heartbeat } from '../../shared/channel/schema.js';
 import { now } from '../../shared/channel/run-dir.js';
 import { governor, type GovernorSnapshot } from '../governor/index.js';
@@ -43,15 +44,15 @@ export function buildHeartbeat(
 /** How many sessions run (set by startHeartbeat; this file must not import the sessions, which end through it). */
 let countSessions: () => number = () => 0;
 
-function writeBeat(ending: boolean): void {
-  try {
-    writeJsonAtomic(
-      run.heartbeatFile,
-      buildHeartbeat(governor.snapshot(), countSessions(), os.uptime(), os.freemem(), os.totalmem(), now(), ending),
-    );
-  } catch (e) {
-    warn('heartbeat: ' + errMsg(e));
-  }
+/** A beat waiting behind a stalled write is replaced by the newer one. */
+const writer = new CoalescingWriter((_file, e) => warn('heartbeat: ' + errMsg(e)));
+
+function currentBeat(ending: boolean): Heartbeat {
+  return buildHeartbeat(governor.snapshot(), countSessions(), os.uptime(), os.freemem(), os.totalmem(), now(), ending);
+}
+
+function writeBeat(): void {
+  void writer.writeJson(run.heartbeatFile, currentBeat(false));
 }
 
 /**
@@ -59,14 +60,18 @@ function writeBeat(ending: boolean): void {
  * sandbox was not lost. A sandbox that just vanishes leaves a busy heartbeat instead.
  */
 export function markEnding(): void {
-  writeBeat(true);
+  try {
+    writeJsonAtomic(run.heartbeatFile, currentBeat(true));
+  } catch (e) {
+    warn('heartbeat: ' + errMsg(e));
+  }
 }
 
 /** Writes the heartbeat now and every 10 seconds; a failed write is only a warning. */
 export function startHeartbeat(sessionCount: () => number): void {
   countSessions = sessionCount;
-  writeBeat(false);
-  const timer = setInterval(() => writeBeat(false), BEAT_MS);
+  writeBeat();
+  const timer = setInterval(writeBeat, BEAT_MS);
   timer.unref();
   // Windows shutting down or the console closing: say so, then end (the default for these signals).
   for (const signal of ['SIGHUP', 'SIGBREAK', 'SIGTERM'] as const)

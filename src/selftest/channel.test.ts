@@ -1,6 +1,6 @@
 // The host <-> sandbox channel and the terminal protocol: everything arriving from the sandbox is validated, sized and
 // filtered before this PC acts on it.
-import { liveSessions, safeId, settleSession } from '../shared/channel/index.js';
+import { liveSessions, RunDir, safeId, settleSession } from '../shared/channel/index.js';
 import { GuestRequestSchema, SandboxStatusSchema, SessionStatusSchema } from '../shared/channel/index.js';
 import { bootLine, firstStartNotice, pendingDownloads, readyIn, stillWorking } from '../cli/commands/launch/index.js';
 import {
@@ -37,6 +37,31 @@ export const channelSuite: Suite = {
         bootSilent(FIRST_STATUS_MS + 1, false) &&
         !bootSilent(10 * FIRST_STATUS_MS, true),
       'a boot is silent only when no status came within the first three minutes',
+    );
+
+    t.section('the run folder read with and without blocking');
+    const runDir = new RunDir(t.at('scan-run'));
+    const missing = [runDir.scanRequests(), await runDir.scanRequestsAsync()];
+    t.check(
+      missing.every((r) => r.valid.length === 0 && r.invalid.length === 0),
+      'a missing requests folder gives empty lists from both scans',
+    );
+    fs.mkdirSync(runDir.requestsDir, { recursive: true });
+    fs.writeFileSync(runDir.requestFile('abc'), JSON.stringify({ kind: 'ping', id: 'abc', createdAt: 'x' }));
+    fs.writeFileSync(path.join(runDir.requestsDir, 'bad name.json'), '{}');
+    fs.writeFileSync(path.join(runDir.requestsDir, 'broken.json'), '{"kind":');
+    const [syncScan, asyncScan] = [runDir.scanRequests(), await runDir.scanRequestsAsync()];
+    t.check(
+      syncScan.valid.length === 1 &&
+        syncScan.invalid.length === 2 &&
+        asyncScan.valid.length === syncScan.valid.length &&
+        JSON.stringify(asyncScan.valid) === JSON.stringify(syncScan.valid) &&
+        JSON.stringify([...asyncScan.invalid].sort()) === JSON.stringify([...syncScan.invalid].sort()),
+      'one valid request, one bad name and one broken file split the same way in both scans',
+    );
+    t.check(
+      (await runDir.readSessionAsync('nothing')) === null && (await runDir.readSandboxStatusAsync()) === null,
+      'a missing session or sandbox status reads as nothing',
     );
 
     t.section('requests and session status');

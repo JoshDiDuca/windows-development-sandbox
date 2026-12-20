@@ -1,6 +1,6 @@
 # Memory gate: smoothing build bursts in the sandbox (design and work plan)
 
-Status: planned. Owner of suspend state: `memgov.exe` (one process, two ledgers). Packages: A (Sonnet, code and
+Status: built. Owner of suspend state: `memgov.exe` (one process, two ledgers). Packages: A (Sonnet, code and
 tests), B (Haiku, docs).
 
 ## 0. Evidence and what this does NOT claim

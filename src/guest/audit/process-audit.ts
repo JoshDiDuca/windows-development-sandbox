@@ -11,7 +11,6 @@ import { spawnAsync } from '../../shared/download/index.js';
 import { Attributor, parseProcessEvents, type SessionRoot } from './parse.js';
 import { dryRun, isWin, run } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
-import { mkdirp } from '../runtime/fs.js';
 import { session } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
 
@@ -95,11 +94,13 @@ export function startProcessCollector(roots: () => readonly SessionRoot[] = () =
       );
       const { lines, last: newest } = parseProcessEvents(r.stdout, { attributor, roots: roots() });
       if (newest) last = newest;
-      if (lines.length)
-        fs.writeFileSync(
-          path.join(mkdirp(run.auditDir), Date.now() + '-' + process.pid + '.jsonl'),
+      if (lines.length) {
+        await fs.promises.mkdir(run.auditDir, { recursive: true });
+        await fs.promises.writeFile(
+          path.join(run.auditDir, Date.now() + '-' + process.pid + '.jsonl'),
           lines.join('\n') + '\n',
         );
+      }
     } catch (e) {
       warn('audit: ' + errMsg(e));
     } finally {

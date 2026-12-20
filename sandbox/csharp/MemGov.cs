@@ -18,6 +18,7 @@
 // It only ever touches processes that are in the agents' job, never itself, and resumes everything it paused when it
 // ends or when the daemon goes away (stdin closes).
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -271,7 +272,11 @@ static class MemGov
     private static volatile bool stop;
 
     // The memory gate (null gate = off). Young, GateHeld and the ledger Paused are guarded by Gate; the rest belongs to GateLoop.
-    private static readonly object OutLock = new object();
+    // Output goes through a queue and its own thread, so a daemon that does not read the pipe never blocks the gate or the sampler.
+    // A full outbox means the daemon is not reading: samples and events are dropped, the gate's decisions are not.
+    private const int OutboxLines = 256;
+    private static readonly BlockingCollection<string> Outbox = new BlockingCollection<string>(OutboxLines);
+    private static int droppedLines;
     private static GateSettings gate = null;
     private static readonly Dictionary<int, Tracked> Young = new Dictionary<int, Tracked>();
     private static readonly Dictionary<int, Tracked> GateHeld = new Dictionary<int, Tracked>();
@@ -310,6 +315,9 @@ static class MemGov
             Console.Error.WriteLine("usage: memgov serve [--interval seconds] [--gate growthMb:windowMs:releaseMs:maxHoldMs --gate-names a,b,c]");
             return 2;
         }
+        Thread writer = new Thread(WriteOutbox);
+        writer.IsBackground = true;
+        writer.Start();
         int interval = 2;
         string gateSpec = null;
         string gateNames = null;
@@ -379,16 +387,34 @@ static class MemGov
         }
         ResumeAll();
         SetCpuRate(100);
+        Outbox.CompleteAdding();
+        writer.Join(1000);
         return 0;
     }
 
-    /// <summary>One line on stdout; the sample loop and the gate both write, so one at a time.</summary>
+    /// <summary>One line for stdout; never blocks (the sample loop and the gate both call it).</summary>
     private static void Emit(string json)
     {
-        lock (OutLock)
+        if (!Outbox.TryAdd(json))
         {
-            Console.Out.WriteLine(json);
-            Console.Out.Flush();
+            Interlocked.Increment(ref droppedLines);
+        }
+    }
+
+    /// <summary>The writer thread: the only one that touches stdout.</summary>
+    private static void WriteOutbox()
+    {
+        try
+        {
+            foreach (string line in Outbox.GetConsumingEnumerable())
+            {
+                Console.Out.WriteLine(line);
+                Console.Out.Flush();
+            }
+        }
+        catch (Exception)
+        {
+            // stdout closed: the daemon is gone; Main ends on stdin EOF.
         }
     }
 

@@ -21,8 +21,8 @@ Developing this tool with an agent inside its own sandbox? Install a copy (`npm 
 
 ## Where things are
 
-[CLAUDE.md](CLAUDE.md) has the code layout, the coding standard, the rules and the traps we already fell into. Read it
-first. In short:
+[CLAUDE.md](CLAUDE.md) has the rules and the traps we already fell into; the code layout, the coding standard and the
+recipes are in [docs/development.md](docs/development.md#code-layout). Read both first. In short:
 
 - **New setting:** the schema in `src/core/schema/`, the default in `DEFAULTS` (`src/core/config/defaults.ts`), then
   `config.example.json` and the docs.
@@ -30,7 +30,7 @@ first. In short:
   hint), and the command line, the menu and the web UI draw it
   ([shared-core.md](docs/design/shared-core.md#how-to-add-a-feature-walkthrough)). Commands not moved yet live in
   `src/cli/manifest.ts`. Then update [docs/commands.md](docs/commands.md).
-- **Every change gets a test** in `src/selftest/`.
+- **Tests** in `src/selftest/` for critical, security-relevant or tricky logic; not for wording or trivial wiring.
 
 ## Pull requests
 

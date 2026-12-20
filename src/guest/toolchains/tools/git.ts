@@ -122,7 +122,7 @@ const hideCoreutilsLink = (usrBin: string): void => {
 const msysRelease = (root: string): Promise<string> =>
   execOutputAsync(path.join(root, 'usr', 'bin', 'uname.exe'), ['-r']).catch(() => '');
 
-/** What `uname -r` said for one Git build (its msys-2.0.dll's size and time): the answer, also an empty one, is kept. */
+/** What `uname -r` said for one Git build (its msys-2.0.dll's size and time); an empty answer is kept too. */
 const MsysCacheSchema = z.object({ size: z.number(), mtimeMs: z.number(), release: z.string() });
 
 /** The MSYS release of this Git, asked once per build: a boot that changed nothing starts no MSYS process. */

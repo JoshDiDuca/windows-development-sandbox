@@ -2,7 +2,7 @@
 import path from 'node:path';
 import type { GuestResponse, SessionStatus } from '../../core/types.js';
 import { now } from '../../shared/channel/run-dir.js';
-import { writeJsonAtomic } from '../../shared/io/json.js';
+import { CoalescingWriter } from '../../shared/io/coalescing-writer.js';
 import { insideProjects } from '../../shared/paths/projects.js';
 import { run } from '../runtime/paths.js';
 import { session, workspace } from '../runtime/session.js';
@@ -29,14 +29,13 @@ export function insideWorkspace(cwd: string): boolean {
 }
 
 /**
- * Status/response writes are best-effort: a briefly locked file (antivirus, the host's sync) must not kill the daemon.
+ * Status/response writes are best-effort, without blocking and in order per file: a briefly locked file (antivirus,
+ * the host's sync) must not kill the daemon.
  */
+const writer = new CoalescingWriter((file, e) => warn('Could not write ' + file + ': ' + errMsg(e)));
+
 function tryWrite(file: string, value: unknown): void {
-  try {
-    writeJsonAtomic(file, value);
-  } catch (e) {
-    warn('Could not write ' + file + ': ' + errMsg(e));
-  }
+  void writer.writeJson(file, value);
 }
 
 export function respond(id: string, result: Omit<GuestResponse, 'id' | 'finishedAt'>): void {

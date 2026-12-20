@@ -2,10 +2,11 @@
 // counts, a plain shell as much as an agent: whether it is busy cannot be told from outside, and closing it says so.
 import { spawnSync } from 'node:child_process';
 import { SYSTEM } from '../../shared/system.js';
-import { saveClaudeMem } from '../setup/claude-mem.js';
-import { saveLocalState } from '../agents/local-state.js';
+import { flushClaudeMem } from '../setup/claude-mem.js';
+import { flushLocalState } from '../agents/local-state.js';
 import { isWin, run } from '../runtime/paths.js';
-import { log } from '../runtime/log.js';
+import { log, warn } from '../runtime/log.js';
+import { errMsg } from '../../core/util/errors.js';
 import { session } from '../runtime/session.js';
 import { safely } from './state.js';
 import { flushAccounts } from './accounts.js';
@@ -13,6 +14,8 @@ import { markEnding } from './heartbeat.js';
 
 /** How long the sandbox must stay idle before it shuts down. */
 const GRACE_MS = 15000;
+/** An account adapter that never answers must not keep the sandbox up. */
+const FLUSH_LIMIT_MS = 30000;
 
 export class IdleShutdown {
   /** `busy`: a session runs or is starting. */
@@ -20,20 +23,31 @@ export class IdleShutdown {
 
   /** After a session ended or failed: shuts a headless sandbox down if it stays idle for a moment. */
   check(): void {
-    if (!session.headless || !isWin) return;
-    if (!this.idle()) return;
-    setTimeout(() => {
-      if (!this.idle()) return;
-      log('Headless sandbox has no sessions left; shutting down.');
-      safely('heartbeat', markEnding);
-      safely('claude-mem save', saveClaudeMem);
-      safely('agent databases save', saveLocalState);
-      // Renewed sign-ins go to the PC, and a held one (a Unity seat) is let go, before Windows stops.
-      void flushAccounts(true).finally(() => spawnSync(SYSTEM.shutdown(), ['/s', '/t', '5'], { windowsHide: true }));
-    }, GRACE_MS);
+    void this.checkNow().catch((e: unknown) => warn('idle check failed: ' + errMsg(e)));
   }
 
-  private idle(): boolean {
-    return !this.busy() && run.scanRequests().valid.length === 0;
+  private async checkNow(): Promise<void> {
+    if (!session.headless || !isWin) return;
+    if (!(await this.idle())) return;
+    setTimeout(() => void this.shutDown().catch((e: unknown) => warn('shutdown failed: ' + errMsg(e))), GRACE_MS);
+  }
+
+  private async shutDown(): Promise<void> {
+    if (!(await this.idle())) return;
+    log('Headless sandbox has no sessions left; shutting down.');
+    safely('heartbeat', markEnding);
+    await Promise.all([flushClaudeMem(), flushLocalState()]);
+    // Renewed sign-ins go to the PC, and a held one (a Unity seat) is let go, before Windows stops.
+    await Promise.race([flushAccounts(true), new Promise<void>((resolve) => setTimeout(resolve, FLUSH_LIMIT_MS))]);
+    if (!(await this.idle())) return;
+    spawnSync(SYSTEM.shutdown(), ['/s', '/t', '5'], { windowsHide: true });
+  }
+
+  /** Nothing runs, nothing is requested, and the boot's background installs (Visual Studio, Unity, Unreal) are done. */
+  private async idle(): Promise<boolean> {
+    if (this.busy()) return false;
+    const status = await run.readSandboxStatusAsync();
+    if ((status?.background ?? []).some((w) => w.state === 'running')) return false;
+    return (await run.scanRequestsAsync()).valid.length === 0;
   }
 }

@@ -10,7 +10,7 @@ import { respond, safely } from './state.js';
 import { run } from '../runtime/paths.js';
 import { withRequestSecrets } from '../runtime/secrets.js';
 import { liveFolders, liveFoldersReady } from './live.js';
-import { warn } from '../runtime/log.js';
+import { record, warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
 import { flushAccounts } from './accounts.js';
 import { captureLauncherEngines } from '../toolchains/engines/unreal-engines.js';
@@ -18,29 +18,59 @@ import { captureUnityEditors } from '../toolchains/engines/unity.js';
 
 const POLL_MS = 400;
 const MEM_SAVE_MS = 120000;
+const LAG_CHECK_MS = 1000;
+const LAG_REPORT_MS = 2000;
+
+const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class Daemon {
   private lastMemSave = Date.now();
 
   /** Polls for requests for the rest of the sandbox's life; one failing iteration never stops it. */
   start(): void {
-    try {
-      this.tick();
-    } catch (e) {
-      warn('daemon loop: ' + errMsg(e));
-    } finally {
-      setTimeout(() => this.start(), POLL_MS);
+    this.watchLag();
+    void this.loop();
+  }
+
+  /** One tick at a time: a slow scan delays the next one, never overlaps it. */
+  private async loop(): Promise<void> {
+    for (;;) {
+      try {
+        await this.tick();
+      } catch (e) {
+        warn('daemon loop: ' + errMsg(e));
+      }
+      await sleep(POLL_MS);
     }
   }
 
-  private tick(): void {
-    const { valid, invalid } = run.scanRequests();
+  /** Names a stall: when this loop is blocked for seconds, the log says so (file only). */
+  private watchLag(): void {
+    let expected = Date.now() + LAG_CHECK_MS;
+    setInterval(() => {
+      const late = Date.now() - expected;
+      expected = Date.now() + LAG_CHECK_MS;
+      if (late > LAG_REPORT_MS) record('daemon: the event loop was blocked for ' + (late / 1000).toFixed(1) + ' s');
+    }, LAG_CHECK_MS).unref();
+  }
+
+  private async tick(): Promise<void> {
+    const { valid, invalid } = await run.scanRequestsAsync();
     // Anything in requests/ that is not a valid request (wrong kind, bad id, junk) is deleted unread.
-    for (const file of invalid)
-      safely('removing an invalid request', () => fs.rmSync(file, { recursive: true, force: true }));
+    for (const file of invalid) {
+      try {
+        await fs.promises.rm(file, { recursive: true, force: true });
+      } catch (e) {
+        warn('removing an invalid request failed: ' + errMsg(e));
+      }
+    }
     for (const req of valid) {
-      safely('claiming a request', () => fs.rmSync(run.requestFile(req.id), { force: true }));
-      if (run.readSession(req.id)) continue;
+      try {
+        await fs.promises.rm(run.requestFile(req.id), { force: true });
+      } catch (e) {
+        warn('claiming a request failed: ' + errMsg(e));
+      }
+      if (await run.readSessionAsync(req.id)) continue;
       // Not awaited: starting a session or running a command must not hold up other requests.
       void Promise.resolve(this.handle(withRequestSecrets(req))).catch((e: unknown) =>
         respond(req.id, { ok: false, message: errMsg(e) }),

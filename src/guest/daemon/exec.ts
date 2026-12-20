@@ -1,14 +1,25 @@
 // `exec` requests: a command run for the host in the workspace.
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import type { GuestRequest } from '../../core/types.js';
 import { SYSTEM } from '../../shared/system.js';
 import { exists } from '../runtime/fs.js';
-import { withRegistryPath } from '../setup/environment.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
+import { execResultAsync } from '../runtime/process.js';
+import { isWin } from '../runtime/paths.js';
+import { session } from '../runtime/session.js';
+import { withRegistryPathAsync } from '../setup/environment.js';
 import { errMsg } from '../../core/util/errors.js';
 import { provisioner } from './project-provisioner.js';
 import { insideWorkspace, respond } from './state.js';
 
 const MAX_OUTPUT = 1024 * 1024;
+const TASKKILL_MS = 15000;
+
+let running = 0;
+/** How many exec commands run now (the idle shutdown waits for them). */
+export function runningExecs(): number {
+  return running;
+}
 
 function quoteForCmd(a: string): string {
   return /[\s"&|<>^]/.test(a) ? '"' + a.replace(/"/g, '""') + '"' : a;
@@ -18,20 +29,36 @@ function cap(s: string): string {
   return s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + '\n[output truncated]' : s;
 }
 
+/**
+ * Starts the command line under cmd.exe. With memory protection on it goes through jobrun, which puts it into the
+ * agents' job (governor, gate and backstop then cover it); without jobrun it is a plain child of the daemon.
+ */
+async function startCommand(line: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcess> {
+  const options = { cwd, env, windowsHide: true, windowsVerbatimArguments: true };
+  const jobrun =
+    isWin && session.pressureResponse !== false ? await ensureCompiledAsync('jobrun').catch(() => null) : null;
+  if (jobrun) return spawn(jobrun, ['"' + SYSTEM.cmd() + '" /d /s /c "' + line + '"'], options);
+  return spawn(SYSTEM.cmd(), ['/d', '/s', '/c', '"' + line + '"'], options);
+}
+
 /** Runs a command for the host without blocking the daemon (other requests and pings keep being answered). */
-export function execCommand(req: Extract<GuestRequest, { kind: 'exec' }>): void {
+export async function execCommand(req: Extract<GuestRequest, { kind: 'exec' }>): Promise<void> {
   if (!insideWorkspace(req.cwd) || !exists(req.cwd)) {
     respond(req.id, { ok: false, message: 'Folder is not inside the sandbox workspace: ' + req.cwd });
     return;
   }
   // chcp 65001 first: console programs then write UTF-8 (not the OEM code page) into the pipes.
   // In a project registered after boot, its own environment (its Node, Python, database variables).
-  const env = withRegistryPath(provisioner.provisionedFor(req.cwd)?.env ?? process.env);
-  const child = spawn(
-    SYSTEM.cmd(),
-    ['/d', '/s', '/c', '"chcp 65001>nul & ' + req.command.map(quoteForCmd).join(' ') + '"'],
-    { cwd: req.cwd, env, windowsHide: true, windowsVerbatimArguments: true },
-  );
+  const env = await withRegistryPathAsync(provisioner.provisionedFor(req.cwd)?.env ?? process.env);
+  const line = 'chcp 65001>nul & ' + req.command.map(quoteForCmd).join(' ');
+  let child: ChildProcess;
+  try {
+    child = await startCommand(line, req.cwd, env);
+  } catch (e) {
+    respond(req.id, { ok: false, message: 'Could not run the command: ' + errMsg(e) });
+    return;
+  }
+  running++;
   const output = { stdout: '', stderr: '' };
   // setEncoding decodes across chunks: a multi-byte character split between two reads is not mangled.
   const collect =
@@ -39,21 +66,34 @@ export function execCommand(req: Extract<GuestRequest, { kind: 'exec' }>): void 
     (d: string): void => {
       if (output[key].length < MAX_OUTPUT) output[key] += d;
     };
-  child.stdout.setEncoding('utf8').on('data', collect('stdout'));
-  child.stderr.setEncoding('utf8').on('data', collect('stderr'));
-  const timer = setTimeout(() => child.kill(), Math.min(req.timeoutSeconds, 3600) * 1000);
-  child.on('error', (e) => {
+  child.stdout?.setEncoding('utf8').on('data', collect('stdout'));
+  child.stderr?.setEncoding('utf8').on('data', collect('stderr'));
+  // One answer per request: whichever of the end, the error and the timeout comes first.
+  let answered = false;
+  const finish = (result: { ok: boolean; message: string; exitCode?: number }): void => {
+    if (answered) return;
+    answered = true;
     clearTimeout(timer);
-    respond(req.id, { ok: false, message: 'Could not run the command: ' + errMsg(e) });
-  });
-  child.on('close', (code) => {
-    clearTimeout(timer);
-    respond(req.id, {
-      ok: code === 0,
-      message: code === null ? 'stopped after ' + req.timeoutSeconds + ' s' : 'exit ' + code,
-      exitCode: code ?? -1,
-      stdout: cap(output.stdout),
-      stderr: cap(output.stderr),
-    });
-  });
+    running--;
+    respond(req.id, { ...result, stdout: cap(output.stdout), stderr: cap(output.stderr) });
+  };
+  // The timeout ends the whole tree (a grandchild would hold the pipes open and `close` would never fire) and answers.
+  let timedOut = false;
+  const stopTree = async (): Promise<void> => {
+    timedOut = true; // ending the tree also ends the child: its `close` must not answer with the kill's exit code
+    if (child.pid)
+      await execResultAsync(SYSTEM.taskkill(), ['/T', '/F', '/PID', String(child.pid)], { timeout: TASKKILL_MS });
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    finish({ ok: false, message: 'stopped after ' + req.timeoutSeconds + ' s', exitCode: -1 });
+  };
+  const timer = setTimeout(() => void stopTree(), Math.min(req.timeoutSeconds, 3600) * 1000);
+  child.on('error', (e) => finish({ ok: false, message: 'Could not run the command: ' + errMsg(e) }));
+  child.on('close', (code) =>
+    finish(
+      timedOut
+        ? { ok: false, message: 'stopped after ' + req.timeoutSeconds + ' s', exitCode: -1 }
+        : { ok: code === 0, message: code === null ? 'stopped' : 'exit ' + code, exitCode: code ?? -1 },
+    ),
+  );
 }

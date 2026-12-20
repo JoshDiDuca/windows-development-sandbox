@@ -154,8 +154,13 @@ export function startDaemon(
   const { launchPath, data } = options;
   const output = t.at(path.basename(data) + '-daemon.out');
   const fd = fs.openSync(output, 'w');
+  // A job of the test's own: its sessions and its governor must never touch the agents' real job of the sandbox that
+  // runs the tests (PTYHOST_BACKSTOP_MB comes from memoryEnv, and memgov opens a job by name).
+  const jobName = 'Local\\AgentSandboxAgentsJobTest-' + process.pid + '-' + path.basename(data);
   const env = {
     ...process.env,
+    PTYHOST_JOB_NAME: jobName,
+    MEMGOV_JOB_NAME: jobName,
     AGENT_LAUNCH_DIR: launchPath,
     AGENT_DATA_DIR: data,
     AGENT_WORKSPACE: options.workspace,

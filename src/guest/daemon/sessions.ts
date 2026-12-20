@@ -29,9 +29,9 @@ import { agents } from '../agents/agent-installer.js';
 import { agentArguments } from '../agents/agent-files.js';
 import { saveClaudeMem } from '../setup/claude-mem.js';
 import { saveLocalState } from '../agents/local-state.js';
-import { projectHooks, runHooks, runHooksAsync, type HookTarget } from '../setup/hooks.js';
+import { projectHooks, runHooksAsync, type HookTarget } from '../setup/hooks.js';
 import { guestAddresses } from '../network/addresses.js';
-import { withRegistryPath } from '../setup/environment.js';
+import { withRegistryPathAsync } from '../setup/environment.js';
 import { dataDir, run, toolsDir } from '../runtime/paths.js';
 import { writeJsonAtomic } from '../../shared/io/json.js';
 import { exists } from '../runtime/fs.js';
@@ -42,6 +42,7 @@ import { isConversationId } from '../../shared/paths/conversation.js';
 import { errMsg } from '../../core/util/errors.js';
 import type { SessionRoot } from '../audit/parse.js';
 import { provisioner } from './project-provisioner.js';
+import { runningExecs } from './exec.js';
 import { IdleShutdown } from './idle-shutdown.js';
 import { insidePrimary, insideWorkspace, respond, safely, saveStatus } from './state.js';
 import { flushAccounts } from './accounts.js';
@@ -176,7 +177,7 @@ const launchPtyHost = async (
   const port = await freePort();
   const token = crypto.randomBytes(24).toString('base64url');
   const sessionEnv: NodeJS.ProcessEnv = {
-    ...withRegistryPath(env),
+    ...(await withRegistryPathAsync(env)),
     ...program.environment,
     ...memoryEnv(env, sessions),
   };
@@ -257,7 +258,7 @@ export class SessionManager {
   private readonly live = new Map<string, { status: SessionStatus; child: ChildProcess }>();
   /** Sessions and projects being set up right now (a headless sandbox must not shut down under them). */
   private starting = 0;
-  private readonly idle = new IdleShutdown(() => this.live.size > 0 || this.starting > 0);
+  private readonly idle = new IdleShutdown(() => this.live.size > 0 || this.starting > 0 || runningExecs() > 0);
   /** Each session's ptyhost (process id and when it ran), for linking the programs it starts to it (audit). */
   private readonly ptyHosts = new Map<string, SessionRoot>();
 
@@ -511,11 +512,10 @@ export class SessionManager {
       this.idle.check();
       return;
     }
-    if (place.hooks)
-      void runHooksAsync('post-agent', place.env, place.hooks).catch((e: unknown) =>
-        warn('post-agent hooks failed: ' + errMsg(e)),
-      );
-    else safely('post-agent hooks', () => runHooks('post-agent', process.env));
+    // Asynchronous: a hanging post-agent hook must not freeze the daemon.
+    void runHooksAsync('post-agent', place.hooks ? place.env : process.env, place.hooks ?? undefined).catch(
+      (e: unknown) => warn('post-agent hooks failed: ' + errMsg(e)),
+    );
     safely('claude-mem save', saveClaudeMem);
     safely('agent databases save', saveLocalState);
     void flushAccounts();

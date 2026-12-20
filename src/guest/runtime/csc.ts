@@ -26,6 +26,7 @@ const SOURCES = {
   pathsync: ['PathSync.cs'],
   memgov: ['MemGov.cs'],
   bindmount: ['BindMount.cs'],
+  builddisk: ['BuildDisk.cs'],
   jobrun: ['JobRun.cs'],
   clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs', 'ClipboardEvents.cs'],
 } as const satisfies Record<string, readonly string[]>;

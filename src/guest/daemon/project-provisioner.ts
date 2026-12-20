@@ -21,6 +21,7 @@ import { saveProjectStatus } from '../boot/project-status.js';
 import { addMachineEnvironmentAsync, agentEnv } from '../setup/environment.js';
 import { projectHooks, runHooksAsync } from '../setup/hooks.js';
 import { setupToolchains } from '../toolchains/index.js';
+import { buildDiskProjectJoined } from './build-disk.js';
 
 export interface Provisioned {
   spec: ProjectSpec;
@@ -155,6 +156,8 @@ async function setUp(spec: ProjectSpec, say: (message: string) => void): Promise
   }
   for (const line of tools.summary) log('  [' + spec.name + '] ' + line);
   saveProjectStatus(spec.name, spec.workspace, 'ready', 'Ready', spec.databases, tools.summary);
+  // Its build folders move to the build disk in the background (a first copy can take minutes).
+  buildDiskProjectJoined(spec.name, spec.workspace);
   return { spec, env, summary: tools.summary };
 }
 

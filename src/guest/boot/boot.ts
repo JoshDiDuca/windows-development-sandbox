@@ -34,6 +34,7 @@ import { trimKeptCaches } from '../toolchains/kept-caches.js';
 import { pruneToolLeftovers } from '../toolchains/leftovers.js';
 import { wanted } from '../toolchains/detect.js';
 import { configureVscode } from '../toolchains/tools/vscode.js';
+import { BuildDisk } from '../builddisk/build-disk.js';
 import { enableProcessAudit } from '../audit/process-audit.js';
 import { setupVpn } from '../vpn/index.js';
 import { now } from '../../shared/channel/run-dir.js';
@@ -196,6 +197,8 @@ export class Boot {
   private toolVars: string[] = [];
   private summary: string[] = [];
   private headroom: string | null = null;
+  /** The attached build disk; null when it is off or the sandbox runs without it. */
+  private buildDisk: BuildDisk | null = null;
 
   private readonly gitAccess = session.provisioning.git.access ?? 'full';
   /** What the host handed over in its one-shot file (read and deleted in the prelude; never changed afterwards). */
@@ -393,6 +396,10 @@ export class Boot {
         this.lan = await applyNetworkPolicy(this.ptyHost);
       },
       audit: () => enableProcessAudit(),
+      buildDisk: async () => {
+        const disk = BuildDisk.fromSession();
+        if (disk && (await disk.attach())) this.buildDisk = disk;
+      },
       // 2 - pre-provision hooks and desktop
       hooksPreProvision: () => this.hooks('pre-provision', process.env),
       desktop: () => applyPersonalization(),
@@ -462,6 +469,9 @@ export class Boot {
       // 9 - start
       session: () => this.start(),
       // After the first session runs
+      buildDiskBind: async () => {
+        await this.buildDisk?.bindProject({ name: primaryProject(), workspace });
+      },
       toolchainsLater: () => this.toolchainsLater(),
       prune: () => {
         pruneToolLeftovers();

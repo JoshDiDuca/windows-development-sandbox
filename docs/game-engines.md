@@ -90,6 +90,30 @@ makes the files again, so only build time is lost. `sandbox unreal clear-cache` 
 menu) empties the cache in use after asking. uv's package cache has the same cap, `toolchains.uv.cacheMaxGb` (default
 10), trimmed with `uv cache prune` and then `uv cache clean`.
 
+## The build disk (Unreal build outputs)
+
+With `storage.buildDisk.enabled` the sandbox keeps a disk image (`<storage>\build-disk\build.disk` on the PC) mounted at
+`C:\BuildDisk`, and shows these folders of each project from it, at the same paths: `Intermediate`, `Binaries`,
+`DerivedDataCache`, `Saved\Cooked`, `Saved\StagedBuilds`, `Saved\ShaderDebugInfo`, and each code plugin's
+`Intermediate` (its `Binaries` only when it has a `Source` folder). Thousands of small build files stop going through
+the shared project folder; the disk survives the sandbox, so the next build is incremental. A real build is only about
+10 % faster (compiling is CPU-bound); listing and deleting many files is 5 to 50 times faster.
+
+- **A folder with git-tracked files is never moved**, and neither are `Source`, `Content`, `Config` or `.git`.
+  `storage.buildDisk.folders` adds folders (for example `node_modules`) for any project that has them.
+- **The first time**, a folder that already has files on the PC (checked-in DLLs, an earlier build) is copied to the disk
+  once, then shown from the disk. Until that copy ends the folder stays on the share; the copy runs in the background.
+- **Binaries are copied back.** The PC's editor looks in the project's own `Binaries`, which the disk hides from the
+  sandbox. After a build (a quiet period of 15 seconds after the last write, at the end of a session, and at shutdown)
+  new and changed files of each bound `Binaries` folder are copied to the real folder on the PC: one file at a time,
+  under a temporary name and then moved in, never a file that is still being written, never deleting anything. A file the
+  PC's editor has loaded is skipped and tried again later. One log line per pass. `storage.buildDisk.copyBinaries: false`
+  turns it off.
+- **After a sandbox that was killed**, the next one removes the build files written in the last minute before the
+  disk's last flush (a flush runs every 30 seconds); they are rebuilt. If a build then fails oddly, `sandbox build-disk
+  reset` on the PC starts the disk from scratch.
+- The engine's `Engine\Saved\UnrealBuildTool` cache is not moved yet (not tried with the bind filter).
+
 ## Vault assets (Fab and Marketplace)
 
 `pcInstalls.unrealAssets` (default `"auto"`) maps the launcher's vault cache of this PC (the packs you downloaded)

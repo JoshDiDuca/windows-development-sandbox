@@ -11,6 +11,7 @@ import { session } from '../runtime/session.js';
 import { safely } from './state.js';
 import { flushAccounts } from './accounts.js';
 import { markEnding, resumeHeartbeat } from './heartbeat.js';
+import { releaseBuildDisk } from './build-disk.js';
 
 /** How long the sandbox must stay idle before it shuts down. */
 const GRACE_MS = 15000;
@@ -18,6 +19,8 @@ const GRACE_MS = 15000;
 const FLUSH_LIMIT_MS = 30000;
 /** The saves of claude-mem and the agents' databases: a stalled share must not keep a headless sandbox up forever. */
 const SAVE_LIMIT_MS = 120000;
+/** Closing the build disk (last copy back, unbind, detach) must not hold the shutdown up longer than this. */
+const DISK_LIMIT_MS = 10000;
 
 export class IdleShutdown {
   /** `busy`: a session runs or is starting. */
@@ -53,6 +56,7 @@ export class IdleShutdown {
       resumeHeartbeat();
       return;
     }
+    await Promise.race([releaseBuildDisk(), new Promise<void>((resolve) => setTimeout(resolve, DISK_LIMIT_MS))]);
     spawnSync(SYSTEM.shutdown(), ['/s', '/t', '5'], { windowsHide: true });
   }
 

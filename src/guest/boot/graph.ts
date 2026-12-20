@@ -54,6 +54,7 @@ export type BootStateKey =
   | 'toolVars'
   | 'summary'
   | 'headroom'
+  | 'buildDisk'
   | 'later';
 
 export interface BootTaskInfo {
@@ -74,6 +75,15 @@ export const BOOT_TASKS = [
     reads: ['ptyHost'],
   },
   { id: 'audit', stage: 1, title: 'Process audit', after: [], critical: false, writes: [], reads: [] },
+  {
+    id: 'buildDisk',
+    stage: 1,
+    title: 'Build disk',
+    after: [],
+    critical: false,
+    writes: ['buildDisk'],
+    reads: [],
+  },
   // Stage 2 - pre-provision hooks and desktop
   {
     id: 'hooksPreProvision',
@@ -216,7 +226,7 @@ export const BOOT_TASKS = [
     id: 'guide',
     stage: 6,
     title: 'Sandbox guide for the agent',
-    after: ['bootEnv', 'managedSettings', 'mcpServers', 'network', 'vscode'],
+    after: ['bootEnv', 'managedSettings', 'mcpServers', 'network', 'vscode', 'buildDisk'],
     critical: false,
     writes: [],
     reads: ['summary', 'lan'],
@@ -242,6 +252,7 @@ export const BOOT_TASKS = [
       'ptyhost',
       'network',
       'audit',
+      'buildDisk',
       'hooksPreProvision',
       'desktop',
       'browserGpu',
@@ -282,6 +293,16 @@ export const BOOT_TASKS = [
     reads: ['env'],
   },
   // Background: after the first session runs
+  {
+    id: 'buildDiskBind',
+    stage: 1,
+    title: 'Build folders on the disk',
+    after: ['buildDisk'],
+    critical: false,
+    background: true,
+    writes: [],
+    reads: ['buildDisk'],
+  },
   {
     id: 'toolchainsLater',
     stage: 3,

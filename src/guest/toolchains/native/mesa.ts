@@ -46,8 +46,10 @@ export async function setupMesa(env: ToolEnv, config: Toolchains['mesa']): Promi
   env.summary.push(
     "mesa (software OpenGL 4.5): copy opengl32.dll + libgallium_wgl.dll from %MESA_DIR% next to a game's .exe",
   );
+  // The adapter query is a PowerShell start (~1 s): only Vulkan needs it, and only its summary line shows the result.
+  if (!config.vulkan) return;
   const gpu = await pickedGpu();
-  if (config.vulkan) await setupLavapipe(env, dir, gpu !== null);
+  await setupLavapipe(env, dir, gpu !== null);
   env.summary.push(
     gpu
       ? 'gpu: ' +

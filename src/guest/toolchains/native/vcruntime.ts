@@ -1,6 +1,8 @@
 // The Visual C++ runtime (vcruntime140.dll & co.) that PHP, Unreal and other native tools need.
 import fs from 'node:fs';
 import path from 'node:path';
+import { z } from 'zod';
+import { JsonFile } from '../../../shared/io/index.js';
 import { runInstaller } from '../../runtime/pools.js';
 import { dryRun } from '../../runtime/paths.js';
 import { exists } from '../../runtime/fs.js';
@@ -31,8 +33,9 @@ const dllsPresent = (): boolean =>
 /** Downloads the installer ahead of `setupVcRuntime` (nothing when it is there and fresh, or not needed). */
 export async function fetchVcRuntime(): Promise<void> {
   const installer = keptInstaller();
-  if (exists(installer)) {
-    if (Date.now() - fs.statSync(installer).mtimeMs < KEPT_MAX_AGE_MS) return;
+  const kept = await fs.promises.stat(installer).catch(() => null);
+  if (kept) {
+    if (Date.now() - kept.mtimeMs < KEPT_MAX_AGE_MS) return;
   } else if (dllsPresent()) return;
   try {
     await downloadFile(VC_REDIST, installer);
@@ -67,9 +70,43 @@ function engineInstallers(): [string, string][] {
     .filter(([file]) => exists(file));
 }
 
-/** An installer's ProductVersion, '' when it cannot be read. */
+/** An installer's ProductVersion, '' when it cannot be read (one bad installer must not stop the step). */
 async function fileVersion(file: string): Promise<string> {
-  return execOutputAsync(SYSTEM.powershell(), scriptArgs('get-file-version.ps1', ['-Path', file]), { timeout: 30000 });
+  return execOutputAsync(SYSTEM.powershell(), scriptArgs('get-file-version.ps1', ['-Path', file]), {
+    timeout: 30000,
+  }).catch((e: unknown) => {
+    warn('Could not read the version of ' + file + ': ' + errMsg(e));
+    return '';
+  });
+}
+
+/** Installer versions already read, by path, size and time: an engine's installer never changes, so no PowerShell. */
+const VersionsSchema = z.record(z.string(), z.object({ size: z.number(), mtimeMs: z.number(), version: z.string() }));
+
+async function candidatesOf(files: readonly string[]): Promise<RuntimeCandidate[]> {
+  const cache = new JsonFile(VersionsSchema, tool('vcredist', 'versions.json'));
+  const known = cache.read() ?? {};
+  const next: z.infer<typeof VersionsSchema> = {};
+  const found = await Promise.all(
+    files.map(async (file): Promise<RuntimeCandidate | null> => {
+      const stat = await fs.promises.stat(file).catch(() => null);
+      if (!stat) return null;
+      const hit = known[file];
+      if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) {
+        next[file] = hit;
+        return { path: file, version: hit.version };
+      }
+      const version = await fileVersion(file);
+      if (version) next[file] = { size: stat.size, mtimeMs: stat.mtimeMs, version };
+      return { path: file, version };
+    }),
+  );
+  if (JSON.stringify(next) !== JSON.stringify(known)) {
+    // In place (a mapped folder refuses rename-over); a torn file reads as absent and is read again.
+    await fs.promises.mkdir(path.dirname(cache.file), { recursive: true }).catch(() => undefined);
+    await fs.promises.writeFile(cache.file, JSON.stringify(next)).catch(() => undefined);
+  }
+  return found.filter((c): c is RuntimeCandidate => c !== null && c.version !== '');
 }
 
 /**
@@ -97,33 +134,33 @@ export async function setupVcRuntime(env: ToolEnv, summary = true): Promise<bool
     await downloadFile(VC_REDIST, kept);
   }
   if (upgrade) for (const [file, engine] of engineInstallers()) sources.set(file, engine);
-  const candidates: RuntimeCandidate[] = (
-    await Promise.all(
-      [...sources.keys()]
-        .filter((file) => exists(file))
-        .map(async (file) => ({ path: file, version: await fileVersion(file) })),
-    )
-  ).filter((c) => c.version);
-  const pick = newestRuntime(installed, candidates);
+  let candidates = await candidatesOf([...sources.keys()].filter((file) => exists(file)));
+  // The newest installer whose signature checks out: one bad copy (half synced, corrupt) is skipped, not fatal.
+  let pick = newestRuntime(installed, candidates);
+  let unsigned = '';
+  while (pick !== null && !(await signedByAsync(pick, SIGNERS.microsoft).catch(() => false))) {
+    const why =
+      'the Visual C++ runtime installer ' +
+      path.basename(pick) +
+      ' is not signed by Microsoft' +
+      (pick === kept ? '; deleted it (it is downloaded again next boot)' : ' (' + sources.get(pick) + ')');
+    warn(why);
+    unsigned = why;
+    // Only the kept copy is ours to delete; an engine's installer belongs to the PC.
+    if (pick === kept) fs.rmSync(kept, { force: true });
+    const bad = pick;
+    candidates = candidates.filter((c) => c.path !== bad);
+    pick = newestRuntime(installed, candidates);
+  }
   let ran = false;
   if (pick !== null) {
-    if (!(await signedByAsync(pick, SIGNERS.microsoft))) {
-      // Only the kept copy is ours to delete; an engine's installer belongs to the PC.
-      if (pick === kept) fs.rmSync(kept, { force: true });
-      throw new Error(
-        'the Visual C++ runtime installer ' +
-          path.basename(pick) +
-          ' is not signed by Microsoft' +
-          (pick === kept ? '; deleted it (it is downloaded again next boot)' : ' (' + sources.get(pick) + ')'),
-      );
-    }
     log('Installing the Visual C++ runtime from the ' + sources.get(pick) + ' ...');
     const code = await runInstaller(pick, ['/install', '/quiet', '/norestart']);
     if (!OK_EXIT_CODES.includes(code ?? -1) || !dllsPresent())
       throw new Error('the Visual C++ runtime installer failed (exit ' + code + ')');
     ran = true;
   } else if (installed === null) {
-    throw new Error('the Visual C++ runtime installer could not be found or read');
+    throw new Error(unsigned || 'the Visual C++ runtime installer could not be found or read');
   }
   if (summary) {
     const now = (await installedVersion()) ?? installed ?? '';

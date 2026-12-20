@@ -101,6 +101,8 @@ export function removeTelemetry(root: string): void {
   };
   const versions = path.join(root, 'VC', 'Tools', 'MSVC');
   let removed = 0;
+  const kept: string[] = [];
+  let firstError = '';
   for (const version of dirs(versions)) {
     const bin = path.join(versions, version, 'bin');
     for (const host of dirs(bin).filter((d) => /^Host/i.test(d))) {
@@ -111,10 +113,20 @@ export function removeTelemetry(root: string): void {
           fs.rmSync(file, { force: true });
           removed++;
         } catch (e) {
-          warn("Could not remove MSVC's telemetry helper (" + file + '); it may keep a folder locked: ' + errMsg(e));
+          kept.push(file); // a running vctip (a session is building): one line for all, below
+          firstError ||= errMsg(e);
         }
       }
     }
   }
+  if (kept.length > 0)
+    warn(
+      "Could not remove MSVC's telemetry helper from " +
+        kept.length +
+        ' place(s) in ' +
+        root +
+        ' (it may keep a folder locked): ' +
+        firstError,
+    );
   if (removed > 0) log('Removed vctip.exe (' + removed + ' files) from ' + root);
 }

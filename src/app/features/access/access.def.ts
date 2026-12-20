@@ -1,18 +1,10 @@
-// Remote access (docs/design/remote-access.md): devices on your network (LAN mode, a one-time code per device) and
-// other Windows users of this PC (Windows sign-in), who is in, and taking access away. Pure: schemas, texts and the
-// page; access.run.ts does the work. Everything here is the owner's: a device or another Windows user never manages
+// Remote access (docs/design/remote-access.md): devices on your network (LAN mode, a one-time code per device) and web
+// users of this PC (a name and a password), who is in, and taking access away. Pure: schemas, texts and the page;
+// access.run.ts and users.run.ts do the work. Everything here is the owner's: a device or a web user never manages
 // access, whatever their role.
 import { z } from 'zod';
-import {
-  action,
-  defineOperation,
-  defineQuery,
-  defineView,
-  fieldOf,
-  link,
-  type Item,
-  type Page,
-} from '../../kernel/index.js';
+import { action, defineOperation, defineQuery, defineView, fieldOf, type Item, type Page } from '../../kernel/index.js';
+import { addWebUser, listWebUsers, removeWebUser, setWebPassword, signOutWebUser, type WebUsers } from './users.def.js';
 
 const RoleSchema = z.enum(['view', 'control']);
 
@@ -58,7 +50,7 @@ export type AccessStatus = z.output<typeof AccessStatusSchema>;
 export const accessStatus = defineQuery({
   id: 'access.status',
   title: 'Remote access',
-  summary: 'devices on your network and other Windows users who may use your web UI',
+  summary: 'devices on your network and who may use your web UI',
   input: z.object({}),
   output: AccessStatusSchema,
   access: 'owner',
@@ -69,10 +61,6 @@ export const accessStatus = defineQuery({
     o.devices.length +
     ' device' +
     (o.devices.length === 1 ? '' : 's') +
-    ', ' +
-    o.windows.length +
-    ' Windows sign-in' +
-    (o.windows.length === 1 ? '' : 's') +
     '.',
   cli: { name: 'web', action: 'devices', json: true },
 });
@@ -113,7 +101,7 @@ export const allowDevice = defineOperation({
 export const revokeAccess = defineOperation({
   id: 'access.revoke',
   title: 'Sign out',
-  summary: 'sign out one device or Windows user now (its open pages close)',
+  summary: 'sign out one device or sign-in now (its open pages close)',
   input: z.object({
     id: z
       .string()
@@ -129,7 +117,7 @@ export const revokeAccess = defineOperation({
 export const revokeAllAccess = defineOperation({
   id: 'access.revokeAll',
   title: 'Sign out everyone',
-  summary: 'sign out every device and Windows user now, and void a code that was not used',
+  summary: 'sign out every device and web user now, and void a code that was not used',
   input: z.object({}),
   output: z.object({ message: z.string() }),
   access: 'owner',
@@ -176,8 +164,8 @@ function dateText(iso: string | null): string {
   return iso ? iso.slice(0, 16).replace('T', ' ') : 'not yet';
 }
 
-/** The Remote access page: your network, the devices, the Windows users. */
-export function accessPage(o: AccessStatus, now: number = Date.now()): Page {
+/** The Remote access page: your network, the devices, the web users. */
+export function accessPage(o: AccessStatus, users: WebUsers, now: number = Date.now()): Page {
   const allow = action(
     allowDevice,
     {},
@@ -210,23 +198,44 @@ export function accessPage(o: AccessStatus, now: number = Date.now()): Page {
     keys: 'x signs it out.',
     actions: [action(revokeAccess, { id: d.id }, { key: 'x', verb: 'sign out', label: 'Sign out ' + d.name })],
   }));
-  const windowsItems: Item[] = o.windows.map((w) => ({
-    id: 'windows:' + w.id,
-    label: w.user,
-    hint:
-      o.users.find(
-        (u) =>
-          w.user.toLowerCase().endsWith('\\' + u.name.toLowerCase()) || w.user.toLowerCase() === u.name.toLowerCase(),
-      )?.role ?? 'not on the list',
-    description: 'Signed in with Windows, signed out ' + untilText(w.expiresAt, now) + '.',
-    details: ['Signed in  ' + dateText(w.createdAt), 'Ends      ' + dateText(w.expiresAt), 'Id        ' + w.id],
-    webDetails: [
-      { label: 'Signed in', value: dateText(w.createdAt) },
-      { label: 'Ends', value: dateText(w.expiresAt) },
-      { label: 'Id', value: w.id, code: true },
+  const addUser = action(
+    addWebUser,
+    {},
+    {
+      key: 'u',
+      verb: 'add user',
+      fields: [
+        { ...fieldOf(addWebUser.input.shape.name, ['name']), name: 'name', label: 'Name' },
+        { ...fieldOf(addWebUser.input.shape.role, ['role']), name: 'role', label: 'Role' },
+      ],
+      initial: { role: 'view' },
+    },
+  );
+  const userItems: Item[] = users.users.map((u) => ({
+    id: 'user:' + u.name,
+    label: u.name,
+    hint: u.role,
+    tone: u.role === 'control' ? 'accent' : undefined,
+    icon: 'user',
+    description: u.signedIn
+      ? 'Signed in on ' + u.signedIn + (u.signedIn === 1 ? ' browser or menu.' : ' browsers or menus.')
+      : 'Not signed in.',
+    details: [
+      'Added         ' + dateText(u.createdAt),
+      'Password set  ' + dateText(u.passwordSetAt),
+      'Last sign-in  ' + dateText(u.lastSignIn),
     ],
-    keys: 'x signs them out.',
-    actions: [action(revokeAccess, { id: w.id }, { key: 'x', verb: 'sign out', label: 'Sign out ' + w.user })],
+    webDetails: [
+      { label: 'Added', value: dateText(u.createdAt) },
+      { label: 'Password set', value: dateText(u.passwordSetAt) },
+      { label: 'Last sign-in', value: dateText(u.lastSignIn) },
+    ],
+    keys: 'p sets a new password, o signs them out, x removes.',
+    actions: [
+      action(setWebPassword, { name: u.name }, { key: 'p', verb: 'password', label: 'New password for ' + u.name }),
+      action(signOutWebUser, { name: u.name }, { key: 'o', verb: 'sign out', label: 'Sign out ' + u.name }),
+      action(removeWebUser, { name: u.name }, { key: 'x', verb: 'remove', label: 'Remove ' + u.name }),
+    ],
   }));
   const lan = o.lan;
   return {
@@ -293,24 +302,21 @@ export function accessPage(o: AccessStatus, now: number = Date.now()): Page {
         notes: deviceItems.length ? [] : [{ text: 'No devices yet.', tone: 'muted' }],
       },
       {
-        id: 'windows',
-        title: 'Other Windows users of this PC',
+        id: 'users',
+        title: 'Web users',
         facts: [
           {
-            id: 'windows-sign-in',
-            label: 'Windows sign-in',
-            value: o.windowsSignIn ? 'on' : 'off',
-            valueKind: 'sentence',
-            tone: o.windowsSignIn ? 'ok' : 'muted',
+            id: 'users-address',
+            label: 'They open',
+            value: users.address,
+            valueKind: 'machine',
             description:
-              'They sign in to the web UI with their own Windows account. Turn it on and list them in Settings (web.remote.windowsSignIn and web.remote.users).',
+              'On this PC (another Windows account works), with the name and password you gave them. Not from your network: a phone uses Allow a new device.',
           },
-          ...o.users.map((u, i) => ({ id: 'user-' + i, label: u.name, value: u.role })),
         ],
-        items: windowsItems,
-        actions: [
-          link({ kind: 'setting', key: 'web.remote.windowsSignIn' }, 'Windows sign-in setting…', { verb: 'settings' }),
-        ],
+        items: userItems,
+        actions: [addUser],
+        notes: userItems.length ? [] : [{ text: 'No web users yet.', tone: 'muted' }],
       },
     ],
     actions: [action(revokeAllAccess, {}, { key: 'X', verb: 'sign out all' })],
@@ -320,8 +326,18 @@ export function accessPage(o: AccessStatus, now: number = Date.now()): Page {
 export const accessView = defineView({
   id: 'access',
   title: 'Remote access',
-  summary: 'Devices on your network and other Windows users of this PC: allow, see, sign out.',
-  queries: { status: accessStatus },
-  operations: [allowDevice, revokeAccess, revokeAllAccess, lanOn, lanOff],
-  build: ({ status }) => accessPage(status),
+  summary: 'Devices on your network and web users of this PC: allow, add, see, sign out.',
+  queries: { status: accessStatus, users: listWebUsers },
+  operations: [
+    allowDevice,
+    revokeAccess,
+    revokeAllAccess,
+    lanOn,
+    lanOff,
+    addWebUser,
+    setWebPassword,
+    signOutWebUser,
+    removeWebUser,
+  ],
+  build: ({ status, users }) => accessPage(status, users),
 });

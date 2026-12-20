@@ -1,6 +1,7 @@
 // Who may run what (docs/design/remote-access.md): every definition needs view, control or owner; the caller of a run
-// has a role. The owner (at the PC, or through the token link) may do everything; another Windows user of this PC or a
-// paired device has the role the owner gave them, never owner. Pure (the web bundle shows what the role allows).
+// has a role. The owner (at the PC, or through the token link) may do everything; another person the owner added as a
+// web user, or a paired device, has the role the owner gave them, never owner. Pure (the web bundle shows what the role
+// allows).
 
 /** What a definition needs. Default (fails closed): owner; a query is open to view only when it says so. */
 export type Access = 'view' | 'control' | 'owner';
@@ -12,6 +13,7 @@ export type RemoteRole = 'view' | 'control';
 export type Caller =
   | { readonly kind: 'owner' }
   | { readonly kind: 'windows'; readonly user: string; readonly role: RemoteRole }
+  | { readonly kind: 'user'; readonly id: string; readonly name: string; readonly role: RemoteRole }
   | { readonly kind: 'device'; readonly id: string; readonly name: string; readonly role: RemoteRole };
 
 export const OWNER: Caller = { kind: 'owner' };
@@ -53,6 +55,8 @@ export function callerKey(caller: Caller): string {
       return 'owner';
     case 'windows':
       return 'windows:' + caller.user.toLowerCase();
+    case 'user':
+      return 'user:' + caller.id;
     case 'device':
       return 'device:' + caller.id;
   }
@@ -65,6 +69,8 @@ export function callerLabel(caller: Caller): string {
       return 'you';
     case 'windows':
       return 'Windows user ' + caller.user;
+    case 'user':
+      return 'web user ' + caller.name;
     case 'device':
       return 'device ' + caller.name;
   }

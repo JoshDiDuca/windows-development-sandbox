@@ -83,6 +83,7 @@ import {
   revokeAccess,
   revokeAllAccess,
 } from './access/access.def.js';
+import { addWebUser, listWebUsers, removeWebUser, setWebPassword, signOutWebUser } from './access/users.def.js';
 import {
   forgetEngineFolder,
   openEpicLauncher,
@@ -117,6 +118,7 @@ export type { VpnStatus } from './vpn/vpn.def.js';
 export type { GithubStatus } from './github/github.def.js';
 export type { ServiceRow, ServicesList } from './accounts/services.def.js';
 export type { AccessStatus } from './access/access.def.js';
+export type { WebUsers } from './access/users.def.js';
 
 export const OPERATIONS = [
   cleanEngine,
@@ -181,6 +183,10 @@ export const OPERATIONS = [
   revokeAllAccess,
   lanOn,
   lanOff,
+  addWebUser,
+  setWebPassword,
+  signOutWebUser,
+  removeWebUser,
   registerEngineFolder,
   forgetEngineFolder,
   openEpicLauncher,
@@ -218,6 +224,7 @@ export const QUERIES = [
   githubStatus,
   listServices,
   accessStatus,
+  listWebUsers,
   unrealOverview,
   unityOverview,
 ] as const;

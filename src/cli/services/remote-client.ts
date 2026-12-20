@@ -1,5 +1,5 @@
-// `sandbox remote`'s line to the owner's web UI (docs/design/remote-access.md): signs in with the one-time token of
-// Windows sign-in, then runs the shared core's queries and operations over the RPC socket, as the browser does. What
+// `sandbox remote`'s line to the web UI of this PC (docs/design/remote-access.md): signs in with a web user's name and
+// password, then runs the shared core's queries and operations over the RPC socket, as the browser does. What
 // the owner's server sends is checked against the kernel's schemas (anything else is dropped) and every text is shown
 // through safeText by the menu. The owner's server checks the role of every call.
 import http from 'node:http';
@@ -12,7 +12,7 @@ import {
   type Question,
   type ServerMessage,
 } from '../../app/kernel/index.js';
-import { fail } from '../../core/util/index.js';
+import { fail, safeText } from '../../core/util/index.js';
 import { CSRF_HEADER, CSRF_VALUE } from '../../shared/web/index.js';
 
 interface Pending {
@@ -22,6 +22,27 @@ interface Pending {
 }
 
 const CONNECT_TIMEOUT_MS = 10_000;
+const MAX_ANSWER = 16 * 1024;
+
+type Role = 'view' | 'control';
+interface Login {
+  readonly name: string;
+  readonly password: string;
+}
+
+/** What the sign-in route answered: the name and role of a good one, or the error text (nothing else is trusted). */
+function signInAnswer(text: string): { name?: string; role?: Role; error?: string } {
+  try {
+    const v = JSON.parse(text) as { name?: unknown; role?: unknown; error?: unknown } | null;
+    return {
+      ...(typeof v?.name === 'string' ? { name: safeText(v.name).slice(0, 64) } : {}),
+      ...(v?.role === 'view' || v?.role === 'control' ? { role: v.role } : {}),
+      ...(typeof v?.error === 'string' ? { error: safeText(v.error).slice(0, 200) } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
 
 /** Asks an OperationIO a question that came over the socket. */
 function askIO(io: OperationIO, q: Question): Promise<Answer> {
@@ -63,36 +84,48 @@ export class RemoteClient {
     });
   }
 
-  /** Trades the one-time token for a sign-in cookie, then opens the RPC socket. */
-  static async connect(port: number, token: string): Promise<RemoteClient> {
+  /** Signs in with a name and password (the cookie it gets stays in memory), then opens the RPC socket. */
+  static async connect(port: number, login: Login): Promise<{ client: RemoteClient; name: string; role: Role }> {
     const origin = 'http://127.0.0.1:' + port;
-    const cookie = await new Promise<string>((resolve, reject) => {
-      const body = JSON.stringify({ token });
-      const req = http.request(
-        {
-          host: '127.0.0.1',
-          port,
-          method: 'POST',
-          path: '/api/login/once',
-          timeout: CONNECT_TIMEOUT_MS,
-          headers: {
-            Origin: origin,
-            [CSRF_HEADER]: CSRF_VALUE,
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(body),
+    const { cookie, name, role } = await new Promise<{ cookie: string; name: string; role: Role }>(
+      (resolve, reject) => {
+        const body = JSON.stringify({ name: login.name, password: login.password });
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: '/api/login/user',
+            timeout: CONNECT_TIMEOUT_MS,
+            headers: {
+              Origin: origin,
+              [CSRF_HEADER]: CSRF_VALUE,
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+            },
           },
-        },
-        (res) => {
-          res.resume();
-          const value = (res.headers['set-cookie'] ?? [])[0]?.split(';')[0];
-          if (res.statusCode === 200 && value) resolve(value);
-          else reject(new Error('The web UI did not sign you in (' + res.statusCode + ').'));
-        },
-      );
-      req.on('timeout', () => req.destroy(new Error('The web UI did not answer.')));
-      req.on('error', reject);
-      req.end(body);
-    });
+          (res) => {
+            const chunks: Buffer[] = [];
+            let size = 0;
+            res.on('data', (c: Buffer) => {
+              size += c.length;
+              if (size <= MAX_ANSWER) chunks.push(c);
+            });
+            res.on('end', () => {
+              const answer = signInAnswer(Buffer.concat(chunks).toString('utf8'));
+              const value = (res.headers['set-cookie'] ?? [])[0]?.split(';')[0];
+              if (res.statusCode !== 200 || !value)
+                return reject(new Error(answer.error ?? 'The web UI did not sign you in (' + res.statusCode + ').'));
+              if (!answer.name || !answer.role) return reject(new Error('The web UI gave an answer that is not one.'));
+              resolve({ cookie: value, name: answer.name, role: answer.role });
+            });
+          },
+        );
+        req.on('timeout', () => req.destroy(new Error('The web UI did not answer.')));
+        req.on('error', reject);
+        req.end(body);
+      },
+    );
     const socket = new WebSocket('ws://127.0.0.1:' + port + '/api/rpc', {
       headers: { Cookie: cookie, Origin: origin },
       handshakeTimeout: CONNECT_TIMEOUT_MS,
@@ -102,7 +135,7 @@ export class RemoteClient {
       socket.once('error', reject);
       socket.once('unexpected-response', (_req, res) => reject(new Error('Refused (' + res.statusCode + ').')));
     });
-    return new RemoteClient(socket);
+    return { client: new RemoteClient(socket), name, role };
   }
 
   private receive(m: ServerMessage): void {
@@ -148,14 +181,17 @@ export class RemoteClient {
   }
 }
 
-/** Connects, or fails with the reason and what to do. */
-export async function remoteClient(port: number, token: string): Promise<RemoteClient> {
+/** Signs in and connects, or fails with the reason and what to do. */
+export async function remoteClient(
+  port: number,
+  login: Login,
+): Promise<{ client: RemoteClient; name: string; role: Role }> {
   try {
-    return await RemoteClient.connect(port, token);
+    return await RemoteClient.connect(port, login);
   } catch (e) {
     return fail(
-      'Could not reach the web UI on port ' + port + ': ' + (e instanceof Error ? e.message : String(e)),
-      'Ask its owner to start it (sandbox web start), then try again.',
+      'Could not sign in to the web UI on port ' + port + ': ' + (e instanceof Error ? e.message : String(e)),
+      'Check the name and password, and that its owner started it (sandbox web start).',
     );
   }
 }

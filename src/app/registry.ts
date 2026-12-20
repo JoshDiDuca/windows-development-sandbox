@@ -94,6 +94,11 @@ import {
   lanOnRun,
   revokeAccessRun,
   revokeAllAccessRun,
+  addWebUserRun,
+  listWebUsersRun,
+  removeWebUserRun,
+  setWebPasswordRun,
+  signOutWebUserRun,
 } from './features/access/index.js';
 import {
   forgetEngineFolderRun,
@@ -200,6 +205,11 @@ export const IMPLEMENTATIONS: readonly Implementation<AnyDefinition, AppContext>
   revokeAllAccessRun,
   lanOnRun,
   lanOffRun,
+  listWebUsersRun,
+  addWebUserRun,
+  setWebPasswordRun,
+  signOutWebUserRun,
+  removeWebUserRun,
   unrealOverviewRun,
   registerEngineFolderRun,
   forgetEngineFolderRun,

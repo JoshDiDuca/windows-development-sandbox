@@ -3,7 +3,7 @@
 // running when no sandbox does. startWebOnLaunch is the sandbox start's hook.
 import fs from 'node:fs';
 import path from 'node:path';
-import { accessStoreOf } from '../../app/features/access/index.js';
+import { accessStoreOf, userStoreOf } from '../../app/features/access/index.js';
 import { currentServer, START_WAIT_MS, webStatus } from '../../app/features/web/index.js';
 import { createRpcHost } from '../../app/registry.js';
 import { loadConfig } from '../../core/config/index.js';
@@ -12,7 +12,6 @@ import type { WebRemote } from '../../core/schema/web.js';
 import { sleep, fail } from '../../core/util/index.js';
 import { AuditLog } from '../../host/audit/index.js';
 import {
-  doorPipeName,
   HostToolsHelper,
   networkProfile,
   RemoteGate,
@@ -100,9 +99,8 @@ function remoteAudit(ctx: Context): (entry: RemoteAuditEntry) => void {
 }
 
 /**
- * The gate for other Windows users and devices (docs/design/remote-access.md). The Windows helper is started when it
- * can be built here: then the owner's own cookie is bound to the owner's connections too, and the sign-in pipe is
- * served (it refuses everyone while web.remote.windowsSignIn is off).
+ * The gate for web users and devices (docs/design/remote-access.md). The Windows helper is started when it can be
+ * built here: then the owner's cookie and web users' cookies are bound to the Windows account that signed in.
  */
 function remoteGate(ctx: Context): RemoteGate {
   const secrets = SecretStore.standard(ctx.storageRoot);
@@ -110,21 +108,21 @@ function remoteGate(ctx: Context): RemoteGate {
   try {
     ownerSid = currentUserSid();
   } catch {
-    // Unknown: Windows sign-in stays off, the owner signs in with the token as before.
+    // Unknown: the owner's cookie is not bound, the owner signs in with the token as before.
   }
-  const helper = ownerSid ? HostToolsHelper.start(ctx.storageRoot, doorPipeName(ownerSid)) : null;
+  const helper = ownerSid ? HostToolsHelper.start(ctx.storageRoot) : null;
   const audit = remoteAudit(ctx);
-  helper?.onProblem((text) => audit({ who: 'the web UI', what: 'Windows sign-in: ' + text, outcome: 'failed' }));
+  helper?.onProblem((text) => audit({ who: 'the web UI', what: 'connection check: ' + text, outcome: 'failed' }));
   const store = new WebStore(ctx.storageRoot);
   return new RemoteGate({
     store: accessStoreOf(ctx),
+    users: userStoreOf(ctx),
     settings: remoteSettings(ctx),
     ownerSid,
     helper,
     audit,
     tls: new TlsStore(store.dir, secrets),
     profile: (address) => networkProfile(address),
-    port: () => ctx.loaded.config.web.port,
   });
 }
 

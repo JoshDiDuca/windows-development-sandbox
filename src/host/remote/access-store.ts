@@ -1,8 +1,8 @@
-// Who the owner let in (docs/design/remote-access.md): paired devices, Windows sign-ins and the one pending device
-// code, in <storage>\web\access.json (the web state's private folder). Only SHA-256 hashes of codes and tokens stay,
-// and the whole list is sealed with SecretStore (DPAPI). Credentials end at a fixed time (never renewed by use); revoke
-// one, or all (which also moves the epoch and voids the pending code). The web server and the CLI share this file: the
-// server reads it again when it changes.
+// Who the owner let in (docs/design/remote-access.md): paired devices, web users' sign-ins, Windows sign-ins of older
+// versions (W2 removes them) and the one pending device code, in <storage>\web\access.json (the web state's private
+// folder). Only SHA-256 hashes of codes and tokens stay, and the whole list is sealed with SecretStore (DPAPI).
+// Credentials end at a fixed time (never renewed by use); revoke one, or all (which also moves the epoch and voids the
+// pending code). The web server and the CLI share this file: the server reads it again when it changes.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +19,7 @@ export const CODE_MAX_WRONG = 10;
 /** Most devices and Windows sign-ins kept (the oldest go first). */
 export const MAX_DEVICES = 50;
 export const MAX_WINDOWS_GRANTS = 100;
+export const MAX_SESSIONS = 200;
 /** Crockford base32 without I, L, O, U: what a person reads off a screen and types on a phone. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CODE_LENGTH = 8;
@@ -51,6 +52,21 @@ export const WindowsGrantSchema = z.strictObject({
 });
 export type WindowsGrant = z.output<typeof WindowsGrantSchema>;
 
+/** A web user's sign-in: the cookie's token hash, and the Windows account it is bound to (when the helper knew it). */
+export const UserSessionSchema = z.strictObject({
+  id: IdSchema,
+  /** The web user's id (users.json). */
+  user: IdSchema,
+  createdAt: IsoSchema,
+  expiresAt: IsoSchema,
+  tokenHash: Hex64,
+  sid: z
+    .string()
+    .regex(/^S-1-[0-9-]{1,180}$/)
+    .optional(),
+});
+export type UserSession = z.output<typeof UserSessionSchema>;
+
 export const PendingCodeSchema = z.strictObject({
   hash: Hex64,
   role: RoleSchema,
@@ -65,6 +81,8 @@ export const AccessDataSchema = z.strictObject({
   epoch: z.number().int().min(0),
   devices: z.array(DeviceSchema).max(MAX_DEVICES),
   windows: z.array(WindowsGrantSchema).max(MAX_WINDOWS_GRANTS),
+  /** Web users' sign-ins (files written before this have none). */
+  sessions: z.array(UserSessionSchema).max(MAX_SESSIONS).default([]),
   code: PendingCodeSchema.nullable(),
   /** The network LAN mode was turned on for (its name from Windows), or null. */
   network: z.string().max(256).nullable(),
@@ -79,6 +97,7 @@ export const EMPTY_ACCESS: AccessData = {
   epoch: 0,
   devices: [],
   windows: [],
+  sessions: [],
   code: null,
   network: null,
   codeVoided: false,
@@ -211,6 +230,7 @@ export class AccessStore {
       ...data,
       devices: data.devices.filter((d) => this.alive(d.expiresAt)),
       windows: data.windows.filter((w) => this.alive(w.expiresAt)),
+      sessions: data.sessions.filter((x) => this.alive(x.expiresAt)),
       code: data.code && this.alive(data.code.expiresAt) ? data.code : null,
     };
   }
@@ -293,49 +313,69 @@ export class AccessStore {
     }));
   }
 
-  /** A credential for a Windows user (after the pipe sign-in): the cookie value. */
-  issueWindows(sid: string, user: string, rememberDays: number): string {
+  /** A sign-in for a web user: the cookie value. `sid`: the Windows account that signed in (when the helper knew). */
+  issueSession(user: string, rememberDays: number, sid: string | undefined): string {
     const t = this.now();
     const token = this.newToken();
-    const grant: WindowsGrant = {
+    const session: UserSession = {
       id: this.newId(),
-      sid,
-      user: user.slice(0, 140),
+      user,
       createdAt: this.iso(t),
       expiresAt: this.iso(t + rememberDays * DAY_MS),
       tokenHash: secretHash(token),
+      ...(sid ? { sid } : {}),
     };
-    this.update((d) => ({ ...d, windows: [...d.windows, grant].slice(-MAX_WINDOWS_GRANTS) }));
-    return credentialValue(grant.id, token);
+    this.update((d) => ({ ...d, sessions: [...d.sessions, session].slice(-MAX_SESSIONS) }));
+    return credentialValue(session.id, token);
   }
 
-  windowsGrant(value: string | undefined): WindowsGrant | null {
+  /** The web user's sign-in a cookie value stands for: known id, same token, not expired. */
+  session(value: string | undefined): UserSession | null {
     const parsed = parseCredential(value);
     if (!parsed) return null;
-    const grant = this.read().windows.find((w) => w.id === parsed.id);
-    if (!grant || !this.alive(grant.expiresAt)) return null;
-    return sameHash(secretHash(parsed.token), grant.tokenHash) ? grant : null;
+    const session = this.read().sessions.find((x) => x.id === parsed.id);
+    if (!session || !this.alive(session.expiresAt)) return null;
+    return sameHash(secretHash(parsed.token), session.tokenHash) ? session : null;
   }
 
-  /** Ends one device or Windows sign-in; false when there is no such id. */
+  /** Ends every sign-in of this web user (by id); how many there were. */
+  endSessionsOf(user: string): number {
+    const count = this.read().sessions.filter((x) => x.user === user).length;
+    if (count) this.update((d) => ({ ...d, sessions: d.sessions.filter((x) => x.user !== user) }));
+    return count;
+  }
+
+  /** The sign-ins of this web user that still work. */
+  liveSessionsOf(user: string): readonly UserSession[] {
+    return this.read().sessions.filter((x) => x.user === user && this.alive(x.expiresAt));
+  }
+
+  /** Ends one device or sign-in; false when there is no such id. */
   revoke(id: string): boolean {
     const data = this.read();
-    if (!data.devices.some((d) => d.id === id) && !data.windows.some((w) => w.id === id)) return false;
+    if (
+      !data.devices.some((d) => d.id === id) &&
+      !data.windows.some((w) => w.id === id) &&
+      !data.sessions.some((x) => x.id === id)
+    )
+      return false;
     this.update((d) => ({
       ...d,
       devices: d.devices.filter((x) => x.id !== id),
       windows: d.windows.filter((x) => x.id !== id),
+      sessions: d.sessions.filter((x) => x.id !== id),
     }));
     return true;
   }
 
-  /** Ends every device (and, unless only devices are asked for, every Windows sign-in); voids the pending code. */
+  /** Ends every device (and, unless only devices are asked for, every web user's sign-in); voids the pending code. */
   revokeAll(what: 'devices' | 'everything' = 'everything'): void {
     this.update((d) => ({
       ...d,
       epoch: d.epoch + 1,
       devices: [],
       windows: what === 'everything' ? [] : d.windows,
+      sessions: what === 'everything' ? [] : d.sessions,
       code: null,
     }));
   }

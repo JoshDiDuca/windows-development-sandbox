@@ -53,6 +53,7 @@ The server is a way into every agent you run, so it is treated like a login:
     or the browser history.
   - The page trades the token once for an `HttpOnly`, `SameSite=Strict` session cookie, which every API call and
     WebSocket needs. Wrong tries are limited.
+  - Other people sign in with a [web user](#other-people-on-this-pc)'s name and password (on this PC only).
 - **No other site can drive it.** The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` (against DNS
   rebinding). The WebSocket must come from the server's own `Origin`. Calls that change something need a CSRF header.
   There is no CORS. The CSP is `default-src 'self'` with no inline scripts, frames are refused, and everything is served
@@ -64,7 +65,7 @@ The server is a way into every agent you run, so it is treated like a login:
 
 ## Remote access
 
-**Beta, off by default.** Devices on your own network, and other Windows users of this PC, each with a role. Design and
+**Beta, off by default.** Devices on your own network, and web users of this PC (a name and a password), each with a role. Design and
 security review: [design/remote-access.md](design/remote-access.md).
 
 **Anyone you let in acts as you.** The web UI runs as you, so whatever a remote user does runs with your settings,
@@ -92,19 +93,36 @@ audit log, settings with secrets as `***`) but cannot change anything or type.
 a private address on that network, from this PC itself or from a sandbox are dropped before anything is read. There are
 no tunnels, relays, UPnP or port mapping. Do not forward the port on your router: public connections are dropped anyway.
 
-**Another Windows user of this PC:** add them to `web.remote.users` with a role (`{ "name": "bob", "role": "view" }`)
-and turn on `web.remote.windowsSignIn`. They then run, as themselves, `sandbox remote` (the menu over your program,
-with their role) or `sandbox remote --browser` (your web UI in their browser). Windows tells your web UI who they are
-through a named pipe, so no password is needed, and it only works from their own Windows account. Taking them off the
-list ends their access at once.
+### Other people on this PC
 
-**What stays yours**, whatever the role: remote access itself (devices, the list, LAN mode), logins and tokens
+Give someone a **web user**: a name and a password for your web UI, with a role.
+
+- Add one: `sandbox web user-add sam` (asks the password twice; `--role control` for control, default view), or
+  Remote access > Add user. The password is only for this web UI: never reuse a Windows password.
+- They open `http://127.0.0.1:47800/` in a browser on this PC (from another Windows account too) and sign in.
+  `sandbox remote` does the same in a terminal: the menu over your program, with their role (`--browser` opens the
+  sign-in page). Your web UI must be running (`sandbox web start`, or `web.enabled`).
+- They stay signed in for `web.remote.rememberDays` days, or until they sign out (the button next to their name in
+  the sidebar).
+- `sandbox web users` lists them; `sandbox web user-password <name>` sets a new password and signs them out
+  everywhere; `sandbox web user-signout <name>` signs them out and keeps the password; `sandbox web user-remove
+  <name>` takes them off and signs them out.
+- Five wrong passwords for one name within 15 minutes lock that name for up to 15 minutes (a new password unlocks
+  it). Your own sign-in (`sandbox web open`) is never locked by this.
+- Web users sign in on this PC only, not from your network: a phone uses **Allow a new device**.
+
+How it is kept: the list is in your storage (`web\users.json`), sealed for your Windows account; each password is a
+scrypt hash with its own salt. A sign-in only works from the Windows account that signed in. While your web UI is not
+running another local user could take its port and show a fake sign-in page, so a web user's password must be one
+used nowhere else; set a new one if in doubt.
+
+**What stays yours**, whatever the role: remote access itself (devices, web users, LAN mode), logins and tokens
 (accounts, GitHub, VPN), projects, roots and mappings, nearly every setting (control may change only `attach.*` and
 `resume.*`), data cleaning, updates, the folder picker, stopping the web UI, and opening a new shell. Every remote
 action, refusal, sign-in and new device is in the audit log (Activity, or `sandbox audit --kind remote`).
 
 **Needs a real PC to try fully:** the firewall rule and the network check (tested here with dry runs), trusting the
-certificate on a phone, and a second Windows account for `sandbox remote`.
+certificate on a phone, and a second Windows account signing in as a web user.
 
 ## Phases
 
@@ -117,7 +135,7 @@ certificate on a phone, and a second Windows account for `sandbox remote`.
    Options, in the order to try: capturing the sandbox window on the PC and streaming it through this server (nothing
    in the guest), or a VNC server in the sandbox that connects out to the PC, shown with noVNC (MPL-2.0). Either needs a
    security review first: the guest is hostile, and this is a new way in.
-5. **LAN, phones and other Windows users** (beta, built): see [remote access](#remote-access).
+5. **LAN, phones and web users** (beta, built): see [remote access](#remote-access).
 
 ## How it is built
 
@@ -137,8 +155,10 @@ browser (React app, xterm.js)  ──HTTP + WebSocket──>  sandbox web (Node,
   unless LAN mode is on. `sandbox web start` spawns the hidden `_web` command, detached; it runs in the background like
   the sync watcher, also when no sandbox does. The token, pid and port are in `<storage>\web\server.json`, in a folder
   made private with `protectPrivateFolder`. The server needs the built app in `dist/web` (`npm run build`).
-- **Sign-in:** `POST /api/login` (constant-time compare; 8 wrong tries within a minute lock it for a minute), cookie
-  `sbxweb` (`HttpOnly`, `SameSite=Strict`, 12 hours unused). Calls that change something need the `X-Sandbox-Web: 1`
+- **Sign-in:** `POST /api/login` (constant-time compare; 8 wrong tries within a minute lock it for a minute, not
+  counting tries from your own Windows account), cookie `sbxweb` (`HttpOnly`, `SameSite=Strict`, 12 hours unused);
+  `POST /api/login/user` (a web user: name and password, scrypt; per-name and per-server limits), cookie `sbxuser`
+  (`HttpOnly`, `SameSite=Strict`, `web.remote.rememberDays`); `POST /api/logout` ends it. Calls that change something need the `X-Sandbox-Web: 1`
   header and an `Origin` that is the page; the WebSocket needs the cookie and that `Origin`; every request needs a
   loopback `Host`. Styles may be inline because xterm.js sets them.
 - **API:** `GET /api/info` (sandbox state, owner line, agents, projects), `GET /api/sessions` (no attach address or
@@ -169,5 +189,5 @@ and its input is ignored). Several browsers may watch one session.
   temp file). `npm run web:shots -- <folder> [paths] [--dark] [--mobile]` takes screenshots with Edge through
   playwright-core.
 - **Tests:** `npm test web` (`src/selftest/web.test.ts`): sign-in, Host / Origin / CSRF, path traversal, sessions
-  without tokens, the bridge against a fake ptyhost, and the RPC socket against a fake host. `npm test app` covers the
-  shared core it serves.
+  without tokens, the bridge against a fake ptyhost, and the RPC socket against a fake host. `npm test remote` covers web users, devices and
+  LAN mode. `npm test app` covers the shared core it serves.

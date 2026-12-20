@@ -1,12 +1,15 @@
-# Remote access: other Windows users and phones
+# Remote access: web users and phones
 
-Status: **built (beta)**, phases 1-5 below. Everything here is **off by default**: with the default settings the web UI
+Status: **built (beta)**, phases 1-5 below. Windows sign-in (the named pipe, `sandbox remote` knocking,
+`web.remote.windowsSignIn` and `web.remote.users`) was replaced in 1.36 by **web users** with a name and password
+(owner's decision, audit answer 10.7): section 1. Everything here is **off by default**: with the default settings the web UI
 is exactly what it was, loopback only behind the token link. User docs: [web-ui.md](../web-ui.md#remote-access).
 
 ## The goal
 
 "Log in on the web UI from my phone or as another user of this PC, and see, manage and control everything; the same for
-the menu as another user; Windows authentication; all configurable; remember access for x days."
+the menu as another user; Windows authentication; all configurable; remember access for x days." Changed later: "a
+basic users table with a username and password, remove the windows bullshit".
 
 ## The one fact that shapes everything
 
@@ -15,7 +18,7 @@ do is done with the owner's rights, settings, logins and projects: starting agen
 sandbox, reading the owner's folders through the folder picker. So **access is control**: a remote user with "full
 control" can do nearly what the owner can at the keyboard. The design therefore:
 
-1. never lets anyone in without an explicit grant by the owner (a named Windows user, or a device the owner paired on
+1. never lets anyone in without an explicit grant by the owner (a web user the owner added, or a device the owner paired on
    their own screen);
 2. gives every grant a role, checked on the server for every call (the browser hides what it may not do, the server
    refuses it either way);
@@ -30,7 +33,7 @@ control" can do nearly what the owner can at the keyboard. The design therefore:
 | Principal | How they get in | Where | Role |
 | --- | --- | --- | --- |
 | **Owner** | The token link (`sandbox web open`), as today | loopback | everything |
-| **Windows user** | Runs `sandbox remote` (or `sandbox remote --browser`) as themselves: the owner's server asks Windows who is on the other end of a named pipe and hands out a one-time link | loopback only | from `web.remote.users` |
+| **Web user** | A name and password the owner gave them, typed into the sign-in page (or `sandbox remote`) | loopback only | from the users table |
 | **Device** (phone, tablet, another PC) | Opens the PC's address, types a one-time code the owner shows, then a remembered cookie | LAN only (HTTPS) | chosen when allowing it |
 
 Roles:
@@ -56,62 +59,67 @@ view or control only when it says so, and `settings.set` / `settings.reset` only
 it before it runs anything; the web server's RPC socket checks it again for every call and every subscription, with
 the caller's role as it is now (not as it was when the socket opened).
 
-## 1. Another Windows user, in the browser and the menu
+## 1. Web users
 
-**Chosen: a named pipe of the owner's server, identified by Windows (the client's token, not its session).**
+**Chosen: a table of web users, each with a name, a role and a password** (owner's decision: "a basic users table with a
+username and password"). The owner's own sign-in (the token link) and devices on the LAN (pairing codes) are unchanged.
 
-1. The owner's web server runs one long-running helper, `HostTools.exe web-helper` (JSON-ish tab-separated lines on
-   stdin/stdout, a capped queue), which serves the pipe `\\.\pipe\agent-sandbox-web-<owner SID>` (ACL: the owner,
-   SYSTEM and Authenticated Users may connect; one instance, so if someone else made the name first it fails and
-   sign-in stays off). It refuses everyone while `web.remote.windowsSignIn` is off.
-2. Bob runs `sandbox remote [owner]` (or `--browser`) as himself. The owner is the name he gives, else the owner of
-   the running sandbox from its machine record (that record can be forged by another group member: security review
-   #9; naming the owner avoids it). Bob's own HostTools (`door-client --owner`) turns the name into the SID, connects to
-   the pipe and, before sending anything, checks that the pipe's server process runs in a session of that SID
-   (`GetNamedPipeServerProcessId`), so another user cannot squat the name. The port comes back in the answer.
-3. On the owner's side the helper calls `ImpersonateNamedPipeClient` (identification is enough, no privilege needed),
-   reads the thread token: user SID, integrity level, whether it is an AppContainer, then reverts. Below Medium
-   integrity, an AppContainer, a SYSTEM/service account or the owner's own SID: refused. It writes those facts as one
-   line to the server (Node), which looks the SID up in `web.remote.users` (names resolved to SIDs with
-   `LookupAccountName` by the helper) and, when allowed, answers with a **one-time login token** (32 random bytes,
-   valid 60 seconds, one use) that the helper writes back down the pipe.
-4. `sandbox remote` signs in with it (`POST /api/login/once`, which also checks the connection is Bob's) and talks
-   RPC; `--browser` opens `http://127.0.0.1:<port>/#w=<one-time token>` in Bob's browser, like `sandbox web open`.
+- **Where it lives.** `<storage>\web\users.json`, next to `server.json` and `access.json` in the web state's private
+  folder (`protectPrivateFolder`; never mapped into a sandbox). The whole table is sealed with `SecretStore` (DPAPI,
+  current user). It is not in `config.json`: settings are exported, shown and shared; a hash does not belong there.
+- **Hashing.** `node:crypto` `scrypt`, async (never `scryptSync` in the server), N = 2^15, r = 8, p = 1, 32-byte key, a
+  random 16-byte salt per user, `maxmem` 64 MiB. Algorithm, N, r, p, salt and key are stored per user so the cost can
+  rise later. Passwords are NFC-normalised, compared with `crypto.timingSafeEqual`. Stored parameters are bounded by
+  the file schema (N a power of two 2^14..2^20, r 1..16, p 1..4) so a damaged file cannot ask for gigabytes.
+- **Unknown names** are verified against a dummy hash of the same cost and get the same answer, "Wrong name or
+  password.": neither the time nor the text tells which names exist.
+- **Limits.** Per name: 5 wrong passwords within 15 minutes lock that name (any name typed, known or not) until the
+  oldest of them is 15 minutes old; a new password unlocks it. For the whole server: at most 30 password sign-ins a
+  minute and 2 hashes at once. These counters are separate from the token login's: password tries never lock the
+  owner out. A stranger can lock a known name for 15 minutes; the owner sets a new password to end it.
+- **The owner is never locked out.** The token login's own counter (8 wrong a minute) does not count tries from the
+  owner's own Windows account (when the HostTools helper can tell). Removing or locking a web user never touches the
+  token login.
+- **The cookie.** `sbxuser=<16 hex id>.<64 hex token>`, `Path=/; HttpOnly; SameSite=Strict; Max-Age=<rememberDays>`,
+  no `Secure` (plain loopback). Only the token's SHA-256 is kept, sealed, in `access.json` (`sessions`). Fixed lifetime,
+  not renewed by use. Valid only while the user exists and was issued after the user's last password change.
+- **Where it works.** The loopback listener only. The LAN listener answers 404 to `/api/login/user` and never accepts
+  `sbxuser`: devices on the network still pair with a code (each listener accepts a fixed set of credentials).
+- **Binding (second layer, invisible).** When the helper runs, the session records the Windows SID of the connection
+  that signed in, and every later connection with that cookie must come from the same Windows account (`peer` check, as
+  the owner's cookie already is). If the helper is running but cannot tell who the connection is, sign-in is refused
+  (fails closed). No setting.
+- **Roles.** owner (token link) > control > view. A web user has `view` or `control`, read from the table on every
+  request and RPC call; never owner. Removing a user closes their open pages within 30 s.
+- **CSRF, Host, Origin, CSP.** Unchanged: both routes need the `X-Sandbox-Web: 1` header, an `Origin` that is the page, a
+  loopback `Host` and a JSON body (16 KiB cap). No CORS.
+- **Sign-out.** `POST /api/logout` ends the session the cookie names and expires the cookie. Removing a user, a new
+  password, signing a user out (`sandbox web user-signout`), "Sign out everyone" and expiry end sessions too.
+- **Audit.** Every password sign-in (ok / refused, with the reason), lockout and sign-out is a `k: 'remote'` audit line
+  (`who: web user <name>`); every RPC call of a web user is logged like a device's. The typed name is reduced to
+  `[a-z0-9._-]`, 32 characters, before it is logged.
+- **Passwords never travel elsewhere.** A password is asked only through `io.secret` (hidden on every surface), never
+  an operation input or output, a CLI argument, a log line or an error text.
+- **Known residual risk.** Another local user who takes the port while the owner's web UI is not running can show a
+  fake sign-in page and learn a web user's password (not a Windows password). The docs say so; a new password ends it.
 
-Why not the TCP connection's session (my first idea): the session is not an identity. Anything that relays loopback
-connections into Bob's session (WSL's localhost relay, `ssh -L`, VS Code or dev tunnels, a dev server's proxy, Bob's
-own sandbox port forwards) would let others in as Bob, and the PID in the TCP table can outlive its process. A named
-pipe client's token is who actually connected.
-
-Then, for the cookie Bob's browser gets:
-
-- Its record holds Bob's SID and when it was issued; the role is read from the settings on every call, so taking a
-  user off the list (or changing the role) works at once, and their open sockets are closed.
-- **Bound to Bob's connections.** Cookies for `127.0.0.1` are sent to every port of `127.0.0.1` (cookies, and
-  `SameSite`, ignore ports), so a page of another local server Bob visits could receive it. The server checks each new
-  TCP connection that carries a Windows cookie (the helper's `peer` request: the full 4-tuple in the TCP table, the
-  server-side row must be our own process, its client process, that process's session and that session's user, read
-  table / session / table again so the same PID must still hold the connection) and accepts it only when that user is
-  Bob. This is a second layer: a stolen cookie is useless from another account.
-- `web.remote.windowsSignIn` (default off) is the switch for the browser and the menu; `web.remote.users` (default
-  empty) says who. There are no new passwords.
-
-Rejected: a token file in the other user's profile (the owner cannot write there without administrator rights; one
-more secret at rest), Windows passwords typed into the page (the server would hold passwords), Negotiate/NTLM over
-HTTP (needs a native SSPI binding).
+Why the sign-in binding is only a second layer: the TCP connection's session is not an identity. Anything that relays
+loopback connections into a user's session (WSL's localhost relay, `ssh -L`, VS Code or dev tunnels, a dev server's
+proxy, a sandbox's port forwards) would look like that user, and the PID in the TCP table can outlive its process. The
+password is the credential; the Windows account only narrows where the cookie works.
 
 **The owner's own cookie has the same port problem today** (finding C1 below): it is outside this change, passed to
 the security sweep, and the recommended fix is to stop sending the login as an ambient cookie on loopback.
 
-## 2. The menu for another Windows user
+## 2. The menu for a web user
 
 What exists stays: with `sharing.otherUsers` on, another user's own `sandbox` (CLI and menu) uses the owner's running
 sandbox through the shared `run\` folder (sessions, attach, exec, stop with a typed confirmation; `ownerRule`,
 `ctx.borrowed`). It needs no web server and gives no access to the owner's settings or program.
 
-New: **`sandbox remote`** is the menu drawn over the owner's program: every view of the shared core, drawn by the
-menu's own renderer (`render-view.ts`), with every query and operation sent over the owner's RPC socket after the
-pipe sign-in above. The server checks the role, writes the audit line and runs it as the owner, the same code path
+New: **`sandbox remote [name]`** is the menu drawn over the owner's program: every view of the shared core, drawn by the
+menu's own renderer (`render-view.ts`), with every query and operation sent over the owner's RPC socket after a
+password sign-in as a web user (it asks the name and password; the port is `web.port` of the user's own settings). The server checks the role, writes the audit line and runs it as the owner, the same code path
 as the browser. A role of control may then do what `ownerRule` refuses a borrower (restart, show the window), because
 the owner chose that role for that person; view or an unlisted user gets nothing new.
 
@@ -172,7 +180,7 @@ private address of this PC; loopback stays as it is.
   (the user's choice: one less thing to build and trust).
 - **Allowing a new device** (chosen over "a device asks, the owner approves": with approval alone, whoever asks first
   while the owner is looking gets in, and two phones look the same; a code typed on the phone proves the person holding
-  it can see the PC's screen). The owner (token login, CLI or menu; never a device or a Windows user: the operation
+  it can see the PC's screen). The owner (token login, CLI or menu; never a device or a web user: the operation
   needs owner) chooses "Allow a new device", picks a role (**default view**; control is one choice away), and gets:
   - a one-time code, 8 characters of Crockford base32 shown as `ABCD-EFGH` (40 bits), valid **5 minutes**, one use;
   - limits that slow guessing without letting one LAN host lock the owner out: 5 wrong codes a minute per address,
@@ -194,23 +202,23 @@ private address of this PC; loopback stays as it is.
 
 ## 4. Remember access
 
-`web.remote.rememberDays` (1-90, default 30): how long a device or a Windows sign-in stays signed in. **Fixed, not
+`web.remote.rememberDays` (1-90, default 30): how long a device or a web user's sign-in stays signed in. **Fixed, not
 sliding**: the credential ends that many days after it was issued, however often it is used, so a stolen one cannot
-live forever; allowing the device again (or `sandbox remote --browser` again) starts a new period. Revocation works at
+live forever; allowing the device again (or signing in again) starts a new period. Revocation works at
 any time, for one or for all: `sandbox web revoke <device>|--all`, the page, the menu. Every credential has an id and
 an issue time, and "revoke all" moves an epoch, so nothing revoked ever comes back (removing and re-adding a user does
 not revive their old cookie). Changing the setting applies to new credentials. Turning LAN mode off revokes every
-device; taking a Windows user off the list ends their access at once.
+device; taking a web user off the list or setting a new password ends their access at once.
 
 ## 5. Roles, enforcement and the audit log
 
-- The server knows the caller of every request and socket: owner (token cookie), Windows user (bound cookie) or device
+- The server knows the caller of every request and socket: owner (token cookie), web user (bound cookie) or device
   (device cookie). `/api/me` tells the page who it is and what it may do, so the page disables what the role cannot
   do; the server refuses it either way.
 - RPC: the socket checks the caller's role **as it is now** before every call and every subscription, and
   `createRpcHost` checks again before it runs. A refusal is a normal error ("Your access is view only.").
 - Terminals: view opens them read-only (the bridge drops keystrokes); new sessions need control.
-- **Open sockets end with the access**: every socket remembers its credential; revoking, expiry, a role change, taking a
+- **Open sockets end with the access**: every socket remembers its credential; revoking, expiry, taking a
   user off the list or turning LAN mode off closes them (checked when the access changes and every 30 seconds).
 - `/api/stop` (stopping the web server) is the owner's.
 - **Audit**: every remote operation (who, what, ok/refused/failed), sign-ins, pairings, wrong codes and revocations
@@ -224,12 +232,13 @@ checks that), with the defaults keeping today's behaviour:
 
 | Setting | Default | What |
 | --- | --- | --- |
-| `web.remote.windowsSignIn` | `false` | Other Windows users on `users` may sign in with their Windows account (`sandbox remote`, also `--browser`). |
-| `web.remote.users` | `[]` | `{ "name": "bob", "role": "view" \| "control" }`. |
-| `web.remote.rememberDays` | `30` | 1-90 days, fixed. |
+| `web.remote.rememberDays` | `30` | 1-90 days, fixed: a paired device or a web user's sign-in. |
 | `web.remote.lan.enabled` | `false` | The HTTPS listener for devices on your network. |
 | `web.remote.lan.port` | `47801` | 1024-65535, not `web.port`. |
 | `web.remote.lan.address` | `""` | Empty: this PC's private address; else one of them. |
+
+Web users are not settings: they are in `<storage>\web\users.json`, managed with `sandbox web user-*` and the Remote
+access page.
 
 Every setting but a short list of harmless ones is owner-only on every remote surface.
 
@@ -238,10 +247,10 @@ Every setting but a short list of harmless ones is owner-only on every remote su
 | Threat | Answer |
 | --- | --- |
 | Someone on the internet | Not reachable: private address only, Private profile + LocalSubnet rule, non-local peers dropped in the server, no tunnels or port mapping. |
-| Another local user without a grant | Nothing works: no token, the pipe refuses them (and it is logged). |
-| A relay into Bob's session (WSL, ssh -L, a tunnel) | Identity comes from the pipe client's token, not from a TCP connection. |
-| A local process steals a Windows cookie (via another 127.0.0.1 port) | The cookie only works from Bob's own connections. |
-| A squatter on the pipe name or the port | `sandbox remote` checks the pipe's server is in the owner's session before sending anything. |
+| Another local user without a grant | Nothing works without a token or a web user's password: scrypt, 5 wrong a name in 15 minutes, 30 a minute in all. |
+| A local process steals a web user's cookie (via another 127.0.0.1 port) | The cookie only works from the Windows account that signed in (when HostTools runs). |
+| A local user squats the port while the web UI is off and fakes the sign-in page | They learn a web-UI-only password; set a new one if it happened. |
+| Someone locks out the owner with wrong tries | The owner's token tries from their own account are never counted; password limits are separate. |
 | Someone on the LAN | Needs a device credential; allowing a device needs a 5-minute one-time code from the owner's screen; limits. |
 | MITM on the LAN while allowing a device | Not fully solvable in a page. The certificate warning, the fingerprint on the PC, the device's address shown on the PC, default role view, "a later warning means stop". |
 | The sandbox reaches the LAN listener | Peers from `vEthernet` subnets and non-on-link peers are dropped, and it still needs a credential. |
@@ -253,6 +262,8 @@ Every setting but a short list of harmless ones is owner-only on every remote su
 | DNS rebinding, CSRF, other sites | Host must be our loopback or LAN `address:port`; Origin checked; CSRF header; `SameSite=Strict`; no CORS. |
 
 ## Second opinion
+
+(Written for the Windows sign-in; the pipe rows below are history. Web users replaced it, see section 1.)
 
 An Opus advisor reviewed the first draft of this design. Their findings and what changed:
 
@@ -292,7 +303,7 @@ A second pass (on the revised section 3) added:
 1. Settings and this document.
 2. The access store (devices, sealed token hashes, codes, expiry, epochs, revocation), the roles in the shared core,
    `createRpcHost` and the RPC socket, the audit lines.
-3. Windows sign-in (HostTools `web-helper` and `door-client`; a fake helper in the tests) and `sandbox remote`.
+3. Web users: the users table, password sign-in, `sandbox remote` with a password (replaced Windows sign-in).
 4. LAN mode: address and peer checks, certificate, the HTTPS listener, the network profile and firewall scripts.
 5. The Remote access page (web, menu, CLI) with "Allow a new device", the address and the devices; the phone's code
    screen.

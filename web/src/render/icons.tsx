@@ -22,6 +22,7 @@ import {
   IconShieldLock,
   IconTerminal2,
   IconTool,
+  IconUser,
   IconUsers,
   type Icon,
 } from '@tabler/icons-react';
@@ -54,6 +55,7 @@ const THING_ICONS: Readonly<Record<string, Icon>> = {
   folder: IconFolder,
   database: IconDatabase,
   session: IconTerminal2,
+  user: IconUser,
   // Plain shell sessions are listed by their shell's name.
   pwsh: IconTerminal2,
   powershell: IconTerminal2,

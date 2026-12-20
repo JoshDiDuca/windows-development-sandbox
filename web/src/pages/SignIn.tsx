@@ -1,5 +1,5 @@
-// The page before signing in. On this PC: how to open the web UI signed in. On your network (HTTPS, LAN mode): the
-// one-time code the PC shows under Remote access > Allow a new device, and a name for this device; the server then
+// The page before signing in. On this PC: a web user's name and password (the owner opens it signed in with sandbox web
+// open). On your network (HTTPS, LAN mode): the one-time code the PC shows under Remote access > Allow a new device, and a name for this device; the server then
 // remembers the device for the days the owner chose.
 import {
   ActionIcon,
@@ -8,6 +8,7 @@ import {
   Card,
   CopyButton,
   Group,
+  PasswordInput,
   Stack,
   Text,
   TextInput,
@@ -48,27 +49,74 @@ function Command({ text }: { readonly text: string }) {
   );
 }
 
-function OnThisPc() {
+function OnThisPc({ onSignedIn }: { readonly onSignedIn: () => void }) {
+  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (): Promise<void> => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api.loginUser(name.trim(), password);
+      onSignedIn();
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : 'Sign-in failed. Try again.');
+      setPassword('');
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <Stack gap="md" align="center" ta="center">
-      <ThemeIcon size={48} radius="md" variant="light">
-        <IconLock size={24} stroke={1.6} />
-      </ThemeIcon>
-      <Stack gap={6} align="center">
-        <Title order={2}>Sign in to Sandbox</Title>
-        <Text c="dimmed" size="sm" maw={340}>
-          For your security, the web UI opens signed in from a terminal on this PC. Run:
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <Stack gap="sm">
+        <Stack gap={6} align="center" ta="center">
+          <ThemeIcon size={48} radius="md" variant="light">
+            <IconLock size={24} stroke={1.6} />
+          </ThemeIcon>
+          <Title order={2}>Sign in to Sandbox</Title>
+          <Text c="dimmed" size="sm">
+            Use the name and password the owner of this PC gave you.
+          </Text>
+        </Stack>
+        <TextInput
+          label="Name"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={32}
+          data-autofocus
+        />
+        <PasswordInput
+          label="Password"
+          value={password}
+          onChange={(e) => setPassword(e.currentTarget.value)}
+          autoComplete="current-password"
+          maxLength={256}
+        />
+        {problem && (
+          <Alert color="red" variant="light">
+            {problem}
+          </Alert>
+        )}
+        <Button type="submit" loading={busy} disabled={!name.trim() || !password}>
+          Sign in
+        </Button>
+        <Text c="dimmed" size="xs" ta="center">
+          The owner of this PC opens it signed in with:
         </Text>
+        <Group justify="center">
+          <Command text="sandbox web open" />
+        </Group>
       </Stack>
-      <Command text="sandbox web open" />
-      <Text c="dimmed" size="xs" maw={340}>
-        Another Windows user of this PC, if the owner allowed it, runs{' '}
-        <Text span ff="monospace" size="xs">
-          sandbox remote --browser
-        </Text>{' '}
-        instead.
-      </Text>
-    </Stack>
+    </form>
   );
 }
 
@@ -166,7 +214,7 @@ export function SignIn({ onSignedIn, error }: { readonly onSignedIn: () => void;
               </Button>
             </Stack>
           )}
-          {lan ? <OnYourNetwork onSignedIn={onSignedIn} /> : <OnThisPc />}
+          {lan ? <OnYourNetwork onSignedIn={onSignedIn} /> : <OnThisPc onSignedIn={onSignedIn} />}
         </Card>
       </Stack>
     </main>

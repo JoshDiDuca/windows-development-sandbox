@@ -39,7 +39,6 @@ const BLOCKING_ALLOWED = [
 ];
 /** Today's violations (the comment is the import line). Each later package deletes its own entries; nobody adds to it. */
 const BLOCKING_DEBT = [
-  'src/guest/agents/local-state.ts', // :9
   'src/guest/agents/profile-links.ts', // :5
   'src/guest/apps/shortcuts.ts', // :3
   'src/guest/databases/database-server.ts', // :2

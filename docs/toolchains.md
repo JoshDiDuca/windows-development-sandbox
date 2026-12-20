@@ -342,6 +342,7 @@ VS Code (`toolchains.vscode.enabled: "auto"`: on when VS Code is installed on th
 - Agent sessions in Microsoft's current pseudo console (downloaded once; `provisioning.conpty`), so the screen stays
   clean when you resize and the mouse wheel scrolls back
 - Git for Windows with Git Bash, with only your name and email
+  (the MSYS runtime must be 3.6 or newer, or Git Bash's `rm`, `mv`, `rmdir` and `sed -i` fail on mapped folders; a Git with an older runtime is replaced at boot, never while sessions run, by this PC's copy if that is new enough, else the latest PortableGit from GitHub, checksummed, kept in `C:\AgentData\tools\git`; a failed replacement keeps the old Git and warns)
 - Your Claude settings, CLAUDE.md, commands, agents, skills, plugins and MCP servers, with credentials stripped
 - Conversation history and claude-mem, synced both ways ([what comes back](security.md#coming-back))
 - For games: Mesa, or `sandbox.vGpu: true` for the GPU; audio; game data from a mapped folder; Unreal Engine tools

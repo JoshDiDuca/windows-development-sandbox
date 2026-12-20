@@ -14,6 +14,7 @@ import { heavy } from '../../runtime/pools.js';
 import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { duringSession } from '../../runtime/project-context.js';
+import { msysRuntimeOk } from '../../../shared/git/index.js';
 
 const BLOCKED_HOOKS = [
   'pre-commit',
@@ -119,11 +120,71 @@ const hideCoreutilsLink = (usrBin: string): void => {
   }
 };
 
+const msysRelease = (root: string): Promise<string> =>
+  execOutputAsync(path.join(root, 'usr', 'bin', 'uname.exe'), ['-r']).catch(() => '');
+
+const UPDATE_WARNING = (reason: string): string =>
+  'Git for Windows could not be updated (' +
+  reason +
+  '); Git Bash rm, mv and sed -i fail on mapped folders until it is.';
+
+/**
+ * Replaces a Git whose MSYS runtime is too old for mapped folders (sed -i, rm, mv, rmdir fail there). Boot only:
+ * running sessions' shell snapshots point at tools\git\usr\bin. The new copy is built beside the old one and swapped
+ * by two renames, so a failure at any point leaves the old Git in place.
+ */
+async function upgradeGit(root: string, release: string, hostGit: string, hostCopy: boolean): Promise<void> {
+  if (duringSession()) {
+    warn(UPDATE_WARNING('sessions are using it; it is replaced at the next boot'));
+    return;
+  }
+  const work = stagingFolder(root);
+  const old = root + '.old-' + Date.now();
+  try {
+    const fromHost =
+      hostCopy && exists(path.join(hostGit, 'bin', 'bash.exe')) && msysRuntimeOk(await msysRelease(hostGit));
+    log(
+      'Git for Windows ' +
+        (release || 'unknown runtime') +
+        ' has an old MSYS runtime that cannot delete, rename or edit files in place on mapped folders: replacing it with ' +
+        (fromHost ? "this PC's copy" : 'the latest PortableGit') +
+        '.',
+    );
+    if (fromHost) await heavy.run(() => robocopyAsync(hostGit, work));
+    else await installPortableGit(work);
+    if (!exists(path.join(work, 'bin', 'bash.exe'))) throw new Error('bash.exe missing in the new Git');
+    if (!msysRuntimeOk(await msysRelease(work))) throw new Error('the new Git still has an old MSYS runtime');
+    fs.renameSync(root, old);
+    try {
+      fs.renameSync(work, root);
+    } catch (e) {
+      fs.renameSync(old, root);
+      throw e;
+    }
+    try {
+      safeRemove(old, toolsDir);
+    } catch (e) {
+      warn('The old Git copy (' + old + ') could not be removed; the next boot retries: ' + errMsg(e));
+    }
+  } catch (e) {
+    warn(UPDATE_WARNING(errMsg(e)));
+  } finally {
+    safeRemove(work, toolsDir);
+  }
+}
+
 export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean, access: GitAccess): Promise<void> {
   const root = tool('git');
   const bash = path.join(root, 'bin', 'bash.exe');
   const gitExe = path.join(root, 'cmd', 'git.exe');
   const hostGit = path.join(hostToolsDir, 'git');
+  if (!duringSession() && exists(toolsDir))
+    for (const name of fs.readdirSync(toolsDir).filter((n) => n.startsWith('git.old-')))
+      try {
+        safeRemove(path.join(toolsDir, name), toolsDir);
+      } catch {
+        // still in use or locked: the next boot tries again
+      }
   if (exists(root) && !exists(bash)) {
     log('Replacing the old MinGit (no bash) with full Git for Windows.');
     safeRemove(root, toolsDir);
@@ -150,6 +211,10 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
     }
   }
   if (!exists(bash)) throw new Error('bash.exe missing after installing Git');
+  if (!dryRun) {
+    const release = await msysRelease(root);
+    if (!msysRuntimeOk(release)) await upgradeGit(root, release, hostGit, hostCopy);
+  }
   pointAtOwnCertificates(root);
   env.vars.CLAUDE_CODE_GIT_BASH_PATH = bash;
   // usr\bin is on PATH for Git's tools in cmd and PowerShell, last (path-plan.ts keeps MSVC before it).

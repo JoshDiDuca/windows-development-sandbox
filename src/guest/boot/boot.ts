@@ -398,7 +398,15 @@ export class Boot {
       audit: () => enableProcessAudit(),
       buildDisk: async () => {
         const disk = BuildDisk.fromSession();
-        if (disk && (await disk.attach())) this.buildDisk = disk;
+        if (!disk) {
+          // The PC shows this word, never an earlier sandbox's.
+          if (isWin && !dryRun) BuildDisk.reportOff();
+          return;
+        }
+        if (await disk.attach()) this.buildDisk = disk;
+      },
+      buildDiskFast: async () => {
+        await this.buildDisk?.bindFast({ name: primaryProject(), workspace });
       },
       // 2 - pre-provision hooks and desktop
       hooksPreProvision: () => this.hooks('pre-provision', process.env),
@@ -470,7 +478,7 @@ export class Boot {
       session: () => this.start(),
       // After the first session runs
       buildDiskBind: async () => {
-        await this.buildDisk?.bindProject({ name: primaryProject(), workspace });
+        await this.buildDisk?.finishBoot({ name: primaryProject(), workspace });
       },
       toolchainsLater: () => this.toolchainsLater(),
       prune: () => {

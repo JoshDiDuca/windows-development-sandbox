@@ -41,7 +41,10 @@ export function buildDiskSessionEnded(): void {
 
 /** A project joined the running sandbox. */
 export function buildDiskProjectJoined(name: string, workspacePath: string): void {
-  void withDisk('project ' + name, (d) => d.bindProject({ name, workspace: workspacePath }));
+  // After the boot's own binds (they share the disk's lock and its first copies); then asynchronous, in the heavy pool.
+  void withDisk('project ' + name, async (d) => {
+    if (await d.whenReady()) await d.bindProject({ name, workspace: workspacePath });
+  });
 }
 
 /** Shutdown: the last copy back, unbind, mark the disk clean, detach. */

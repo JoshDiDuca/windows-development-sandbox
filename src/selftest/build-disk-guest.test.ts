@@ -5,7 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { diskFolder, fnv1a, isAllowed, outputFolders, type DirEntry } from '../guest/builddisk/plan.js';
-import { attachOutcome, suspects } from '../guest/builddisk/recover.js';
+import {
+  attachOutcome,
+  chkdskResult,
+  effectiveState,
+  pickState,
+  remakeInstead,
+  suspects,
+} from '../guest/builddisk/recover.js';
 import { copyBack } from '../guest/builddisk/copy-back.js';
 import { hasTrackedFiles } from '../guest/builddisk/git-tracked.js';
 import { findOnPath } from '../core/util/index.js';
@@ -115,7 +122,27 @@ export const buildDiskGuestSuite: Suite = {
       ['recent', 'copied-with-old-mtime', 'changed-later'],
       'an unclean one removes exactly the files whose write, creation or change time is newer than the flush minus a minute',
     );
-    t.equal(suspects(files, null).length, files.length, 'no readable state: everything is removed');
+    t.equal(suspects(files, null), [], 'no state at all: nothing is removed');
+    t.equal(
+      suspects(files, { clean: false, flushedAt: now }, now - 20_000),
+      ['recent'],
+      'a file newer than this boot is never removed',
+    );
+    const torn = effectiveState(null, now);
+    t.check(
+      torn !== null && !torn.clean && suspects(files, torn).length < files.length,
+      'a torn state is judged by when the disk was last used, never "everything"',
+    );
+    t.check(effectiveState(null, null) === null, 'no sign the disk was used: recovery is skipped');
+    const olderCopy = { clean: false, flushedAt: now - 100 };
+    t.check(
+      pickState(null, olderCopy) === olderCopy && pickState(olderCopy, { clean: false, flushedAt: now }) !== olderCopy,
+      'the newest readable copy of the state wins; an unreadable newest copy falls back to the other',
+    );
+    t.check(
+      remakeInstead(30_000, 40_000) && !remakeInstead(30_000, 100_000) && !remakeInstead(10, 20),
+      'a big disk that would lose more than half its files is made new; small ones are cleaned',
+    );
     t.check(
       attachOutcome(7, 1) === 'retry' &&
         attachOutcome(7, 5) === 'withoutDisk' &&
@@ -123,12 +150,17 @@ export const buildDiskGuestSuite: Suite = {
         attachOutcome(6, 1) === 'withoutDisk' &&
         attachOutcome(8, 1) === 'remake' &&
         attachOutcome(5, 1) === 'chkdsk' &&
-        attachOutcome(5, 1, true) === 'ready' &&
-        attachOutcome(5, 1, false) === 'remake',
+        attachOutcome(5, 1, 'fixed') === 'ready' &&
+        attachOutcome(5, 1, 'damaged') === 'remake' &&
+        attachOutcome(5, 1, 'unknown') === 'withoutDisk' &&
+        attachOutcome(9, 1) === 'retry' &&
+        attachOutcome(9, 3) === 'withoutDisk' &&
+        chkdskResult(3) === 'damaged' &&
+        chkdskResult(-1) === 'unknown',
       'an image in use is retried and never deleted; only proven damage makes it new',
     );
     t.check(
-      ![1, 2, 6, 7, 32, -1].some((c) => attachOutcome(c, 9) === 'remake'),
+      ![1, 2, 6, 7, 9, 32, -1].some((c) => attachOutcome(c, 9) === 'remake'),
       'no other answer ever remakes the image',
     );
 
@@ -180,30 +212,51 @@ export const buildDiskGuestSuite: Suite = {
       return f;
     };
     put(disk, 'Win64\\Game.dll', 'new build', 60_000);
-    put(disk, 'Win64\\Fresh.dll', 'still being written', 100);
+    put(disk, 'Win64\\Game.modules', 'new manifest', 60_000);
     put(disk, 'Win64\\Same.dll', 'same', 60_000);
     put(disk, 'Win64\\Same.dll.bdtmp-ab', 'ours', 60_000);
+    put(disk, 'Newer\\Pc.dll', 'old sandbox build', 120_000);
+    put(disk, 'Fresh\\Wip.dll', 'still being written', 100);
+    put(disk, 'Fresh\\Other.dll', 'waits with its folder', 60_000);
     put(share, 'Win64\\Game.dll', 'old build!!', 90_000);
+    put(share, 'Win64\\Game.modules', 'old manifest', 90_000);
     put(share, 'Win64\\Same.dll', 'same', 60_000);
+    put(share, 'Win64\\Left.dll.bdtmp-cd', 'leftover temp', 60_000);
+    put(share, 'Win64\\Back.dll.bdold-ef', 'the old file of a killed copy', 60_000);
+    put(share, 'Newer\\Pc.dll', 'the PC built this later', 30_000);
     const mine = put(share, 'Mine.txt', 'the owner file', 60_000);
-    const options = { quietMs: 5000, maxFiles: 100, maxCopies: 100 };
+    const options = { quietMs: 5000, maxFiles: 100, maxCopies: 100, memo: new Map<string, string>() };
     const first = await copyBack(disk, share, options);
+    const read = (rel: string): string => fs.readFileSync(path.join(share, rel), 'utf8');
     t.check(
-      first.copied === 1 && first.same === 1 && first.fresh === 1 && first.failed === 0,
-      'one changed file copied, one unchanged, one still being written',
+      first.copied === 2 && first.fresh === 1 && first.failed === 0,
+      'a folder is copied whole',
       JSON.stringify(first),
     );
-    t.equal(fs.readFileSync(path.join(share, 'Win64', 'Game.dll'), 'utf8'), 'new build', 'the share has the new file');
-    t.check(!fs.existsSync(path.join(share, 'Win64', 'Fresh.dll')), 'a file written a moment ago is not copied yet');
-    t.check(!fs.existsSync(path.join(share, 'Win64', 'Same.dll.bdtmp-ab')), 'our own temp names are never copied');
-    t.check(fs.readFileSync(mine, 'utf8') === 'the owner file', 'a file only the share has is never deleted');
+    t.equal(
+      read('Win64\\Game.dll') + '|' + read('Win64\\Game.modules'),
+      'new build|new manifest',
+      'DLL and manifest both arrive',
+    );
+    t.equal(
+      read('Newer\\Pc.dll'),
+      'the PC built this later',
+      'a share file newer than the disk file is never overwritten',
+    );
+    t.check(!fs.existsSync(path.join(share, 'Fresh')), 'a folder with a file still being written waits as a whole');
+    t.equal(
+      read('Win64\\Back.dll'),
+      'the old file of a killed copy',
+      'an old file left aside by a killed copy is put back',
+    );
     t.equal(
       fs.readdirSync(path.join(share, 'Win64')).sort(),
-      ['Game.dll', 'Same.dll'],
+      ['Back.dll', 'Game.dll', 'Game.modules', 'Same.dll'],
       'no temp or aside file is left on the share',
     );
+    t.check(fs.readFileSync(mine, 'utf8') === 'the owner file', 'a file only the share has is never deleted');
     const second = await copyBack(disk, share, options);
-    t.check(second.copied === 0 && second.same === 2, 'a second pass copies nothing', JSON.stringify(second));
+    t.check(second.copied === 0, 'a second pass copies nothing', JSON.stringify(second));
     fs.rmSync(disk, { recursive: true, force: true });
     fs.mkdirSync(disk);
     const empty = await copyBack(disk, share, options);
@@ -211,8 +264,10 @@ export const buildDiskGuestSuite: Suite = {
       empty.copied === 0 && fs.existsSync(mine) && fs.existsSync(path.join(share, 'Win64', 'Game.dll')),
       'an empty disk folder deletes nothing on the share',
     );
-    const capped = await copyBack(share, t.dir('cb-capped'), { quietMs: 0, maxFiles: 100, maxCopies: 1 });
-    t.check(capped.copied === 1 && capped.capped, 'a pass stops at its limit and says so');
+    put(disk, 'A\\a.dll', 'a', 60_000);
+    put(disk, 'B\\b.dll', 'b', 60_000);
+    const capped = await copyBack(disk, t.dir('cb-capped'), { quietMs: 0, maxFiles: 100, maxCopies: 1 });
+    t.check(capped.copied === 1 && capped.capped, 'a pass stops at its limit (between folders) and says so');
   },
 };
 
@@ -223,6 +278,11 @@ export const liveBuildDiskSuite: Suite = {
   run: (t) => {
     if (process.platform !== 'win32' || !fs.existsSync(CSC)) {
       t.skip('build disk helper (needs Windows and the .NET Framework compiler)');
+      return;
+    }
+    // Attaching a disk needs the administrator; without it nothing here can run (and nothing is left behind).
+    if (spawnSync('C:\\Windows\\System32\\fltmc.exe', [], { windowsHide: true }).status !== 0) {
+      t.skip('build disk helper (not running as the administrator)');
       return;
     }
     const tools = t.dir('bd-tools');
@@ -288,6 +348,19 @@ export const liveBuildDiskSuite: Suite = {
       t.check(helper('unbind', share).code === 0 && helper('unbind', share).code === 0, 'unbinding twice is fine');
       t.equal(fs.readdirSync(share), ['old.txt'], 'after the unbind the share folder is as it was');
       t.check(helper('backing', share).code === 4, 'a folder that is not on a shared folder has no copy-back path');
+      // A folder on a mapped (shared) folder: its real path is the vmsmb device, and it shows the same files.
+      const mapped = helper('backing', t.packageRoot);
+      if (mapped.code === 4) t.skip('backing of a mapped folder (the repository is not on a shared folder here)');
+      else {
+        const line = mapped.out.trim();
+        t.check(
+          mapped.code === 0 &&
+            line.startsWith('\\\\?\\GLOBALROOT\\Device\\vmsmb\\') &&
+            fs.existsSync(path.join(line, 'package.json')),
+          "a mapped folder's real path opens the same project files",
+          mapped.out,
+        );
+      }
     } finally {
       if (attached) helper('detach', image, mount);
       fs.rmSync(image, { force: true });

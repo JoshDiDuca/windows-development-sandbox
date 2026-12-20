@@ -6,6 +6,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Build disk, reviewed:** binds happen before the first session can build; recovery runs beside the toolchains and a dirty disk is checked in the background; the disk is flushed only after a write, with a state record that is never ahead of the data; copy back never overwrites newer files, copies each Binaries folder whole and only after a build; a slow or offline disk is never deleted; a new file is sized to leave minFreeGb free and copying pauses when the PC drive is nearly full.
+
 ## 1.38.1 (2026-12-21)
 
 - Sandboxes start again on PCs with vGPU and a large memory limit (1.38.0 asked Windows for more memory than it could map at start, and answered "not enough resources"). With vGPU the size now follows the memory free at launch (minus 6 GB); a start that Windows still refuses is retried 2 GB smaller, up to 3 times, and the size that worked is remembered. Without vGPU nothing changes.

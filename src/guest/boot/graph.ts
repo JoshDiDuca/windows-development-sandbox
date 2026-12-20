@@ -106,6 +106,17 @@ export const BOOT_TASKS = [
     writes: ['tools'],
     reads: [],
   },
+  // The build folders that need no copy move to the disk now (it needs git from the tools), so no session can build
+  // into the share first. First copies and the check of a dirty disk are the background task buildDiskBind.
+  {
+    id: 'buildDiskFast',
+    stage: 3,
+    title: 'Build folders on the disk',
+    after: ['buildDisk', 'toolchains'],
+    critical: false,
+    writes: [],
+    reads: ['buildDisk'],
+  },
   { id: 'dbCommands', stage: 3, title: 'Tool commands', after: [], critical: true, writes: ['dbBin'], reads: [] },
   {
     id: 'allowOnly',
@@ -252,7 +263,7 @@ export const BOOT_TASKS = [
       'ptyhost',
       'network',
       'audit',
-      'buildDisk',
+      'buildDiskFast',
       'hooksPreProvision',
       'desktop',
       'browserGpu',
@@ -296,8 +307,8 @@ export const BOOT_TASKS = [
   {
     id: 'buildDiskBind',
     stage: 1,
-    title: 'Build folders on the disk',
-    after: ['buildDisk'],
+    title: 'First copies to the build disk',
+    after: ['buildDiskFast'],
     critical: false,
     background: true,
     writes: [],

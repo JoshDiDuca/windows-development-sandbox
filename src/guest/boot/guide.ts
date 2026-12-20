@@ -85,8 +85,8 @@ function buildDiskLines(): string[] {
   const copy = settings.copyBinaries;
   return [
     '- Build disk: the Intermediate and Binaries folders of Unreal projects are on a local disk (`C:\\BuildDisk`, kept between sandboxes): same paths, fast, but not in the project folder on the PC' +
-      (copy ? ' (finished Binaries are copied back there after a build)' : '') +
-      '. Put files the owner must get somewhere else in the project.',
+      (copy ? ' (finished Binaries are copied back there after a build)' : ' (find them in `C:\\BuildDisk\\p`)') +
+      '. A big folder is copied to the disk once, in the background: before the first build of a big project wait until `C:\\BuildDisk\\.builddisk\\ready` exists. If a build fails oddly after a crash, the owner can run `sandbox build-disk reset` on the PC. Put files the owner must get somewhere else in the project.',
   ];
 }
 

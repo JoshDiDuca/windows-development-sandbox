@@ -11,7 +11,8 @@
 //   BuildDisk unbind <virtualRoot>                             removes that mapping
 //   BuildDisk backing <path>                                   the real folder of the share behind a path
 // Exit codes: 0 done, 1 failed, 2 refused, 4 nothing there, 5 dirty, 6 no room, 7 in use or access denied, 8 attached
-// but no usable NTFS volume. Only C:\AgentBuildDisk\build.disk and C:\BuildDisk are accepted, unless the environment
+// and proven damaged (wrong layout, no readable file system), 9 attached but the volume is slow to appear (the file is
+// kept). A new image is sized to leave minFreeGb free on the PC's drive. Only C:\AgentBuildDisk\build.disk and C:\BuildDisk are accepted, unless the environment
 // variable AGENT_BUILD_DISK_TEST is 1 (the self-test, with AGENT_BUILD_DISK_MOUNT naming its mount folder).
 using System;
 using System.Collections.Generic;
@@ -35,12 +36,15 @@ static class BuildDisk
     private const int ExitNoRoom = 6;
     private const int ExitInUse = 7;
     private const int ExitNoVolume = 8;
+    private const int ExitSlow = 9;
     private const int ErrorAccessDenied = 5;
     private const int ErrorSharingViolation = 32;
     private const int ErrorNotFound = unchecked((int)0x80070490);
     private const int ErrorAlreadyMapped = unchecked((int)0x80070057);
     private const long GiB = 1024L * 1024L * 1024L;
     private const double VolumeWaitSeconds = 15;
+    private const double ExistingVolumeWaitSeconds = 60;
+    private const long MinCreateGb = 16;
 
     private sealed class RefusedException : Exception
     {
@@ -152,17 +156,21 @@ static class BuildDisk
             throw new RefusedException(mount + " is not an empty plain folder");
         }
         bool created = false;
+        long virtualGb = maxGb;
         if (!File.Exists(image))
         {
+            // The file can grow to its virtual size and never shrinks: size it so a full disk still leaves minFreeGb free.
             long free = Volume.FreeBytes(Path.GetDirectoryName(image));
-            if (free < minFreeGb * GiB)
+            long room = (free - minFreeGb * GiB) / GiB;
+            virtualGb = Math.Min(maxGb, room);
+            if (virtualGb < Math.Min(MinCreateGb, maxGb))
             {
-                Console.WriteLine("The PC's drive has " + (free / GiB) + " GB free; the build disk needs " + minFreeGb + " GB left over.");
+                Console.WriteLine("The PC's drive has " + (free / GiB) + " GB free; the build disk needs " + minFreeGb + " GB left over and at least " + MinCreateGb + " GB of its own.");
                 return ExitNoRoom;
             }
             created = true;
         }
-        using (VirtualDisk disk = created ? VirtualDisk.Create(image, maxGb) : VirtualDisk.Open(image))
+        using (VirtualDisk disk = created ? VirtualDisk.Create(image, virtualGb) : VirtualDisk.Open(image))
         {
             if (!created)
             {
@@ -189,21 +197,37 @@ static class BuildDisk
             }
             else
             {
-                List<string> volumes = Volume.WaitFor(number, 1, TimeSpan.FromSeconds(VolumeWaitSeconds));
-                if (volumes.Count != 1 || Volume.PartitionCount(number) != 1)
+                // Only a positive sign of damage returns ExitNoVolume (the layout was read and is wrong, or the volume
+                // is readable but not NTFS). A slow or offline disk returns ExitSlow: the file is kept.
+                Volume.BringOnline(number);
+                int partitions = Volume.PartitionCount(number);
+                if (partitions != 1)
                 {
-                    Console.WriteLine("The disk has " + volumes.Count + " volumes and " + Volume.PartitionCount(number) + " partitions; one NTFS volume was expected.");
+                    Console.WriteLine("The disk has " + partitions + " partitions; exactly one was expected.");
                     return ExitNoVolume;
+                }
+                List<string> volumes = Volume.WaitFor(number, 1, TimeSpan.FromSeconds(ExistingVolumeWaitSeconds));
+                if (volumes.Count != 1)
+                {
+                    Console.WriteLine("The disk showed " + volumes.Count + " volumes after " + ExistingVolumeWaitSeconds + " s; it is kept and tried again.");
+                    return ExitSlow;
                 }
                 volume = volumes[0];
-                if (!string.Equals(Volume.FileSystemOf(volume), "NTFS", StringComparison.OrdinalIgnoreCase))
+                string fileSystem = Volume.FileSystemOf(volume);
+                if (fileSystem == "RAW")
                 {
-                    Console.WriteLine("The disk's volume is not NTFS.");
+                    Console.WriteLine("The disk's volume has no readable file system.");
                     return ExitNoVolume;
                 }
-                if (Volume.IsOfflineOrReadOnly(number))
+                if (!string.Equals(fileSystem, "NTFS", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException("Windows keeps the disk offline or read-only.");
+                    if (fileSystem.Length == 0)
+                    {
+                        Console.WriteLine("The disk's volume could not be read yet; it is kept and tried again.");
+                        return ExitSlow;
+                    }
+                    Console.WriteLine("The disk's volume is " + fileSystem + ", not NTFS.");
+                    return ExitNoVolume;
                 }
             }
             Volume.RemoveDriveLetters(volume);
@@ -216,7 +240,7 @@ static class BuildDisk
             long total;
             long freeBytes;
             Volume.Space(mount, out total, out freeBytes);
-            Console.WriteLine("{\"sizeBytes\":" + total + ",\"freeBytes\":" + freeBytes + ",\"created\":" + (created ? "true" : "false") + "}");
+            Console.WriteLine("{\"sizeBytes\":" + total + ",\"freeBytes\":" + freeBytes + ",\"virtualGb\":" + virtualGb + ",\"created\":" + (created ? "true" : "false") + "}");
             return ExitOk;
         }
     }
@@ -286,14 +310,18 @@ static class BuildDisk
         {
             return true;
         }
-        foreach (string part in lower.Split('\\'))
+        // A project may sit under a folder called Content or Config: only a .git part anywhere, or the folder itself being
+        // Source, Content or Config, is refused (the host side also checks every part below the project root).
+        string[] parts = lower.Split('\\');
+        foreach (string part in parts)
         {
-            if (part == ".git" || part == "source" || part == "content" || part == "config")
+            if (part == ".git")
             {
                 return true;
             }
         }
-        return false;
+        string leaf = parts[parts.Length - 1];
+        return leaf == "source" || leaf == "content" || leaf == "config";
     }
 
     private static int Unbind(string virtualRoot)
@@ -628,6 +656,7 @@ static class BuildDisk
         private const int LayoutHeader = 48;
         private const int PartitionEntry = 144;
         private const long Alignment = 1024 * 1024;
+        private const int ErrorUnrecognizedVolume = 1005;
         private const int FmifsHardDisk = 0xC;
         private const int FmifsDone = 0xB;
         private const uint GenericRead = 0x80000000;
@@ -834,18 +863,8 @@ static class BuildDisk
             }
         }
 
-        public static bool IsOfflineOrReadOnly(int disk)
-        {
-            using (SafeFileHandle h = OpenDisk(disk))
-            {
-                byte[] output = new byte[16];
-                Ioctl(h, IoctlDiskGetDiskAttributes, null, output, "Could not read the disk's state");
-                return (BitConverter.ToUInt64(output, 8) & (DiskAttributeOffline | DiskAttributeReadOnly)) != 0;
-            }
-        }
-
-        /// <summary>A brand-new disk: online, one GPT basic data partition over all of it.</summary>
-        public static void Partition(int disk)
+        /// <summary>Brings a disk Windows keeps offline or read-only (a SAN policy) online; the data is untouched.</summary>
+        public static void BringOnline(int disk)
         {
             using (SafeFileHandle h = OpenDisk(disk))
             {
@@ -857,8 +876,17 @@ static class BuildDisk
                     BitConverter.GetBytes(40).CopyTo(set, 0);
                     BitConverter.GetBytes(0UL).CopyTo(set, 8);
                     BitConverter.GetBytes(DiskAttributeOffline | DiskAttributeReadOnly).CopyTo(set, 16);
-                    Ioctl(h, IoctlDiskSetDiskAttributes, set, null, "Could not bring the new disk online");
+                    Ioctl(h, IoctlDiskSetDiskAttributes, set, null, "Could not bring the disk online");
                 }
+            }
+        }
+
+        /// <summary>A brand-new disk: online, one GPT basic data partition over all of it.</summary>
+        public static void Partition(int disk)
+        {
+            BringOnline(disk);
+            using (SafeFileHandle h = OpenDisk(disk))
+            {
                 byte[] create = new byte[24];
                 BitConverter.GetBytes(PartitionStyleGpt).CopyTo(create, 0);
                 Guid.NewGuid().ToByteArray().CopyTo(create, 4);
@@ -932,7 +960,8 @@ static class BuildDisk
             uint flags;
             if (!Native.GetVolumeInformationW(volume.EndsWith("\\") ? volume : volume + "\\", name, (uint)name.Capacity, out serial, out max, out flags, fs, (uint)fs.Capacity))
             {
-                return "";
+                // ERROR_UNRECOGNIZED_VOLUME: Windows read the volume and found no file system it knows.
+                return Marshal.GetLastWin32Error() == ErrorUnrecognizedVolume ? "RAW" : "";
             }
             return fs.ToString();
         }

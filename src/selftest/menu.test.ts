@@ -75,6 +75,7 @@ const WIDTHS = [120, 80, 40];
 
 export const menuSuite: Suite = {
   name: 'menu',
+  covers: ['src/cli/menu/settings/index.ts'], // a barrel nothing imports
   title: 'menu tabs, key bar, dialogs and unsaved changes',
   run: async (t) => {
     t.section('key bar');

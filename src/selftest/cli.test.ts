@@ -24,6 +24,8 @@ import type { Suite } from './support/suite.js';
 
 export const cliSuite: Suite = {
   name: 'cli',
+  runsEntries: ['src/bin/sandbox.ts'],
+  covers: ['native/**', 'hooks/**', 'config.example.json', 'src/api.ts'],
   title: 'command manifest, argument parser, menu helpers, settings screen',
   run: async (t) => {
     t.section('manifest and parser');

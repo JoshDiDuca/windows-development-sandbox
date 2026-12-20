@@ -41,6 +41,7 @@ const BAD_SCRIPT = [
 
 export const powershellVariablesSuite: Suite = {
   name: 'ps-variables',
+  covers: ['**/*.ps1', 'scripts/check-variables.ps1'],
   title: 'PowerShell scripts: no automatic-variable, case or scope collisions',
   run: (t) => {
     const checker = path.join(t.packageRoot, 'scripts', 'check-variables.ps1');

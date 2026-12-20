@@ -17,6 +17,15 @@ import type { Suite } from './support/suite.js';
 
 export const guestBootSuite: Suite = {
   name: 'guest-boot',
+  runsEntries: ['src/guest/entries/main.ts'],
+  covers: [
+    'sandbox/boot/**',
+    'sandbox/scripts/**',
+    'sandbox/csharp/MemGov.cs',
+    'src/guest/entries/db.ts',
+    'src/guest/entries/tool.ts',
+    'src/guest/databases/sbx-db.ts',
+  ],
   title: 'guest boot in dry-run mode (provisioning, Claude state, git policy)',
   run: async (t, f) => {
     // Bun and uv are "auto" by default; pinned on here so their steps are exercised.

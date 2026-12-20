@@ -79,6 +79,8 @@ class FakeBind implements BindPort {
 
 export const liveFoldersSuite: Suite = {
   name: 'live-folders',
+  runsEntries: ['src/guest/entries/daemon.ts'],
+  covers: ['sandbox/csharp/BindMount.cs', 'native/csharp/HcsHost/**', 'native/scripts/hcs-live-share.ps1'],
   title:
     'live folders through HCS (alpha): signed requests, guest handler, LiveFolders, mapper order, HcsHost refusals',
   timeoutMs: 240000,

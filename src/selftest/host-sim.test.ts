@@ -76,6 +76,9 @@ const COMMANDS: Command[] = [
 
 export const hostSimSuite: Suite = {
   name: 'host-sim',
+  lane: 'timing', // counts real time across 30 processes
+  runsEntries: ['src/bin/sandbox.ts'],
+  covers: ['native/**', 'hooks/**', 'config.example.json'],
   title: 'every command run as its own process on a simulated host PC',
   timeoutMs: 300000,
   run: async (t, f) => {

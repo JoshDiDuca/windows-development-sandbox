@@ -151,6 +151,7 @@ const ENDPOINT = { port: 9222, path: '/devtools/browser/0b1c2d3e-aaaa-bbbb-cccc-
 
 export const agentsWebSuite: Suite = {
   name: 'agents-web',
+  covers: ['web/**'],
   title: 'Perplexity and computer-use tools: the two sign-ins, DevTools client, Codex config, catalogue, signer',
   run: async (t, f) => {
     t.section('the perplexity and comet kinds');

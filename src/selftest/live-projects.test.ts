@@ -12,6 +12,8 @@ import type { Suite } from './support/suite.js';
 
 export const liveProjectsSuite: Suite = {
   name: 'live-projects',
+  runsEntries: ['src/guest/entries/daemon.ts'],
+  covers: ['sandbox/csharp/**', 'sandbox/scripts/**'],
   title: 'live: two projects, several sessions, several viewers',
   live: true,
   timeoutMs: 480000,

@@ -11,6 +11,8 @@ import type { Suite } from './support/suite.js';
 
 export const liveDaemonSuite: Suite = {
   name: 'live-daemon',
+  runsEntries: ['src/guest/entries/daemon.ts'],
+  covers: ['sandbox/csharp/**', 'sandbox/scripts/**'],
   title: 'live: session daemon + ptyhost (start, attach, viewers, exec, a killed ptyhost, restart, exit)',
   live: true,
   timeoutMs: 360000,

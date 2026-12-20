@@ -89,6 +89,8 @@ const conptyDll = (): string | null => {
 
 export const liveTerminalSuite: Suite = {
   name: 'live-terminal',
+  runsEntries: ['src/guest/entries/daemon.ts', 'src/guest/entries/view.ts'],
+  covers: ['sandbox/csharp/PtyHost.cs', 'sandbox/csharp/VtInput.cs', 'sandbox/csharp/JobRun.cs'],
   title: 'live: the viewer/attach client in a terminal (mouse clicks and wheel, keys, scrolling lines, late viewers)',
   live: true,
   timeoutMs: 300000,

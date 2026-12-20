@@ -105,7 +105,12 @@ export async function main(rawArgv: string[], preset: Preset = {}): Promise<numb
   }
   // Loaded only when asked for: normal commands never load test code.
   if (options.command === 'self-test')
-    return (await import('../selftest/index.js')).selfTest(PACKAGE_ROOT, options.positionals);
+    return (await import('../selftest/index.js')).selfTest(PACKAGE_ROOT, options.positionals, {
+      affected: options.raw.affected === true,
+      base: typeof options.raw.base === 'string' ? options.raw.base : undefined,
+      serial: options.raw.serial === true,
+      verbose: options.raw.verbose === true,
+    });
   // repair must run even when the config file is broken (createContext would refuse it).
   if (options.command === 'repair') {
     keepInHistory(typed, []);

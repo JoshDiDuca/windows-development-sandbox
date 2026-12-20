@@ -92,6 +92,7 @@ function context(t: Harness): Context {
 
 export const menuPerfSuite: Suite = {
   name: 'menu-perf',
+  lane: 'timing', // measures real time between keys and draws
   title: 'menu speed: no child process on a key or a draw, diff rendering, slow loads',
   run: async (t) => {
     t.section('the terminal writes only what changed');

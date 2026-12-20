@@ -46,7 +46,51 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
   runtime's side effects. It also checks that the commands in `dist/bin` are bundled.
 - The `menu-perf` suite keeps the menu quick: no key or draw runs a program, the first screen does not wait for the
   process list, a key is drawn at once, Esc is not held back, and an idle menu writes nothing.
-- Slowest suites: `host-sim` (every command as its own Node process, two at a time), then the live ones.
+- **Cost rule:** a process start is 1-2 s (PowerShell), so a check that starts one is expensive. Start processes
+  through `support/spawn.ts` (`runProcess`, `runPowerShellFile`, `inParallel`, at most `PS_AT_ONCE` = 6 at a time),
+  never `spawnSync` in a loop and never a fixed sleep.
+- **What not to test:** wording or help text, plain wiring (a flag reaching a function), constants, what TypeScript, zod
+  or ESLint already enforce, the same rule again in another suite, that a `.ps1` parses (ps-variables parses every
+  script). Test critical (security, hostile guest input, secrets, data loss, layout boundaries), important or tricky
+  logic (parsers, state machines, concurrency, path and permission rules): one check per rule.
+
+### How the runner works
+
+`npm test` builds (tsc is incremental, so a warm build is quick), then runs the suites in lanes, each lane one child
+process (`self-test --serial a,b,c`) of this CLI:
+
+- **pool**: every suite without a `lane`, cut into up to 3 buckets (longest first, by the seconds of the last run in
+  `%TEMP%\agent-sandbox-test-cache\timings.json`). `SANDBOX_TEST_WORKERS=1..8` sets the number of buckets.
+- **timing** (`lane: 'timing'`: host-sim, menu-perf, web, remote) and **live** (`live: true` or `lane: 'live'`):
+  one suite at a time. They run alongside the pool on 8+ cores, otherwise after it (and always after it on GitHub).
+- The parent prints one line per finished suite, then the full output of failed suites only, then the usual summary and
+  `ALL TESTS PASSED`. `--verbose` also prints every passing suite's output. The whole output is in
+  `%TEMP%\agent-sandbox-test-logs\<time>.log` (last 5 kept).
+- A live or timing suite that fails is re-run once, alone. If it passes, the summary says `ok (passed on re-run)` and
+  prints `FLAKY: <suite> failed once and passed alone`: that is a pass, but report it.
+- `--serial` runs everything in one process, as before. A run of one suite (`npm test -- config`) is in-process too.
+
+`npm test -- --affected` (also `npm run test:affected`) runs only the suites a change can reach: the changes since the
+merge-base with master (`--base <ref>` changes that), plus uncommitted and new files. It prints its decision first and
+ends with `ALL TESTS PASSED (affected: N of M suites)`. The rules (`runner/affected.ts`):
+
+1. `package.json`, tsconfig, the bundle scripts, `selftest/index.ts` or `selftest/runner/**` changed: everything.
+2. Always: layout, test-guard, hostile-input, secrets, test-runner.
+3. A changed `src/**/*.ts`: every suite whose import closure (static and dynamic, from `dist`) holds it. A suite that
+   runs a bundle as a process lists the bundle's source entry in `runsEntries` (e.g. `src/guest/entries/daemon.ts`).
+4. A changed path matched by a suite's `covers` (a path prefix, or a glob with `*` and `**`): for files that are not
+   TypeScript, such as the C# and `.ps1` a suite runs. New C# or `.ps1` a suite starts: add it to `covers`.
+5. A changed non-TypeScript file whose name (5+ letters, no extension) appears in a suite's source selects that suite.
+6. Documents, `.github`, lint and ignore files: nothing beyond rule 2.
+7. Any other file: everything, with "not mapped to a suite".
+
+The `test-runner` suite fails when a source file is reached by no suite or `covers`, so the map cannot rot silently.
+Known gap: a `covers` entry that is too narrow can send a file to the wrong suite; the full `npm test` before each
+release catches that.
+
+With `SANDBOX_TEST_SLOT=1`, `npm test` first takes a heavy slot (`%TEMP%\wsbx-heavy-1.lock` / `-2.lock`, the same
+folders agents use by hand) and releases it at the end; a slot whose owner process is gone, or that is older than 45
+minutes (20 without an owner record), is taken over. It is off by default.
 
 ## Build
 

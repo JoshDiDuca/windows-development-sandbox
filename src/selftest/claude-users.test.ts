@@ -15,6 +15,7 @@ const TOKEN = 'sk-ant-oat01-abcdef';
 
 export const claudeUsersSuite: Suite = {
   name: 'claude-users',
+  covers: ['src/guest/entries/claude-user.ts', 'src/guest/agents/claude-user.ts'],
   title: 'claude-user: saved Claude accounts and their commands',
   run: (t) => {
     const dir = t.at('claude-users');

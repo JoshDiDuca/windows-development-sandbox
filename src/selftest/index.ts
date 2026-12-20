@@ -11,6 +11,10 @@ import { createFixtures } from './support/fixtures.js';
 import { createHarness, type RunningHarness } from './support/harness.js';
 import { liveTestsAvailable } from './support/live.js';
 import type { Suite } from './support/suite.js';
+import { changedFiles, describeSelection, loadReach, selectSuites } from './runner/affected.js';
+import { runWithLanes, printSummaryRows } from './runner/lanes-run.js';
+import { workerCount } from './runner/lanes.js';
+import { doneMarker, suiteMarker } from './runner/markers.js';
 import { accountsSuite } from './accounts.test.js';
 import { serviceAccountsSuite } from './service-accounts.test.js';
 import { persistedInstallsSuite } from './persisted-installs.test.js';
@@ -95,6 +99,7 @@ import { layoutSuite } from './layout.test.js';
 import { menuSuite } from './menu.test.js';
 import { menuPerfSuite } from './menu-perf.test.js';
 import { resumeSuite } from './resume.test.js';
+import { testRunnerSuite } from './test-runner.test.js';
 
 /** Every suite, in the order they run. The live ones come last: they are the slowest and need Windows. */
 export const SUITES: Suite[] = [
@@ -146,6 +151,7 @@ export const SUITES: Suite[] = [
   testGuardSuite,
   // pure helpers and the command line
   layoutSuite,
+  testRunnerSuite,
   bootRunnerSuite,
   bootConsoleSuite,
   toolchainsSuite,
@@ -204,6 +210,9 @@ interface Result {
   note?: string;
 }
 
+/** A lane child of the parallel runner (runner/lanes-run.ts): prints markers around each suite and no summary. */
+const LANE_MODE = process.env.AGENT_SANDBOX_TEST_LANE === '1';
+
 const withDeadline = async <T>(work: Promise<T>, ms: number, what: string): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -221,6 +230,7 @@ const runSuite = async (suite: Suite, t: RunningHarness, f: ReturnType<typeof cr
   const failedBefore = t.failures();
   const started = Date.now();
   let note: string | undefined;
+  if (LANE_MODE) console.log(suiteMarker(suite.name));
   if (suite.live && !liveTestsAvailable()) {
     t.section(suite.name);
     t.skip(suite.title + ' (needs Windows with the .NET Framework compiler)');
@@ -236,44 +246,15 @@ const runSuite = async (suite: Suite, t: RunningHarness, f: ReturnType<typeof cr
       );
     }
   }
-  return {
+  const result: Result = {
     suite,
     checks: t.checks() - checksBefore,
     failed: t.failures() - failedBefore,
     seconds: (Date.now() - started) / 1000,
     note,
   };
-};
-
-const printSummary = (results: Result[]): void => {
-  const width = Math.max(...results.map((r) => r.suite.name.length));
-  console.log('\n\x1b[36m-- summary\x1b[0m');
-  for (const r of results) {
-    const state = r.note ?? (r.failed ? r.failed + ' FAILED' : 'ok');
-    console.log(
-      '  ' +
-        r.suite.name.padEnd(width) +
-        '  ' +
-        String(r.checks).padStart(4) +
-        ' checks  ' +
-        r.seconds.toFixed(1).padStart(6) +
-        ' s  ' +
-        state,
-    );
-  }
-  const total = results.reduce((sum, r) => sum + r.checks, 0);
-  console.log(
-    '  ' +
-      'total'.padEnd(width) +
-      '  ' +
-      String(total).padStart(4) +
-      ' checks  ' +
-      results
-        .reduce((sum, r) => sum + r.seconds, 0)
-        .toFixed(1)
-        .padStart(6) +
-      ' s',
-  );
+  if (LANE_MODE) console.log(doneMarker(suite.name, result.checks, result.failed, result.seconds, note));
+  return result;
 };
 
 /** Resolves "a,b" / ["a", "b"] to suites; throws with the list of valid names for an unknown one. */
@@ -289,7 +270,22 @@ export function pickSuites(names: string[]): Suite[] {
   return SUITES.filter((s) => wanted.includes(s.name));
 }
 
-export async function selfTest(packageRoot: string, suiteNames: string[] = []): Promise<number> {
+export interface SelfTestOptions {
+  /** Only the suites this change can reach (runner/affected.ts). */
+  affected?: boolean;
+  /** `affected`: compare with this ref (default: the merge-base with master). */
+  base?: string;
+  /** One suite after another in this process, as before. */
+  serial?: boolean;
+  /** Print every suite's output, not only failed ones. */
+  verbose?: boolean;
+}
+
+export async function selfTest(
+  packageRoot: string,
+  suiteNames: string[] = [],
+  options: SelfTestOptions = {},
+): Promise<number> {
   if (!onThrowawayMachine()) {
     console.error(
       "The self-test only runs inside a Windows Sandbox, so it can never change this PC.\nRun it there: `sandbox start` in this folder, then `npm test` in the sandbox's terminal.",
@@ -302,6 +298,23 @@ export async function selfTest(packageRoot: string, suiteNames: string[] = []): 
   } catch (e) {
     console.error(errMsg(e));
     return 1;
+  }
+  let scope: string | null = null;
+  if (options.affected) {
+    const changed = await changedFiles(packageRoot, options.base);
+    if (typeof changed === 'string') {
+      console.log('everything: ' + changed);
+    } else {
+      const sel = selectSuites(changed.files, chosen, loadReach(packageRoot, chosen));
+      console.log(describeSelection(sel, chosen.length, changed.base));
+      chosen = chosen.filter((s) => sel.suites.includes(s.name));
+      if (!sel.everything) scope = 'affected: ' + chosen.length + ' of ' + SUITES.length + ' suites';
+    }
+  }
+  if (chosen.length > 1 && !options.serial && !LANE_MODE) {
+    // Each lane is a child process that runs this function again with --serial.
+    process.env.AGENT_SANDBOX_SELFTEST = '1';
+    return runWithLanes(chosen, { workers: workerCount(), scope, verbose: options.verbose === true });
   }
   // Defence in depth (shared/test-guard.ts): with this set, host code refuses outward actions and writes outside temp.
   process.env.AGENT_SANDBOX_SELFTEST = '1';
@@ -334,8 +347,20 @@ export async function selfTest(packageRoot: string, suiteNames: string[] = []): 
     else process.env.WINDIR = saved.windir;
     t.dispose();
   }
-  if (results.length > 1) printSummary(results);
+  if (results.length > 1 && !LANE_MODE)
+    printSummaryRows(
+      results.map((r) => ({
+        name: r.suite.name,
+        checks: r.checks,
+        failed: r.failed,
+        seconds: r.seconds,
+        note: r.note,
+      })),
+    );
   const failures = t.failures();
-  console.log(failures === 0 ? '\nALL TESTS PASSED' : '\n' + failures + ' TEST(S) FAILED');
+  if (!LANE_MODE) {
+    const tail = scope ? ' (' + scope + ')' : '';
+    console.log(failures === 0 ? '\nALL TESTS PASSED' + tail : '\n' + failures + ' TEST(S) FAILED' + tail);
+  }
   return failures === 0 ? 0 : 1;
 }

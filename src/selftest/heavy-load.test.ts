@@ -119,6 +119,8 @@ const pc = (over: Partial<HostMemory> = {}): HostMemory => ({
 
 export const heavyLoadSuite: Suite = {
   name: 'heavy-load',
+  runsEntries: ['src/guest/entries/main.ts'],
+  covers: ['sandbox/boot/**', 'sandbox/scripts/**', 'sandbox/csharp/MemGov.cs'],
   title: 'heavy load: memory sizing, agent memory limit, governor, watchdog, crash report',
   run: async (t, f) => {
     t.section('auto memory is stable across free-memory variation and respects total limits');

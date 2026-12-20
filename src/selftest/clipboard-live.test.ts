@@ -53,6 +53,7 @@ class Helper {
 
 export const clipboardLiveSuite: Suite = {
   name: 'clipboard-live',
+  covers: ['sandbox/csharp/Clipboard*.cs'],
   title: 'live: the clipboard bridge helper reads, writes and marks the real clipboard (never with rdpclip running)',
   live: true,
   timeoutMs: 120000,

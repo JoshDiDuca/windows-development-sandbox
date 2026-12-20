@@ -94,7 +94,7 @@ const NODE_GLOBALS = Object.fromEntries(
 );
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', 'schemas/**', 'hooks/**', 'sandbox/templates/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'schemas/**', 'hooks/**', 'sandbox/templates/**', '.worktrees/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['scripts/**/*.mjs', '*.mjs'], languageOptions: { globals: NODE_GLOBALS } },

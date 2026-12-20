@@ -15,6 +15,7 @@ import type { Suite } from './support/suite.js';
 
 export const agentCommandsSuite: Suite = {
   name: 'agent-commands',
+  covers: ['src/guest/entries/agent.ts', 'src/guest/agents/sbx-agent.ts'], // not run as a process here
   title: 'agent commands: claude, codex ... forwarded into a hidden sandbox',
   run: async (t) => {
     const storage = t.at('agent-cmd-storage');

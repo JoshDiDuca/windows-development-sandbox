@@ -175,6 +175,8 @@ const session = (id: string, attach?: SessionStatus['attach']): SessionStatus =>
 
 export const webSuite: Suite = {
   name: 'web',
+  lane: 'timing', // real timers and sockets
+  covers: ['web/**'],
   title: 'web UI server: login, Host / Origin / CSRF checks, static files, sessions, terminal bridge',
   run: async (t) => {
     t.section('the token and the cookie');

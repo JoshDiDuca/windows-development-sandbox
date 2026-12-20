@@ -119,6 +119,9 @@ function syntheticDump(options: DumpOptions = {}): Buffer {
 
 export const vmCrashSuite: Suite = {
   name: 'vm-crash',
+  lane: 'live', // starts real processes (dump settings, memory governor)
+  runsEntries: ['src/guest/entries/daemon.ts'],
+  covers: ['native/scripts/set-vm-crash-dumps.ps1', 'sandbox/csharp/MemGov.cs', 'sandbox/csharp/JobRun.cs'],
   title: "A crash of the sandbox's VM: Windows release, crash dumps, reading a minidump, the report lines",
   run: async (t) => {
     t.section('the Windows release table');

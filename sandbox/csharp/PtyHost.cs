@@ -62,7 +62,7 @@ static class PtyHost
         };
         try
         {
-            ClientHub hub = new ClientHub(Encoding.UTF8.GetBytes(args[1]), short.Parse(args[2]), short.Parse(args[3]));
+            ClientHub hub = new ClientHub(Encoding.UTF8.GetBytes(args[1]), short.Parse(args[2]), short.Parse(args[3]), log);
             SessionHost host = new SessionHost(hub, log, args[5], args.Length > 6 && args[6].Length > 0 ? args[6] : args[5]);
             new Listener(int.Parse(args[0]), hub, host, log).Start();
             NoticeWatch notices = new NoticeWatch(hub);
@@ -469,9 +469,11 @@ sealed class ClientHub
     private short rows;
     /// <summary>DECSET / DECRST parser, kept across chunks: 0 text, 1 after ESC, 2 after ESC[, 3 in ESC[? parameters.</summary>
     private int modeState;
+    private readonly Log log;
 
-    public ClientHub(byte[] token, short cols, short rows)
+    public ClientHub(byte[] token, short cols, short rows, Log log)
     {
+        this.log = log;
         this.token = token;
         this.cols = cols;
         this.rows = rows;
@@ -993,7 +995,18 @@ sealed class ClientHub
     private void Drop(Client client)
     {
         Retire(client);
-        ThreadPool.QueueUserWorkItem(delegate { Kill(client); });
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            // An exception on a pool thread ends the whole process on .NET 4.
+            try
+            {
+                Kill(client);
+            }
+            catch (Exception e)
+            {
+                log.Write("drop: " + e);
+            }
+        });
     }
 }
 

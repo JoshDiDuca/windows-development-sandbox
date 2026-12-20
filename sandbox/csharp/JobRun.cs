@@ -266,8 +266,9 @@ static class JobRun
             }
             else
             {
-                int space = line.IndexOf(' ');
-                at = space < 0 ? line.Length : space;
+                // The line does not start with our own path (a short 8.3 name, another case): guessing would run the
+                // wrong program, so there is no command and the usage is printed.
+                at = line.Length;
             }
         }
         while (at < line.Length && (line[at] == ' ' || line[at] == '\t'))

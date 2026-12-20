@@ -4,6 +4,7 @@
 // only their own chunks.
 import fs from 'node:fs';
 import path from 'node:path';
+import { AUTO_TOOLCHAINS, type AutoToolchain } from '../core/detect/toolchains.js';
 import type { Suite } from './support/suite.js';
 
 interface Module {
@@ -51,6 +52,40 @@ const PURE_GUEST = [
   'guest/toolchains/native/vs-persist.js',
 ];
 const SIDE_EFFECTS = ['guest/runtime/session.js', 'guest/runtime/log.js'];
+
+/** The step of guest/toolchains/plan.ts that installs each "auto" toolchain (no stub: every toolchain has one). */
+const STEP_OF: Readonly<Record<AutoToolchain, string>> = {
+  python: 'Python',
+  rust: 'Rust',
+  msvc: 'MSVC',
+  unreal: 'Unreal',
+  unity: 'Unity',
+  godot: 'Godot',
+  steam: 'Steam',
+  fivem: 'FiveM server',
+  dart: 'Dart',
+  cpp: 'C/C++',
+  go: 'Go',
+  java: 'Java',
+  ruby: 'Ruby',
+  php: 'PHP',
+  dotnet: '.NET',
+  deno: 'Deno',
+  pwsh: 'PowerShell 7',
+  bun: 'Bun',
+  uv: 'uv',
+  vscode: 'VS Code',
+};
+
+/** Words that say a feature is not written yet; none may be in code that runs (comments are left out). */
+const STUB_WORDS = /notAvailableYet|not available yet|in a later version/i;
+
+/** The TypeScript files under a folder (recursively), as paths relative to it. */
+const sourceFiles = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
+    .map((f) => f.split(path.sep).join('/'));
 
 const readModules = (dist: string): Map<string, Module> => {
   const files = fs
@@ -203,6 +238,29 @@ export const layoutSuite: Suite = {
           .map((d) => f + ' -> ' + d),
       );
     t.check(!intoApp.length, 'below the CLI only host code uses the shared core, and only its kernel', list(intoApp));
+
+    t.section('no stub features');
+    const src = path.join(t.packageRoot, 'src');
+    const stubs = sourceFiles(src)
+      .filter((f) => !f.startsWith('selftest/'))
+      .flatMap((f) =>
+        fs
+          .readFileSync(path.join(src, f), 'utf8')
+          .split(/\r?\n/)
+          .map((line, i) => ({ f, i, text: line.trim() }))
+          .filter(({ text }) => !text.startsWith('//') && !text.startsWith('*') && !text.startsWith('/*'))
+          .filter(({ text }) => STUB_WORDS.test(text))
+          .map(({ f: file, i }) => file + ':' + String(i + 1)),
+      );
+    t.check(!stubs.length, 'no code says a feature is "not available yet" or "in a later version"', list(stubs));
+    const plan = fs.readFileSync(path.join(src, 'guest', 'toolchains', 'plan.ts'), 'utf8');
+    const stepNames = new Set([...plan.matchAll(/\bname: '([^']+)'/g)].map((m) => m[1]));
+    const withoutStep = AUTO_TOOLCHAINS.filter((name) => !stepNames.has(STEP_OF[name]));
+    t.check(
+      !withoutStep.length && Object.keys(STEP_OF).length === AUTO_TOOLCHAINS.length,
+      'every "auto" toolchain has a step in the toolchain plan',
+      withoutStep.join(', '),
+    );
 
     t.section('the commands');
     // Loading the CLI as hundreds of modules took most of a second before anything was shown (scripts/bundle.mjs).

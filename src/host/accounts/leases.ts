@@ -16,8 +16,21 @@ const LeaseSchema = z.object({
   /** The fingerprint of what was handed over (null: nothing saved yet). */
   delivered: z.string().max(128).nullable(),
 });
-/** Room for one lease per kind, plus one per data set for the kinds several sandboxes share. */
-const LeasesSchema = z.object({ leases: z.array(LeaseSchema).max(SERVICE_KINDS.length * 64) });
+/**
+ * Room for one lease per kind, plus one per data set for the kinds several sandboxes share. An entry that is not a
+ * valid lease (a kind this version no longer has) is skipped, so one old entry never hides the others.
+ */
+const LeasesSchema = z.object({
+  leases: z
+    .array(z.unknown())
+    .max(SERVICE_KINDS.length * 64)
+    .transform((entries) =>
+      entries.flatMap((entry) => {
+        const lease = LeaseSchema.safeParse(entry);
+        return lease.success ? [lease.data] : [];
+      }),
+    ),
+});
 
 export type Lease = Readonly<z.output<typeof LeaseSchema>>;
 export type ClaimResult = { ok: true } | { ok: false; heldBy: string };

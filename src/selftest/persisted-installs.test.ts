@@ -40,9 +40,6 @@ import {
 import { freeBytesAt } from '../shared/io/disk.js';
 import { SIGNERS, signerMatches } from '../shared/signer.js';
 import { decideToolchains } from '../core/detect/toolchains.js';
-import { NOT_READY } from '../shared/readiness.js';
-import { ConfigFile } from '../app/features/settings/settings-file.js';
-import { settingsOf } from '../app/features/settings/settings-rows.js';
 import { collectDataEntries } from '../cli/services/data-collect.js';
 import type { Suite } from './support/suite.js';
 
@@ -179,18 +176,16 @@ export const persistedInstallsSuite: Suite = {
     t.section('which Visual Studio');
     const tc = structuredClone(DEFAULTS.toolchains);
     t.equal(visualStudioWanted(tc), null, 'no toolchain that needs it: none');
-    tc.flutter.enabled = true;
-    tc.flutter.windowsDesktop = true;
+    tc.unity.enabled = true;
+    tc.unity.modules = ['windows-il2cpp'];
     const tools1 = visualStudioWanted(tc);
     t.check(
       tools1?.product === 'buildtools' &&
         BUILD_TOOLS_COMPONENTS.every((c) => tools1.components.includes(c)) &&
         tools1.licence === 'toolchains.msvc.acceptLicense' &&
         !tools1.accepted,
-      "Flutter desktop: the Build Tools' C++ parts, under the MSVC licence setting",
+      "Unity's Windows IL2CPP: the Build Tools' C++ parts, under the MSVC licence setting",
     );
-    tc.unity.enabled = true;
-    tc.unity.modules = ['windows-il2cpp'];
     tc.unreal.enabled = true;
     tc.unreal.acceptLicense = true;
     tc.unreal.components = ['Microsoft.VisualStudio.Component.VC.Llvm.Clang'];
@@ -198,7 +193,7 @@ export const persistedInstallsSuite: Suite = {
     t.check(
       all?.product === 'community' &&
         all.accepted &&
-        all.for.join() === 'unreal,flutter,unity' &&
+        all.for.join() === 'unreal,unity' &&
         UNREAL_COMPONENTS.every((c) => all.components.includes(c)) &&
         all.components.includes('Microsoft.VisualStudio.Component.VC.Llvm.Clang'),
       'with Unreal: one Community install serves all of them',
@@ -209,12 +204,12 @@ export const persistedInstallsSuite: Suite = {
     const bt = visualStudioWanted(tc);
     t.check(
       bt?.product === 'buildtools' &&
-        bt.for.join() === 'unreal,flutter,unity' &&
+        bt.for.join() === 'unreal,unity' &&
         bt.licence === 'toolchains.unreal.acceptLicense' &&
         UNREAL_BUILD_TOOLS_COMPONENTS.every((c) => bt.components.includes(c)) &&
         BUILD_TOOLS_COMPONENTS.every((c) => bt.components.includes(c)) &&
         bt.components.includes('Microsoft.VisualStudio.Component.VC.Llvm.Clang'),
-      '"buildtools": the Build Tools with what UnrealBuildTool needs, shared with Flutter and Unity',
+      '"buildtools": the Build Tools with what UnrealBuildTool needs, shared with Unity',
     );
     t.equal(
       DEFAULTS.toolchains.unreal.visualStudio,
@@ -488,22 +483,6 @@ export const persistedInstallsSuite: Suite = {
         signerMatches(msSig, { subject: ['^CN=Microsoft'], issuer: ['code signing'] }) &&
         !signerMatches(msSig, { subject: ['^CN=Microsoft'], issuer: ['nobody'] }),
       'a signer matches by subject (and issuer when named), never an empty or unsigned file',
-    );
-
-    t.section('not ready yet');
-    const everything = structuredClone(on);
-    for (const name of NOT_READY.toolchains) (everything[name] as { enabled: boolean | 'auto' }).enabled = 'auto';
-    const found = decideToolchains(everything, ['ProjectVersion.txt', 'project.godot', 'fxmanifest.lua'], ['unity']);
-    t.check(
-      NOT_READY.toolchains.every((n) => !found[n].on),
-      '"auto" never turns on a toolchain that is not written yet, whatever the project holds',
-    );
-    const shown = settingsOf(ConfigFile.user(t.at('settings', 'config.json'))).map((r) => r.key.join('.'));
-    t.check(
-      !shown.some((k) => /^toolchains\.(android|flutter|reactNative)\./.test(k)) &&
-        shown.includes('toolchains.unreal.visualStudio') &&
-        shown.some((k) => k.startsWith('toolchains.fivem.')),
-      'settings do not list the toolchains that are not written yet',
     );
   },
 };

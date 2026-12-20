@@ -1,7 +1,7 @@
 // Which Visual Studio this sandbox needs, from every toolchain that needs one: Unreal (Community with the C++ game
-// workload, or with toolchains.unreal.visualStudio = "buildtools" the Build Tools' C++ parts), Flutter's Windows
-// desktop builds and Unity's Windows IL2CPP builds (the Build Tools' C++ parts). Pure: no runtime, so the self-test
-// loads it. Community holds everything the Build Tools would add, so one install serves all of them.
+// workload, or with toolchains.unreal.visualStudio = "buildtools" the Build Tools' C++ parts) and Unity's Windows
+// IL2CPP builds (the Build Tools' C++ parts). Pure: no runtime, so the self-test loads it. Community holds everything
+// the Build Tools would add, so one install serves both of them.
 import type { Toolchains } from '../../../core/types.js';
 
 /**
@@ -20,7 +20,7 @@ export const UNREAL_COMPONENTS = [
   'Component.Unreal',
 ] as const;
 
-/** The Build Tools' C++ desktop parts: MSVC v143 and a Windows 11 SDK (Flutter desktop, Unity IL2CPP). */
+/** The Build Tools' C++ desktop parts: MSVC v143 and a Windows 11 SDK (Unity IL2CPP). */
 export const BUILD_TOOLS_COMPONENTS = [
   'Microsoft.VisualStudio.Workload.VCTools',
   'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
@@ -40,7 +40,7 @@ export const UNREAL_BUILD_TOOLS_COMPONENTS = [
 export interface VsRequest {
   readonly product: 'community' | 'buildtools';
   readonly components: readonly string[];
-  /** Who asks for it (for messages): unreal, flutter, unity. */
+  /** Who asks for it (for messages): unreal, unity. */
   readonly for: readonly string[];
   /** The licence setting that must be on (toolchains.unreal.acceptLicense or toolchains.msvc.acceptLicense). */
   readonly licence: string;
@@ -55,9 +55,8 @@ export function visualStudioWanted(
   on: (setting: boolean | 'auto', name: string) => boolean = isOn,
 ): VsRequest | null {
   const unreal = on(t.unreal.enabled, 'unreal');
-  const flutter = on(t.flutter.enabled, 'flutter') && t.flutter.windowsDesktop;
   const unity = on(t.unity.enabled, 'unity') && t.unity.modules.includes('windows-il2cpp');
-  const users = [...(unreal ? ['unreal'] : []), ...(flutter ? ['flutter'] : []), ...(unity ? ['unity'] : [])];
+  const users = [...(unreal ? ['unreal'] : []), ...(unity ? ['unity'] : [])];
   if (!users.length) return null;
   if (unreal) {
     const full = t.unreal.visualStudio === 'full';

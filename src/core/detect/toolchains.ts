@@ -2,7 +2,6 @@
 // a language is installed when the project uses it, and a folder that is no project yet gets the languages this PC has.
 // Pure: file names and the PC's languages in, decisions out.
 import type { Toolchains } from '../types.js';
-import { isToolchainReady } from '../../shared/readiness.js';
 import { projectUses } from './versions.js';
 
 /** Files that show a project uses a language (looked for in the workspace and one folder down). */
@@ -26,12 +25,8 @@ export const MARKERS = {
   godot: ['project.godot'],
   steam: ['steam_appid.txt', 'steam_api64.dll', 'steam_api.dll'],
   fivem: ['fxmanifest.lua', '__resource.lua'],
-  // Decided from file contents (host/launch/hints): Gradle's com.android plugin, an AndroidManifest.xml deeper down,
-  // <UseMaui>, a pubspec's flutter: section, react-native / expo in package.json.
-  android: [],
-  flutter: [],
+  // Decided from file contents (host/launch/hints): a pubspec.yaml that is not a Flutter one.
   dart: [],
-  reactNative: [],
   cpp: [
     'CMakeLists.txt',
     'Makefile',
@@ -78,7 +73,7 @@ export const AUTO_TOOLCHAINS = Object.keys(MARKERS) as AutoToolchain[];
  * Toolchains that come under licence terms and are big downloads (1-60 GB): "auto" installs them only once you accept
  * the licence (toolchains.<name>.acceptLicense). A project file can never accept one for you (local-config policy).
  */
-export const LICENSED_TOOLCHAINS = ['msvc', 'unreal', 'unity', 'fivem', 'android'] as const;
+export const LICENSED_TOOLCHAINS = ['msvc', 'unreal', 'unity', 'fivem'] as const;
 export type LicensedToolchain = (typeof LICENSED_TOOLCHAINS)[number];
 
 /** Files of any ecosystem: a folder with none of them is no project yet. */
@@ -105,7 +100,6 @@ export function decideToolchains(
   const decide = (name: AutoToolchain): ToolchainDecision => {
     const setting = settings[name].enabled;
     if (setting !== 'auto') return { on: setting, reason: setting ? 'enabled in config' : 'disabled in config' };
-    if (!isToolchainReady(name)) return { on: false, reason: 'coming in a later version' };
     const marker = MARKERS[name].map((m) => entries.find((e) => projectUses([e], [m]))).find(Boolean);
     if (marker) return { on: true, reason: marker };
     if (hints[name]) return { on: true, reason: hints[name]! };
@@ -141,13 +135,10 @@ function imply(
 }
 
 /**
- * What one toolchain brings along (Android for Flutter and React Native, a JDK for Android, .NET for Godot's C#
- * build), and the licence gates: a licensed "auto" toolchain is off until its licence is accepted. Android is implied
- * before its gate (Flutter alone never accepts the Android licence) and the JDK after it.
+ * What one toolchain brings along (.NET for Godot's C# build), and the licence gates: a licensed "auto" toolchain is
+ * off until its licence is accepted.
  */
 function applyImplications(settings: Toolchains, result: Record<AutoToolchain, ToolchainDecision>): void {
-  if (result.flutter.on) imply(settings, result, 'android', 'Flutter builds for Android');
-  if (result.reactNative.on) imply(settings, result, 'android', 'React Native builds for Android');
   if (result.godot.on && settings.godot.dotnet === true) imply(settings, result, 'dotnet', "Godot's .NET build");
   for (const name of LICENSED_TOOLCHAINS) {
     if (settings[name].enabled !== 'auto' || !result[name].on || settings[name].acceptLicense) continue;
@@ -156,7 +147,6 @@ function applyImplications(settings: Toolchains, result: Record<AutoToolchain, T
       reason: 'would be used (' + result[name].reason + '); set toolchains.' + name + '.acceptLicense to install it',
     };
   }
-  if (result.android.on) imply(settings, result, 'java', 'the Android SDK needs a JDK (17 or newer)');
 }
 
 /** The settings with every "auto" replaced by the decision (what the sandbox receives). */

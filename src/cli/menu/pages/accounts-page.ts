@@ -18,16 +18,11 @@ import { ListPage, type Outcome } from './list-page.js';
 
 export type AccountsModel = AccountsList;
 
-/** The services the menu lists: those whose sign-in is written (the others would offer actions that cannot work). */
-function shown(m: AccountsModel): AccountsModel['services'] {
-  return m.services.filter((s) => s.ready);
-}
-
 /** The menu's rows, keys and Enter labels of one agent's category. */
 function viewOf(m: AccountsModel, category: string | undefined): MenuView {
   const agent = m.agents.find((a) => a.name === category);
   if (agent) return menuView(agentPage(agent), { category: agent.name, refresh: false });
-  const service = shown(m).find((s) => serviceCategory(s.kind) === category);
+  const service = m.services.find((s) => serviceCategory(s.kind) === category);
   if (service) return menuView(servicePage(service), { category: serviceCategory(service.kind), refresh: false });
   return menuView({ title: 'Accounts', sections: [] }, { refresh: false });
 }
@@ -45,7 +40,7 @@ export function accountsOptions(m: AccountsModel): ListOptions<string> {
           ? 'Saved ' + a.name + ' logins.'
           : "This agent's login is not kept between sandboxes: it cannot be pointed at a folder we control.",
       })),
-      ...shown(m).map((s) => ({
+      ...m.services.map((s) => ({
         id: serviceCategory(s.kind),
         label: s.label,
         description: 'For ' + s.usedFor + '.',
@@ -53,7 +48,9 @@ export function accountsOptions(m: AccountsModel): ListOptions<string> {
     ],
     items: [
       ...m.agents.flatMap((a) => menuView(agentPage(a), { category: a.name, refresh: false }).items),
-      ...shown(m).flatMap((s) => menuView(servicePage(s), { category: serviceCategory(s.kind), refresh: false }).items),
+      ...m.services.flatMap(
+        (s) => menuView(servicePage(s), { category: serviceCategory(s.kind), refresh: false }).items,
+      ),
     ],
     empty: 'No agents.',
     actions: (category) => viewOf(m, category).actions,

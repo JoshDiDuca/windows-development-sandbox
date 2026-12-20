@@ -128,7 +128,6 @@ function serviceRow(over: Partial<ServiceRow>): ServiceRow {
     hasFileSource: false,
     onPc: null,
     sandboxOnly: false,
-    ready: true,
     ...over,
   };
 }

@@ -1,5 +1,7 @@
 # Work plan, November 2026 (for docs/design/work-plan-2026-11.md)
 
+> Android, Flutter, React Native and their sign-ins were removed (docs/design/no-stubs.md).
+
 Baseline: master `cda7d6e` (1.18.2). Resume points: FiveM `worktree-agent-acf9f090247dce693` @ `9b14bd9`, Perplexity `worktree-agent-a020c7d9063eecb26` @ `867a4ab`. Both WIP commits sit on `b9abdd2`, which is 9 commits behind master: they are missing Steam P2 and the 1.18.x key fix.
 
 Everything below comes from reading the code and logs. Items marked **[PC]** can only be checked on a real PC. The owner should run `sandbox logs --crash` on the PC and paste the output, so the crash cause in Stream 0 can be confirmed.

@@ -5,7 +5,6 @@
 // claude-mem (claudeProfile.syncClaudeMem) among the agent add-ons.
 import { AGENTS_WEB_APPS } from './catalogue-agents-web.js';
 import { GAMEDEV_APPS } from './catalogue-gamedev.js';
-import { MOBILE_APPS } from './catalogue-mobile.js';
 import { MODDING_APPS } from './catalogue-modding.js';
 import type { AppSigner } from '../signer.js';
 
@@ -1000,8 +999,8 @@ const CORE_APPS: AppEntry[] = [
   },
 ];
 
-/** Every app: the ones above, then the game-development, modding and mobile ones (each list in its own file). */
-export const APPS: AppEntry[] = [...CORE_APPS, ...GAMEDEV_APPS, ...MODDING_APPS, ...MOBILE_APPS, ...AGENTS_WEB_APPS];
+/** Every app: the ones above, then the game-development, modding and agent web ones (each list in its own file). */
+export const APPS: AppEntry[] = [...CORE_APPS, ...GAMEDEV_APPS, ...MODDING_APPS, ...AGENTS_WEB_APPS];
 
 export function appById(id: string): AppEntry | undefined {
   return APPS.find((a) => a.id === id);

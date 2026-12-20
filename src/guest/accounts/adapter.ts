@@ -35,12 +35,7 @@ export function accountsRoot(): string {
   return path.join(localAppData(), 'AgentSandbox', 'accounts');
 }
 
-/** Where one kind's files go (a keystore, a .p8, a cfg the server reads). */
+/** Where one kind's files go (a cfg the server reads). */
 export function secretDir(kind: ServiceKind): string {
   return path.join(accountsRoot(), kind);
-}
-
-/** What a kind whose sandbox side is not written yet says (the sign-in is not used). */
-export function notAvailableYet(kind: ServiceKind): Applied {
-  return { summary: kind + ': using a saved sign-in is not available yet (it is not used)' };
 }

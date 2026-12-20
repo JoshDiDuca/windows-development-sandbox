@@ -8,7 +8,6 @@ import { exemption } from '../app/kernel/index.js';
 import { COMMANDS } from '../cli/manifest.js';
 import { COMMAND_PLACES, MENU_EXEMPT, SETTING_PLACES } from '../cli/menu/coverage-exempt.js';
 import { SECTION_LABELS } from '../cli/menu/shell.js';
-import { isToolchainReady } from '../shared/readiness.js';
 import type { Suite } from './support/suite.js';
 
 export const menuCoverageSuite: Suite = {
@@ -61,8 +60,6 @@ export const menuCoverageSuite: Suite = {
     const missing = file.schema
       .leaves()
       .map((l) => l.key.join('.'))
-      // A toolchain that is not finished is hidden everywhere (shared/readiness.ts), the Settings page included.
-      .filter((key) => !(key.startsWith('toolchains.') && !isToolchainReady(key.split('.')[1])))
       .filter((key) => !placed(key));
     t.equal(missing, [], 'every setting of the config schema is a row of the Settings page (or on the allow-list)');
   },

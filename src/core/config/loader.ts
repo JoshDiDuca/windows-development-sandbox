@@ -5,6 +5,7 @@ import type { Config, LoadedConfig } from '../types.js';
 import { ConfigSchema, describeIssues } from '../schema/index.js';
 import { expandVariables, fail, homeDir, readJsonc } from '../util/index.js';
 import { DEFAULTS } from './defaults.js';
+import { dropRetired } from './retired.js';
 
 /** Per-user folder for config and hooks. Survives reinstalling the npm package. */
 export function userDir(): string {
@@ -58,9 +59,12 @@ function readMachineConfig(file: string): Config | null {
   return config;
 }
 
-/** Deep merge where arrays (and anything that is not a plain object) replace instead of merging element by element. */
+/**
+ * Deep merge where arrays (and anything that is not a plain object) replace instead of merging element by element.
+ * The retired settings of `extra` are dropped here, so every settings file that is read goes through one place.
+ */
 export function mergeConfig<T>(base: T, extra: unknown): T {
-  return _.mergeWith(_.cloneDeep(base), extra, (_target: unknown, source: unknown) =>
+  return _.mergeWith(_.cloneDeep(base), dropRetired(extra), (_target: unknown, source: unknown) =>
     Array.isArray(source) ? source : undefined,
   );
 }

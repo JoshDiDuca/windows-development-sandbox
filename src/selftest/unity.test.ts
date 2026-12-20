@@ -9,7 +9,6 @@ import {
   unitySummary,
   unityUlfFile,
 } from '../shared/accounts/index.js';
-import { isKindReady, isToolchainReady } from '../shared/readiness.js';
 import {
   assetPackages,
   bridgeOf,
@@ -437,8 +436,5 @@ export const unitySuite: Suite = {
     t.equal(parseLicenceStatus(null).state, 'unknown', 'null is unknown');
     t.equal(parseLicenceStatus({ licenses: [] }).state, 'none', 'no licences');
     t.equal(parseLicenceStatus({ status: 'active', type: 'Personal' }).state, 'active', 'active');
-
-    t.section('readiness');
-    t.check(isToolchainReady('unity') && isKindReady('unity'), 'Unity is offered');
   },
 };

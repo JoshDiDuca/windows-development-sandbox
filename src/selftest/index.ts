@@ -24,8 +24,6 @@ import { unityAccountsSuite } from './unity-accounts.test.js';
 import { unityPageSuite } from './unity-page.test.js';
 import { unityAgentSuite } from './unity-agent.test.js';
 import { fivemSuite } from './fivem.test.js';
-import { androidSuite } from './android.test.js';
-import { mobileSuite } from './mobile.test.js';
 import { agentsWebSuite } from './agents-web.test.js';
 import { storeAppSuite } from './store-app.test.js';
 import { credentialsSuite } from './credentials.test.js';
@@ -161,8 +159,6 @@ export const SUITES: Suite[] = [
   unityPageSuite,
   unityAgentSuite,
   fivemSuite,
-  androidSuite,
-  mobileSuite,
   agentsWebSuite,
   storeAppSuite,
   detectSuite,

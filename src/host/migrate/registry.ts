@@ -4,6 +4,7 @@ import { clipboardMode } from './migrations/clipboard-mode.js';
 import { dropVsInstallFiles } from './migrations/drop-vs-install-files.js';
 import { followMachineStorage } from './migrations/follow-machine-storage.js';
 import { pinStorageRoot } from './migrations/pin-storage-root.js';
+import { retiredSettings } from './migrations/retired-settings.js';
 import { unpinConfigDefaults } from './migrations/unpin-config-defaults.js';
 
 export const MIGRATIONS: readonly Migration[] = [
@@ -12,4 +13,5 @@ export const MIGRATIONS: readonly Migration[] = [
   pinStorageRoot,
   dropVsInstallFiles,
   clipboardMode,
+  retiredSettings,
 ];

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import _ from 'lodash';
 import type { Config, Overrides } from '../types.js';
-import { mergeConfig } from '../config/index.js';
+import { dropRetired, mergeConfig } from '../config/index.js';
 import { clipboardFromLegacy, describeIssues, LocalOverridesSchema } from '../schema/index.js';
 import { asDirection, compareDirection, narrowDirection } from '../clipboard.js';
 import { expandPath, fail, fileExists, isInsideOrEqual } from '../util/index.js';
@@ -11,7 +11,7 @@ import { LICENSED_TOOLCHAINS } from '../detect/toolchains.js';
 
 /** Validates a folder's settings and resolves its relative paths against that folder. */
 export function normalizeOverrides(data: unknown, dir: string, source: string): Overrides {
-  const parsed = LocalOverridesSchema.safeParse(data);
+  const parsed = LocalOverridesSchema.safeParse(dropRetired(data));
   if (!parsed.success) fail(source + ' is not valid:\n  - ' + describeIssues(parsed.error).join('\n  - '));
   const overrides = parsed.data;
   const scripts = overrides.scripts?.map((s) => expandPath(s, dir));

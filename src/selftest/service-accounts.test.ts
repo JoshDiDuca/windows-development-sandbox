@@ -50,7 +50,6 @@ import {
 import { RunDir } from '../shared/channel/index.js';
 import type { SecretsFile } from '../shared/channel/secrets.js';
 import { decodeText, encodeText, readBoundedFile } from '../shared/io/index.js';
-import { isKindReady } from '../shared/readiness.js';
 import type { Suite } from './support/suite.js';
 
 const SIGN_IN = 'PlantedEpicSignIn' + 'AbCdEf0123456789+/'.repeat(6) + '==';
@@ -96,10 +95,9 @@ export const serviceAccountsSuite: Suite = {
     t.check(
       serviceWanted('epic', UNREAL) &&
         !serviceWanted('epic', new Set<UsedBy>(['steam'])) &&
-        serviceWanted('keystore', new Set<UsedBy>(['flutter'])) &&
-        serviceWanted('keystore', new Set<UsedBy>(['unity'])) &&
-        !serviceWanted('cfx', new Set<UsedBy>(['android'])),
-      'a sign-in is wanted only by its toolchains (Flutter, React Native, Godot and Unity build for Android)',
+        serviceWanted('cfx', new Set<UsedBy>(['fivem'])) &&
+        !serviceWanted('cfx', new Set<UsedBy>(['unity'])),
+      'a sign-in is wanted only by the toolchains and apps it serves',
     );
 
     t.section("the Epic launcher's settings file");
@@ -596,7 +594,7 @@ export const serviceAccountsSuite: Suite = {
     );
 
     // Every action a page shows is one its kind can do (import: a PC or file way; sign in: a typed way).
-    for (const kind of SERVICE_KINDS.filter(isKindReady)) {
+    for (const kind of SERVICE_KINDS) {
       const r = rowOn(kind, pcFound);
       for (const a of servicePage(r).sections[0].actions ?? []) {
         if (a.kind !== 'operation') continue;

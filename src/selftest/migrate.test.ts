@@ -3,7 +3,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'jsonc-parser';
-import { DEFAULTS, loadConfig, machineConfigPath } from '../core/config/index.js';
+import {
+  DEFAULTS,
+  dropRetired,
+  loadConfig,
+  machineConfigPath,
+  mergeConfig,
+  RETIRED_SETTINGS,
+} from '../core/config/index.js';
+import { ConfigSchema } from '../core/schema/index.js';
+import { normalizeOverrides } from '../core/local-config/index.js';
 import { isInsideOrEqual } from '../core/util/index.js';
 import {
   MIGRATIONS,
@@ -292,6 +301,84 @@ export const migrateSuite: Suite = {
         new Set(MIGRATIONS.map((m) => m.id)).size === MIGRATIONS.length,
       'a true / false clipboard becomes "text" / "off" with the comments kept, a mode or no file needs nothing, and migration ids are unique',
       clipApplies.join() + ' ' + readText(clipOff),
+    );
+
+    t.section('retired settings');
+    const retired = MIGRATIONS.find((m) => m.id === '2026-12-retired-settings');
+    if (!retired) return t.check(false, 'the retired-settings migration exists');
+    const oldFile =
+      '{ // keep\n "toolchains": { "android": { "enabled": true }, "flutter": {}, "reactNative": {}, "node": { "corepack": false } },\n' +
+      ' "accounts": { "expo": { "share": true }, "keystore": {}, "play": {}, "appstore": {}, "epic": { "share": true } } }';
+    const retiredOld = t.write(t.at('retired', 'old.json'), oldFile);
+    const retiredNew = t.write(t.at('retired', 'new.json'), '{ "toolchains": { "node": { "corepack": false } } }');
+    const loaded = loadConfig(retiredOld).config as unknown as Record<string, Record<string, unknown>>;
+    t.check(
+      loaded.toolchains.node !== undefined &&
+        !('android' in loaded.toolchains) &&
+        !('flutter' in loaded.toolchains) &&
+        !('reactNative' in loaded.toolchains) &&
+        !('expo' in loaded.accounts) &&
+        !('appstore' in loaded.accounts) &&
+        (loaded.accounts.epic as { share: boolean }).share === true,
+      'a settings file that still names the removed settings loads, with the values dropped and the rest kept',
+    );
+    t.check(
+      ConfigSchema.safeParse(mergeConfig(DEFAULTS, { toolchains: { android: { enabled: true } } })).success,
+      'mergeConfig drops a retired setting before the config is validated',
+    );
+    const oddValues: unknown[] = [
+      null,
+      'text',
+      7,
+      [1, 2],
+      { toolchains: 'x' },
+      { toolchains: { android: 1 }, accounts: null },
+    ];
+    t.check(
+      dropRetired(null) === null &&
+        dropRetired('text') === 'text' &&
+        dropRetired([1, { toolchains: { android: 1 } }]) instanceof Array &&
+        oddValues.every((v) => {
+          try {
+            dropRetired(v);
+            return true;
+          } catch {
+            return false;
+          }
+        }) &&
+        RETIRED_SETTINGS.length === 7,
+      'dropRetired returns anything that is not a settings object as it is, and never throws',
+    );
+    const kept: unknown = { toolchains: { android: { enabled: true }, node: {} } };
+    const dropped = dropRetired(kept) as { toolchains: Record<string, unknown> };
+    t.check(
+      'android' in (kept as { toolchains: object }).toolchains &&
+        !('android' in dropped.toolchains) &&
+        'node' in dropped.toolchains,
+      'dropRetired leaves its input untouched',
+    );
+    const projectDir = t.dir('retired-project');
+    t.check(
+      normalizeOverrides({ toolchains: { reactNative: { enabled: true } } }, projectDir, 'a .sandbox-config.json') !==
+        undefined,
+      'a .sandbox-config.json that names a removed toolchain still parses',
+    );
+    const retiredNotes: string[] = [];
+    const retiredApplies = [retiredOld, retiredNew, t.at('retired', 'missing.json')].map((file) =>
+      retired.applies(ctx(t.at('retired'), file)),
+    );
+    await retired.run(ctx(t.at('retired'), retiredOld), (line) => retiredNotes.push(line));
+    const retiredAfter = readText(retiredOld);
+    t.check(
+      retiredApplies.join() === 'true,false,false' &&
+        retiredNotes.length === 7 &&
+        retiredAfter.includes('// keep') &&
+        retiredAfter.includes('corepack') &&
+        retiredAfter.includes('"epic"') &&
+        !/android|flutter|reactNative|expo|keystore|play|appstore/.test(retiredAfter) &&
+        !retired.applies(ctx(t.at('retired'), retiredOld)),
+      'the migration removes the retired keys, keeps the comment and the other settings, and needs nothing the second time',
+      retiredNotes.join('; ') + ' ' + retiredAfter,
     );
 
     t.section('sandbox migrate');

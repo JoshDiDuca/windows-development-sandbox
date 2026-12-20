@@ -1,11 +1,9 @@
 // Toolchain hints from file contents, one module per area: what file names alone cannot tell (core/detect MARKERS).
 import type { Toolchains } from '../../../core/types.js';
-import { androidHints } from './android.js';
 import { dartHints } from './dart.js';
 import { engineHints } from './engines.js';
 import { fivemHints } from './fivem.js';
 import type { ToolchainHints } from './hint.js';
-import { mobileHints } from './mobile.js';
 import { steamHints } from './steam.js';
 
 export type { ToolchainHints } from './hint.js';
@@ -14,8 +12,6 @@ const AREAS: readonly ((root: string, settings: Toolchains) => ToolchainHints)[]
   steamHints,
   engineHints,
   fivemHints,
-  androidHints,
-  mobileHints,
   dartHints,
 ];
 

@@ -151,7 +151,7 @@ export const ToolchainsSchema = z.strictObject({
     modules: z
       .array(z.string().regex(/^[a-z0-9-]+$/))
       .describe(
-        'Editor modules to add: "android" (4-5 GB, also the Android SDK), "webgl" (1.5 GB), "windows-il2cpp" (adds Visual Studio\'s C++ parts), "ios" (Xcode project export only: iOS builds need a Mac).',
+        'Editor modules to add: "android" (4-5 GB, with Unity\'s own Android SDK and JDK), "webgl" (1.5 GB), "windows-il2cpp" (adds Visual Studio\'s C++ parts), "ios" (Xcode project export only: iOS builds need a Mac).',
       ),
     hub: z
       .boolean()
@@ -249,63 +249,12 @@ export const ToolchainsSchema = z.strictObject({
       .max(20)
       .describe('How many server builds to keep in tools\\fivem\\artifacts.'),
   }),
-  android: z.strictObject({
-    enabled: enabled(
-      'The Android SDK (command-line tools, platform-tools, build-tools, platforms, NDK and CMake as needed) in tools\\android-sdk, with a JDK. No emulator (Windows Sandbox cannot run one): use a device over the network, or build only.',
-      'a Gradle build using com.android, an AndroidManifest.xml (up to 3 folders down), a .NET MAUI project, or a Flutter / React Native / Godot Android project',
-    ),
-    acceptLicense: z
-      .boolean()
-      .describe(
-        'Required to install: you accept the Android SDK licence (https://developer.android.com/studio/terms) and the licences sdkmanager shows. A project file cannot accept them for you.',
-      ),
-    platforms: StringsSchema.describe(
-      'Platforms to install, e.g. ["android-35"]; "project" = the compileSdk the project\'s Gradle files ask for.',
-    ),
-    buildTools: z.string().min(1).describe('"latest" or a build-tools version such as "35.0.0".'),
-    ndk: z
-      .union([z.literal(false), z.string().min(1)])
-      .describe(
-        '"auto" = when the project uses native code (ndkVersion, CMake or ndk-build), false = never, or a version.',
-      ),
-    cmake: z
-      .union([z.literal(false), z.string().min(1)])
-      .describe('"auto" = when the project builds native code with CMake, false = never, or a version.'),
-    packages: Packages('More sdkmanager packages (not the emulator or system images)', '["extras;google;usb_driver"]'),
-  }),
-  flutter: z.strictObject({
-    enabled: enabled(
-      'Flutter (with its Dart) from the official releases (checked against their SHA-256), with the Android SDK for Android builds.',
-      'a pubspec.yaml with a flutter: section',
-    ),
-    version: z
-      .string()
-      .min(1)
-      .describe(
-        '"project" = the version in .fvmrc (else the newest stable), "stable", "beta", or a version such as "3.24.5".',
-      ),
-    windowsDesktop: z
-      .boolean()
-      .describe(
-        "Windows desktop builds: needs Visual Studio Build Tools' C++ parts (a real installer: it runs every boot, ~5 GB on the sandbox disk).",
-      ),
-    precache: StringsSchema.describe(
-      'Platforms whose engine files are downloaded ahead (flutter precache), e.g. ["android", "web"].',
-    ),
-  }),
   dart: z.strictObject({
     enabled: enabled(
       'The Dart SDK (without Flutter), checked against its published SHA-256.',
       'a pubspec.yaml (not a Flutter one)',
     ),
     version: z.string().min(1).describe('"stable", "beta" or a version such as "3.5.4".'),
-  }),
-  reactNative: z.strictObject({
-    enabled: enabled(
-      'React Native / Expo: the Android SDK and JDK for Android builds (Node is always there). iOS builds run in EAS Build (the cloud).',
-      'a package.json depending on react-native or expo',
-    ),
-    easCli: z.boolean().describe('Also eas-cli (Expo Application Services) as a global npm package.'),
   }),
   cpp: z.strictObject({
     enabled: enabled(

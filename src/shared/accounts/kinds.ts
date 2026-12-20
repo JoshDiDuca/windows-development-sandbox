@@ -3,40 +3,17 @@
 // Node built-ins. The payload shapes are in payloads.ts, the host side in host/accounts, the sandbox side in
 // guest/accounts.
 
-export const SERVICE_KINDS = [
-  'epic',
-  'steam',
-  'unity',
-  'cfx',
-  'keystore',
-  'play',
-  'expo',
-  'appstore',
-  'perplexity',
-  'comet',
-  'perplexityapp',
-] as const;
+export const SERVICE_KINDS = ['epic', 'steam', 'unity', 'cfx', 'perplexity', 'comet', 'perplexityapp'] as const;
 export type ServiceKind = (typeof SERVICE_KINDS)[number];
 
 /** The toolchains a sign-in can serve (each is a key of `toolchains`). */
-export type ToolchainUser =
-  'unreal' | 'steam' | 'unity' | 'fivem' | 'android' | 'flutter' | 'reactNative' | 'godot' | 'dotnet';
+export type ToolchainUser = 'unreal' | 'steam' | 'unity' | 'fivem';
 /** The apps a sign-in can serve: on when one of APP_USERS' apps is in apps.install. */
 export type AppUser = 'perplexity' | 'comet' | 'perplexityapp';
 /** What a sign-in serves (it is handed over only when one of them is on for the boot). */
 export type UsedBy = ToolchainUser | AppUser;
 /** The toolchains a sign-in can serve. */
-export const USED_BY: readonly ToolchainUser[] = [
-  'unreal',
-  'steam',
-  'unity',
-  'fivem',
-  'android',
-  'flutter',
-  'reactNative',
-  'godot',
-  'dotnet',
-];
+export const USED_BY: readonly ToolchainUser[] = ['unreal', 'steam', 'unity', 'fivem'];
 /** The apps (apps.install ids) that turn each app user on. */
 export const APP_USERS: { readonly [U in AppUser]: readonly string[] } = {
   perplexity: ['perplexity-mcp'],
@@ -164,57 +141,6 @@ export const SERVICE_SPECS: { readonly [K in ServiceKind]: ServiceSpec<K> } = {
       },
     ],
   },
-  keystore: {
-    kind: 'keystore',
-    label: 'Android keystore',
-    usedBy: ['android'],
-    sources: ['file'],
-    singleHolder: false,
-    returns: false,
-    maxBytes: 512 * 1024,
-    warnings: [AGENT_CAN_USE + ' It can sign app updates as you; keep a backup of the keystore elsewhere.'],
-    fields: [
-      { name: 'storePassword', label: 'Keystore password', secret: true },
-      { name: 'keyAlias', label: 'Key alias', secret: false },
-      { name: 'keyPassword', label: 'Key password', secret: true },
-    ],
-  },
-  play: {
-    kind: 'play',
-    label: 'Google Play',
-    usedBy: ['android'],
-    sources: ['file'],
-    singleHolder: false,
-    returns: false,
-    maxBytes: 128 * 1024,
-    warnings: [AGENT_CAN_USE + ' It can publish to Google Play with what the service account is allowed.'],
-    fields: [],
-  },
-  expo: {
-    kind: 'expo',
-    label: 'Expo',
-    usedBy: ['reactNative'],
-    sources: ['typed'],
-    singleHolder: false,
-    returns: false,
-    maxBytes: 4 * 1024,
-    warnings: [AGENT_CAN_USE + ' It can start EAS builds and submissions on your Expo account.'],
-    fields: [{ name: 'token', label: 'Expo access token', secret: true }],
-  },
-  appstore: {
-    kind: 'appstore',
-    label: 'App Store Connect',
-    usedBy: ['reactNative', 'flutter'],
-    sources: ['file', 'typed'],
-    singleHolder: false,
-    returns: false,
-    maxBytes: 16 * 1024,
-    warnings: [AGENT_CAN_USE + ' It can upload and submit apps with what the key is allowed.'],
-    fields: [
-      { name: 'issuerId', label: 'Issuer ID', secret: false },
-      { name: 'keyId', label: 'Key ID', secret: false, pattern: /^[A-Z0-9]{10}$/ },
-    ],
-  },
   perplexity: {
     kind: 'perplexity',
     label: 'Perplexity API',
@@ -278,9 +204,6 @@ export const SERVICE_SPECS: { readonly [K in ServiceKind]: ServiceSpec<K> } = {
 /** Where a sandbox leaves a renewed sign-in, under the data folder: state\accounts\<kind>.json. */
 export const HANDOFF_PARTS = ['state', 'accounts'] as const;
 
-/** The toolchains that build for Android and so want its signing keys (they turn the Android toolchain on). */
-const ANDROID_USERS: readonly UsedBy[] = ['flutter', 'reactNative', 'godot', 'unity'];
-
 export function isServiceKind(value: string): value is ServiceKind {
   return (SERVICE_KINDS as readonly string[]).includes(value);
 }
@@ -292,7 +215,7 @@ const APP_USER_TEXT: { readonly [U in AppUser]: string } = {
   perplexityapp: 'the Perplexity desktop app',
 };
 
-/** What a sign-in serves, for a sentence: "unreal", "reactNative or flutter", "the Comet app". */
+/** What a sign-in serves, for a sentence: "unreal", "unreal or unity", "the Comet app". */
 export function usedByText(usedBy: readonly string[]): string {
   return usedBy.map((u) => (u in APP_USER_TEXT ? APP_USER_TEXT[u as AppUser] : u)).join(' or ');
 }
@@ -305,8 +228,7 @@ export function appUsersOn(install: readonly string[]): AppUser[] {
 /** Whether a sign-in is wanted when these toolchains (and apps) are on. */
 export function serviceWanted(kind: ServiceKind, on: ReadonlySet<UsedBy>): boolean {
   const spec: ServiceSpec = SERVICE_SPECS[kind];
-  if (spec.usedBy.some((u) => on.has(u))) return true;
-  return spec.usedBy.includes('android') && ANDROID_USERS.some((u) => on.has(u));
+  return spec.usedBy.some((u) => on.has(u));
 }
 
 /**

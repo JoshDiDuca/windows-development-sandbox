@@ -3,7 +3,6 @@
 import { fetchJson, fetchText, githubAsset, latestGithubTag } from '../../shared/download/index.js';
 import { AGENTS_WEB_RESOLVERS } from './resolvers-agents-web.js';
 import { GAMEDEV_RESOLVERS } from './resolvers-gamedev.js';
-import { MOBILE_RESOLVERS } from './resolvers-mobile.js';
 
 export interface Download {
   url: string;
@@ -25,7 +24,6 @@ const stripV = (tag: string): string => tag.replace(/^v/, '');
 
 export const RESOLVERS: Record<string, () => Promise<Download>> = {
   ...GAMEDEV_RESOLVERS,
-  ...MOBILE_RESOLVERS,
   ...AGENTS_WEB_RESOLVERS,
   sublime: async () => {
     // Sublime publishes no checksums; the download is HTTPS from sublimetext.com.

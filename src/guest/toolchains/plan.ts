@@ -38,10 +38,7 @@ import { setupGodot } from './engines/godot.js';
 import { setupUnity, unityEditorSaved } from './engines/unity.js';
 import { prefetchUnityCli } from './engines/unity-cli.js';
 import { setupFivem } from './fivem/fivem.js';
-import { setupAndroid } from './mobile/android.js';
-import { setupFlutter } from './mobile/flutter.js';
 import { setupDart } from './languages/dart.js';
-import { setupReactNative } from './mobile/react-native.js';
 import { setupKotlin } from './languages/kotlin.js';
 import {
   rustHost,
@@ -61,8 +58,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
   const python = wanted(config.python.enabled, 'python');
   const unreal = wanted(config.unreal.enabled, 'unreal');
   const godot = wanted(config.godot.enabled, 'godot');
-  const android = wanted(config.android.enabled, 'android');
-  // One Visual Studio for every toolchain that needs the real one (Unreal, Flutter desktop, Unity IL2CPP).
+  // One Visual Studio for every toolchain that needs the real one (Unreal, Unity IL2CPP).
   const vs = visualStudioWanted(config, (setting, name) => wanted(setting, name));
   const ctx: ToolCtx = {
     refresh: o.refresh,
@@ -165,13 +161,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     { name: 'Go', enabled: wanted(config.go.enabled, 'go'), install: (env) => setupGo(env, config.go) },
     { name: 'Java', enabled: java, install: (env) => setupJava(env, config.java) },
     { name: 'Kotlin', enabled: java && config.java.kotlin, after: ['Java'], install: (env) => setupKotlin(env) },
-    // Game engines, stores and mobile: each module keeps its big installs in tools (persisted.ts).
-    {
-      name: 'Android SDK',
-      enabled: android,
-      after: ['Java'],
-      install: (env) => setupAndroid(env, config.android, ctx),
-    },
+    // Game engines and stores: each module keeps its big installs in tools (persisted.ts).
     {
       name: 'Steam',
       enabled: wanted(config.steam.enabled, 'steam'),
@@ -180,7 +170,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     {
       name: 'Unity',
       enabled: wanted(config.unity.enabled, 'unity'),
-      after: ['Visual Studio', 'Android SDK'],
+      after: ['Visual Studio'],
       ...ahead(() => prefetchUnityCli(config.unity.cliVersion)),
       // Only the first install of an editor (several GB) goes to the background; a saved one is back in seconds.
       background: deferred && !unityEditorSaved(config.unity, ctx),
@@ -197,19 +187,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       enabled: wanted(config.fivem.enabled, 'fivem'),
       install: (env) => setupFivem(env, config.fivem, ctx),
     },
-    {
-      name: 'Flutter',
-      enabled: wanted(config.flutter.enabled, 'flutter'),
-      after: ['Visual Studio', 'Android SDK'],
-      install: (env) => setupFlutter(env, config.flutter, ctx),
-    },
     { name: 'Dart', enabled: wanted(config.dart.enabled, 'dart'), install: (env) => setupDart(env, config.dart) },
-    {
-      name: 'React Native',
-      enabled: wanted(config.reactNative.enabled, 'reactNative'),
-      after: ['Android SDK'],
-      install: (env) => setupReactNative(env, config.reactNative, ctx),
-    },
     { name: 'Ruby', enabled: wanted(config.ruby.enabled, 'ruby'), install: (env) => setupRuby(env, config.ruby) },
     // PHP installs the Visual C++ runtime itself: one installer at a time.
     // Many apps (bat, delta, Neovim, most GUIs, your own programs) are built against it too, and so is what Visual

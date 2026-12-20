@@ -4,10 +4,8 @@
 import { spawnSync } from 'node:child_process';
 import type { Payload, ServiceKind } from '../../shared/accounts/index.js';
 import { diskUsage } from '../../core/disk.js';
-import { fail } from '../../core/util/index.js';
 import { SYSTEM } from '../../shared/system.js';
 import { refuseInSelfTest } from '../test-guard.js';
-import { SERVICE_SPECS } from '../../shared/accounts/index.js';
 
 /** This PC's profile folders and environment (passed in, so the self-test uses its own). */
 export interface PcEnv {
@@ -67,12 +65,4 @@ export function pcEnv(): PcEnv {
     userVariable: savedUserVariable,
     drives: () => diskUsage(env.ProgramData ?? 'C:\\').map((d) => d.drive),
   };
-}
-
-/** What a kind whose host side is not written yet says. */
-export function notAvailableYet(kind: ServiceKind): never {
-  return fail(
-    'Saving a ' + SERVICE_SPECS[kind].label + ' sign-in comes in a later version of the sandbox.',
-    'Nothing was changed.',
-  );
 }

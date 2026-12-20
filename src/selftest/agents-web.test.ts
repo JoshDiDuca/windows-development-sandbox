@@ -219,7 +219,7 @@ export const agentsWebSuite: Suite = {
         serviceWanted('perplexity', new Set<UsedBy>(['perplexity'])) &&
         !serviceWanted('perplexity', new Set<UsedBy>(['comet', 'unreal'])) &&
         serviceWanted('comet', new Set<UsedBy>(['comet'])) &&
-        usedByText(['reactNative', 'flutter']) === 'reactNative or flutter',
+        usedByText(['unreal', 'unity']) === 'unreal or unity',
       'the key goes only where the Perplexity MCP app is on, the cookies only where Comet is',
     );
     const appsConfig = f.makeConfig();

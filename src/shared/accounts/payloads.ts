@@ -70,48 +70,6 @@ export const CfxPayloadSchema = z.strictObject({
     .optional(),
 });
 
-/** An Android upload keystore and what opens it. */
-export const KeystorePayloadSchema = z.strictObject({
-  fileName: z.string().regex(/^[A-Za-z0-9._-]{1,100}\.(jks|keystore|p12)$/i),
-  jksBase64: base64(256 * KB),
-  storePassword: secretText(1024),
-  keyAlias: secretText(256),
-  keyPassword: secretText(1024),
-});
-
-/** A Google Play service account key (its JSON file). */
-export const PlayPayloadSchema = z.strictObject({
-  serviceAccountJson: z
-    .string()
-    .min(2)
-    .max(64 * KB)
-    .refine((text) => {
-      try {
-        const parsed: unknown = JSON.parse(text);
-        return (
-          typeof parsed === 'object' && parsed !== null && (parsed as { type?: unknown }).type === 'service_account'
-        );
-      } catch {
-        return false;
-      }
-    }, 'not a Google service account key (its "type" is not "service_account")'),
-});
-
-/** An Expo access token (EXPO_TOKEN). */
-export const ExpoPayloadSchema = z.strictObject({
-  token: z.string().regex(/^[A-Za-z0-9_-]{8,512}$/),
-});
-
-/** An App Store Connect API key: its issuer, its ID and the .p8 private key. */
-export const AppstorePayloadSchema = z.strictObject({
-  issuerId: z.string().uuid(),
-  keyId: z.string().regex(/^[A-Z0-9]{10}$/),
-  p8: z
-    .string()
-    .max(8 * KB)
-    .regex(/^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PRIVATE KEY-----\s*$/),
-});
-
 /** A Perplexity API key (PERPLEXITY_API_KEY), billed separately from Perplexity Pro. */
 export const PerplexityPayloadSchema = z.strictObject({
   apiKey: z.string().max(256).regex(PERPLEXITY_KEY_PATTERN),
@@ -162,10 +120,6 @@ export const PAYLOADS = {
   steam: SteamPayloadSchema,
   unity: UnityPayloadSchema,
   cfx: CfxPayloadSchema,
-  keystore: KeystorePayloadSchema,
-  play: PlayPayloadSchema,
-  expo: ExpoPayloadSchema,
-  appstore: AppstorePayloadSchema,
   perplexity: PerplexityPayloadSchema,
   comet: CometPayloadSchema,
   perplexityapp: PerplexityAppPayloadSchema,
@@ -181,10 +135,6 @@ export const ServiceAccountsSchema = z.strictObject({
   steam: SteamPayloadSchema.optional(),
   unity: UnityPayloadSchema.optional(),
   cfx: CfxPayloadSchema.optional(),
-  keystore: KeystorePayloadSchema.optional(),
-  play: PlayPayloadSchema.optional(),
-  expo: ExpoPayloadSchema.optional(),
-  appstore: AppstorePayloadSchema.optional(),
   perplexity: PerplexityPayloadSchema.optional(),
   comet: CometPayloadSchema.optional(),
   perplexityapp: PerplexityAppPayloadSchema.optional(),

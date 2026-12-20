@@ -165,8 +165,7 @@ turn on `github.shareToken` ([how](configuration.md#github-token)):
 
 ## Service sign-ins
 
-Sign-ins for game stores, engines and app signing (Epic, Steam, Unity, Cfx.re, an Android keystore, Google Play, Expo,
-App Store Connect) can be kept for sandboxes ([accounts](accounts.md)). Each one is off until you turn on
+Sign-ins for game stores and engines (Epic, Steam, Unity, Cfx.re) and for Perplexity can be kept for sandboxes ([accounts](accounts.md)). Each one is off until you turn on
 `accounts.<service>.share`.
 
 - On your PC each one is encrypted with DPAPI (`<storage>\accounts\<service>.json`, host-only storage) and never
@@ -183,7 +182,7 @@ App Store Connect) can be kept for sandboxes ([accounts](accounts.md)). Each one
 ## Licences and big installs
 
 A project file can never accept a licence for you: every `toolchains.<name>.acceptLicense` (MSVC, Unreal, Unity, the
-FiveM server, the Android SDK) is a protection a project can only turn off. Those toolchains are 1-60 GB, so "auto"
+FiveM server) is a protection a project can only turn off. Those toolchains are 1-60 GB, so "auto"
 installs them only once you accept. Big installs check for room first, and `sandbox data` lists their sizes.
 
 ## Installs on this PC

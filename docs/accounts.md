@@ -11,17 +11,11 @@ own.
 | `steam`    | SteamCMD's cached login (no password)                                         | `sbx-steam login` in a sandbox, or `import`    | Steam                                    |
 | `unity`    | your Unity licence file (Personal), or your Unity ID and Plus/Pro serial      | sign in once in a sandbox, `import` or `login` | Unity ([unity.md](unity.md))             |
 | `cfx`      | a FiveM / RedM server licence key (and a Steam Web API key)                   | `import cfx --from server.cfg`, or `login cfx` | the FiveM server                         |
-| `keystore` | an Android upload keystore and its passwords                                  | `import keystore --from upload.jks`            | Android (and Flutter, React Native ...)  |
-| `play`     | a Google Play service account key                                             | `import play --from key.json`                  | Android                                  |
-| `expo`     | an Expo access token (`EXPO_TOKEN`)                                           | `login expo`                                   | React Native / Expo                      |
-| `appstore` | an App Store Connect API key (`.p8`, issuer ID, key ID)                       | `import appstore --from AuthKey.p8`            | React Native, Flutter                    |
 | `perplexity` | a Perplexity API key (`PERPLEXITY_API_KEY`, `pplx-...`)                   | `import perplexity` (this PC's variable), `--from .env`, or `login` | the Perplexity MCP app |
 | `comet`    | the perplexity.ai sign-in cookies of the Comet browser                        | sign in to Comet once in a sandbox (it can't be copied from this PC: Windows locks it to your PC account) | the Comet app |
 | `perplexityapp` | the perplexity.ai sign-in cookies of the Perplexity desktop app | sign in to the app once in a sandbox (it can't be copied from this PC: Windows locks it to your PC account) | the Perplexity desktop app |
 
-Unity works now: see [unity.md](unity.md). The Android keys, Expo and App Store Connect come in a later version: their
-rows are there, and saving one says so for now. Perplexity, Comet and the Perplexity desktop app work now: see
-[agents-web.md](agents-web.md).
+Unity: see [unity.md](unity.md). Perplexity, Comet and the Perplexity desktop app: see [agents-web.md](agents-web.md).
 
 ## Commands
 
@@ -29,7 +23,7 @@ rows are there, and saving one says so for now. Perplexity, Comet and the Perple
 sandbox account status                           # every service: shared or not, saved or not (--json too)
 sandbox account status epic                      # one of them
 sandbox account import epic                      # take this PC's Epic Games Launcher sign-in (asks first)
-sandbox account import keystore --from upload.jks
+sandbox account import cfx --from server.cfg
 sandbox account login cfx                        # type a key or token
 sandbox account logout steam                     # forget it (asks first; --yes skips the question)
 sandbox config set accounts.epic.share true      # let sandboxes have it
@@ -51,7 +45,7 @@ every page straight away.
 
 Saving a sign-in does not hand it to anything yet. `accounts.<service>.share` (default off) decides whether sandboxes
 get it, and then only a sandbox where a toolchain that uses it is on: the Epic sign-in goes to sandboxes with Unreal,
-the Unity sign-in to sandboxes with Unity, the keystore to sandboxes that build for Android. A project's
+the Unity sign-in to sandboxes with Unity. A project's
 `.sandbox-config.json` can turn sharing off for itself, never on. When a sandbox starts with several projects and one of
 them turns it off, the sandbox does not get it.
 

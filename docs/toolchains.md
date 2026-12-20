@@ -83,8 +83,8 @@ targeting packs, Visual Studio's Unreal support, the Epic Games Launcher, and th
 - `persistEngines` and `derivedDataCache` are for engines the launcher installs and Unreal's shader cache (by default
   this PC's own, shared; or kept in `tools\unreal`); engines on your PC can be mapped read-only with `pcInstalls.unrealEngines`
   ([game engines](game-engines.md)).
-- Visual Studio is shared with the other toolchains that need it (Flutter's Windows desktop builds and Unity's
-  `windows-il2cpp` module get its Build Tools, under `toolchains.msvc.acceptLicense`): one install serves them all.
+- Visual Studio is shared with the other toolchains that need it (Unity's `windows-il2cpp` module gets its Build
+  Tools, under `toolchains.msvc.acceptLicense`): one install serves both.
 
 #### C/C++ and Visual Studio: what persists
 
@@ -103,10 +103,9 @@ targeting packs, Visual Studio's Unreal support, the Epic Games Launcher, and th
   for more (`components`, or `"full"` after `"buildtools"`) installs once more and saves the new install over it.
 - The Visual C++ runtime is installed with it (programs you build need it, and a saved copy does not bring it).
 
-### Game, modding and mobile toolchains
+### Game and modding toolchains
 
-Unity is set up (see [Unity](unity.md)). The others are in place; their installs come in a later version. Each is
-`"auto"` by default, and the licensed ones (Unity, the FiveM server, the Android SDK) install only once you set their
+Each is `"auto"` by default, and the licensed ones (Unity, the FiveM server) install only once you set their
 `acceptLicense`. A project file can never accept a licence for you.
 
 |                            | What it sets up                                                | Found from                                                |
@@ -115,13 +114,10 @@ Unity is set up (see [Unity](unity.md)). The others are in place; their installs
 | Godot ([engines](game-engines.md)) | Godot (and its .NET build), export templates           | `project.godot`                                           |
 | Steam ([steam](steam.md))  | SteamCMD and `sbx-steam`, the Steam client when asked          | `steam_appid.txt`, `steam_api64.dll`, `steam_api.dll`     |
 | FiveM / RedM ([fivem](fivem.md)) | the FXServer with txAdmin and `sbx-fivem`                | `fxmanifest.lua`, `__resource.lua`                        |
-| Android ([android](android.md)) | the SDK and a JDK (no emulator), `sbx-android`            | Gradle's `com.android`, `AndroidManifest.xml`, Flutter, React Native |
-| Flutter, Dart, React Native ([mobile](mobile.md)) | the SDKs, `eas-cli`                     | `pubspec.yaml`, `package.json` with `react-native` / `expo` |
 | Dart                       | the Dart SDK (`toolchains.dart`: `stable`, `beta` or a version), `PUB_CACHE` on the data disk | a `pubspec.yaml` that is not a Flutter one |
 | Kotlin                     | `kotlinc` (`toolchains.java.kotlin`, off by default)           | `*.kt` turns Java on                                      |
 
-Flutter and React Native bring the Android SDK, and the Android SDK brings a JDK. Sign-ins these tools use (Steam,
-Unity, a FiveM server key, signing keys) are in [accounts](accounts.md). `pcInstalls` maps games, engines and editors
+Sign-ins these tools use (Steam, Unity, a FiveM server key) are in [accounts](accounts.md). `pcInstalls` maps games, engines and editors
 installed on your PC read-only into sandboxes ([configuration](configuration.md#installs-on-this-pc)).
 
 ### Rust builds

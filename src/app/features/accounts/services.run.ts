@@ -26,7 +26,6 @@ import {
 import { readBoundedFile } from '../../../shared/io/index.js';
 import { implement } from '../../context.js';
 import { cancelled, type OperationIO } from '../../kernel/index.js';
-import { isKindReady } from '../../../shared/readiness.js';
 import { listServices, serviceImport, serviceLogin, serviceLogout, type ServiceRow } from './services.def.js';
 
 /** Does this PC have a sign-in to take? Only whether, never what: the payload is dropped at once. */
@@ -73,7 +72,6 @@ export function serviceRow(
     hasFileSource: Boolean(source.fromFile),
     onPc: presentOnPc(kind, pc),
     sandboxOnly: !source.fromPc && !source.fromFile && !source.fromAnswers,
-    ready: isKindReady(kind),
   };
 }
 
@@ -90,7 +88,7 @@ async function kindOf(
       fail('There is no service called "' + safeText(given) + '".', 'Use one of: ' + SERVICE_KINDS.join(', '));
     return name;
   }
-  const choices = SERVICE_KINDS.filter((k) => isKindReady(k) && offered(SERVICE_SPECS[k])).map((k) => ({
+  const choices = SERVICE_KINDS.filter((k) => offered(SERVICE_SPECS[k])).map((k) => ({
     value: k,
     label: SERVICE_SPECS[k].label,
   }));

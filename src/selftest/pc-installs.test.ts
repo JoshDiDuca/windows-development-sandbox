@@ -23,7 +23,6 @@ import { pcDdcDir } from '../host/pc-installs/unreal-ddc.js';
 import { discoverPcInstalls, type PcInstallSource } from '../host/pc-installs/index.js';
 import { generateSandbox } from '../host/launch/index.js';
 import { isValidGuestPath, PC_INSTALLS_GUEST, type PcInstall } from '../shared/paths/index.js';
-import { NOT_READY } from '../shared/readiness.js';
 import type { Suite } from './support/suite.js';
 
 const PC = { localAppData: '', appData: '', programData: '' };
@@ -125,9 +124,6 @@ export const pcInstallsSuite: Suite = {
     );
 
     t.section('detection of the new toolchains');
-    // These toolchains are hidden until written (NOT_READY); their detection rules are tested as if they were ready.
-    const hidden = [...NOT_READY.toolchains];
-    (NOT_READY.toolchains as unknown as string[]).length = 0;
     const tc = structuredClone(DEFAULTS.toolchains);
     const decide = (entries: string[], hints = {}, settingsOf = tc) => decideToolchains(settingsOf, entries, [], hints);
     const godot = decide(['project.godot']);
@@ -141,34 +137,17 @@ export const pcInstallsSuite: Suite = {
       !unity.unity.on && unity.unity.reason.includes('toolchains.unity.acceptLicense'),
       'Unity is licensed: "auto" waits for acceptLicense and says so',
     );
-    const flutter = decide([], { flutter: 'pubspec.yaml uses Flutter' });
-    t.check(
-      flutter.flutter.on &&
-        !flutter.android.on &&
-        flutter.android.reason.includes('Flutter') &&
-        flutter.android.reason.includes('acceptLicense') &&
-        !flutter.java.on,
-      'Flutter would bring the Android SDK, but not before its licence is accepted (and no JDK then)',
-    );
-    const accepted = structuredClone(tc);
-    accepted.android.acceptLicense = true;
-    const flutterOk = decide([], { reactNative: 'package.json uses react-native' }, accepted);
-    t.check(
-      flutterOk.android.on && flutterOk.java.on && flutterOk.java.reason.includes('JDK'),
-      'React Native brings the Android SDK, and the Android SDK a JDK',
-    );
     const godotNet = structuredClone(tc);
     godotNet.godot.dotnet = true;
     t.check(decide(['project.godot'], {}, godotNet).dotnet.on, "Godot's .NET build brings .NET");
     const fivem = decide(['fxmanifest.lua']);
     t.check(!fivem.fivem.on && fivem.fivem.reason.includes('fivem.acceptLicense'), 'the FiveM server is licensed too');
-    (NOT_READY.toolchains as unknown as string[]).push(...hidden);
 
     t.section('a project never accepts a licence or shares a sign-in');
     t.check(
       LICENSED_TOOLCHAINS.every((n) => OFF_IS_SAFER.includes('toolchains.' + n + '.acceptLicense')) &&
         OFF_IS_SAFER.includes('accounts.epic.share') &&
-        OFF_IS_SAFER.includes('accounts.appstore.share'),
+        OFF_IS_SAFER.includes('accounts.perplexity.share'),
       'every acceptLicense and every share is a protection a project can only turn off',
     );
     const mine = structuredClone(DEFAULTS);
@@ -179,7 +158,7 @@ export const pcInstallsSuite: Suite = {
           toolchains: {
             unity: { acceptLicense: true },
             msvc: { acceptLicense: true },
-            android: { acceptLicense: true },
+            fivem: { acceptLicense: true },
           },
         },
         f.workA,
@@ -189,7 +168,7 @@ export const pcInstallsSuite: Suite = {
     t.check(
       !merged.toolchains.unity.acceptLicense &&
         !merged.toolchains.msvc.acceptLicense &&
-        !merged.toolchains.android.acceptLicense,
+        !merged.toolchains.fivem.acceptLicense,
       'a project asking to accept a licence leaves it unaccepted',
     );
 

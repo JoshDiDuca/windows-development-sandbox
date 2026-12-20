@@ -480,46 +480,6 @@
           },
           "additionalProperties": false
         },
-        "keystore": {
-          "type": "object",
-          "properties": {
-            "share": {
-              "type": "boolean",
-              "description": "Hand your saved Android keystore sign-in to sandboxes that use android (import the upload.jks file in Accounts). Kept encrypted on this PC; The agent in the sandbox can use this sign-in while it is there. It can sign app updates as you; keep a backup of the keystore elsewhere. Yours only: a project file can only turn it off."
-            }
-          },
-          "additionalProperties": false
-        },
-        "play": {
-          "type": "object",
-          "properties": {
-            "share": {
-              "type": "boolean",
-              "description": "Hand your saved Google Play sign-in to sandboxes that use android (import the service-account.json file in Accounts). Kept encrypted on this PC; The agent in the sandbox can use this sign-in while it is there. It can publish to Google Play with what the service account is allowed. Yours only: a project file can only turn it off."
-            }
-          },
-          "additionalProperties": false
-        },
-        "expo": {
-          "type": "object",
-          "properties": {
-            "share": {
-              "type": "boolean",
-              "description": "Hand your saved Expo sign-in to sandboxes that use reactNative (type the token in Accounts). Kept encrypted on this PC; The agent in the sandbox can use this sign-in while it is there. It can start EAS builds and submissions on your Expo account. Yours only: a project file can only turn it off."
-            }
-          },
-          "additionalProperties": false
-        },
-        "appstore": {
-          "type": "object",
-          "properties": {
-            "share": {
-              "type": "boolean",
-              "description": "Hand your saved App Store Connect sign-in to sandboxes that use reactNative or flutter (import the AuthKey.p8 file in Accounts). Kept encrypted on this PC; The agent in the sandbox can use this sign-in while it is there. It can upload and submit apps with what the key is allowed. Yours only: a project file can only turn it off."
-            }
-          },
-          "additionalProperties": false
-        },
         "perplexity": {
           "type": "object",
           "properties": {
@@ -1025,7 +985,7 @@
                 "type": "string",
                 "pattern": "^[a-z0-9-]+$"
               },
-              "description": "Editor modules to add: \"android\" (4-5 GB, also the Android SDK), \"webgl\" (1.5 GB), \"windows-il2cpp\" (adds Visual Studio's C++ parts), \"ios\" (Xcode project export only: iOS builds need a Mac)."
+              "description": "Editor modules to add: \"android\" (4-5 GB, with Unity's own Android SDK and JDK), \"webgl\" (1.5 GB), \"windows-il2cpp\" (adds Visual Studio's C++ parts), \"ios\" (Xcode project export only: iOS builds need a Mac)."
             },
             "hub": {
               "type": "boolean",
@@ -1178,107 +1138,6 @@
           },
           "additionalProperties": false
         },
-        "android": {
-          "type": "object",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "const": "auto"
-                }
-              ],
-              "description": "The Android SDK (command-line tools, platform-tools, build-tools, platforms, NDK and CMake as needed) in tools\\android-sdk, with a JDK. No emulator (Windows Sandbox cannot run one): use a device over the network, or build only. true, false, or \"auto\" = only when the project has a Gradle build using com.android, an AndroidManifest.xml (up to 3 folders down), a .NET MAUI project, or a Flutter / React Native / Godot Android project."
-            },
-            "acceptLicense": {
-              "type": "boolean",
-              "description": "Required to install: you accept the Android SDK licence (https://developer.android.com/studio/terms) and the licences sdkmanager shows. A project file cannot accept them for you."
-            },
-            "platforms": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Platforms to install, e.g. [\"android-35\"]; \"project\" = the compileSdk the project's Gradle files ask for."
-            },
-            "buildTools": {
-              "type": "string",
-              "minLength": 1,
-              "description": "\"latest\" or a build-tools version such as \"35.0.0\"."
-            },
-            "ndk": {
-              "anyOf": [
-                {
-                  "type": "boolean",
-                  "const": false
-                },
-                {
-                  "type": "string",
-                  "minLength": 1
-                }
-              ],
-              "description": "\"auto\" = when the project uses native code (ndkVersion, CMake or ndk-build), false = never, or a version."
-            },
-            "cmake": {
-              "anyOf": [
-                {
-                  "type": "boolean",
-                  "const": false
-                },
-                {
-                  "type": "string",
-                  "minLength": 1
-                }
-              ],
-              "description": "\"auto\" = when the project builds native code with CMake, false = never, or a version."
-            },
-            "packages": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "More sdkmanager packages (not the emulator or system images), installed once and kept (e.g. [\"extras;google;usb_driver\"])."
-            }
-          },
-          "additionalProperties": false
-        },
-        "flutter": {
-          "type": "object",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "const": "auto"
-                }
-              ],
-              "description": "Flutter (with its Dart) from the official releases (checked against their SHA-256), with the Android SDK for Android builds. true, false, or \"auto\" = only when the project has a pubspec.yaml with a flutter: section."
-            },
-            "version": {
-              "type": "string",
-              "minLength": 1,
-              "description": "\"project\" = the version in .fvmrc (else the newest stable), \"stable\", \"beta\", or a version such as \"3.24.5\"."
-            },
-            "windowsDesktop": {
-              "type": "boolean",
-              "description": "Windows desktop builds: needs Visual Studio Build Tools' C++ parts (a real installer: it runs every boot, ~5 GB on the sandbox disk)."
-            },
-            "precache": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Platforms whose engine files are downloaded ahead (flutter precache), e.g. [\"android\", \"web\"]."
-            }
-          },
-          "additionalProperties": false
-        },
         "dart": {
           "type": "object",
           "properties": {
@@ -1298,28 +1157,6 @@
               "type": "string",
               "minLength": 1,
               "description": "\"stable\", \"beta\" or a version such as \"3.5.4\"."
-            }
-          },
-          "additionalProperties": false
-        },
-        "reactNative": {
-          "type": "object",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "const": "auto"
-                }
-              ],
-              "description": "React Native / Expo: the Android SDK and JDK for Android builds (Node is always there). iOS builds run in EAS Build (the cloud). true, false, or \"auto\" = only when the project has a package.json depending on react-native or expo."
-            },
-            "easCli": {
-              "type": "boolean",
-              "description": "Also eas-cli (Expo Application Services) as a global npm package."
             }
           },
           "additionalProperties": false

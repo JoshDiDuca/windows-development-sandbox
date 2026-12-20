@@ -3,7 +3,7 @@
 Unity projects build and test in the sandbox with the editor version each project asks for. Editors come from this PC
 (read-only) or from the data disk, where they are kept between sandboxes. The Unity CLI, its MCP server and its skills
 are set up for Claude Code and Codex. Your Unity licence and sign-in are in [Accounts](accounts.md). The settings are in
-[toolchains](toolchains.md#game-modding-and-mobile-toolchains) and [configuration](configuration.md#unity).
+[toolchains](toolchains.md#game-and-modding-toolchains) and [configuration](configuration.md#unity).
 
 ## Installing an editor
 
@@ -39,7 +39,7 @@ Set the modules you need in `toolchains.unity.modules`. Each is added to the dat
 
 | Module           | What it adds                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `android`        | Android build support, 4-5 GB (also the Android SDK)                                                 |
+| `android`        | Android build support, 4-5 GB (with Unity's own Android SDK and JDK)                                 |
 | `webgl`          | WebGL build support, 1.5 GB                                                                          |
 | `windows-il2cpp` | IL2CPP builds. It needs Visual Studio's C++ Build Tools, under `toolchains.msvc.acceptLicense: true` |
 | `ios`            | The Xcode project export only. iOS builds need a Mac                                                 |

@@ -28,10 +28,6 @@ export const AccountsSchema = z
     steam: share('steam', 'sign in once with sbx-steam login, or take it from a SteamCMD folder in Accounts'),
     unity: share('unity', "sign in once in a sandbox, or take this PC's licence from Accounts"),
     cfx: share('cfx', 'type the key in Accounts'),
-    keystore: share('keystore', 'import the upload.jks file in Accounts'),
-    play: share('play', 'import the service-account.json file in Accounts'),
-    expo: share('expo', 'type the token in Accounts'),
-    appstore: share('appstore', 'import the AuthKey.p8 file in Accounts'),
     perplexity: share('perplexity', 'type the API key in Accounts, or import it from a .env file'),
     comet: share('comet', 'sign in to Comet once in a sandbox: it cannot be taken from this PC'),
     perplexityapp: share(

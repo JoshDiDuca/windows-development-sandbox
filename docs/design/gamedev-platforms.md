@@ -1,5 +1,7 @@
 # Game, modding and mobile development with saved service sign-ins (design)
 
+> Android, Flutter, React Native and their sign-ins were removed (docs/design/no-stubs.md).
+
 Status: approved by the secondary maintainer on 2026-11-02 (decisions marked **Decided**). Implemented in packages P1
 (framework, first) and P2-P7 (parallel, after P1). Release: one minor version after every package is merged.
 

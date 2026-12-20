@@ -1,5 +1,7 @@
 # No stub features (plan)
 
+Status: done (WP2-WP4 in 1.34.0; WP1 and WP5 in 1.36.0).
+
 Audit 2026-11-18, top problem #20 and section 6.6 (appendix 10.19, 15.1): settings, docs and commands offer features
 whose code only logs "not available yet". The owner: "There should not be stub features, can you fix them?"
 

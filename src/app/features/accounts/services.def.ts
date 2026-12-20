@@ -1,16 +1,15 @@
-// Service sign-ins for sandboxes (accounts.<kind>.share): Epic, Steam, Unity, Cfx.re, signing keys, app-store keys
-// and Perplexity (its API key, Comet's sign-in). Whether each one is shared and saved (where it came from and when,
-// never its value), taking one from this PC or a file, typing one, and forgetting it. Pure: schemas, labels and page
-// builders; services.run.ts does the work. The kinds live in shared/accounts (a def imports no shared code): the
-// query's rows carry everything a page shows.
+// Service sign-ins for sandboxes (accounts.<kind>.share): Epic, Steam, Unity, Cfx.re and Perplexity (its API key,
+// Comet's sign-in). Whether each one is shared and saved (where it came from and when, never its value), taking one
+// from this PC or a file, typing one, and forgetting it. Pure: schemas, labels and page builders; services.run.ts does
+// the work. The kinds live in shared/accounts (a def imports no shared code): the query's rows carry everything a
+// page shows.
 import { z } from 'zod';
 import { action, type Action, type Fact, type Page, type Section } from '../../kernel/index.js';
 import { defineOperation, defineQuery } from '../../kernel/index.js';
 import { setSetting } from '../settings/settings.def.js';
 
-/** The kinds, as the help says them (the self-test checks this against shared/accounts SERVICE_KINDS). */
-export const SERVICE_NAMES_TEXT =
-  'epic, steam, unity, cfx, keystore, play, expo, appstore, perplexity, comet or perplexityapp';
+/** The kinds, as the help says them (a def imports no shared code; the self-test checks this against SERVICE_KINDS). */
+export const SERVICE_NAMES_TEXT = 'epic, steam, unity, cfx, perplexity, comet or perplexityapp';
 
 const KindSchema = z
   .string()
@@ -40,7 +39,6 @@ export const ServiceRowSchema = z.object({
     .nullable()
     .describe('This PC has one to take (null: it cannot be taken from this PC). Only the presence, never the sign-in'),
   sandboxOnly: z.boolean().describe('Only a sandbox can give it: sign in once inside one and it is kept'),
-  ready: z.boolean().describe('Its sign-in is written; false: the menu and the web leave it out (the CLI says coming)'),
 });
 export type ServiceRow = z.output<typeof ServiceRowSchema>;
 
@@ -75,8 +73,7 @@ export function servicesText(o: ServicesList): string {
       s.share ? 'on' : 'off',
       STATE_TEXT[s.state],
       day(s.savedAt) || '-',
-      [s.ready ? s.summary : 'coming', s.heldBy ? 'in use by sandbox ' + s.heldBy : null].filter(Boolean).join(', ') ||
-        '-',
+      [s.summary, s.heldBy ? 'in use by sandbox ' + s.heldBy : null].filter(Boolean).join(', ') || '-',
     ]),
   ];
   const widths = table[0].map((_, i) => Math.max(...table.map((r) => r[i].length)));
@@ -254,7 +251,7 @@ export function serviceSection(s: ServiceRow): Section {
 
 /** The sections of every service (appended to the accounts page on the web). */
 export function serviceSections(o: ServicesList): Section[] {
-  return o.services.filter((s) => s.ready).map(serviceSection);
+  return o.services.map(serviceSection);
 }
 
 /** One service's page for the menu: its section, and its actions as keys. */

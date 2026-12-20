@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { findOnPath } from '../core/util/index.js';
+import { writeGitHooks } from '../guest/setup/attribution.js';
+import { sandboxScriptsDir } from '../shared/scripts.js';
 import { CSC } from './support/live.js';
 import type { Suite } from './support/suite.js';
 
@@ -99,5 +101,78 @@ export const liveGitSuite: Suite = {
       'readonly: git inside Git Bash goes through the guard too (BASH_ENV)',
       'exit ' + viaBash.status + ' ' + viaBash.stderr,
     );
+  },
+};
+
+/** Live: the sandbox's git hooks (core.hooksPath) strip AI attribution and chain to the repo's own hooks. */
+export const liveGitHooksSuite: Suite = {
+  name: 'live-git-hooks',
+  title: 'live: git hooks remove AI attribution and keep the repo hooks working',
+  live: true,
+  run: async (t) => {
+    const realGit = findOnPath(['git.exe']);
+    if (!realGit) {
+      t.skip('git hooks (no git.exe on PATH)');
+      return;
+    }
+    const template = fs.readFileSync(path.join(sandboxScriptsDir(), 'githooks', 'hook.sh'), 'utf8');
+    const hooks = t.dir('attribution-hooks');
+    await writeGitHooks(hooks, template);
+    const posix = (p: string): string => p.replace(/\\/g, '/');
+    // Only this config: never the real global or system git config.
+    const env = {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: t.write(t.at('attribution-hooks-cfg', 'gitconfig'), ''),
+    };
+    const git = (cwd: string, ...args: string[]) =>
+      spawnSync(
+        realGit,
+        ['-c', 'core.hooksPath=' + posix(hooks), '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args],
+        { cwd, env, encoding: 'utf8' },
+      );
+    const message =
+      'Add a thing\n\nBody.\n\nCo-authored-by: Alice <alice@example.com>\n' +
+      'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n\n' +
+      '🤖 Generated with [Claude Code](https://claude.com/claude-code)\n';
+    const msgFile = t.write(t.at('attribution-hooks-cfg', 'msg.txt'), message);
+
+    t.section('no hook in the repo');
+    const plain = t.dir('hooks-plain');
+    git(plain, 'init', '-q');
+    fs.writeFileSync(path.join(plain, 'a.txt'), 'a');
+    git(plain, 'add', 'a.txt');
+    const made = git(plain, 'commit', '-q', '-F', msgFile);
+    const body = git(plain, 'log', '-1', '--format=%B').stdout;
+    t.check(made.status === 0, 'the commit goes through', made.stderr);
+    t.check(
+      body.includes('Co-authored-by: Alice') && !/claude|anthropic|generated with/i.test(body),
+      'the Claude trailer and the Generated with line are gone, the human co-author stays',
+      body,
+    );
+
+    t.section("the repo's own hooks");
+    const own = t.dir('hooks-own');
+    git(own, 'init', '-q');
+    const dir = path.join(own, '.git', 'hooks');
+    fs.writeFileSync(
+      path.join(dir, 'commit-msg'),
+      '#!/bin/sh\ngrep -qi claude "$1" && exit 7\necho "$1" > "$(dirname "$0")/ran-commit-msg"\nexit 0\n',
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(path.join(dir, 'pre-commit'), '#!/bin/sh\n[ -f blocked ] && exit 3\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(own, 'a.txt'), 'a');
+    git(own, 'add', 'a.txt');
+    const chained = git(own, 'commit', '-q', '-F', msgFile);
+    t.check(
+      chained.status === 0 && fs.existsSync(path.join(dir, 'ran-commit-msg')),
+      "the repo's commit-msg hook still runs, and it sees the message already cleaned",
+      'exit ' + chained.status + ' ' + chained.stderr,
+    );
+    fs.writeFileSync(path.join(own, 'blocked'), '');
+    fs.writeFileSync(path.join(own, 'b.txt'), 'b');
+    git(own, 'add', 'b.txt');
+    const refused = git(own, 'commit', '-q', '-m', 'second');
+    t.check(refused.status !== 0, "the repo's pre-commit hook can still refuse a commit (its exit code is kept)");
   },
 };

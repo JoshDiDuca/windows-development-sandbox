@@ -20,6 +20,10 @@ export interface ManagedSettings {
     readonly PreToolUse: readonly { readonly matcher: string; readonly hooks: readonly ClaudeHook[] }[];
   };
   readonly env?: Readonly<Record<string, string>>;
+  /** Empty strings hide the commit trailer and the pull request line. */
+  readonly attribution?: { readonly commit: string; readonly pr: string };
+  /** The older switch for the trailer (ignored by a version that reads attribution). */
+  readonly includeCoAuthoredBy?: boolean;
 }
 
 /** The command Claude Code runs for rtk's hook: the program by its full path (quoted, forward slashes for Git Bash). */
@@ -29,20 +33,25 @@ export function rtkHookCommand(exe: string): string {
 
 /**
  * The managed settings for the git deny rules, rtk's Bash hook when rtk is installed (`rtkExe`) and the Headroom proxy
- * when it runs (`headroomUrl`). Null when there is nothing to write (the file is removed then).
+ * when it runs (`headroomUrl`). With `noAttribution` the keys that turn Claude's commit and pull request attribution
+ * off (managed settings win over the user's and the project's; empty strings work in every version, `false` needs
+ * 2.1.281).
+ * Null when there is nothing to write (the file is removed then).
  */
 export function claudeManagedSettings(
   deny: readonly string[],
   rtkExe: string | null,
   headroomUrl: string | null = null,
+  noAttribution = false,
 ): ManagedSettings | null {
-  if (!deny.length && !rtkExe && !headroomUrl) return null;
+  if (!deny.length && !rtkExe && !headroomUrl && !noAttribution) return null;
   return {
     ...(deny.length ? { permissions: { deny } } : {}),
     ...(rtkExe
       ? { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: rtkHookCommand(rtkExe) }] }] } }
       : {}),
     ...(headroomUrl ? { env: { ANTHROPIC_BASE_URL: headroomUrl } } : {}),
+    ...(noAttribution ? { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false } : {}),
   };
 }
 

@@ -222,7 +222,7 @@ export const agentEnvView = defineView({
 
 /** The "Subagents at once" row of the Agents page: its value in words. Pure. */
 export function subagentsText(n: number | null): string {
-  return n === null ? MAX_SUBAGENTS_DEFAULT + " (Claude's default)" : String(n);
+  return n === null ? "Claude's own limit (" + MAX_SUBAGENTS_DEFAULT + ')' : String(n);
 }
 
 /** Which catalogue row says how many subagents run at once. */

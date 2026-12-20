@@ -4,6 +4,9 @@ import path from 'node:path';
 import { spawnAsync } from '../../shared/download/index.js';
 import { dryRun, launchDir, toolsDir } from '../runtime/paths.js';
 import { exists } from '../runtime/fs.js';
+import { session } from '../runtime/session.js';
+import { sandboxScriptsDir } from '../../shared/scripts.js';
+import { writeGitHooks } from './attribution.js';
 
 /**
  * Your Git identity from this PC (name/email only), plus safe.directory for the mapped workspace (its owner SID
@@ -33,4 +36,23 @@ export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
   // tools that want LF (rustfmt, shellcheck, prettier) failed on every file. "input" keeps the line endings the repo
   // has, and a checkout from your PC (CRLF in the folder) still shows as unchanged.
   await config(['config', '--global', 'core.autocrlf', 'input']);
+  await installAttributionHooks(config);
+}
+
+/**
+ * provisioning.git.attribution = false: every repo in the sandbox gets a commit-msg hook that removes AI attribution
+ * lines (the one thing that works whatever agent wrote the commit) through a global core.hooksPath. The hooks chain to
+ * the repo's own hooks. A repo that sets its own core.hooksPath (husky) keeps that and bypasses these. The global
+ * config is copied again at every boot, so allowing attribution needs no clean-up.
+ */
+async function installAttributionHooks(config: (args: string[]) => Promise<void>): Promise<void> {
+  if (session.provisioning.git.attribution === true) return;
+  try {
+    const template = await fs.promises.readFile(path.join(sandboxScriptsDir(), 'githooks', 'hook.sh'), 'utf8');
+    const dir = path.join(os.homedir(), '.sandbox-githooks');
+    await writeGitHooks(dir, template);
+    await config(['config', '--global', 'core.hooksPath', dir.replace(/\\/g, '/')]);
+  } catch {
+    // Without the hooks the agents' own switches (Claude, Aider) still apply.
+  }
 }

@@ -77,6 +77,8 @@ export const OFF_IS_SAFER = [
   'claudeProfile.syncClaudeMem',
   // Maps this PC's Node, Git, nvm and agent folders into the sandbox.
   'provisioning.copyFromHost',
+  // Signing commits as an AI agent is yours to allow, never a repo's.
+  'provisioning.git.attribution',
 ];
 export const GIT_STRICTNESS: Record<string, number> = { full: 0, readonly: 1, none: 2 };
 export const CLIPBOARD_STRICTNESS: Record<string, number> = { shared: 0, text: 1, off: 2 };

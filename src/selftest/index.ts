@@ -64,7 +64,7 @@ import { hostileInputSuite } from './hostile-input.test.js';
 import { hostSimSuite } from './host-sim.test.js';
 import { linksSuite } from './links.test.js';
 import { liveDaemonSuite } from './live-daemon.test.js';
-import { liveGitSuite } from './live-git.test.js';
+import { liveGitHooksSuite, liveGitSuite } from './live-git.test.js';
 import { liveProjectsSuite } from './live-projects.test.js';
 import { localConfigSuite } from './local-config.test.js';
 import { mirrorSuite } from './mirror.test.js';
@@ -190,6 +190,7 @@ export const SUITES: Suite[] = [
   liveDaemonSuite,
   liveProjectsSuite,
   liveGitSuite,
+  liveGitHooksSuite,
   liveNetworkSuite,
   clipboardLiveSuite,
   liveTerminalSuite,

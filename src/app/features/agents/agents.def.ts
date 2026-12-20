@@ -171,7 +171,8 @@ function subagentsSection(n: number | null): Section {
         id: 'subagents',
         label: 'Subagents at once',
         hint: subagentsText(n),
-        description: 'How many subagents Claude may run at the same time. Empty goes back to its default.',
+        description:
+          "How many subagents Claude may run at the same time. Empty means Claude's own limit: nothing is written.",
         primary: action(
           agentsEnvSet,
           { agent: 'claude', name: SUBAGENTS_VAR },
@@ -185,7 +186,7 @@ function subagentsSection(n: number | null): Section {
                 key: ['value'],
                 kind: 'text',
                 label: 'Subagents at once',
-                help: 'A whole number from 1 to 1000. Empty goes back to the default.',
+                help: "A whole number from 1 to 1000. Empty means Claude's own limit.",
                 optional: true,
               },
             ],

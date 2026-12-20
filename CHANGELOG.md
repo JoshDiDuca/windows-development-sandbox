@@ -8,6 +8,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **No AI attribution, for every agent** (new setting `provisioning.git.attribution`, default off). Claude gets empty `attribution` and `includeCoAuthoredBy: false` in its managed settings, Aider its attribution variables, and a global git `commit-msg` hook removes Co-authored-by and "Generated with" lines of any agent (the repo's own hooks keep running). See docs/configuration.md#ai-attribution.
+- **"Subagents at once" empty means exactly Claude's own limit.** Nothing is written, and the text no longer says 20: Claude's docs say "at least 20", and the installed Claude reads the cap from a setting Anthropic controls.
 - **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off
   under the key bar, and the key bar keeps full labels and scrolls sideways. Tapping a key no longer raises the phone
   keyboard or resizes the session. Smaller text, Larger text, Detach and End session sit behind a "..." menu on narrow

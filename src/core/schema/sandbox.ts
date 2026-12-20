@@ -219,6 +219,11 @@ export const WorkspaceFilterSchema = z.strictObject({
 export const GitSchema = z.strictObject({
   enabled: z.boolean().describe('Provide Git for Windows (and Git Bash, which Claude Code needs).'),
   access: GitAccessSchema,
+  attribution: z
+    .boolean()
+    .describe(
+      'Let agents sign their work: Claude\'s Co-Authored-By trailer and "Generated with" lines, Codex\'s trailer, and the like in commits and pull requests. false (the default) = no AI attribution from any agent: the sandbox turns it off in Claude (managed settings) and Aider, and a git commit-msg hook removes it from every commit, whatever agent wrote it. A project file (.sandbox-config.json) cannot turn this on.',
+    ),
 });
 export const ProvisioningSchema = z.strictObject({
   copyFromHost: z.boolean().describe('Copy Node, Git, nvm and the agent from this PC when they are installed here.'),

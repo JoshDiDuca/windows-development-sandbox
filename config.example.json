@@ -129,7 +129,8 @@
     "updateAgents": true,
     "git": {
       "enabled": true,
-      "access": "full"
+      "access": "full",
+      "attribution": false
     },
     "terminal": {
       "enabled": true

@@ -698,6 +698,10 @@
                 "none"
               ],
               "description": "full: normal git. readonly: status/log/diff/show/blame only (no commit, push, checkout, ...). none: no git at all; .git is hidden from the agent."
+            },
+            "attribution": {
+              "type": "boolean",
+              "description": "Let agents sign their work: Claude's Co-Authored-By trailer and \"Generated with\" lines, Codex's trailer, and the like in commits and pull requests. false (the default) = no AI attribution from any agent: the sandbox turns it off in Claude (managed settings) and Aider, and a git commit-msg hook removes it from every commit, whatever agent wrote it. A project file (.sandbox-config.json) cannot turn this on."
             }
           },
           "additionalProperties": false

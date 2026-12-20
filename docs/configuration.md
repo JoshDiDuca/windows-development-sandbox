@@ -41,6 +41,7 @@ Settings > General.
 | `attach.autoHide`                              | hide the sandbox window whenever a terminal attaches (`sandbox show` brings it back)                                                                                    |
 | `attach.confirmCtrlC`                          | (default on) a single Ctrl+C is held back, and only a second one within 1.5 s reaches the agent, so a Ctrl+C meant as "copy" does not stop it. Esc still stops an agent. After you copy (select with the mouse: the sandbox window copies on select) or the agent copies, Ctrl+C is not sent until you press another key or click, also in the web terminal and whatever this setting says; Esc still stops an agent |
 | `provisioning.git.access`                      | `full`, `readonly` or `none` ([git access](security.md#git-access))                                                                                                     |
+| `provisioning.git.attribution`                | (default **off**) AI attribution in commits and pull requests. Off = none from any agent: see [AI attribution](#ai-attribution). A project file cannot turn it on |
 | `secrets.allow`, `secrets.patterns`            | let named variables through, or strip more ([secrets](security.md#secrets))                                                                                             |
 | `downloads.requireChecksum`                    | refuse downloads that have no published checksum (default off; downloads that have one are always checked)                                                              |
 | `sharing.otherUsers`                           | let other Windows users of this PC use a sandbox you start ([several users](security.md#several-users-on-one-pc)). Default off; your settings only                      |
@@ -83,8 +84,8 @@ Windows Sandbox can only map folders onto C:. So a path on F: is mapped to `C:\M
 runs at boot. Tools that resolve real paths may print the `C:\Mirror` form. A drive letter the sandbox already has is
 left alone.
 
-Under `storage.root` you find `data\<name>` (tools, databases, logins, logs), `launches\` (one per start, cleaned after 7
-days), `accounts\`, `sync\`, `known-projects.json` and `run\projects.json`. The last two are for your PC only: the
+Under `storage.root` you find `data\<name>` (tools, databases, logins, logs), `launches` (one per start, cleaned after 7
+days), `accounts`, `sync`, `known-projects.json` and `run\projects.json`. The last two are for your PC only: the
 sandbox cannot read or change them.
 
 ### Where your data is kept
@@ -111,7 +112,7 @@ files that scanners check one by one. With `storage.contained: "vhdx"` they live
 
 - **The image** is `<storage>\images\<name>.vhdx`. It grows as it fills, up to `storage.containedMaxGb` (default 64).
   It is mounted on the folder `<storage>\mounts\<name>` (**no drive letter**) while a sandbox runs.
-- **The sandbox sees the same folders as before** (`C:\AgentData\tools` ...). `run\` stays a normal folder, because this
+- **The sandbox sees the same folders as before** (`C:\AgentData\tools` ...). `run` stays a normal folder, because this
   tool reads it.
 - **Turning it on and off:** `sandbox storage contained on` makes the image, offers to move your files in and sets the
   setting. `off` moves everything back, dismounts, and then asks before it deletes the image. `status` shows the
@@ -225,7 +226,7 @@ the point), and so can anything it runs.
 **Claude environment.** Agents > Claude > Environment… (menu and web) lists the variables of Claude Code worth
 setting, in groups (subagents, models, limits, behaviour, privacy, network, providers) with plain labels. Numbers are
 checked, flags are on or off, and an empty value removes the variable. "Subagents at once"
-(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`; Claude's own limit is 20) is also on the Agents page. Secrets are never shown
+(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`; empty means Claude's own limit: at least 20, set by Anthropic for your plan) is also on the Agents page. Secrets are never shown
 again once saved; an API key must be one from the Claude Console (any prefix, no spaces, 20 characters or more). "Your own variables" holds
 any other name. On the command line: `sandbox config set harnesses.claude.environment.NAME value`.
 
@@ -300,7 +301,7 @@ about a second, with a full check every minute and at close):
 - Your edits reach the sandbox; the agent's edits, new files and deletions reach your project. The exception is `.gitignore`:
   the sandbox can never change what it is allowed to see, so a `.gitignore` it edits or adds is not copied to your project
   (yours replaces it in the copy).
-- A file the agent deletes is moved to `<storage>\views\<project>.trash\<time>\`, not destroyed. If one pass would delete more
+- A file the agent deletes is moved to `<storage>\views\<project>.trash\<time>`, not destroyed. If one pass would delete more
   than a quarter of your project's files (and at least 25), nothing is deleted and a note says so.
 - Ignored files the sandbox makes (its own `node_modules`, `target`, `dist` ...) stay in the copy, so they never mix
   with your PC's builds, and are there again next time.
@@ -538,3 +539,24 @@ only.
   the vGPU has crashed the whole sandbox; they draw in software, and WebGL still works.
 
 How the sandbox behaves under heavy load: [troubleshooting](troubleshooting.md#the-sandbox-closes-under-heavy-load).
+
+## AI attribution
+
+`provisioning.git.attribution` is off by default: no agent signs its commits or pull requests (no `Co-Authored-By: Claude`, no
+"Generated with Claude Code"). It is on or off for every session and agent of the sandbox, in this order of strength:
+
+- **Claude Code:** the sandbox writes `attribution` (empty commit and pull request text) and `includeCoAuthoredBy: false` into its
+  managed settings, which win over your user and project settings.
+- **Aider:** `AIDER_ATTRIBUTE_CO_AUTHORED_BY`, `AIDER_ATTRIBUTE_AUTHOR` and `AIDER_ATTRIBUTE_COMMITTER` are `false` (a value of
+  your own in the agent's environment wins).
+- **Codex** has no attribution switch in the installed version (it is told in its prompt), and the other agents have
+  none either: the hook below is what covers them.
+- **Every agent:** a global `core.hooksPath` points at a sandbox folder (`~\.sandbox-githooks`) whose `commit-msg` hook removes
+  `Co-authored-by:` lines that name Claude, Anthropic, Codex, OpenAI, Copilot, Gemini, Cursor or Aider, and
+  "Generated with [Claude Code]" lines. Other co-authors stay. Every other standard hook name in that folder runs the
+  repo's own hook of that name (`.git/hooks/<name>`, also in worktrees) with the same arguments and input, so the
+  hooks of a repo keep working.
+
+Limits: a repo that sets its own `core.hooksPath` (husky) bypasses the hook (Claude's and Aider's switches still
+apply); the hook does not rewrite a pull request text made by an agent (`gh pr create --body`); a commit made on this
+PC is not touched. A project's `.sandbox-config.json` cannot turn attribution on.

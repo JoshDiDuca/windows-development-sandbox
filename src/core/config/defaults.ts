@@ -76,7 +76,7 @@ export const DEFAULTS: Config = {
     fallbackToInstall: true,
     refresh: false,
     updateAgents: true,
-    git: { enabled: true, access: 'full' },
+    git: { enabled: true, access: 'full', attribution: false },
     terminal: { enabled: true },
     conpty: { enabled: true },
   },

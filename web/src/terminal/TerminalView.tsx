@@ -15,6 +15,7 @@ import {
   CTRL_C_CONFIRM_MS,
   CTRL_C_COPY_HINT,
   CTRL_C_HINT,
+  CTRL_C_HINT_GAP_MS,
   CtrlCDecider,
   classifyInput,
   hasClipboardWrite,
@@ -179,16 +180,24 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     // Ctrl+C with text selected copies it, as everywhere else. Without one, CtrlCDecider decides: after a selection made
     // inside the program it is "copy" and not sent; otherwise a lone Ctrl+C is held and a second one soon after sent.
     const decider = new CtrlCDecider(true);
+    let lastHintAt = Number.NEGATIVE_INFINITY;
     term.attachCustomKeyEventHandler((e) => {
-      if (e.type !== 'keydown' || !e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'c') return true;
-      if (term.hasSelection()) {
+      if (e.type !== 'keydown' || !e.ctrlKey || e.shiftKey || e.altKey) return true;
+      const key = e.key.toLowerCase();
+      // Ctrl+D, Ctrl+Z and Ctrl+\ end or suspend a program like Ctrl+C: none of them is ever sent.
+      if (key !== 'c' && key !== 'd' && key !== 'z' && key !== '\\') return true;
+      if (key === 'c' && term.hasSelection()) {
         void navigator.clipboard?.writeText(term.getSelection()).catch(() => undefined);
         term.clearSelection();
         return false;
       }
-      const action = decider.ctrlC(Date.now());
+      const now = Date.now();
+      const action = key === 'c' ? decider.ctrlC(now) : decider.stopKey(now);
       if (action === 'send') return true;
-      showHint(action === 'copy' ? CTRL_C_COPY_HINT : CTRL_C_HINT);
+      if (now - lastHintAt >= CTRL_C_HINT_GAP_MS) {
+        lastHintAt = now;
+        showHint(action === 'copy' ? CTRL_C_COPY_HINT : CTRL_C_HINT);
+      }
       return false;
     });
     // What the program sees decides whether the next Ctrl+C is "copy": see CtrlCDecider.

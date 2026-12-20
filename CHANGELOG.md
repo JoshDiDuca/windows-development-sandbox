@@ -16,9 +16,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Builds use every processor and more of your RAM.** `sandbox.cpuLimit` defaults to `"none"` (was 80; vGPU no longer lowers it), cargo and cmake job counts are no longer set (every core), `sandbox.maxMemoryPercent` 80 -> 90 and `sandbox.maxMemoryMb` 64 -> 128 GB, and your PC keeps the larger of `reserveHostMb` and 12.5 % of its RAM (was 25 %). Settings you wrote yourself stay as you set them. `scripts/bench/parity-bench.ps1` measures parallel builds ([docs/benchmark.md](docs/benchmark.md)).
 - **No AI attribution, for every agent** (new setting `provisioning.git.attribution`, default off). Claude gets empty `attribution` and `includeCoAuthoredBy: false` in its managed settings, Aider its attribution variables, and a global git `commit-msg` hook removes Co-authored-by and "Generated with" lines of any agent (the repo's own hooks keep running). See docs/configuration.md#ai-attribution.
 - **"Subagents at once" is 10 unless you set it** (the sandbox default; Claude's own limit is at least 20, set by Anthropic for your plan, and hit rate limits). Your number wins; `default` gives Claude's own limit. The text no longer says 20.
-- **No Ctrl key stops an agent by accident.** In the sandbox window and `sandbox attach`, Ctrl+C,
-  Ctrl+D, Ctrl+Z and Ctrl+\ are never sent to the agent (that cancelled its turn and its subagents); a hint points at Esc (the web terminal only
-  holds Ctrl+C back). A held key or a burst is one press, a focus report no longer ends "copied", and a Ctrl+C inside other typed text is taken out of it. Esc still
+- **No Ctrl key stops an agent by accident.** In the sandbox window, `sandbox attach` and the web terminal, Ctrl+C,
+  Ctrl+D, Ctrl+Z and Ctrl+\ are never sent to the agent (that cancelled its turn and its subagents); a hint points at Esc. A held key or a burst is one press, a focus report no longer ends "copied", and a Ctrl+C inside other typed text is taken out of it. Esc still
   interrupts Claude; the other Ctrl keys (Ctrl+R, Ctrl+O, Ctrl+A/E/W ...) pass through. Claude's Ctrl+X Ctrl+K ("stop all
   subagents") is unbound in its keybindings.json (merged, your own choice stays).
 - **Ctrl+C copies and Ctrl+V pastes in the sandbox window** (Windows Terminal bindings added to new and existing

@@ -18,6 +18,8 @@ const SKIP_IN =
   /(^logs$|^backups?$|^settings\.json$|^\.env|\.pid$|\.port$|\.lock$|^worker.*\.json$|\.incoming$|\.conflict-\d+$)/i;
 /** The only files that may come back from the sandbox. */
 const DATABASE = /^claude-mem\.db(-wal|-shm)?$/i;
+/** What is taken from the sandbox's store: never the `-shm` index, which SQLite rebuilds. */
+const COPY_OUT = /^claude-mem\.db(-wal)?$/i;
 const MAX_DB_BYTES = 2 * 1024 * 1024 * 1024;
 
 export type MemResult = 'none' | 'copied-in' | 'copied-out' | 'unchanged' | 'conflict';
@@ -48,16 +50,32 @@ const mirrorIn = (hostDir: string, store: string): void => {
   fs.renameSync(incoming, store);
 };
 
-/** Sandbox -> host: copy only the database files, each via a temp file + rename; everything else on this PC stays. */
+/**
+ * Sandbox -> host: the database and its write-ahead log as one consistent set; everything else on this PC stays. Both
+ * are copied aside first, then this PC's `-shm` goes (SQLite rebuilds it) and its `-wal` goes when the store has none
+ * (a stale log beside a new database would be replayed into it), and the new files are renamed in, database last.
+ */
 const copyDatabaseOut = (store: string, hostDir: string): void => {
   fs.mkdirSync(hostDir, { recursive: true });
-  for (const name of databaseFiles(store)) {
-    const source = path.join(store, name);
-    if (fs.statSync(source).size > MAX_DB_BYTES)
-      throw new Error('claude-mem database in the sandbox is suspiciously large; not copied back: ' + source);
-    const temp = path.join(hostDir, name + '.from-sandbox');
-    fs.copyFileSync(source, temp);
-    fs.renameSync(temp, path.join(hostDir, name));
+  const taken = databaseFiles(store).filter((f) => COPY_OUT.test(f));
+  const staged = taken.map((name) => ({ name, temp: path.join(hostDir, name + '.from-sandbox') }));
+  try {
+    for (const { name, temp } of staged) {
+      const source = path.join(store, name);
+      if (fs.statSync(source).size > MAX_DB_BYTES)
+        throw new Error('claude-mem database in the sandbox is suspiciously large; not copied back: ' + source);
+      fs.copyFileSync(source, temp);
+    }
+    fs.rmSync(path.join(hostDir, 'claude-mem.db-shm'), { force: true });
+    if (!taken.some((f) => /-wal$/i.test(f))) fs.rmSync(path.join(hostDir, 'claude-mem.db-wal'), { force: true });
+    // The log first, the database last: until the database is in, the old pair is what a reader would find.
+    for (const { name, temp } of [...staged].sort(
+      (a, b) => Number(/-wal$/i.test(b.name)) - Number(/-wal$/i.test(a.name)),
+    ))
+      fs.renameSync(temp, path.join(hostDir, name));
+  } catch (e) {
+    for (const { temp } of staged) fs.rmSync(temp, { force: true });
+    throw e;
   }
 };
 

@@ -35,7 +35,8 @@ import {
   sessionPath,
   splitPath,
 } from '../guest/setup/path-plan.js';
-import { withCopyOnSelect, withReloadEnvironment } from '../host/tools/index.js';
+import { ensureClaudeKeybindings, withUnboundChords } from '../guest/setup/claude-keybindings.js';
+import { withClipboardKeys, withCopyOnSelect, withReloadEnvironment } from '../host/tools/index.js';
 import { HarnessSchema } from '../core/schema/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -355,6 +356,54 @@ export const agentPathsSuite: Suite = {
 
     t.equal(withCopyOnSelect({ theme: 'dark' })?.copyOnSelect, true, 'copy on select is added when the key is missing');
     t.equal(withCopyOnSelect({ copyOnSelect: false }), null, 'a copy-on-select value the user set stays');
+    t.equal(
+      withClipboardKeys({})?.keybindings?.map((b) => b.keys),
+      ['ctrl+c', 'ctrl+v'],
+      'Ctrl+C (copy) and Ctrl+V (paste) are bound when nothing binds them',
+    );
+    t.equal(
+      withClipboardKeys({ keybindings: [{ id: 'User.x', keys: 'Ctrl+C' }] })?.keybindings?.map((b) => b.keys),
+      ['Ctrl+C', 'ctrl+v'],
+      "the user's own Ctrl+C binding stays, only Ctrl+V is added",
+    );
+    t.equal(
+      withClipboardKeys({ actions: [{ command: 'unbound', keys: ['ctrl+v'] }] })?.keybindings?.map((b) => b.keys),
+      ['ctrl+c'],
+      'a Ctrl+V the user unbound stays unbound',
+    );
+    t.equal(
+      withClipboardKeys({ keybindings: [{ keys: 'ctrl+c' }, { keys: 'ctrl + v' }] }),
+      null,
+      'both keys bound: unchanged',
+    );
+
+    t.section('Claude keybindings: no Ctrl chord stops the subagents');
+    const kb = t.at('claude-keybindings');
+    fs.mkdirSync(kb, { recursive: true });
+    const kbFile = path.join(kb, 'keybindings.json');
+    t.check(ensureClaudeKeybindings(kbFile), 'a missing file is created');
+    const made = JSON.parse(fs.readFileSync(kbFile, 'utf8')) as { bindings: { context: string; bindings: object }[] };
+    t.equal(
+      made.bindings,
+      [{ context: 'Chat', bindings: { 'ctrl+x ctrl+k': null } }],
+      'Ctrl+X Ctrl+K is unbound in the Chat context',
+    );
+    t.check(!ensureClaudeKeybindings(kbFile), 'a second run changes nothing');
+    t.equal(
+      withUnboundChords({ bindings: [{ context: 'Chat', bindings: { 'Ctrl+X  Ctrl+K': 'chat:killAgents' } }] }),
+      null,
+      "the owner's own binding of that chord stays",
+    );
+    t.equal(
+      withUnboundChords({ bindings: [{ context: 'Chat', bindings: { 'ctrl+e': 'chat:externalEditor' } }] })?.bindings,
+      [{ context: 'Chat', bindings: { 'ctrl+e': 'chat:externalEditor', 'ctrl+x ctrl+k': null } }],
+      "the owner's other bindings are kept",
+    );
+    fs.writeFileSync(kbFile, '{ not json');
+    t.check(
+      !ensureClaudeKeybindings(kbFile) && fs.readFileSync(kbFile, 'utf8') === '{ not json',
+      'a broken file is left alone',
+    );
 
     if (!isWin) return;
     t.section('shell start-up (pathsync.exe and the start-up files)');

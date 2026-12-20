@@ -14,6 +14,7 @@ import { installShellPath } from '../setup/shell-path.js';
 import { linkProfileDirsAsync } from '../agents/profile-links.js';
 import { restoreClaudeMem } from '../setup/claude-mem.js';
 import { syncClaudeProfile } from '../setup/claude-profile.js';
+import { ensureClaudeKeybindings } from '../setup/claude-keybindings.js';
 import { agentEnv, persistEnvironment } from '../setup/environment.js';
 import { hasHooks, runHooks } from '../setup/hooks.js';
 import { applyAllowOnly, proxyEnv } from '../network/allow-only.js';
@@ -50,7 +51,7 @@ import { primaryProject, saveProjectStatus } from './project-status.js';
 import { dryRun, isWin, localDir, logsDir, run, toolsDir } from '../runtime/paths.js';
 import { currentTask, log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
 import { mkdirp } from '../runtime/fs.js';
-import { session, stateDir, workspace } from '../runtime/session.js';
+import { claudeDir, session, stateDir, workspace } from '../runtime/session.js';
 import { ClaudeUserStore, claudeUserCommandText, syncAccountShims } from '../agents/claude-users.js';
 import { applyBootEnvironment, BOOT_SECRETS_VARIABLE, takeSecrets } from '../runtime/secrets.js';
 import type { SecretsFile } from '../../shared/channel/secrets.js';
@@ -430,7 +431,11 @@ export class Boot {
       },
       // 6 - Claude settings
       claudeProfile: async () => {
-        if (session.harnessName === 'claude') await syncClaudeProfile(this.secrets.claudeCredentials);
+        if (session.harnessName !== 'claude') return;
+        await syncClaudeProfile(this.secrets.claudeCredentials);
+        // After the sync, which may copy this PC's keybindings.json over the sandbox's.
+        if (ensureClaudeKeybindings(path.join(claudeDir, 'keybindings.json')))
+          log('Claude keybindings: Ctrl+X Ctrl+K (stop all subagents) is unbound');
       },
       claudeMem: () => restoreClaudeMem(),
       agentState: async () => {

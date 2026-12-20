@@ -12,7 +12,7 @@ import { OutputFilter } from './output-filter.js';
 import { watchClipboard } from './clipboard-watch.js';
 import { enableVtInput } from './console-input.js';
 import { InputJoiner, JOIN_MS } from './input-joiner.js';
-import { CTRL_C_CONFIRM_MS, CtrlCGuard } from './ctrl-c.js';
+import { CTRL_C_CONFIRM_MS, CTRL_C_HINT_GAP_MS, CtrlCGuard } from './ctrl-c.js';
 import { KeyGate } from './key-gate.js';
 import { MouseModes } from './mouse-modes.js';
 
@@ -123,6 +123,7 @@ export function runTerminalClient(
     const sendInput = (data: Buffer): void => write(keys.push(passthrough ? mouse.filter(data) : data));
     const guard = new CtrlCGuard({ confirm: options.confirmCtrlC !== false });
     let hintTimer: NodeJS.Timeout | undefined;
+    let lastHintAt = Number.NEGATIVE_INFINITY;
     // Copying in your terminal (select) changes the clipboard: the Ctrl+C that follows is "copy", not an interrupt.
     const clipboard = watchClipboard(() => guard.clipboardChanged(), options.clipboardWatchExe);
     const onInput = (chunk: Buffer): void => {
@@ -132,14 +133,15 @@ export function runTerminalClient(
       }
       const decided = guard.push(chunk, Date.now());
       clearTimeout(hintTimer);
-      if (decided.held || decided.copied) {
-        stdout.write(guard.hintTitle(decided.copied ? 'copy' : 'hold'));
+      const now = Date.now();
+      if ((decided.held || decided.copied) && now - lastHintAt >= CTRL_C_HINT_GAP_MS) {
+        lastHintAt = now;
+        stdout.write(guard.hintTitle(decided.copied ? 'copy' : decided.hint));
         hintTimer = setTimeout(() => stdout.write(guard.restoreTitle()), CTRL_C_CONFIRM_MS);
-        return;
       }
-      if (decided.send.length === 1 && decided.send[0] === 0x03) stdout.write(guard.restoreTitle());
+      if (decided.send.length === 0) return;
       clearTimeout(joinTimer);
-      sendInput(joiner.push(chunk));
+      sendInput(joiner.push(decided.send));
       // A lone Esc key press is a "sequence" that never completes: send it after a moment.
       if (joiner.holding()) joinTimer = setTimeout(() => sendInput(joiner.flush()), JOIN_MS);
     };

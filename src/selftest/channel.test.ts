@@ -429,21 +429,43 @@ export const channelSuite: Suite = {
     t.section('Ctrl+C meant as "copy" does not reach the agent');
     const ctrlC = Buffer.from([3]);
     const g = new CtrlCGuard();
-    const first = g.push(ctrlC, 1000);
-    const second = g.push(ctrlC, 1000 + CTRL_C_CONFIRM_MS - 1);
-    const third = g.push(ctrlC, 5000);
-    const late = g.push(ctrlC, 5000 + CTRL_C_CONFIRM_MS + 1);
-    t.check(
-      first.held &&
-        first.send.length === 0 &&
-        !second.held &&
-        second.send.equals(ctrlC) &&
-        third.held &&
-        late.held &&
-        !g.push(Buffer.from('a\x03'), 6000).held &&
-        !g.push(Buffer.from('x'), 6000).held,
-      'a lone Ctrl+C is held back, a second one soon after is sent, a late second one is held again, other input passes',
+    const presses = [1000, 1000 + CTRL_C_CONFIRM_MS - 1, 5000, 5000 + CTRL_C_CONFIRM_MS + 1].map((at) =>
+      g.push(ctrlC, at),
     );
+    t.check(
+      presses.every((r) => r.held && r.send.length === 0) &&
+        !g.push(Buffer.from('a\x03'), 9000).send.toString().includes('\x03') &&
+        !g.push(Buffer.from('x'), 9000).held,
+      'a Ctrl+C that is not a copy is never sent, however often it is pressed; other input passes',
+    );
+    const burst = new CtrlCGuard().push(Buffer.from([3, 3]), 0);
+    t.check(burst.held && burst.send.length === 0, 'two Ctrl+C in one chunk send nothing');
+    const heldG = new CtrlCGuard();
+    const heldKey = [];
+    for (let at = 0; at <= 1000; at += 40) heldKey.push(heldG.push(ctrlC, at));
+    t.check(
+      heldKey.every((r) => r.send.length === 0 && r.held),
+      'a held Ctrl+C (auto-repeat) sends nothing',
+    );
+    const mixed = new CtrlCGuard().push(Buffer.from('a\x03b'), 0);
+    t.check(
+      mixed.send.toString() === 'ab' && mixed.held,
+      'a Ctrl+C inside typed text is taken out, the text goes through',
+    );
+    const paste = Buffer.from('\x1b[200~x\x03y\x1b[201~');
+    t.check(new CtrlCGuard().push(paste, 0).send.equals(paste), 'a bracketed paste holding 0x03 is sent unchanged');
+    const focusG = new CtrlCGuard();
+    focusG.clipboardChanged();
+    focusG.push(Buffer.from('\x1b[I'), 5);
+    t.check(focusG.push(ctrlC, 15).copied, 'a focus report does not end copy mode');
+    const otherKeys = [0x04, 0x1a, 0x1c].map((k) => {
+      const one = new CtrlCGuard().push(Buffer.from([k]), 0);
+      return one.held && one.hint === 'key' && one.send.length === 0;
+    });
+    t.check(otherKeys.every(Boolean), 'Ctrl+D, Ctrl+Z and Ctrl+\\ are swallowed with a hint');
+    const editing = Buffer.from([0x01, 0x05, 0x12, 0x0f, 0x14, 0x17, 0x0b, 0x15, 0x0c]);
+    const editG = new CtrlCGuard().push(editing, 0);
+    t.check(editG.send.equals(editing) && !editG.held, 'Ctrl+A/E/R/O/T/W/K/U/L pass through unchanged');
     g.watchOutput('\x1b]0;claude: working\x07more \x1b]2;\u0001evil\x07');
     t.check(
       g.hintTitle().includes(CTRL_C_HINT) && g.restoreTitle() === '\x1b]0;evil\x07',
@@ -487,6 +509,12 @@ export const channelSuite: Suite = {
     t.check(
       sentAtOnce.send.equals(ctrlC) && noConfirm.push(ctrlC, 2).copied,
       'without confirmation a lone Ctrl+C is sent at once, but after a drag it is still copied',
+    );
+    const noConfirm2 = new CtrlCGuard({ confirm: false });
+    const lone = noConfirm2.push(ctrlC, 0);
+    t.check(
+      lone.send.equals(ctrlC) && noConfirm2.push(ctrlC, 40).send.length === 0,
+      'without confirmation a press 40 ms later is a repeat and is not sent',
     );
     const x10 = classifyInput('\x1b[M' + String.fromCharCode(32 + 32) + '!!');
     const arrow = classifyInput('\x1b[A');

@@ -26,7 +26,7 @@ function rangeText(spec: EnvVarSpec): string | undefined {
 
 /** The agent must be one of your settings' agents. */
 function knownAgent(file: ConfigFile, agent: string): void {
-  if (!(agent in file.userConfig().harnesses)) fail('There is no agent called "' + agent + '".');
+  if (!Object.hasOwn(file.userConfig().harnesses, agent)) fail('There is no agent called "' + agent + '".');
 }
 
 export const agentEnvRun = implement(agentEnv, (ctx, input): AgentEnv => {

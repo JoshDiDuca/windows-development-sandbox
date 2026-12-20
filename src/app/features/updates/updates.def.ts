@@ -25,6 +25,7 @@ export const UpdatesStatusSchema = z.object({
   autoOffText: z.string().nullable().describe('Why automatic updates were turned off, if they were'),
   previous: z.string().nullable().describe('The version an update replaced (roll back goes there)'),
   failed: FailedSchema.nullable().describe('The last update that failed'),
+  latest: z.string().nullable().optional().describe('A newer version the last check found'),
   npmCommand: z.string().describe('How an npm install is updated'),
   error: z.string().nullable().describe('Why the status could not be read'),
   settings: z
@@ -108,7 +109,8 @@ export const migrateSettings = defineOperation({
 const row = (id: string, label: string, extra: Partial<Item> = {}): Item => ({ id: 'updates:' + id, label, ...extra });
 
 /** The Updates page: "This program" (version, newest, automatic updates, previous, last failure) and saved settings. */
-export function updatesPage(s: UpdatesStatus, latest: string | null): Page {
+export function updatesPage(s: UpdatesStatus, remembered: string | null): Page {
+  const latest = remembered ?? s.latest ?? null;
   const managed = s.managed && !s.error;
   const machine = s.scope === 'machine';
   const nextAuto = s.autoUpdate ? 'off' : 'on';

@@ -186,7 +186,7 @@ function saveAgent(
 
 /** The agent must be one of your settings' agents (built in or added). */
 function knownAgent(file: ConfigFile, name: string): void {
-  if (!(name in file.userConfig().harnesses)) fail('There is no agent called "' + name + '".');
+  if (!Object.hasOwn(file.userConfig().harnesses, name)) fail('There is no agent called "' + name + '".');
 }
 
 export const makeDefaultAgentRun = implement(makeDefaultAgent, async (ctx, input) => {
@@ -198,7 +198,7 @@ export const makeDefaultAgentRun = implement(makeDefaultAgent, async (ctx, input
 
 export const removeAgentRun = implement(removeAgent, async (ctx, input, io) => {
   const name = input.name;
-  if (name in DEFAULTS.harnesses) fail(name + ' is built in, so it cannot be removed.');
+  if (Object.hasOwn(DEFAULTS.harnesses, name)) fail(name + ' is built in, so it cannot be removed.');
   const file = ConfigFile.user(ctx.loaded.configPath);
   knownAgent(file, name);
   if (file.userConfig().defaultHarness === name)

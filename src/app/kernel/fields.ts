@@ -118,11 +118,6 @@ export function choiceLabel(v: unknown): string {
   return v === true ? 'On' : v === false ? 'Off' : String(v);
 }
 
-/** A real bound (zod reports none as ±Infinity or the safe-integer limits). */
-function isLimit(n: number | undefined): n is number {
-  return n !== undefined && Number.isFinite(n) && Math.abs(n) < Number.MAX_SAFE_INTEGER;
-}
-
 /** The schema's default, if it has one. */
 function defaultOf(node: SchemaNode): unknown {
   const def = node.schema._zod.def;
@@ -165,8 +160,8 @@ export function fieldOf(schema: z.ZodType | SchemaNode, key: readonly string[] =
         ...base,
         kind: 'number',
         ...withDefault(false),
-        ...(isLimit(node.min) ? { min: node.min } : {}),
-        ...(isLimit(node.max) ? { max: node.max } : {}),
+        ...(node.min !== undefined ? { min: node.min } : {}),
+        ...(node.max !== undefined ? { max: node.max } : {}),
         ...(node.integer ? { integer: true } : {}),
         ...(range ? { range } : {}),
       };

@@ -3,6 +3,7 @@
 // the web with modals over RPC); a feature never knows which. Questions are plain data (QuestionSchema), so the web can
 // receive them; every surface builds its OperationIO from one `Asker` with ioFromAsker().
 import { z } from 'zod';
+import { fail } from '../../core/util/errors.js';
 import type { Tone } from './view.js';
 
 const Lines = z.array(z.string()).optional();
@@ -18,7 +19,10 @@ export const ConfirmQuestionSchema = z.strictObject({
   /** The word on the yes button ("Stop"). */
   yes: z.string().optional(),
   danger: z.boolean().optional(),
-  /** A stronger confirmation: yes means typing this word (another user's name). */
+  /**
+   * A stronger confirmation: yes means typing this word (another user's name). Each surface checks the typed word
+   * itself; the answer is only yes or no.
+   */
   typed: z.string().optional(),
   /**
    * A command typed on purpose is answer enough: the CLI does not ask (the menu and web still do). Without it the CLI
@@ -167,11 +171,22 @@ export function ioFromAsker(asker: Asker, sink: OutputSink): OperationIO {
     progress: (text) => sink.progress(text),
     log: (text, tone) => sink.log(text, tone),
     confirm: (q) => asker({ ...q, kind: 'confirm' }),
-    choose: (q) => asker({ ...q, kind: 'choose' }),
+    choose: async (q) => {
+      const answer = await asker({ ...q, kind: 'choose' });
+      if (answer !== undefined && !q.choices.some((c) => c.value === answer))
+        fail('That answer is not one of the choices.');
+      return answer;
+    },
     text: ({ validate, ...q }) => untilValid(asker, { ...q, kind: 'text' }, validate),
     secret: ({ validate, ...q }) => untilValid(asker, { ...q, kind: 'secret' }, validate),
     path: ({ validate, ...q }) => untilValid(asker, { ...q, kind: 'path' }, validate),
-    checklist: (q) => asker({ ...q, kind: 'checklist' }),
+    checklist: async (q) => {
+      const answer = await asker({ ...q, kind: 'checklist' });
+      if (answer?.some((v) => !q.choices.some((c) => c.value === v))) {
+        fail('That answer has a value that is not one of the choices.');
+      }
+      return answer;
+    },
   };
 }
 

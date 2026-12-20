@@ -116,7 +116,14 @@ export function webPage(o: WebStatus): Page {
             : []),
         ],
         actions: o.running ? [open, stop] : [start, open],
-        notes: [{ text: 'Loopback only, behind a token. Open signs you in.', tone: 'muted' as const }],
+        notes: [
+          {
+            text: o.lanAddress
+              ? 'This PC and paired devices on your network, behind a token. Open signs you in.'
+              : 'This PC only, behind a token. Open signs you in.',
+            tone: 'muted' as const,
+          },
+        ],
       },
     ],
   };

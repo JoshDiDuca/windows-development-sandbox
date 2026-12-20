@@ -69,6 +69,7 @@ export interface UpdateServiceOptions {
 }
 
 const SeenSchema = z.object({ seen: z.string() });
+const FoundSchema = z.object({ version: z.string(), at: z.string() });
 
 /** The Windows service account the scheduled task runs as: it may not use a folder feed. */
 export function runsAsSystem(env: NodeJS.ProcessEnv = process.env, username: string = os.userInfo().username): boolean {
@@ -125,7 +126,7 @@ export class UpdateService {
     };
   }
 
-  /** Asks the source what is newest. Changes nothing (the time of the look is not recorded). */
+  /** Asks the source what is newest and remembers a newer version for the Updates page (nothing else changes). */
   async check(): Promise<CheckResult> {
     const layout = this.managedLayout();
     const current = layout.activeVersion() ?? this.version;
@@ -140,15 +141,30 @@ export class UpdateService {
       minHoursBetweenChecks: 0,
       force: true,
     });
+    const available = decision.kind === 'install';
+    this.remember(available && latest ? latest.version : null);
     return {
       current,
       latest,
-      available: decision.kind === 'install',
+      available,
       blocked: !!latest && compareVersions(latest.version, current) > 0 && decision.kind === 'skip',
     };
   }
 
-  /** Installs the newest version if there is one (never while a sandbox runs). null: another update is running. */
+  /** The newer version the last check found, while it is still newer than the one installed; else null. */
+  lastFound(): string | null {
+    try {
+      const found = this.foundFile()?.read()?.version;
+      if (!found) return null;
+      const current = this.layout?.activeVersion() ?? this.version;
+      return compareVersions(found, current) > 0 ? found : null;
+    } catch {
+      // An unreadable remark is no newer version.
+      return null;
+    }
+  }
+
+  /** Installs the newest version if there is one (a running sandbox keeps its version). null: another update runs. */
   async run(): Promise<UpdateResult | null> {
     const layout = this.managedLayout();
     this.assertCanWrite(layout);
@@ -224,6 +240,24 @@ export class UpdateService {
   private seenFile(): JsonFile<z.infer<typeof SeenSchema>> | null {
     return this.options.userDir
       ? new JsonFile(SeenSchema, path.join(this.options.userDir, 'update-notice.json'))
+      : null;
+  }
+
+  /** Writes the version a check found, or forgets it (best effort: the page then just says "not looked yet"). */
+  private remember(version: string | null): void {
+    try {
+      const file = this.foundFile();
+      if (!file) return;
+      if (version) file.write({ version, at: this.now().toISOString() });
+      else fs.rmSync(file.file, { force: true });
+    } catch {
+      // Nothing to do: the Updates page does not show the version.
+    }
+  }
+
+  private foundFile(): JsonFile<z.infer<typeof FoundSchema>> | null {
+    return this.options.userDir
+      ? new JsonFile(FoundSchema, path.join(this.options.userDir, 'update-check.json'))
       : null;
   }
 

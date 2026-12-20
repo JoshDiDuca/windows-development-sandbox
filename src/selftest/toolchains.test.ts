@@ -49,7 +49,12 @@ import { dartHints } from '../host/launch/hints/dart.js';
 import { engineHints } from '../host/launch/hints/engines.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
-import { chooseLocalBase, DISK_CARGO_TARGETS, resolveTargetDir, stripBuildCaps } from '../guest/toolchains/native/cargo-config.js';
+import {
+  chooseLocalBase,
+  DISK_CARGO_TARGETS,
+  resolveTargetDir,
+  stripBuildCaps,
+} from '../guest/toolchains/native/cargo-config.js';
 import { pickTrim, trimLimits, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
 import type { Suite } from './support/suite.js';
 
@@ -124,15 +129,12 @@ export const toolchainsSuite: Suite = {
     const C_BASE = 'C:\\nvm\\cargo-target';
     t.equal(
       [
-        chooseLocalBase('ready', true, C_BASE).base,
-        chooseLocalBase('preparing', true, C_BASE).base,
-        chooseLocalBase('ready', false, C_BASE).base,
-        chooseLocalBase('failed', true, C_BASE).base,
-        chooseLocalBase('off', true, C_BASE).base,
-        chooseLocalBase(null, true, C_BASE).base,
+        chooseLocalBase(true, true, C_BASE).base,
+        chooseLocalBase(true, false, C_BASE).base,
+        chooseLocalBase(false, true, C_BASE).base,
       ],
-      [DISK_CARGO_TARGETS, C_BASE, C_BASE, C_BASE, C_BASE, C_BASE],
-      'Rust targets go on the build disk only when it is ready and marked; else C:\\nvm',
+      [DISK_CARGO_TARGETS, C_BASE, C_BASE],
+      'Rust targets go on the build disk only when it is attached, not paused and marked; else C:\\nvm',
     );
     const gb = 1024 ** 3;
     t.equal(trimLimits(100 * gb, false), { below: 8 * gb, target: 12 * gb }, 'C: trims under 8 GB free, to 12 GB');

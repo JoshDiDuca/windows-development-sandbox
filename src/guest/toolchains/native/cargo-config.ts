@@ -51,17 +51,15 @@ export function stripBuildCaps(text: string): string | null {
 export const DISK_CARGO_TARGETS = 'C:\\BuildDisk\\cargo-target';
 
 /**
- * Where "local" Rust targets go for a NEW shell: on the build disk once it is ready, else on the
- * sandbox's own disk. `markerPresent` is the disk's own marker folder (written when the attach finished), so a status
- * left at "preparing" by a failed attach never sends builds to a missing folder. A shell already running keeps the
- * base it started with (the environment is fixed per shell).
+ * Where "local" Rust targets go for a NEW shell: on the build disk once it is attached for this launch and not paused
+ * for space (`diskUsable`), else on the sandbox's own disk. Targets are plain folders on the disk, so they do not wait
+ * for the project binds. `markerPresent` is the disk's own `.builddisk` folder, so a stale status never sends builds to
+ * a missing folder. A shell already running keeps the base it started with (the environment is fixed per shell).
  */
 export function chooseLocalBase(
-  diskState: 'ready' | 'preparing' | 'off' | 'failed' | null,
+  diskUsable: boolean,
   markerPresent: boolean,
   localBase: string,
 ): { readonly base: string; readonly onDisk: boolean } {
-  // Only "ready": while the disk is preparing, paused for space or failed, new builds stay on C:.
-  const usable = diskState === 'ready' && markerPresent;
-  return usable ? { base: DISK_CARGO_TARGETS, onDisk: true } : { base: localBase, onDisk: false };
+  return diskUsable && markerPresent ? { base: DISK_CARGO_TARGETS, onDisk: true } : { base: localBase, onDisk: false };
 }

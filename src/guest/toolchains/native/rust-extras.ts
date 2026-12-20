@@ -15,7 +15,7 @@ import { errMsg } from '../../../core/util/errors.js';
 import { log, warn } from '../../runtime/log.js';
 import { chooseLocalBase, stripBuildCaps } from './cargo-config.js';
 import { BUILD_DISK } from '../../builddisk/plan.js';
-import { readBuildDiskStatus } from '../../builddisk/status.js';
+import { buildDiskGrowthPaused, buildDiskMounted, readBuildDiskStatus } from '../../builddisk/status.js';
 
 export { resolveTargetDir, stripBuildCaps } from './cargo-config.js';
 
@@ -27,8 +27,10 @@ const localTargets = (): string => path.join(localDir, 'cargo-target');
  * (so they survive the wipe), else the sandbox disk. Read once per environment, never changes a running build.
  */
 function targetBase(): { readonly base: string; readonly onDisk: boolean } {
-  const state = readBuildDiskStatus()?.state ?? null;
-  return chooseLocalBase(state, state !== null && exists(path.join(BUILD_DISK.mount, '.builddisk')), localTargets());
+  const status = readBuildDiskStatus();
+  // This launch's own word only; a paused disk (the PC's drive is nearly full) takes no new targets.
+  const usable = buildDiskMounted(status) && !buildDiskGrowthPaused(status);
+  return chooseLocalBase(usable, exists(path.join(BUILD_DISK.mount, '.builddisk')), localTargets());
 }
 
 /** One summary line for the agent: where cargo builds. */

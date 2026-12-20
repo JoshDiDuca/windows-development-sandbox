@@ -166,7 +166,14 @@ export class BuildTrim {
       try {
         if (await this.remove(folder.path, root)) {
           removed++;
-          log((volume.onBuildDisk ? 'The build disk' : 'C:') + ' is low: removed the build folder ' + folder.path + ' (' + (folder.bytes / GB).toFixed(1) + ' GB)');
+          log(
+            (volume.onBuildDisk ? 'The build disk' : 'C:') +
+              ' is low: removed the build folder ' +
+              folder.path +
+              ' (' +
+              (folder.bytes / GB).toFixed(1) +
+              ' GB)',
+          );
         }
       } catch (e) {
         warn('build folder trimmer: ' + folder.path + ' not removed: ' + errMsg(e));

@@ -12,7 +12,7 @@ import { FrameType, sendControl } from '../../shared/pty/index.js';
 import { isWithin } from '../../shared/paths/projects.js';
 import { now } from '../../shared/channel/run-dir.js';
 import { SYSTEM } from '../../shared/system.js';
-import { buildJobs, cargoJobs, linkSlotsFor, usableCpus } from '../../shared/memory/index.js';
+import { usableCpus } from '../../shared/memory/index.js';
 import { commandLine, shellLaunch, type ShellLaunch } from '../sessions/cmdline.js';
 import { pwshDir } from '../toolchains/tools/pwsh.js';
 import { freePort } from '../runtime/ports.js';
@@ -85,40 +85,47 @@ const harnessFor = (req: SessionRequest): Harness => {
 };
 
 /**
- * What keeps heavy load from taking the sandbox down: the agents' job with its last-resort backstop (ptyhost reads
- * PTYHOST_BACKSTOP_MB and the commit limit) and cargo's parallel jobs sized to the sandbox's memory and the sessions
- * building. Slowing builds down comes first (the governor); the backstop only ever picks a build over Windows.
+ * What a session's programs see: the last-resort backstop for the agents' job (ptyhost reads PTYHOST_BACKSTOP_MB and
+ * the commit limit), and the processor count of a CPU cap. Builds use every processor like on the PC: no job counts
+ * are set (cargo, cmake and the others pick their own).
  */
-export function memoryEnv(env: NodeJS.ProcessEnv, sessions: number): NodeJS.ProcessEnv {
+export function memoryEnv(): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   out.PTYHOST_BACKSTOP_MB = String(session.agentBackstop ?? 'auto');
-  // What a program sees is what it may use: the processors of the CPU cap (the boot job's affinity), not every one.
-  const cpus = usableCpus(os.cpus().length, session.cpuLimitPercent ?? null);
-  const memoryGb = os.totalmem() / 1024 ** 3;
-  const jobs = cargoJobs(cpus, memoryGb, sessions);
-  out.NUMBER_OF_PROCESSORS = String(cpus);
-  if (!env.CARGO_BUILD_JOBS) out.CARGO_BUILD_JOBS = String(jobs);
-  if (!env.CMAKE_BUILD_PARALLEL_LEVEL) out.CMAKE_BUILD_PARALLEL_LEVEL = String(jobs);
+  // A CPU cap runs programs on that share of the processors (the boot job's affinity): they must see that count.
+  const cap = session.cpuLimitPercent ?? null;
+  const capped = cap !== null && cap < 100;
+  const cpus = capped ? usableCpus(os.cpus().length, cap) : os.cpus().length;
+  if (capped) out.NUMBER_OF_PROCESSORS = String(cpus);
   out.SANDBOX_BUDGET_FILE = run.budgetFile;
-  writeBudget(cpus, memoryGb, jobs, env);
+  writeBudget(cpus, os.totalmem() / 1024 ** 3);
   return out;
 }
 
-/**
- * run\budget.json (SANDBOX_BUDGET_FILE): the numbers an agent should plan with, because a program in a sandbox sees
- * the sandbox's maximum (all processors, the whole RAM) rather than what it may use. Never stops a session.
- */
-function writeBudget(cpus: number, memoryGb: number, jobs: number, env: NodeJS.ProcessEnv): void {
+/** The commit limit (MB) from the last pressure sample, or null when there is none yet. */
+function lastCommitLimitMb(): number | null {
   try {
+    const sample: unknown = JSON.parse(fs.readFileSync(run.pressureFile, 'utf8'));
+    const mb = (sample as { commitLimitMb?: unknown } | null)?.commitLimitMb;
+    return typeof mb === 'number' && mb > 0 ? Math.round(mb) : null;
+  } catch {
+    return null; // no sample yet, or a half-written one: the field is left out
+  }
+}
+
+/**
+ * run\budget.json (SANDBOX_BUDGET_FILE): what an agent can plan with. Never stops a session.
+ */
+function writeBudget(cpus: number, memoryGb: number): void {
+  try {
+    const commitLimitMb = lastCommitLimitMb();
     writeJsonAtomic(run.budgetFile, {
       processors: cpus,
       memoryMb: Math.round(memoryGb * 1024),
-      buildJobs: buildJobs(cpus, memoryGb),
-      cargoJobsPerSession: jobs,
-      linkSlots: Number(env.AGENT_LINK_SLOTS) || linkSlotsFor(memoryGb),
+      ...(commitLimitMb === null ? {} : { commitLimitMb }),
       cpuLimitPercent: session.cpuLimitPercent ?? null,
       governor: run.pressureFile,
-      note: 'Plan builds with these numbers. When memory runs short the sandbox slows builds down in steps (governor); nothing fails.',
+      note: 'Builds may use every processor, as on this PC. When memory runs short, the paging file grows; only at the very edge does the biggest growing build wait for a moment.',
     });
   } catch (e) {
     warn('budget.json could not be written: ' + errMsg(e));
@@ -176,7 +183,6 @@ const launchPtyHost = async (
   program: Program,
   remote: boolean,
   env: NodeJS.ProcessEnv,
-  sessions: number,
   onSpawn: (child: ChildProcess) => void,
 ): Promise<{ child: ChildProcess; port: number; token: string }> => {
   const port = await freePort();
@@ -184,7 +190,7 @@ const launchPtyHost = async (
   const sessionEnv: NodeJS.ProcessEnv = {
     ...(await withRegistryPathAsync(env)),
     ...program.environment,
-    ...memoryEnv(env, sessions),
+    ...memoryEnv(),
   };
   // Each PowerShell builds its own module path; one inherited from another PowerShell breaks its modules.
   if (req.shell) delete sessionEnv.PSModulePath;
@@ -352,7 +358,7 @@ export class SessionManager {
       const program = shell ? shellProgram(shell) : await agentProgram(req, place.env, say);
       const remote = session.networking && session.attach.enabled;
       const from = Date.now();
-      const { child, port, token } = await launchPtyHost(req, program, remote, place.env, this.live.size + 1, (c) =>
+      const { child, port, token } = await launchPtyHost(req, program, remote, place.env, (c) =>
         this.rootStarted(req.id, c, from),
       );
       const agent = shell === null;

@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Builds use every processor and more of your RAM.** `sandbox.cpuLimit` defaults to `"none"` (was 80; vGPU no longer lowers it), cargo and cmake job counts are no longer set (every core), `sandbox.maxMemoryPercent` 80 -> 90 and `sandbox.maxMemoryMb` 64 -> 128 GB, and your PC keeps the larger of `reserveHostMb` and 12.5 % of its RAM (was 25 %). Settings you wrote yourself stay as you set them. `scripts/bench/parity-bench.ps1` measures parallel builds ([docs/benchmark.md](docs/benchmark.md)).
 - **No AI attribution, for every agent** (new setting `provisioning.git.attribution`, default off). Claude gets empty `attribution` and `includeCoAuthoredBy: false` in its managed settings, Aider its attribution variables, and a global git `commit-msg` hook removes Co-authored-by and "Generated with" lines of any agent (the repo's own hooks keep running). See docs/configuration.md#ai-attribution.
 - **"Subagents at once" is 10 unless you set it** (the sandbox default; Claude's own limit is at least 20, set by Anthropic for your plan, and hit rate limits). Your number wins; `default` gives Claude's own limit. The text no longer says 20.
 - **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off

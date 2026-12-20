@@ -76,8 +76,8 @@ Under load the sandbox slows down instead of failing, and it never takes your PC
 up.
 
 - **Sized to fit.** The sandbox gets only the memory your PC can keep in RAM for it, with room left for your PC.
-- **A build budget.** Agents see the CPUs and memory they may really use. Each session gets a matching number of build
-  jobs, written to `run\budget.json` for agents to plan with.
+- **A build budget.** Builds may use every processor, like on your PC. `run\budget.json` tells agents the processors and
+  memory they have.
 - **Slows down in steps.** As memory fills, build programs get lower priority, then less CPU, then compilers take
   turns. Builds get slower, but nothing is killed, and agents, shells and Windows are never touched.
 - **Your PC has a say.** A watchdog on your PC asks the sandbox to ease off when your PC runs short of memory, CPU or

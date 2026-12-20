@@ -16,7 +16,6 @@ import { hubName, PROJECTS_GUEST, substDrives } from '../../shared/paths/index.j
 import { hostClaudeDir } from '../profile/index.js';
 import type { BootProjects } from './boot-projects.js';
 import { databaseCatalog } from './database-plan.js';
-import { effectiveCpuLimit } from '../../shared/memory/index.js';
 import { loadProfileOf } from './risk-notes.js';
 
 /** What generateSandbox has decided or staged before it writes session.json. */
@@ -100,7 +99,7 @@ export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSess
     },
     personalization: fs.existsSync(path.join(parts.launchPath, 'personalize', 'personalize.reg')),
     substDrives: substDrives(parts.mappings.map((m) => m.guest)),
-    cpuLimitPercent: effectiveCpuLimit(config.sandbox.cpuLimit, loadProfileOf(config)),
+    cpuLimitPercent: config.sandbox.cpuLimit === 'none' ? null : config.sandbox.cpuLimit,
     loadProfile: loadProfileOf(config),
     pageFileMb: config.sandbox.pageFileMb,
     agentBackstop: config.sandbox.agentMemoryHeadroomMb,

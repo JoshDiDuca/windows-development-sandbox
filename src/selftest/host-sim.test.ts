@@ -111,7 +111,11 @@ export const hostSimSuite: Suite = {
       const crashed =
         r.status === null || r.status > 1 || /Unexpected error|node:internal|^\s+at .+:\d+:\d+\)?$/m.test(r.out);
       const unexplained =
-        r.status === 1 && !/(^|\n)(Error: |error: )/.test(r.out) && !command.label.startsWith('host ');
+        r.status === 1 &&
+        !/(^|\n)(Error: |error: )/.test(r.out) &&
+        !command.label.startsWith('host ') &&
+        // doctor and repair exit 1 on purpose when something still needs the user (a fresh PC does)
+        !['doctor', 'repair'].includes(command.label);
       if (crashed || unexplained)
         broken.push(
           command.label +

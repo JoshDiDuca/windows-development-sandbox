@@ -11,6 +11,7 @@ git clone https://github.com/JoshDiDuca/windows-development-sandbox
 cd windows-development-sandbox
 npm ci            # installs and builds
 npm test          # must end with ALL TESTS PASSED
+npm test -- --affected   # only what your change can reach
 ```
 
 `npm run build` works anywhere, but `npm test` runs only inside a Windows Sandbox or on GitHub Actions: start one with
@@ -30,12 +31,18 @@ recipes are in [docs/development.md](docs/development.md#code-layout). Read both
   hint), and the command line, the menu and the web UI draw it
   ([shared-core.md](docs/design/shared-core.md#how-to-add-a-feature-walkthrough)). Commands not moved yet live in
   `src/cli/manifest.ts`. Then update [docs/commands.md](docs/commands.md).
-- **Tests** in `src/selftest/` for critical, security-relevant or tricky logic; not for wording or trivial wiring.
+- **A change to critical or tricky logic gets a test** in `src/selftest/`. Critical: security, hostile guest input,
+  secrets, data loss, layout boundaries. Tricky: parsers, state machines, concurrency, path and permission rules. One
+  check per rule. Do not test wording or help text, plain wiring (a flag reaching a function), constants, what
+  TypeScript, zod or ESLint already enforce, the same rule again in another suite, or that a `.ps1` parses
+  (ps-variables parses every script). A check that starts a process (PowerShell, csc, node) costs 1-2 s: start them
+  through `support/spawn.ts` (`inParallel`), never `spawnSync` in a loop, and never a fixed sleep. New C# or `.ps1`
+  that a suite runs as a process: add it to that suite's `covers`.
 
 ## Pull requests
 
 1. Keep each pull request to one change.
-2. `npm test` passes, and so do `npm run lint` and `npm run format:check`.
+2. `npm test -- --affected` passes (the full `npm test` before a release), and so do `npm run lint` and `npm run format:check`.
 3. The docs and `config.example.json` match the code.
 4. Describe what changed and why. Do not bump the version: maintainers do that when releasing.
 

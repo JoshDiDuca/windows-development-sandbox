@@ -38,6 +38,7 @@ const talk = (port: number, preamble: string, text: string): Promise<string> =>
 
 export const liveNetworkSuite: Suite = {
   name: 'live-network',
+  runsEntries: ['src/guest/entries/netproxy.ts'],
   title: 'live: allowOnly proxy, port forwarding, cargo shim',
   live: true,
   run: async (t, f) => {

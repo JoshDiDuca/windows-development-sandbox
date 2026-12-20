@@ -538,7 +538,12 @@ const COMMAND_LIST = [
         variadic: true,
       },
     ],
-    options: [],
+    options: [
+      bool('--affected', 'only the suites this change can reach, plus layout', { noMenu: true }),
+      text('--base', 'ref', 'compare with this ref (default: the merge-base with master)', { noMenu: true }),
+      bool('--serial', 'one suite after another in one process, as before', { noMenu: true }),
+      bool('--verbose', 'print every check, not only failed suites', { noMenu: true }),
+    ],
   },
   {
     name: 'config',

@@ -6,3 +6,4 @@
 /hooks/
 *.md
 *.json
+/.worktrees/

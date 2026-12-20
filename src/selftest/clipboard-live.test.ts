@@ -90,6 +90,7 @@ class Wire {
 
 export const clipboardLiveSuite: Suite = {
   name: 'clipboard-live',
+  covers: ['sandbox/csharp/Clipboard*.cs'],
   title:
     'live: the clipboard helpers on an isolated clipboard (private window station): set, get, marker, events, latency',
   live: true,

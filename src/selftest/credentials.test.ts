@@ -34,6 +34,8 @@ function filesContaining(dir: string, needle: string): string[] {
 
 export const credentialsSuite: Suite = {
   name: 'credentials',
+  runsEntries: ['src/bin/sandbox.ts'],
+  covers: ['native/**', 'hooks/**', 'config.example.json'],
   title: 'secrets: encrypted at rest, kept out of session.json and the launch folder, hidden when printed',
   timeoutMs: 240000,
   run: async (t, f) => {

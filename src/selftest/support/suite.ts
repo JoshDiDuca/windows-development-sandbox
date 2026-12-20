@@ -12,4 +12,10 @@ export interface Suite {
   live?: boolean;
   /** A suite that takes longer than this is reported as a failure and the run continues. Default 2 minutes. */
   timeoutMs?: number;
+  /** Where the runner puts it: `live` (real processes) and `timing` (real timers) run one at a time; none = pool. */
+  lane?: 'live' | 'timing';
+  /** `--affected`: changed paths that are not TypeScript this suite reaches (a path prefix, or a `*` / `**` glob). */
+  covers?: readonly string[];
+  /** `--affected`: source entries (src/guest/entries/daemon.ts, src/bin/sandbox.ts) of the bundles it runs. */
+  runsEntries?: readonly string[];
 }

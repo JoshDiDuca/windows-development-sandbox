@@ -216,6 +216,7 @@ const IFACES: Interfaces = {
 
 export const remoteSuite: Suite = {
   name: 'remote',
+  lane: 'timing', // real timers around the firewall and certificate steps
   title: 'remote access: codes, devices, Windows sign-in, roles, LAN rules, certificate, firewall checks',
   run: async (t) => {
     t.section('defaults and repo files');

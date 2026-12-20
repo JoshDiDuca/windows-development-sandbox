@@ -11,6 +11,8 @@ import type { Suite } from './support/suite.js';
 
 export const liveGitSuite: Suite = {
   name: 'live-git',
+  runsEntries: ['src/guest/entries/gitguard.ts'],
+  covers: ['sandbox/csharp/GitShim.cs'],
   title: 'live: the git access guard (compiled git.exe stand-in, Git Bash)',
   live: true,
   run: async (t, f) => {

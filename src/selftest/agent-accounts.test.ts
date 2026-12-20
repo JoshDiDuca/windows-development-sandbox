@@ -31,6 +31,7 @@ const H = DEFAULTS.harnesses;
 
 export const agentAccountsSuite: Suite = {
   name: 'agent-accounts',
+  covers: ['src/guest/entries/agent-account.ts'],
   title: 'agent accounts: names, commands, the store, environments and shims',
   run: async (t) => {
     t.section('names');

@@ -42,15 +42,9 @@ const BLOCKING_DEBT = [
   'src/guest/agents/local-state.ts', // :9
   'src/guest/agents/profile-links.ts', // :5
   'src/guest/apps/shortcuts.ts', // :3
-  'src/guest/daemon/clipboard.ts', // :6
-  'src/guest/daemon/exec.ts', // :6
-  'src/guest/daemon/live.ts', // :5, :7
-  'src/guest/daemon/project-provisioner.ts', // :21
-  'src/guest/daemon/sessions.ts', // :34
   'src/guest/databases/database-server.ts', // :2
   'src/guest/databases/sbx-db.ts', // :7
   'src/guest/network/firewall.ts', // :5
-  'src/guest/sessions/pty-host.ts', // :5
   'src/guest/setup/environment.ts', // :7
   'src/guest/setup/github-token.ts', // :5, :8
   'src/guest/vpn/openvpn.ts', // :13

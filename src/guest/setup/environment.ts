@@ -4,7 +4,7 @@ import type { ToolEnv } from '../toolchains/index.js';
 import { claudeDir, session, stateDir, workspace } from '../runtime/session.js';
 import { dataDir, dryRun, isWin, localDir, testMode, toolsDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
-import { execOutput, runScriptWithJson, runScriptWithJsonAsync } from '../runtime/process.js';
+import { execOutputAsync, runScriptWithJson, runScriptWithJsonAsync } from '../runtime/process.js';
 import { SYSTEM } from '../../shared/system.js';
 import { warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
@@ -178,27 +178,36 @@ function installedAgentDirs(): string[] {
 const MACHINE_ENVIRONMENT_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';
 const USER_ENVIRONMENT_KEY = 'HKCU\\Environment';
 
-const registryPath = (key: string): string => parseRegPath(execOutput(SYSTEM.reg(), ['query', key, '/v', 'Path']));
+const registryPathAsync = async (key: string): Promise<string> =>
+  parseRegPath(await execOutputAsync(SYSTEM.reg(), ['query', key, '/v', 'Path']));
+
+/** `env` with every PATH folder of `registry` that it lacks added at the end (never changes `env`). */
+function mergeRegistryPath(env: NodeJS.ProcessEnv, registry: string): NodeJS.ProcessEnv {
+  const runner = pathKey(path.join(toolsDir, 'node'));
+  const pathName = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
+  return {
+    ...env,
+    [pathName]: appendMissing(
+      env[pathName] ?? '',
+      registry,
+      (dir) => pathKey(dir) === runner || isPinnedNodeDir(dir, nvmHome()),
+    ),
+  };
+}
 
 /**
  * The environment for a program the daemon starts (an agent session, `sandbox exec`): its own PATH, plus every machine
  * and user PATH folder added since the daemon started (python, cargo, other agents ...) at the end. Never changes
- * `env`; without Windows it is returned as it is.
+ * `env`; without Windows it is returned as it is. Not cached: the boot changes the machine PATH while installs finish.
  */
-export function withRegistryPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export async function withRegistryPathAsync(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   if (!isWin || dryRun || testMode) return env;
   try {
-    const registry = expandVars(registryPath(MACHINE_ENVIRONMENT_KEY) + ';' + registryPath(USER_ENVIRONMENT_KEY), env);
-    const runner = pathKey(path.join(toolsDir, 'node'));
-    const pathName = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
-    return {
-      ...env,
-      [pathName]: appendMissing(
-        env[pathName] ?? '',
-        registry,
-        (dir) => pathKey(dir) === runner || isPinnedNodeDir(dir, nvmHome()),
-      ),
-    };
+    const [machine, user] = await Promise.all([
+      registryPathAsync(MACHINE_ENVIRONMENT_KEY),
+      registryPathAsync(USER_ENVIRONMENT_KEY),
+    ]);
+    return mergeRegistryPath(env, expandVars(machine + ';' + user, env));
   } catch (e) {
     warn('Could not read the machine PATH (the session keeps the one it has): ' + errMsg(e));
     return env;

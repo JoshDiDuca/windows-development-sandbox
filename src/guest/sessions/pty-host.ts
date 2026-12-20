@@ -2,14 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { ensureCompiled, ensureCompiledAsync } from '../runtime/csc.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
 import { portOpen } from '../runtime/ports.js';
 import { logsDir, run, toolsDir } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
-
-export function ensurePtyHost(): string {
-  return ensureCompiled('ptyhost');
-}
 
 export function ensurePtyHostAsync(): Promise<string> {
   return ensureCompiledAsync('ptyhost');
@@ -99,11 +95,12 @@ const END_TREE_MS = 30000;
  * reused id is never ended), spares the shared ones (databases, sccache ...) and does nothing while the ptyhost that
  * wrote it still runs. Resolves with what it did, or null when there was nothing to do.
  */
-export function endLeftoverTree(id: string, exe: string = ensurePtyHost()): Promise<string | null> {
+export async function endLeftoverTree(id: string, exe?: string): Promise<string | null> {
   const file = run.treeFile(id);
-  if (!fs.existsSync(file)) return Promise.resolve(null);
+  if (!fs.existsSync(file)) return null;
+  const helper = exe ?? (await ensurePtyHostAsync());
   return new Promise((resolve) => {
-    execFile(exe, ['--end-tree', file], { timeout: END_TREE_MS, windowsHide: true }, (error, stdout) => {
+    execFile(helper, ['--end-tree', file], { timeout: END_TREE_MS, windowsHide: true }, (error, stdout) => {
       const code = error ? (typeof error.code === 'number' ? error.code : -1) : 0;
       // 3: the ptyhost that wrote it still runs (its session goes on): the record stays.
       if (code !== 3)

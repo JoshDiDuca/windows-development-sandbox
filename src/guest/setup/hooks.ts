@@ -64,7 +64,7 @@ export function runHooks(stage: string, env: NodeJS.ProcessEnv, target: HookTarg
 }
 
 /** The same without blocking: the session daemon keeps answering other requests while a project's hooks run. */
-export async function runHooksAsync(stage: string, env: NodeJS.ProcessEnv, target: HookTarget): Promise<void> {
+export async function runHooksAsync(stage: string, env: NodeJS.ProcessEnv, target: HookTarget = BOOT): Promise<void> {
   for (const { name, command } of hooksOf(stage, target)) {
     log('Hook [' + stage + ']: ' + name);
     const status = await spawnAsync(command[0], command[1], {

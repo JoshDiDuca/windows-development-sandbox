@@ -54,7 +54,7 @@ class FakeBind implements BindPort {
   readonly tokens = new Map<string, string>();
   missingFor = 0;
 
-  map(folder: string, share: string, readOnly: boolean): number {
+  async map(folder: string, share: string, readOnly: boolean): Promise<number> {
     this.calls.push('map ' + path.win32.basename(folder) + ' ' + share + (readOnly ? ' ro' : ' rw'));
     if (this.missingFor > 0) {
       this.missingFor--;
@@ -66,13 +66,13 @@ class FakeBind implements BindPort {
     return 0;
   }
 
-  unmap(folder: string): number {
+  async unmap(folder: string): Promise<number> {
     this.calls.push('unmap ' + path.win32.basename(folder));
     fs.rmSync(folder, { recursive: true, force: true });
     return 0;
   }
 
-  mapped(folder: string): number {
+  async mapped(folder: string): Promise<number> {
     return fs.existsSync(folder) ? 0 : 4;
   }
 }
@@ -160,10 +160,14 @@ export const liveFoldersSuite: Suite = {
       return parsed.success ? parsed.data : null;
     };
     await send(signLive(key, payload({ id: 'nokey' })));
+    // The feature is off until a key is known: run\live is not even listed, so a planted file stays where it is.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const waiting = fs.readdirSync(run.liveDir);
     t.check(
-      replyOf('nokey') === null && fs.readdirSync(run.liveDir).length === 0,
-      'without a key nothing is done and the file is deleted',
+      waiting.length === 1 && replyOf('nokey') === null && bind.calls.length === 0,
+      'without a key nothing is done and run\\live is left alone',
     );
+    for (const name of waiting) fs.rmSync(path.join(run.liveDir, name), { force: true });
     handler.setKey(key);
     const token = crypto.randomBytes(16).toString('hex');
     bind.tokens.set('agentsbx-cafe0001', token);
@@ -227,12 +231,12 @@ export const liveFoldersSuite: Suite = {
     });
     fs.rmSync(path.join(workspaces, 'web'), { recursive: true, force: true });
     t.check(
-      handler2.reapply() === 1 && fs.existsSync(path.join(workspaces, 'web')),
+      (await handler2.reapply()) === 1 && fs.existsSync(path.join(workspaces, 'web')),
       'when the daemon starts again it shows the recorded mappings again',
     );
     await send(signLive(key, payload({ id: 'u1', kind: 'unmap', share: undefined, folder: 'web' })));
     t.check(
-      replyOf('u1')?.ok === true && !fs.existsSync(path.join(workspaces, 'web')) && handler2.reapply() === 0,
+      replyOf('u1')?.ok === true && !fs.existsSync(path.join(workspaces, 'web')) && (await handler2.reapply()) === 0,
       'unmap hides the folder, checks it is gone and forgets it',
     );
 

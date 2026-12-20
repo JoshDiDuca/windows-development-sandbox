@@ -1,6 +1,7 @@
 // Live: the real guest session daemon + ptyhost (ConPTY), driven through the run folder exactly like the host does,
 // with cmd.exe standing in for the agent. One daemon serves all the checks below, in order (compiling ptyhost is slow).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { queryViewers } from '../shared/pty/index.js';
@@ -112,6 +113,47 @@ export const liveDaemonSuite: Suite = {
         Boolean(exec?.ok && exec.stdout?.includes('hello from exec')),
         'exec runs a command in the sandbox and returns its output',
         JSON.stringify(exec),
+      );
+      // The compiled helper puts what exec starts into the agents' job (here: the test's own job, see startDaemon).
+      const helpers = path.join(os.tmpdir(), 'agent-sandbox');
+      const jobrun = fs.existsSync(helpers)
+        ? fs
+            .readdirSync(helpers)
+            .filter((n) => /^jobrun-[0-9a-f]+\.exe$/.test(n))
+            .map((n) => path.join(helpers, n))
+            .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
+        : undefined;
+      if (jobrun) {
+        daemon.request({
+          kind: 'exec',
+          id: 'exec-job',
+          command: [jobrun, '--in-job'],
+          cwd: workspace,
+          timeoutSeconds: 30,
+        });
+        const inJob = await daemon.response('exec-job');
+        t.check(
+          Boolean(inJob?.ok && inJob.stdout?.trim() === 'yes'),
+          "exec runs its command inside the agents' job (jobrun --in-job answers yes)",
+          JSON.stringify(inJob),
+        );
+      } else t.check(false, 'exec compiled the jobrun helper', 'no jobrun-*.exe in ' + helpers);
+      const timedAt = Date.now();
+      daemon.request({
+        kind: 'exec',
+        id: 'exec-slow',
+        command: ['ping', '-n', '30', '127.0.0.1'],
+        cwd: workspace,
+        timeoutSeconds: 2,
+      });
+      const slow = await daemon.response('exec-slow', 20000);
+      t.check(
+        slow?.ok === false &&
+          slow.exitCode === -1 &&
+          slow.message.startsWith('stopped after 2 s') &&
+          Date.now() - timedAt < 15000,
+        'an exec past its timeout is answered (stopped after 2 s) and its tree is ended',
+        JSON.stringify(slow),
       );
       daemon.request({ kind: 'exec', id: 'exec2', command: ['dir'], cwd: 'C:\\Windows', timeoutSeconds: 30 });
       const outside = await daemon.response('exec2');

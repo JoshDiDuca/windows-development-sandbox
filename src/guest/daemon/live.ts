@@ -2,9 +2,8 @@
 // run by path) and its state on the sandbox's own disk, in a folder only administrators and SYSTEM may use.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { SYSTEM } from '../../shared/system.js';
-import { ensureCompiled, ensureCompiledAsync } from '../runtime/csc.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
 import { execResultAsync } from '../runtime/process.js';
 import { isWin, localDir, run, testMode } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
@@ -20,13 +19,9 @@ const stateDir =
     ? path.join(localDir, 'daemon-state')
     : path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'AgentSandboxDaemon'));
 
-function bindMount(args: string[]): number {
-  const r = spawnSync(ensureCompiled('bindmount'), args, {
-    windowsHide: true,
-    timeout: BIND_TIMEOUT_MS,
-    encoding: 'utf8',
-  });
-  return r.status ?? 1;
+async function bindMount(args: string[]): Promise<number> {
+  const exe = await ensureCompiledAsync('bindmount');
+  return (await execResultAsync(exe, args, { timeout: BIND_TIMEOUT_MS })).status;
 }
 
 const realBind: BindPort = {
@@ -67,7 +62,7 @@ export async function startLiveFolders(key: string | undefined): Promise<void> {
     if (key) liveFolders.setKey(key);
     // The helper is built here, in the background; the bind calls below and later ones find it ready.
     if (isWin && !testMode && !testing) await ensureCompiledAsync('bindmount').catch(() => undefined);
-    const again = liveFolders.reapply();
+    const again = await liveFolders.reapply();
     if (again) warn('Live folders: ' + again + ' shown again after the daemon restarted.');
   } finally {
     ready = true;

@@ -8,7 +8,8 @@ import { downloader, fetchJson } from '../../../shared/download/index.js';
 import { readJsonFile, writeJsonAtomic } from '../../../shared/io/json.js';
 import { safeRemove } from '../../../shared/io/safe-remove.js';
 import { SYSTEM } from '../../../shared/system.js';
-import { dataDir, dryRun } from '../../runtime/paths.js';
+import { sandboxScriptsDir } from '../../../shared/scripts.js';
+import { dataDir, dryRun, localDir } from '../../runtime/paths.js';
 import { heavy } from '../../runtime/pools.js';
 import { execAsync, execOutputAsync, robocopyAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
@@ -81,6 +82,7 @@ export async function setupDotnet(env: ToolEnv, config: Toolchains['dotnet'], re
     NUGET_PACKAGES: tool('nuget', 'packages'),
   });
   env.prepend.push(root, path.join(home, '.dotnet', 'tools'));
+  localObjProps(env);
   env.summary.push(
     'dotnet: ' +
       (await execOutputAsync(path.join(root, 'dotnet.exe'), ['--list-sdks']))
@@ -100,6 +102,25 @@ export async function setupDotnet(env: ToolEnv, config: Toolchains['dotnet'], re
   await setupFrameworkReferences(env, config.frameworkTargets);
   if (config.netfx35) await setupNetFx35(env);
 }
+
+/**
+ * MSBuild's obj\ folder (thousands of small files) goes to C:\nvm\msbuild on the sandbox disk instead of through the
+ * mapped project folder: tools\msbuild\Sandbox.Directory.Build.props is DirectoryBuildPropsPath. It imports the
+ * project's own Directory.Build.props first. A DirectoryBuildPropsPath the user set wins.
+ */
+const localObjProps = (env: ToolEnv): void => {
+  if (process.env.DirectoryBuildPropsPath) return;
+  try {
+    const target = path.join(mkdirp(tool('msbuild')), 'Sandbox.Directory.Build.props');
+    fs.copyFileSync(path.join(sandboxScriptsDir(), 'msbuild', 'Sandbox.Directory.Build.props'), target);
+    env.vars.DirectoryBuildPropsPath = target;
+    env.summary.push(
+      'dotnet obj: ' + path.join(localDir, 'msbuild') + ' on the sandbox disk (AGENT_MSBUILD_LOCAL_OBJ=0 turns it off)',
+    );
+  } catch (e) {
+    warn('MSBuild obj folders stay in the projects (props file not copied): ' + errMsg(e));
+  }
+};
 
 /**
  * .NET Framework reference assemblies (the "targeting packs" Visual Studio would install) from NuGet, so net4x

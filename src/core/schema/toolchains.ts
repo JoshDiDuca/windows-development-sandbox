@@ -69,7 +69,7 @@ export const ToolchainsSchema = z.strictObject({
       .string()
       .min(1)
       .describe(
-        '"auto" (default): on the sandbox\'s own disk when C: has 25 GB free at boot, else "separate" (builds then write through the mapped workspace, which can overload this PC\'s disk). "shared": cargo\'s default target\\ (shared with builds on this PC, so builds on either side invalidate the other), "separate": <workspace>\\target\\sandbox (kept, no cross-talk), "local": on the sandbox\'s own disk (fastest, lost every boot), or a guest path.',
+        '"auto" (default): always on the sandbox\'s own disk (C:\\nvm\\cargo-target, one folder per checkout; the sandbox deletes the oldest when C: runs low). "shared": cargo\'s default target\\ (shared with builds on this PC, so builds on either side invalidate the other), "separate": <workspace>\\target\\sandbox (kept, written through the mapped workspace), "local": same as "auto", or a guest path.',
       ),
     linker: z
       .enum(['lld', 'gnu'])
@@ -79,7 +79,7 @@ export const ToolchainsSchema = z.strictObject({
     linkSlots: z
       .union([z.literal('auto'), z.number().int().min(1).max(32)])
       .describe(
-        'GNU host: how many programs may link at the same time in the whole sandbox (other links wait). "auto" = one per 6 GB of sandbox memory, 1 to 4 (the memory governor slows links down too when memory runs short).',
+        'GNU host: how many programs may link at the same time in the whole sandbox (other links wait). "auto" = no limit with linker "lld" (lld links use little memory); with "gnu", one per 6 GB of sandbox memory, 1 to 4.',
       ),
   }),
   msvc: z.strictObject({

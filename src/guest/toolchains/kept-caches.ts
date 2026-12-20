@@ -14,10 +14,13 @@ import { tool } from './tool-env.js';
 /** Derived data files not used for this long are deleted whatever the size. */
 export const DDC_MAX_AGE_DAYS = 30;
 
-/** The folders trimmed: the Unreal cache in use (not "local": that one is on the sandbox disk and rebuilt anyway). */
+/**
+ * The folders trimmed: the Unreal cache in use, only in "persisted" mode. Not "local" (on the sandbox disk, rebuilt
+ * anyway) and not "pc": the PC's editor owns that cache; walking it over the share stalled the sandbox.
+ */
 export function keptCacheDirs(): { readonly ddc: string | null; readonly uv: string } {
   const ddc = readUnrealStatus().ddc;
-  return { ddc: ddc.mode === 'local' ? null : ddc.dir, uv: tool('uv-cache') };
+  return { ddc: ddc.mode === 'local' || ddc.mode === 'pc' ? null : ddc.dir, uv: tool('uv-cache') };
 }
 
 /** Trims Unreal's derived data cache to the cap; one log line when it deleted something. */

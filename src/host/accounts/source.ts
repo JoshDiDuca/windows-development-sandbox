@@ -18,6 +18,10 @@ export interface PcEnv {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** A variable of this Windows user's saved environment (HKCU\Environment), or null when it is not set. */
   readonly userVariable?: (name: string) => string | null;
+  /** Host storage (where HostTools.exe is built): the Perplexity app's Credential Manager read needs it. */
+  readonly storageRoot?: string;
+  /** Test seam: the output of HostTools perplexity-vault (left out: the real tool runs). */
+  readonly readVault?: () => string | null;
   /** This PC's local drives ("D:\\"), asked only by the searches that look on every drive. */
   readonly drives?: () => readonly string[];
 }
@@ -54,9 +58,10 @@ export interface HostSource<K extends ServiceKind> {
 }
 
 /** This PC's folders from the environment (never HOME or USERPROFILE). */
-export function pcEnv(): PcEnv {
+export function pcEnv(storageRoot?: string): PcEnv {
   const env = process.env;
   return {
+    storageRoot,
     localAppData: env.LOCALAPPDATA ?? '',
     appData: env.APPDATA ?? '',
     programData: env.ProgramData ?? env.PROGRAMDATA ?? 'C:\\ProgramData',

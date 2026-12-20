@@ -9,7 +9,7 @@ Perplexity sign-ins live in **Accounts**, like every other [service sign-in](acc
 | Perplexity Computer MCP (`perplexity-computer-mcp`) | Hands tasks to Perplexity Computer, Perplexity's cloud agent, from Claude Code and Codex        | your Perplexity account (OAuth), kept with the agent login |
 | Perplexity MCP (`perplexity-mcp`)                 | Web search, answers, deep research and reasoning from Perplexity's API                            | a Perplexity API key (`accounts.perplexity`)     |
 | Comet (`comet`)                                   | Perplexity's agentic browser (Chromium), portable                                                 | your perplexity.ai sign-in (`accounts.comet`)    |
-| Perplexity desktop app (`perplexity-desktop`)     | Perplexity's Windows app with Perplexity Computer, from the Microsoft Store                      | your perplexity.ai sign-in (`accounts.perplexityapp`) |
+| Perplexity desktop app (`perplexity-desktop`)     | Perplexity's Windows app with Perplexity Computer, from the Microsoft Store                      | your sign-in (`accounts.perplexityapp`) |
 | Comet MCP (`comet-mcp`)                           | Lets the agents hand web tasks to Comet's own assistant and read its answers                      | through Comet                                    |
 | Chrome DevTools MCP (`chrome-devtools-mcp`)       | Drives and inspects a browser with DevTools (console, network, performance traces), with Edge     | none                                             |
 | Browser Use MCP (`browser-use-mcp`)               | Browser automation from Browser Use; its own task agent needs an OpenAI or Anthropic API key      | none (an LLM key for its agent)                  |
@@ -102,13 +102,37 @@ Sandbox accepts the signed package with `Add-AppxPackage`, and the app starts an
 features (Settings > Permissions) are Perplexity's own and need a Perplexity plan; the Computer MCP
 (`sbx-perplexity-computer`) is the cloud agent.
 
-**Your sign-in.** The app is an Electron program: its cookies are encrypted with a key that Windows (DPAPI) seals to your
-PC account, so they cannot open in a sandbox, and reading them would be what password stealers do. So, as for Comet,
-nothing is taken from this PC. Sign in once inside a sandbox and it is kept for the next ones. With
-`accounts.perplexityapp.share` on, the sandbox asks the running app every 30 seconds for the cookies of `perplexity.ai`
-only (the persistent, HttpOnly ones) and your PC seals them into its store; the next sandbox writes them back over
-DevTools once the app is running (reload its window if it was already showing the sign-in page). The same rules as
-Comet's apply: several sandboxes at once, the last hand-back wins, and nothing but those cookies travels.
+**Your sign-in.** The app is an Electron shell around a Rust sidecar that signs in and keeps its tokens in the **Windows
+Credential Manager** (generic entries, target `<key>.perplexity-windows`), with display data in `auth-accounts.json` of
+its data folder. It is not in cookies. Two settings (both default off, yours only: a project file can only turn them off):
+
+- `accounts.perplexityapp.share`: the entries a sandbox holds are kept (sealed on this PC) and handed to the next
+  sandbox. They are written to the sandbox's Credential Manager before the app's first start, so the app opens signed in.
+- `accounts.perplexityapp.fromPc` (needs `share`): this PC's app sign-in is copied into each sandbox too.
+
+Only these cross, never other credentials, the Chromium profile (cookies, history) or Perplexity's Local Mode key
+(`ai.perplexity.desktop`): the targets `auth/session`, `auth/accounts`, `device/identity` and
+`auth/account/<uuid>` (uuid as 8-4-4-4-12 hex), each ending `.perplexity-windows`, at most 32 entries of 2560 bytes,
+and `auth-accounts.json` (at most 64 KB, valid JSON). `device-authorizations.json` is not copied. On this PC the copy
+is read-only (HostTools `perplexity-vault`); nothing a sandbox hands back is ever written to this PC's Credential
+Manager or app folder, it only goes into the sealed store. The launch notes and logs print counts, never an account id.
+
+**Which sign-in a launch uses (`fromPc` on).** If this PC's app is signed out or unreadable, the kept one is used
+(a note says so). If this PC's copy is the one taken last time, the kept one stands (it is that copy or a sandbox's
+renewal of it): an older PC copy never overwrites a newer one. If this PC's copy changed (you signed in again, or the
+PC app renewed), the newer of the two wins by write time. To make the next launch take this PC's, run
+`sandbox account forget perplexityapp`. With `fromPc` off this PC is never read.
+
+**Risk.** Perplexity may allow one renewal per sign-in: a sandbox renewing the copied token could sign this PC's app out.
+Anything in the sandbox, including the agent, can use these tokens as you (Computer credits too).
+
+**Check on your PC (two launches in a row).** Turn on `share` and `fromPc` with the app installed, signed in on the PC.
+1. First launch: the notes say "(from this PC)" and the sandbox's app opens signed in; use it, close the sandbox.
+2. The PC's app is still signed in after quitting and reopening it (if not, rotation signs it out: report it).
+3. Second launch: the notes say "(kept from your last sandbox)" (or "from this PC" if the PC app renewed); signed in again;
+   the PC app is still signed in after closing.
+4. Sign the PC app out and launch: the note says it is signed out and the kept sign-in is used. Sign it back in.
+5. `fromPc` off: the notes say nothing about this PC, and nothing is read from it.
 
 **What is checked where.** The catalogue, the sign-in kind, the manifest, the fetch and staging (with a fake Store
 tool), the hash check and the command lines are in the self-test (`npm test store-app`). Checked by hand in a sandbox: the

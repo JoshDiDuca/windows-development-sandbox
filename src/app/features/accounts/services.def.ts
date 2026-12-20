@@ -142,6 +142,7 @@ const PC_HELP: Readonly<Record<string, string>> = {
   steam: 'Log in once with SteamCMD in C:\\steamcmd.',
   unity: 'Sign in to the Unity Hub here.',
   perplexity: 'Set PERPLEXITY_API_KEY for your Windows user.',
+  perplexityapp: 'Sign in to the Perplexity desktop app here.',
 };
 
 /** What can be done with one service: share or stop, take or import, type it, forget. Every one works from the menu. */

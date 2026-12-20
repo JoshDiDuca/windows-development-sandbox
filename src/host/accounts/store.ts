@@ -20,6 +20,8 @@ const SavedSchema = z.object({
   savedAt: z.string().max(64),
   source: z.enum(ACCOUNT_SOURCES as [AccountSource, ...AccountSource[]]),
   summary: z.string().max(200).nullable(),
+  /** The fingerprint of the last PC copy taken (Perplexity app): an unchanged PC copy never replaces a newer one. */
+  pcFingerprint: z.string().max(80).optional(),
   sealed: z.string().max(4 * 1024 * 1024),
 });
 type Saved = z.output<typeof SavedSchema>;
@@ -30,6 +32,7 @@ export interface AccountInfo {
   readonly savedAt: string;
   readonly source: AccountSource;
   readonly summary: string | null;
+  readonly pcFingerprint?: string;
 }
 
 /** The folder of the store, the leases and nothing else (host-only storage, never mapped). */
@@ -59,7 +62,9 @@ export class ServiceAccountStore {
 
   info(kind: ServiceKind): AccountInfo | null {
     const saved = this.file(kind).read();
-    return saved ? { savedAt: saved.savedAt, source: saved.source, summary: saved.summary } : null;
+    return saved
+      ? { savedAt: saved.savedAt, source: saved.source, summary: saved.summary, pcFingerprint: saved.pcFingerprint }
+      : null;
   }
 
   /** The sign-in, decrypted. Only the launch calls this; throws when this Windows user cannot open it. */
@@ -80,16 +85,27 @@ export class ServiceAccountStore {
     payload: Payload<K>,
     source: AccountSource,
     summary: string | null = null,
+    pcFingerprint?: string,
   ): void {
     const checked = PAYLOADS[kind].parse(payload);
     if (JSON.stringify(checked).length > SERVICE_SPECS[kind].maxBytes)
       fail('That ' + SERVICE_SPECS[kind].label + ' sign-in is too big to keep.');
+    // Not given: the one already kept stays (a sandbox's renewal descends from that PC copy).
+    const pcPrint = pcFingerprint ?? this.file(kind).read()?.pcFingerprint;
     this.file(kind).write({
+      ...(pcPrint ? { pcFingerprint: pcPrint } : {}),
       savedAt: new Date().toISOString(),
       source,
       summary: summary === null ? null : summary.slice(0, 200),
       sealed: this.secrets.sealJson(checked),
     });
+  }
+
+  /** Notes the PC copy last seen on a kept sign-in, without changing the sign-in or when it was saved. */
+  recordPcFingerprint(kind: ServiceKind, pcFingerprint: string): void {
+    const file = this.file(kind);
+    const saved = file.read();
+    if (saved) file.write({ ...saved, pcFingerprint });
   }
 
   remove(kind: ServiceKind): boolean {

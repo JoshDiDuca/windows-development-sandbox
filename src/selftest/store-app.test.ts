@@ -10,8 +10,11 @@ import { HOST_SOURCES } from '../host/accounts/index.js';
 import { prepareStorePackages, stagedPackageDir, StorePackages, type StoreRunner } from '../host/apps/index.js';
 import { prepareServiceAccounts } from '../host/accounts/index.js';
 import { checkedPackage } from '../guest/apps/store-check.js';
-import { peekPendingPerplexityApp, perplexityAppPendingFile } from '../guest/accounts/kinds/perplexityapp.js';
-import { perplexityAppShortcutArgs, restoreAppSignIn } from '../guest/browser/perplexity-app.js';
+import { perplexityAppAdapter, setCredVaultRunner } from '../guest/accounts/kinds/perplexityapp.js';
+import { perplexityAppShortcutArgs } from '../guest/browser/perplexity-app.js';
+import { vaultFromToolOutput } from '../host/accounts/kinds/perplexityapp.js';
+import { choosePerplexityApp, PC_SIGNED_OUT_NOTE } from '../host/accounts/kinds/perplexityapp-precedence.js';
+import { ServiceAccountStore } from '../host/accounts/store.js';
 import {
   appsToInstall,
   appById,
@@ -28,7 +31,17 @@ import {
 import {
   appsNeededFor,
   appUsersOn,
+  fingerprint,
+  handoffSchema,
+  MAX_VAULT_BLOB_BYTES,
+  MAX_VAULT_ENTRIES,
   PAYLOADS,
+  PERPLEXITY_APP_ACCOUNT_PREFIX,
+  PERPLEXITY_APP_FIXED_KEYS,
+  PERPLEXITY_APP_SERVICE,
+  PERPLEXITY_UUID,
+  perplexityTargetAllowed,
+  type PerplexityAppVault,
   SERVICE_SPECS,
   serviceWanted,
   usedByText,
@@ -92,18 +105,14 @@ export const storeAppSuite: Suite = {
     t.section('the sign-in kind');
     const spec = SERVICE_SPECS.perplexityapp;
     t.check(
-      spec.sources.join() === 'sandbox' &&
+      spec.sources.join() === 'pc,sandbox' &&
         spec.returns &&
         !spec.singleHolder &&
         DEFAULTS.accounts.perplexityapp.share === false &&
+        DEFAULTS.accounts.perplexityapp.fromPc === false &&
         OFF_IS_SAFER.includes('accounts.perplexityapp.share') &&
-        spec.warnings.some((w) => w.includes("can't be copied from this PC")),
-      'only from a sandbox, handed back, not shared by default, a project file can only turn it off',
-    );
-    const source = HOST_SOURCES.perplexityapp;
-    t.check(
-      !source.fromPc && !source.fromFile && !source.fromAnswers,
-      'nothing is read from this PC (the cookies are sealed to it)',
+        OFF_IS_SAFER.includes('accounts.perplexityapp.fromPc'),
+      'from this PC or a sandbox, handed back, both settings off by default, a project file can only turn them off',
     );
     t.check(
       appUsersOn(['perplexity-desktop']).join() === 'perplexityapp' &&
@@ -112,21 +121,244 @@ export const storeAppSuite: Suite = {
         usedByText(['perplexityapp']) === 'the Perplexity desktop app',
       'handed over only where the app is on',
     );
+
+    t.section("the allow-list: only the app's own Credential Manager entries");
+    const uuid = 'bea3bbd9-7403-46a2-ae51-264713d95e04';
+    const S = '.perplexity-windows';
+    for (const ok of ['auth/session', 'device/identity', 'auth/accounts', 'auth/account/' + uuid])
+      t.check(perplexityTargetAllowed(ok + S), 'allowed: ' + (ok.includes(uuid) ? 'auth/account/<uuid>' : ok));
+    for (const bad of [
+      'local-mode-sqlcipher-key.ai.perplexity.desktop',
+      'auth/session.ai.perplexity.PerplexityPersonalComputer',
+      'auth/session.perplexity-windows.evil',
+      'auth/account/' + uuid.slice(1) + S,
+      'auth/account/not-a-uuid' + S,
+      'auth/account/' + uuid + '/x' + S,
+      'auth/other' + S,
+      '../auth/session' + S,
+      'auth/session',
+      S,
+      '',
+    ])
+      t.check(!perplexityTargetAllowed(bad), 'refused: ' + (bad || '(empty)'));
+    const vEntry = (target: string, blob = 'AAAA', lastWritten = 1000): object => ({
+      target,
+      user: 'u',
+      blob,
+      lastWritten,
+    });
+    const sessionEntry = vEntry('auth/session' + S);
+    t.check(
+      PAYLOADS.perplexityapp.safeParse({ vault: [sessionEntry] }).success &&
+        !PAYLOADS.perplexityapp.safeParse({ vault: [vEntry('other.ai.perplexity.desktop')] }).success &&
+        !PAYLOADS.perplexityapp.safeParse({ vault: [] }).success &&
+        !PAYLOADS.perplexityapp.safeParse({
+          vault: Array.from({ length: 33 }, (_, n) =>
+            vEntry('auth/account/' + uuid.slice(0, 8) + '-0000-0000-0000-' + String(n).padStart(12, '0') + S),
+          ),
+        }).success &&
+        !PAYLOADS.perplexityapp.safeParse({ vault: [sessionEntry], extra: 1 }).success,
+      'the payload takes only allow-listed entries, 1 to 32 of them',
+    );
+    const blobOf = (bytes: number): string => Buffer.alloc(bytes, 7).toString('base64');
+    t.check(
+      PAYLOADS.perplexityapp.safeParse({ vault: [vEntry('auth/session' + S, blobOf(2560))] }).success &&
+        !PAYLOADS.perplexityapp.safeParse({ vault: [vEntry('auth/session' + S, blobOf(2561))] }).success &&
+        !PAYLOADS.perplexityapp.safeParse({ vault: [sessionEntry], accountsFile: 'x'.repeat(64 * 1024 + 1) }).success,
+      'a blob over 2560 bytes and an accounts file over 64 KB are refused',
+    );
     const cookie = { name: 's', value: 'v', domain: '.perplexity.ai', path: '/', secure: true, httpOnly: true };
     t.check(
       PAYLOADS.perplexityapp.safeParse({ cookies: [cookie] }).success &&
-        !PAYLOADS.perplexityapp.safeParse({ cookies: [{ ...cookie, domain: 'example.com' }] }).success,
-      'the payload is the perplexity.ai cookie allow-list',
+        handoffSchema('perplexityapp').safeParse({
+          kind: 'perplexityapp',
+          launchId: 'L-1',
+          payload: { vault: [sessionEntry] },
+        }).success,
+      'a store saved by 1.37 (cookies) still parses, and a vault handoff does too',
     );
-    const pendingRoot = t.dir('pending');
-    t.write(perplexityAppPendingFile(pendingRoot), JSON.stringify({ cookies: [cookie] }));
-    t.check(peekPendingPerplexityApp(pendingRoot)?.cookies.length === 1, 'a waiting sign-in is read and left in place');
-    t.write(perplexityAppPendingFile(pendingRoot), '{"cookies":[{"domain":"example.com"}]}');
-    t.check(peekPendingPerplexityApp(pendingRoot) === null, 'one that is not the allow-listed shape is not used');
+    const csText = (file: string): string => fs.readFileSync(path.join(process.cwd(), ...file.split('/')), 'utf8');
+    for (const file of ['native/csharp/HostTools/PerplexityVault.cs', 'sandbox/csharp/CredVault.cs']) {
+      const cs = csText(file);
+      t.check(
+        cs.includes('"' + PERPLEXITY_APP_SERVICE + '"') &&
+          PERPLEXITY_APP_FIXED_KEYS.every((k) => cs.includes('"' + k + '"')) &&
+          cs.includes('"' + PERPLEXITY_APP_ACCOUNT_PREFIX + '"') &&
+          cs.includes(PERPLEXITY_UUID.source) &&
+          cs.includes('MaxBlobBytes = ' + MAX_VAULT_BLOB_BYTES) &&
+          cs.includes('MaxEntries = ' + MAX_VAULT_ENTRIES),
+        file + ' carries the same allow-list and limits',
+      );
+    }
     t.check(
-      !(await restoreAppSignIn({ cookies: [{ ...cookie, expires: 4_000_000_000 }] }, t.dir('no-app-profile'))),
-      'with the app not running, nothing is written',
+      !/CredWriteW|CredDeleteW/.test(csText('native/csharp/HostTools/PerplexityVault.cs')),
+      'the PC-side tool never writes or deletes a credential',
     );
+
+    t.section('what this PC gives (the tool output is checked, nothing live)');
+    const toolOut = (entries: object[]): string => JSON.stringify({ entries });
+    const full = vaultFromToolOutput(
+      toolOut([
+        vEntry('device/identity' + S),
+        vEntry('auth/session' + S),
+        vEntry('local-mode-sqlcipher-key.ai.perplexity.desktop'),
+        vEntry('auth/account/' + uuid + S),
+      ]),
+      '{"a":1}',
+    );
+    t.check(
+      full?.vault.map((e) => e.target.split('.')[0]).join() ===
+        'auth/account/' + uuid + ',auth/session,device/identity' && full.accountsFile === '{"a":1}',
+      'other entries are dropped, the rest sorted, the account file kept',
+    );
+    t.check(
+      vaultFromToolOutput(toolOut([vEntry('auth/accounts' + S)]), null) === null &&
+        vaultFromToolOutput('not json', null) === null &&
+        vaultFromToolOutput('x'.repeat(300 * 1024), null) === null &&
+        vaultFromToolOutput(toolOut([vEntry('auth/session' + S, blobOf(3000))]), null) === null,
+      'no session entry (signed out), junk, oversized output or a too-big entry: nothing taken',
+    );
+    t.check(
+      HOST_SOURCES.perplexityapp.summary(full!) === '3 Credential Manager entries' &&
+        !JSON.stringify(HOST_SOURCES.perplexityapp.summary(full!)).includes(uuid),
+      'the summary is a count, never a target',
+    );
+
+    t.section('which sign-in a launch uses (fromPc on)');
+    const vault = (blob: string, lastWritten: number): PerplexityAppVault => ({
+      vault: [{ target: 'auth/session' + S, user: 'u', blob, lastWritten }],
+    });
+    const pcA = vault('AAAA', 5000);
+    const fpA = fingerprint(pcA.vault);
+    const saved = vault('BBBB', 9000);
+    const at = (ms: number): string => new Date(ms).toISOString();
+    const none = choosePerplexityApp({ saved: null, savedInfo: null, pc: pcA });
+    t.check(
+      none.origin === 'pc' && none.save?.pcFingerprint === fpA,
+      "nothing kept: this PC's copy is taken and saved",
+    );
+    const renewed = choosePerplexityApp({ saved, savedInfo: { savedAt: at(2000), pcFingerprint: fpA }, pc: pcA });
+    t.check(
+      renewed.payload === saved && !renewed.save && !renewed.recordFingerprint,
+      'the PC copy is unchanged: a sandbox renewal stands, even when it is older by the clock',
+    );
+    const newer = choosePerplexityApp({ saved, savedInfo: { savedAt: at(1000), pcFingerprint: 'old' }, pc: pcA });
+    t.check(newer.origin === 'pc' && newer.save?.payload === pcA, 'the PC copy changed and is newer: it is taken');
+    const older = choosePerplexityApp({ saved, savedInfo: { savedAt: at(8000), pcFingerprint: 'old' }, pc: pcA });
+    t.check(
+      older.payload === saved && !older.save && older.recordFingerprint === fpA,
+      'the PC copy changed but is older: the kept one stands and the fingerprint is recorded',
+    );
+    const out = choosePerplexityApp({ saved, savedInfo: { savedAt: at(1000) }, pc: null });
+    t.check(
+      out.payload === saved && out.note === PC_SIGNED_OUT_NOTE,
+      'the PC app is signed out: the kept one, with the note',
+    );
+    const nothing = choosePerplexityApp({ saved: null, savedInfo: null, pc: null });
+    t.check(nothing.payload === null && nothing.origin === 'none', 'signed out and nothing kept: nothing');
+
+    t.section('the launch: the setting, the store and the secrets path');
+    const launchDir = (n: string): { storage: string; data: string; store: ServiceAccountStore } => {
+      const storage = t.dir(n, 'storage');
+      return { storage, data: t.dir(n, 'storage', 'data', 'set'), store: new ServiceAccountStore(storage) };
+    };
+    const configWith = (fromPc: boolean): typeof DEFAULTS => ({
+      ...DEFAULTS,
+      accounts: { ...DEFAULTS.accounts, perplexityapp: { share: true, fromPc } },
+    });
+    const run = (
+      n: string,
+      fromPc: boolean,
+      pcVault: PerplexityAppVault | null,
+    ): { delivery: ReturnType<typeof prepareServiceAccounts>; store: ServiceAccountStore; reads: () => number } => {
+      const l = launchDir(n);
+      let reads = 0;
+      const delivery = prepareServiceAccounts({
+        config: configWith(fromPc),
+        others: [],
+        on: new Set<UsedBy>(['perplexityapp']),
+        storageRoot: l.storage,
+        dataPath: l.data,
+        launchId: 'L-1',
+        isRunning: () => false,
+        store: l.store,
+        pc: {
+          localAppData: '',
+          appData: '',
+          programData: '',
+          readVault: () => {
+            reads++;
+            return pcVault ? toolOut(pcVault.vault) : null;
+          },
+        },
+      });
+      return { delivery, store: l.store, reads: () => reads };
+    };
+    const off = run('pc-off', false, pcA);
+    t.check(
+      !('perplexityapp' in off.delivery.payloads) &&
+        off.reads() === 0 &&
+        !off.delivery.notes.some((n) => n.includes('(from this PC)') || n.includes('is signed out')),
+      'fromPc off: this PC is never read and the notes say nothing about it',
+    );
+    const on = run('pc-on', true, pcA);
+    const handed = on.delivery.payloads.perplexityapp as PerplexityAppVault | undefined;
+    t.check(
+      handed?.vault.length === 1 &&
+        on.store.info('perplexityapp')?.source === 'pc' &&
+        on.delivery.notes.some((n) => n.includes('(from this PC)')) &&
+        !JSON.stringify(on.delivery.notes).includes('AAAA'),
+      "fromPc on: this PC's sign-in is saved and handed over (for the one-shot secrets file only); the notes hold no secret",
+    );
+    const again = run('pc-on', true, pcA);
+    t.check(
+      again.delivery.notes.some((n) => n.includes('(kept from your last sandbox)')),
+      'the next launch with the same PC copy uses the kept one',
+    );
+    const signedOut = run('pc-on', true, null);
+    t.check(
+      signedOut.delivery.notes.includes(PC_SIGNED_OUT_NOTE) && signedOut.delivery.payloads.perplexityapp !== undefined,
+      'the PC app signed out: the kept sign-in is handed over with the note',
+    );
+
+    t.section('the sandbox side');
+    const written: string[] = [];
+    let current: PerplexityAppVault['vault'] = [];
+    setCredVaultRunner({
+      write: (entries) => {
+        written.push(...entries.map((e) => e.target));
+        return Promise.resolve();
+      },
+      read: () => Promise.resolve(current),
+    });
+    try {
+      const legacy = await perplexityAppAdapter.apply({ cookies: [cookie] });
+      t.check(written.length === 0 && legacy.summary.includes('not used'), 'the old cookie sign-in writes nothing');
+      const applied = await perplexityAppAdapter.apply(pcA);
+      t.check(
+        written.join() === 'auth/session' + S &&
+          !applied.summary.includes('AAAA') &&
+          perplexityAppAdapter.current?.() === pcA,
+        'a vault sign-in is written to Credential Manager before the app starts, and held',
+      );
+      current = [{ ...pcA.vault[0], lastWritten: 99999 }];
+      await perplexityAppAdapter.refresh?.();
+      t.check(perplexityAppAdapter.current?.() === pcA, 'the same blobs written later are not a renewal');
+      current = [{ ...pcA.vault[0], blob: 'CCCC' }];
+      await perplexityAppAdapter.refresh?.();
+      t.check(
+        (perplexityAppAdapter.current?.() as PerplexityAppVault).vault[0].blob === 'CCCC',
+        'a renewed sign-in is picked up for the hand-back',
+      );
+      current = [];
+      await perplexityAppAdapter.refresh?.();
+      t.check(
+        (perplexityAppAdapter.current?.() as PerplexityAppVault).vault[0].blob === 'CCCC',
+        'signed out in the sandbox: the last sign-in seen stands',
+      );
+    } finally {
+      setCredVaultRunner(null);
+    }
 
     t.section('the package manifest');
     const file = (name: string, role: 'main' | 'dependency'): object => ({ name, role, sha256: sha(name), bytes: 10 });
@@ -281,7 +513,7 @@ export const storeAppSuite: Suite = {
     t.section('a sign-in for an app that is not installed says so');
     t.equal(appsNeededFor('perplexityapp'), ['perplexity-desktop'], 'the app a sign-in needs');
     t.equal(appsNeededFor('epic'), [], 'a sign-in a toolchain uses needs no app');
-    const sharing = { ...DEFAULTS, accounts: { ...DEFAULTS.accounts, perplexityapp: { share: true } } };
+    const sharing = { ...DEFAULTS, accounts: { ...DEFAULTS.accounts, perplexityapp: { share: true, fromPc: false } } };
     const deliverFor = (on: UsedBy[]): ReturnType<typeof prepareServiceAccounts> =>
       prepareServiceAccounts({
         config: sharing,

@@ -2,6 +2,13 @@
 // hand back). Pure zod, web-safe. Every text is size-bounded: the sandbox may have written it.
 import { z } from 'zod';
 import { PERPLEXITY_KEY_PATTERN, SERVICE_KINDS, type ServiceKind } from './kinds.js';
+import {
+  base64Bytes,
+  MAX_ACCOUNTS_FILE_BYTES,
+  MAX_VAULT_BLOB_BYTES,
+  MAX_VAULT_ENTRIES,
+  perplexityTargetAllowed,
+} from './kinds/perplexityapp.js';
 
 const KB = 1024;
 const base64 = (maxBytes: number): z.ZodString =>
@@ -112,8 +119,33 @@ export const CometPayloadSchema = z.strictObject({
   cookies: z.array(CometCookieSchema).min(1).max(MAX_COMET_COOKIES),
 });
 
-/** The Perplexity desktop app's sign-in: the same perplexity.ai cookies as Comet's. */
-export const PerplexityAppPayloadSchema = CometPayloadSchema;
+/** One Credential Manager entry of the Perplexity app (keyring crate: target "<key>.perplexity-windows"). */
+export const PerplexityVaultEntrySchema = z.strictObject({
+  target: z.string().min(3).max(256).refine(perplexityTargetAllowed, 'not a Perplexity app sign-in entry'),
+  user: z
+    .string()
+    .max(256)
+    .regex(/^[ -~]*$/),
+  /** At most 2560 bytes decoded (CRED_MAX_CREDENTIAL_BLOB_SIZE). */
+  blob: base64(Math.ceil((MAX_VAULT_BLOB_BYTES * 4) / 3) + 4).refine(
+    (b) => base64Bytes(b) <= MAX_VAULT_BLOB_BYTES,
+    'the entry is too big',
+  ),
+  /** CREDENTIAL.LastWritten, ms since 1970. */
+  lastWritten: z.number().int().min(0).max(4102444800000),
+});
+export type PerplexityVaultEntry = z.output<typeof PerplexityVaultEntrySchema>;
+
+/** The Perplexity app's own Credential Manager entries (and its account display file). */
+export const PerplexityAppVaultSchema = z.strictObject({
+  vault: z.array(PerplexityVaultEntrySchema).min(1).max(MAX_VAULT_ENTRIES),
+  /** auth-accounts.json of the app data folder (display data), JSON text, when the PC has it. */
+  accountsFile: z.string().max(MAX_ACCOUNTS_FILE_BYTES).optional(),
+});
+export type PerplexityAppVault = z.output<typeof PerplexityAppVaultSchema>;
+
+/** The app's sign-in. The old cookie shape (saved by 1.37) still parses (not "damaged"), but is not used. */
+export const PerplexityAppPayloadSchema = z.union([PerplexityAppVaultSchema, CometPayloadSchema]);
 
 export const PAYLOADS = {
   epic: EpicPayloadSchema,

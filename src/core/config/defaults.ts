@@ -63,7 +63,7 @@ export const DEFAULTS: Config = {
     cfx: { share: false },
     perplexity: { share: false },
     comet: { share: false },
-    perplexityapp: { share: false },
+    perplexityapp: { share: false, fromPc: false },
   },
   pcInstalls: {
     steamGames: false,

@@ -19,6 +19,7 @@ const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Fra
 const SOURCES = {
   ptyhost: ['PtyHost.cs'],
   gitshim: ['GitShim.cs'],
+  credvault: ['CredVault.cs'],
   vswhere: ['VsWhere.cs'],
   openssl: ['OpenSsl.cs'],
   cargoshim: ['CargoShim.cs'],

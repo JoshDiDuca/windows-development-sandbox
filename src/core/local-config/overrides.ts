@@ -70,6 +70,8 @@ export const OFF_IS_SAFER = [
   'claudeProfile.copyCredentials',
   // Hands your saved service sign-ins (Epic, Steam, signing keys ...) to the sandbox.
   ...SERVICE_KINDS.map((kind) => 'accounts.' + kind + '.share'),
+  // Copies this PC's Perplexity app sign-in into the sandbox.
+  'accounts.perplexityapp.fromPc',
   // A licence (and a 10-60 GB install) is yours to accept, never a repo's.
   ...LICENSED_TOOLCHAINS.map((name) => 'toolchains.' + name + '.acceptLicense'),
   'claudeProfile.enabled',

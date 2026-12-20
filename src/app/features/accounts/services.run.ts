@@ -280,7 +280,7 @@ export const listServicesRun = implement(listServices, async (ctx, input) => {
   if (name !== undefined && name !== '' && !isServiceKind(name))
     fail('There is no service called "' + safeText(input.name ?? '') + '".', 'Use one of: ' + SERVICE_KINDS.join(', '));
   const kinds = name ? [name as ServiceKind] : [...SERVICE_KINDS];
-  const pc = pcEnv();
+  const pc = pcEnv(ctx.storageRoot);
   return { services: kinds.map((k) => serviceRow(k, ctx.loaded.config, store, leases, pc)) };
 });
 
@@ -295,7 +295,7 @@ export const serviceImportRun = implement(serviceImport, async (ctx, input, io) 
     input.from,
     {
       store: new ServiceAccountStore(ctx.storageRoot),
-      pc: pcEnv(),
+      pc: pcEnv(ctx.storageRoot),
       share: ctx.loaded.config.accounts[kind].share,
     },
     input.file ?? false,

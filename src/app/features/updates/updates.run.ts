@@ -1,6 +1,6 @@
 // The updates area's work: checking, installing and going back for the program (UpdateService), automatic updates, and
-// your saved settings (MigrateService). Talks only through io. The installer's own safety (no install while a sandbox
-// runs, rollback on failure) stays in host/update.
+// your saved settings (MigrateService). Talks only through io. The installer's own safety (rollback on failure; old
+// versions kept while a sandbox runs) stays in host/update.
 import { userDir } from '../../../core/config/index.js';
 import { errMsg, fail } from '../../../core/util/index.js';
 import {
@@ -63,7 +63,7 @@ export async function updateWith(
     title: 'Install the newest version if there is one?',
     lines: [
       'The program files are replaced. Open a new terminal afterwards to use it.',
-      'Nothing is installed while a Windows Sandbox runs.',
+      'A running sandbox keeps the version it started with until it restarts.',
     ],
     yes: 'Install',
     danger: true,
@@ -138,7 +138,8 @@ export const migrateSettingsRun = implement(migrateSettings, (ctx, input, io) =>
 export const updatesStatusRun = implement(updatesStatus, (ctx): UpdatesStatus => {
   let program: Omit<UpdatesStatus, 'settings'>;
   try {
-    const s = UpdateService.forPackage(ctx.packageRoot, undefined, { userDir: userDir() }).status();
+    const service = UpdateService.forPackage(ctx.packageRoot, undefined, { userDir: userDir() });
+    const s = service.status();
     program = {
       managed: s.managed,
       version: s.version,
@@ -147,6 +148,7 @@ export const updatesStatusRun = implement(updatesStatus, (ctx): UpdatesStatus =>
       autoOffText: s.autoOffText ?? null,
       previous: s.state.previous ?? null,
       failed: s.state.failed ? { version: s.state.failed.version, reason: s.state.failed.reason } : null,
+      latest: service.lastFound(),
       npmCommand: NPM_UPDATE_COMMAND,
       error: null,
     };
@@ -159,6 +161,7 @@ export const updatesStatusRun = implement(updatesStatus, (ctx): UpdatesStatus =>
       autoOffText: null,
       previous: null,
       failed: null,
+      latest: null,
       npmCommand: NPM_UPDATE_COMMAND,
       error: errMsg(e),
     };

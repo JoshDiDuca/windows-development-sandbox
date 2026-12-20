@@ -228,10 +228,9 @@ export const checkHealthRun = implement(checkHealth, async (ctx, input, io) => {
 
 export const repairHealthRun = implement(repairHealth, async (ctx, _input, io) => {
   // A "no" is not cancelled(): the run logs "Nothing was changed." and still writes the log, as the command did.
-  const previous = readLast(ctx.storageRoot);
   const { report, log } = await healthWith(
     ctx,
-    { mode: 'repair', yes: false, setup: previous?.setup ?? null },
+    { mode: 'repair', yes: false, setup: setupOf(ctx) },
     {
       events: ioEvents(io),
       mayAsk: true,

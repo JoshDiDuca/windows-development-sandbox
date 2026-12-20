@@ -89,7 +89,10 @@ export const cleanDataRun = implement(cleanData, async (ctx, input, io) => {
   const plan = service.plan(inputs);
   if (!plan.present.length)
     return {
-      message: 'Nothing to remove: ' + plan.targets.map((t) => t.target).join(', ') + ' do(es) not exist.',
+      message:
+        'Nothing to remove: ' +
+        plan.targets.map((t) => t.target).join(', ') +
+        (plan.targets.length === 1 ? ' does not exist.' : ' do not exist.'),
       freedBytes: 0,
     };
   for (const line of alignedLines(plan.present.map((t) => ['  ' + t.target, humanBytes(t.bytes), t.path])))
@@ -113,8 +116,10 @@ export const cleanDataRun = implement(cleanData, async (ctx, input, io) => {
   const outcome = service.clean(plan);
   if (outcome.failed.length)
     fail(
-      'Could not remove everything: ' + outcome.failed.join('; '),
-      'Close programs using those folders and run the same command again.',
+      'Could not remove ' + outcome.failed.join('; ') + '.',
+      'Freed ' +
+        humanBytes(outcome.freedBytes) +
+        ' of the rest. Close programs using those folders and run the same command again.',
     );
   return {
     message:

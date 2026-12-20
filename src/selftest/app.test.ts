@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { agentNameProblem, agentsPage, agentsView } from '../app/features/agents/index.js';
+import { addedAgents } from '../app/features/agents/agent-entry.js';
 import {
   DEFINITIONS,
   mayOpenView,
@@ -81,6 +82,7 @@ import {
   WireErrorSchema,
   valueText,
   OWNER,
+  SchemaNode,
   type AnyDefinition,
   type Caller,
   type Page,
@@ -207,6 +209,26 @@ export const appSuite: Suite = {
       'answers come in order, a typed answer is asked again with what was wrong, lines are recorded',
     );
     await t.throws(() => fakeIO().io.confirm({ title: 'Unplanned?' }), 'No answer for: Unplanned?', 'no answer left');
+    const offered = { title: 't', choices: [{ value: 'a', label: 'A' }] };
+    await t.throws(
+      () => fakeIO(['nope']).io.choose(offered),
+      'That answer is not one of the choices.',
+      'a choice that was never offered is refused',
+    );
+    t.check(
+      (await fakeIO(['a']).io.choose(offered)) === 'a' && (await fakeIO([undefined]).io.choose(offered)) === undefined,
+      'an offered choice, and no choice, pass',
+    );
+    await t.throws(
+      () => fakeIO([['a', 'z']]).io.checklist(offered),
+      'That answer has a value that is not one of the choices.',
+      'a checklist value that was never offered is refused',
+    );
+    const lone = new SchemaNode(z.number());
+    t.check(
+      lone.min === undefined && lone.initial() === 0 && new SchemaNode(z.number().int().min(5)).initial() === 5,
+      'a number with no bounds starts at 0, one with a minimum at the minimum',
+    );
 
     t.section('errors cross a surface as message and fix');
     const user = toWireError(new UserError('It broke.', 'Do this.'));
@@ -592,6 +614,12 @@ export const appSuite: Suite = {
     t.check(
       agentNameProblem('pwsh', []) !== true && agentNameProblem('Shell', []) !== true,
       'an agent cannot be named after a shell or the shell command',
+    );
+    t.check(
+      agentNameProblem('constructor', []) !== true &&
+        agentNameProblem('toString', []) !== true &&
+        addedAgents(['constructor']).join() === 'constructor',
+      'an agent cannot be named like a JavaScript object member, and such a name is not a built-in agent',
     );
     if (insideSandbox())
       await t.throws(
@@ -1371,6 +1399,12 @@ export const appSuite: Suite = {
       'the updates page has its rows, and the keys c u a r s (with a pending migration)',
       keys.join(),
     );
+    t.check(
+      pageActions(updPage({ ...managed, latest: '9.9.9' }, null)).some(
+        (a) => a.kind === 'operation' && a.label === 'Install 9.9.9',
+      ),
+      'a version the last check remembered shows as Install <version> without the menu passing it',
+    );
     const npmPage = updPage(
       { ...managed, managed: false, previous: null, settings: { pending: [], error: null } },
       null,
@@ -1691,6 +1725,19 @@ export const appSuite: Suite = {
       opsOf(webOff) === 'web.start,web.open' && opsOf(webOn) === 'web.open,web.stop',
       'the web page offers start and open when stopped, open and stop when running',
       opsOf(webOff) + ' | ' + opsOf(webOn),
+    );
+    const webNote = (page: Page): string => page.sections.flatMap((s) => (s.notes ?? []).map((n) => n.text)).join();
+    t.check(
+      webNote(webOff) === 'This PC only, behind a token. Open signs you in.' &&
+        webNote(
+          webPage({
+            running: true,
+            port: 47800,
+            address: 'http://127.0.0.1:47800/',
+            lanAddress: 'https://192.168.1.5:47801/',
+          }),
+        ).startsWith('This PC and paired devices'),
+      'the web page note says "this PC only" until LAN mode is on',
     );
     const webLines = pageLines(webOn);
     t.check(

@@ -44,6 +44,11 @@ export type EditorKind =
 /** Settings never shown (the link to the JSON Schema). */
 const HIDDEN = new Set(['$schema']);
 
+/** A real bound (zod reports none as ±Infinity or the safe-integer limits). */
+function isLimit(n: number | undefined): n is number {
+  return n !== undefined && Number.isFinite(n) && Math.abs(n) < Number.MAX_SAFE_INTEGER;
+}
+
 export class SchemaNode {
   readonly schema: ZodLike;
 
@@ -77,10 +82,12 @@ export class SchemaNode {
     return this.schema.description ?? this.inner.description;
   }
   get min(): number | undefined {
-    return this.inner.minValue ?? undefined;
+    const bound = this.inner.minValue ?? undefined;
+    return isLimit(bound) ? bound : undefined;
   }
   get max(): number | undefined {
-    return this.inner.maxValue ?? undefined;
+    const bound = this.inner.maxValue ?? undefined;
+    return isLimit(bound) ? bound : undefined;
   }
   /** A number that must be whole. */
   get integer(): boolean {

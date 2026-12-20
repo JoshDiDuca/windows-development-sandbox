@@ -20,6 +20,7 @@ import { protectPrivateFolder } from '../../../host/sharing/index.js';
 import { selfTestRunning } from '../../../host/test-guard.js';
 import { WebStore } from '../../../host/web/index.js';
 import { implement, type AppContext } from '../../context.js';
+import { cancelled } from '../../kernel/index.js';
 import { ConfigFile } from '../settings/index.js';
 import { accessStatus, allowDevice, lanOff, lanOn, revokeAccess, revokeAllAccess } from './access.def.js';
 
@@ -106,7 +107,7 @@ export const revokeAllAccessRun = implement(revokeAllAccess, async (ctx, _input,
     danger: true,
     yes: 'Sign out all',
   });
-  if (!ok) return { message: 'Nothing changed.' };
+  if (!ok) cancelled();
   accessStoreOf(ctx).revokeAll('everything');
   return { message: 'Everyone is signed out, and a code not used yet is void.' };
 });
@@ -139,7 +140,7 @@ export const lanOnRun = implement(lanOn, async (ctx, _input, io) => {
 export const lanOffRun = implement(lanOff, async (ctx, _input, io) => {
   requireOnPc('web');
   const ok = await io.confirm({ title: 'Turn off LAN mode and sign out every device?', danger: true, yes: 'Turn off' });
-  if (!ok) return { message: 'Nothing changed.' };
+  if (!ok) cancelled();
   setLan(ctx, false);
   const store = accessStoreOf(ctx);
   store.revokeAll('devices');

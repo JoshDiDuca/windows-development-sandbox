@@ -10,6 +10,9 @@ export type AgentSource = 'npm' | 'uv' | 'host';
 /** Names an agent cannot have. */
 const RESERVED: readonly string[] = ['shell', 'pwsh', 'powershell', 'cmd', 'close'];
 
+/** Names every object already has (`constructor`, `toString`...): they would collide with the settings object. */
+const PROTOTYPE_NAMES = new Set(Object.getOwnPropertyNames(Object.prototype).map((n) => n.toLowerCase()));
+
 /** Nothing wrong with the name (true), or what is wrong. Pure. */
 export function agentNameProblem(name: string, taken: readonly string[]): true | string {
   const typed = name.trim();
@@ -18,7 +21,8 @@ export function agentNameProblem(name: string, taken: readonly string[]): true |
   if (!parsed.success) return 'Use letters, numbers, - and _ only.';
   if (taken.some((t) => t.toLowerCase() === typed.toLowerCase())) return typed + ' is an agent already.';
   // Shell sessions are listed by these names, and sandbox shell / close are commands.
-  if (RESERVED.includes(typed.toLowerCase())) return typed + ' is taken by the sandbox; choose another name.';
+  if (RESERVED.includes(typed.toLowerCase()) || PROTOTYPE_NAMES.has(typed.toLowerCase()))
+    return typed + ' is taken by the sandbox; choose another name.';
   return true;
 }
 
@@ -57,5 +61,5 @@ export function withoutAgent(current: unknown, name: string): Record<string, unk
 
 /** The agents of `names` that are not built in (only these can be removed). Pure. */
 export function addedAgents(names: readonly string[]): string[] {
-  return names.filter((n) => !(n in DEFAULTS.harnesses));
+  return names.filter((n) => !Object.hasOwn(DEFAULTS.harnesses, n));
 }

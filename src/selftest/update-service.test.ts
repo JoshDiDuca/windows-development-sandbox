@@ -62,6 +62,11 @@ async function service(t: Harness): Promise<void> {
     'a managed install reports its version, automatic updates off by default; check finds a newer version and changes nothing',
   );
 
+  t.check(
+    svc.lastFound() === '1.0.1' && fs.existsSync(path.join(userDir, 'update-check.json')),
+    'a check remembers the newer version for the Updates page',
+  );
+
   const held = new UpdateLock(root, () => clock.at).acquire();
   const whileHeld = held !== null && (await svc.run()) === null;
   held?.();
@@ -77,6 +82,11 @@ async function service(t: Harness): Promise<void> {
   t.check(
     noticeBefore === null && done?.kind === 'installed' && done.version === '1.0.1' && runShim(layout) === '1.0.1',
     'no notice before any update; run installs the newer version',
+  );
+  await svc.check();
+  t.check(
+    svc.lastFound() === null && !fs.existsSync(path.join(userDir, 'update-check.json')),
+    'once the newest version is installed, nothing is remembered and the file is gone',
   );
   const notice = svc.notice();
   if (notice) svc.markNoticeSeen(notice);

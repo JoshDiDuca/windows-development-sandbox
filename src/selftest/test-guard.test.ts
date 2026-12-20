@@ -20,6 +20,7 @@ import type { Suite } from './support/suite.js';
 export const testGuardSuite: Suite = {
   name: 'test-guard',
   title: 'the self-test refuses to act on this PC',
+  runsEntries: ['src/bin/sandbox.ts'],
   run: async (t) => {
     t.check(process.env.AGENT_SANDBOX_SELFTEST === '1', 'the self-test guard is switched on for the whole run');
 

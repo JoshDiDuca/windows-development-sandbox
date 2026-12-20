@@ -14,6 +14,7 @@ import type { Suite } from './support/suite.js';
 export const configSuite: Suite = {
   name: 'config',
   title: 'built-in defaults, user config file, config.example.json',
+  runsEntries: ['src/bin/sandbox.ts'],
   run: async (t, f) => {
     t.section('built-in defaults');
     const builtIn = loadConfig();

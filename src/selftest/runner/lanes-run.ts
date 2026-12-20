@@ -79,11 +79,21 @@ const failedOutcome = (name: string, why: string, output: readonly string[], sec
   output: [...output, '\x1b[31mFAIL\x1b[0m  ' + why],
 });
 
-/** One lane: starts the child, reads its markers, and returns an outcome for every suite it was given. */
-function runChild(
+/**
+ * One lane: starts the child, reads its markers, and returns an outcome for every suite it was given. A child that
+ * exits non-zero after all its suites passed (a crash or stray timer after the last marker) adds one failed outcome
+ * named after the lane, so the run cannot print ALL TESTS PASSED.
+ */
+export function runChild(
+  label: string,
   names: readonly string[],
   suites: ReadonlyMap<string, Suite>,
   onDone: (o: Outcome) => void,
+  /** The process to run: the lane child by default (a test passes a fake one). */
+  command: { readonly file: string; readonly args: readonly string[] } = {
+    file: process.execPath,
+    args: [process.argv[1], 'self-test', '--serial', names.join(',')],
+  },
 ): Promise<Outcome[]> {
   const deadlineMs = names.reduce((sum, n) => sum + (suites.get(n)?.timeoutMs ?? 120000), GRACE_MS);
   return new Promise<Outcome[]>((resolve) => {
@@ -125,7 +135,7 @@ function runChild(
       pending[which] = parts.pop() ?? '';
       for (const p of parts) onLine(p);
     };
-    const child = spawn(process.execPath, [process.argv[1], 'self-test', '--serial', names.join(',')], {
+    const child = spawn(command.file, [...command.args], {
       env: { ...process.env, AGENT_SANDBOX_TEST_LANE: '1' },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -159,6 +169,8 @@ function runChild(
       }
       for (const n of names)
         if (!finished.has(n)) record(failedOutcome(n, 'its lane stopped before it ran (' + why + ')', stray));
+      if (!error && !killedBy && status !== null && status !== 0 && outcomes.every((o) => o.failed === 0))
+        record(failedOutcome(label, 'its lane process exited with code ' + status + ' after its suites', stray));
       resolve(outcomes);
     };
     child.on('error', (e) => end(null, 'the lane could not start: ' + e.message));
@@ -182,7 +194,7 @@ export async function runLanes(
   const started = Date.now();
   const go = async (lane: Lane, label: string): Promise<Outcome[]> => {
     const t0 = Date.now();
-    const outs = await runChild(lane.suites, byName, options.onDone);
+    const outs = await runChild(label, lane.suites, byName, options.onDone);
     lanes.push({ label, seconds: (Date.now() - t0) / 1000 });
     return outs;
   };
@@ -205,7 +217,7 @@ export async function runLanes(
       retried.push(o);
       continue;
     }
-    const again = (await runChild([o.name], byName, () => undefined))[0];
+    const again = (await runChild('re-run of ' + o.name, [o.name], byName, () => undefined))[0];
     retried.push(again.failed === 0 ? { ...again, flaky: true } : o);
   }
   return { outcomes: retried, lanes, wallSeconds: (Date.now() - started) / 1000 };
@@ -228,7 +240,8 @@ export function readTimings(): Record<string, number> {
 export function writeTimings(outcomes: readonly Outcome[]): void {
   try {
     const next = readTimings();
-    for (const o of outcomes) if (!o.note) next[o.name] = Math.round(o.seconds * 10) / 10;
+    // A suite that failed (a crash at 0 s) would be planned as the lightest one next time.
+    for (const o of outcomes) if (!o.note && o.failed === 0) next[o.name] = Math.round(o.seconds * 10) / 10;
     fs.mkdirSync(path.dirname(timingsFile()), { recursive: true });
     fs.writeFileSync(timingsFile(), JSON.stringify(next, null, 1));
   } catch {
@@ -304,6 +317,9 @@ export async function runWithLanes(
   });
   const byName = new Map(outcomes.map((o) => [o.name, o]));
   const ordered = chosen.map((s) => byName.get(s.name)).filter((o): o is Outcome => o !== undefined);
+  // A lane that crashed after its suites passed reports under the lane's own name.
+  const chosenNames = new Set(chosen.map((s) => s.name));
+  for (const o of outcomes) if (!chosenNames.has(o.name)) ordered.push(o);
   for (const o of ordered) {
     if (o.failed || options.verbose) {
       console.log('\n\x1b[36m-- ' + o.name + (o.failed ? ' (FAILED)' : '') + '\x1b[0m');
@@ -331,7 +347,9 @@ export async function runWithLanes(
   if (log) console.log('full output: ' + log);
   writeTimings(ordered);
   const failures = ordered.reduce((sum, o) => sum + o.failed, 0);
-  const scope = options.scope ? ' (' + options.scope + ')' : '';
+  const flaky = ordered.filter((o) => o.flaky).map((o) => o.name);
+  const notes = [options.scope, flaky.length ? flaky.length + ' flaky: ' + flaky.join(', ') : null].filter(Boolean);
+  const scope = notes.length ? ' (' + notes.join('; ') + ')' : '';
   console.log(failures === 0 ? '\nALL TESTS PASSED' + scope : '\n' + failures + ' TEST(S) FAILED' + scope);
   return failures === 0 ? 0 : 1;
 }

@@ -37,7 +37,7 @@ const stale = (dir) => {
     return false;
   }
   const owner = readOwner(dir);
-  if (!owner) return age > 20 * MINUTE;
+  if (!owner) return age > 60 * MINUTE; // a hand-made lock: the same hour CLAUDE.md gives agents
   return !running(owner.pid) || age > 45 * MINUTE;
 };
 const claim = (dir) => {

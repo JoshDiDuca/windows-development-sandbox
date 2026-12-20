@@ -2,10 +2,19 @@
 // a lane child prints. Critical: a wrong map skips tests silently, so it also checks every source file is claimed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadReach, matchesPattern, selectSuites, type SuiteReach } from './runner/affected.js';
+import {
+  changedFiles,
+  loadReach,
+  matchesPattern,
+  selectSuites,
+  suiteSources,
+  type SuiteReach,
+} from './runner/affected.js';
+import { runChild } from './runner/lanes-run.js';
 import { planLanes, workerCount } from './runner/lanes.js';
 import { doneMarker, parseMarkers, suiteMarker } from './runner/markers.js';
-import { inParallel } from './support/spawn.js';
+import { inParallel, runProcess } from './support/spawn.js';
+import { findOnPath } from '../core/util/index.js';
 import type { Suite } from './support/suite.js';
 
 const fake = (name: string, extra: Partial<Suite> = {}): Suite => ({
@@ -14,6 +23,8 @@ const fake = (name: string, extra: Partial<Suite> = {}): Suite => ({
   run: () => undefined,
   ...extra,
 });
+const GB = 1024 * 1024 * 1024;
+const vcSelected = (sel: ReturnType<typeof selectSuites>): boolean => sel.suites.includes('config');
 const reachOf = (files: string[], source = ''): SuiteReach => ({ files: new Set(files), source });
 
 export const testRunnerSuite: Suite = {
@@ -54,6 +65,29 @@ export const testRunnerSuite: Suite = {
       pick(['native/other/set-folder-access.ps1']).suites.includes('sharing'),
       'a changed file named in a suite source selects that suite',
     );
+    // A script is covered by the suite that reaches the code running it, not by a suite that merely lists its name.
+    const viaCode = selectSuites(
+      ['sandbox/scripts/get-file-version.ps1'],
+      suites,
+      new Map<string, SuiteReach>([
+        ['config', reachOf(['src/guest/toolchains/native/vcruntime.ts'])],
+        ['sharing', reachOf(['src/host/sharing/acl.ts'])],
+      ]),
+      (f) => (f.endsWith('get-file-version.ps1') ? ['src/guest/toolchains/native/vcruntime.ts'] : []),
+    );
+    t.check(
+      vcSelected(viaCode) && !viaCode.suites.includes('sharing') && viaCode.everything === null,
+      'a .ps1 named only in a source module selects the suites that reach that module',
+    );
+    const listed = selectSuites(
+      ['sandbox/scripts/get-file-version.ps1'],
+      suites,
+      new Map<string, SuiteReach>([['layout', reachOf([], 'lists get-file-version.ps1 only as a name')]]),
+    );
+    t.check(
+      listed.everything === null && listed.suites.includes('layout'),
+      'a suite whose own text names the file still counts as covering it',
+    );
     const docs = pick(['docs/README.md', 'CHANGELOG.md']);
     t.equal(
       docs.suites.sort(),
@@ -93,7 +127,7 @@ export const testRunnerSuite: Suite = {
       fake('live-x', { live: true }),
       fake('vm', { lane: 'live' }),
     ];
-    const plan = planLanes(many, 2, { a: 9, b: 8 }, 16, false);
+    const plan = planLanes(many, 2, { a: 9, b: 8 }, 16, false, 16 * GB);
     const all = [...plan.pool.flatMap((l) => l.suites), ...(plan.timing?.suites ?? []), ...(plan.live?.suites ?? [])];
     t.check(all.length === many.length && new Set(all).size === many.length, 'every suite is in exactly one lane');
     t.check(
@@ -107,12 +141,20 @@ export const testRunnerSuite: Suite = {
       'the heaviest suite starts a lane alone',
     );
     t.check(
-      plan.alongside && !planLanes(many, 2, {}, 4, false).alongside && !planLanes(many, 2, {}, 16, true).alongside,
-      'live lanes run alongside only on 8+ cores and not on GitHub',
+      plan.alongside &&
+        !planLanes(many, 2, {}, 4, false, 16 * GB).alongside &&
+        !planLanes(many, 2, {}, 16, true, 16 * GB).alongside &&
+        !planLanes(many, 2, {}, 16, false, 4 * GB).alongside,
+      'live lanes run alongside only on 8+ cores, with 6 GB free, and not on GitHub',
     );
     t.check(
-      workerCount({ SANDBOX_TEST_WORKERS: '5' }, 4) === 5 && workerCount({}, 32) === 3 && workerCount({}, 2) === 1,
-      'worker count: the setting, else up to 3 below the core count',
+      workerCount({ SANDBOX_TEST_WORKERS: '5' }, 4, GB) === 5 &&
+        workerCount({}, 32, 16 * GB) === 3 &&
+        workerCount({}, 2, 16 * GB) === 1 &&
+        workerCount({}, 32, 2 * GB) === 1 &&
+        workerCount({}, 32, 3 * GB) === 3 &&
+        workerCount({}, 32, 100 * 1024 * 1024) === 1,
+      'worker count: the setting, else up to 3 below the core count, fewer when memory is short',
     );
     const m = parseMarkers(doneMarker('live-daemon', 41, 2, 12.34, 'skipped'));
     t.check(
@@ -126,6 +168,94 @@ export const testRunnerSuite: Suite = {
       'markers read back what a lane child prints, names with dashes included',
     );
 
+    t.section('a lane that crashes after its suites passed');
+    const mk = (m: string): string => m;
+    const crashLane = (code: number): Promise<Awaited<ReturnType<typeof runChild>>> =>
+      runChild('pool 1', ['alpha'], new Map([['alpha', fake('alpha')]]), () => undefined, {
+        file: process.execPath,
+        args: [
+          '-e',
+          'console.log(process.argv[1]);console.log(process.argv[2]);process.exit(' + code + ')',
+          mk(suiteMarker('alpha')),
+          mk(doneMarker('alpha', 3, 0, 0.5, undefined)),
+        ],
+      });
+    const crashed = await crashLane(1);
+    t.check(
+      crashed.length === 2 &&
+        crashed[0].name === 'alpha' &&
+        crashed[0].failed === 0 &&
+        crashed[1].name === 'pool 1' &&
+        crashed[1].failed === 1 &&
+        crashed[1].output.join('\n').includes('exited with code 1 after its suites'),
+      'a lane that exits non-zero after every suite reported counts as a failure',
+    );
+    const clean = await crashLane(0);
+    t.check(clean.length === 1 && clean[0].failed === 0, 'a lane that exits cleanly adds nothing');
+
+    t.section('--affected on master');
+    const git = findOnPath(['git.exe']);
+    if (!git) t.skip('needs git');
+    else {
+      const repo = t.dir('affected-repo');
+      const g = async (...args: string[]): Promise<string> =>
+        (
+          await runProcess(git, ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, timeoutMs: 30000 })
+        ).out.trim();
+      await g('init', '-q', '-b', 'master');
+      t.write(path.join(repo, 'a.txt'), '1');
+      await g('add', '.');
+      await g('commit', '-q', '-m', 'one');
+      const alone = await changedFiles(repo);
+      t.check(
+        typeof alone === 'string' && alone.includes('origin/master'),
+        'on master without origin/master it says it cannot tell',
+      );
+      await g('update-ref', 'refs/remotes/origin/master', 'HEAD');
+      const level = await changedFiles(repo);
+      t.check(
+        typeof level === 'string' && level.includes('nothing ahead'),
+        'on master with nothing ahead it says it cannot tell',
+      );
+      t.write(path.join(repo, 'b.txt'), '2');
+      await g('add', '.');
+      await g('commit', '-q', '-m', 'two');
+      const ahead = await changedFiles(repo);
+      t.check(
+        typeof ahead !== 'string' && ahead.files.join() === 'b.txt',
+        'on master the commits not yet pushed are compared',
+      );
+      await g('checkout', '-q', '-b', 'topic');
+      t.write(path.join(repo, 'c.txt'), '3');
+      const topic = await changedFiles(repo);
+      t.check(
+        typeof topic !== 'string' && topic.files.join() === 'c.txt',
+        'on another branch only its own changes count',
+      );
+    }
+
+    t.section('every suite declares the bundles it runs');
+    // Loaded here, not at the top: index.ts imports this suite, and layout refuses import cycles.
+    const { SUITES } = await import('./index.js');
+    const declared = new Map(SUITES.map((s) => [s.name, new Set(s.runsEntries ?? [])]));
+    const missing: string[] = [];
+    for (const [name, { text }] of suiteSources(t.packageRoot)) {
+      const need = new Set<string>();
+      if (/\brunBin\(/.test(text)) need.add('src/bin/');
+      if (/\brunGuest\(/.test(text)) need.add('src/guest/entries/main.ts');
+      for (const m of text.matchAll(/'runtime',\s*'([\w-]+)\.js'/g)) need.add('src/guest/entries/' + m[1] + '.ts');
+      for (const m of text.matchAll(/'dist',\s*'bin',\s*'([\w-]+)\.js'/g)) need.add('src/bin/' + m[1] + '.ts');
+      for (const n of need) {
+        const has = [...(declared.get(name) ?? [])].some((e) => (n.endsWith('/') ? e.startsWith(n) : e === n));
+        if (!has) missing.push(name + ' runs ' + n + ' but does not list it in runsEntries');
+      }
+    }
+    t.check(
+      missing.length === 0,
+      'a suite that runs a bundle lists it in runsEntries (or --affected skips it)',
+      missing.join('\n'),
+    );
+
     t.section('the map covers the code');
     const results = await inParallel([1, 2, 3], 2, (n) => Promise.resolve(n * 2));
     t.equal(results, [2, 4, 6], 'inParallel keeps the order of its items');
@@ -134,8 +264,6 @@ export const testRunnerSuite: Suite = {
       t.skip('needs the build output (dist)');
       return;
     }
-    // Loaded here, not at the top: index.ts imports this suite, and layout refuses import cycles.
-    const { SUITES } = await import('./index.js');
     const real = loadReach(t.packageRoot, SUITES);
     const claimed = new Set<string>();
     for (const r of real.values()) for (const f of r.files) claimed.add(f);

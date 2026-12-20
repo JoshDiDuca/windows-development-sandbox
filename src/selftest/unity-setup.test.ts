@@ -10,6 +10,7 @@ const GB = 1024 ** 3;
 export const unitySetupSuite: Suite = {
   name: 'unity-setup',
   title: 'Unity set-up on the data disk: editors kept between sandboxes, no sbx-unity helper',
+  runsEntries: ['src/guest/entries/tool.ts'],
   run: async (t) => {
     t.section('an editor on the data disk');
     const tools = t.dir('unity-tools');

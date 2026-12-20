@@ -19,9 +19,11 @@ docs/development.md. Designs: docs/design/.
 
 ## Before you say it is done
 - `npm run build` (tsc + esbuild bundle + schemas). Commit changed `schemas/*.json`.
-- Run the affected suites: `npm test -- --affected` (it always adds `layout` and the guard suites). The full `npm test` runs once per
+- Run the affected suites: `npm test -- --affected` (it always adds `layout` and the guard suites; on master it
+  compares with origin/master, and for an integration use `--base origin/master`). The full `npm test` runs once per
   integration or release. Gate on the text `ALL TESTS PASSED`, not the exit code. Live suites (ConPTY, daemon, git
-  shim) can flake under load: run once more before calling a failure real.
+  shim) can flake under load: run once more before calling a failure real. A suite that runs a bundle (`runBin`,
+  `runGuest`, `dist/runtime/*.js`) must list it in `runsEntries`; the `test-runner` suite fails when it does not.
 - `npm run lint` (ESLint, including the layer boundaries) and `npm run format:check` pass.
 - New setting or command: docs updated, and `config.example.json` equals `DEFAULTS` (the `config` suite checks).
 - Add tests only for critical, security-relevant or tricky logic, never for wording or trivial wiring. No `spawnSync`

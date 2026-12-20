@@ -149,6 +149,7 @@ function dockerDisk(diffIds: readonly string[], extra: Record<string, string> = 
 export const hcsSuite: Suite = {
   name: 'hcs',
   title: 'HCS engine (alpha, start disabled): documents, check, image store, helper, HcsHost',
+  runsEntries: ['src/bin/sandbox.ts'],
   run: async (t, f) => {
     const hcsConfig: Config = { ...structuredClone(f.baseConfig), sandbox: { ...f.baseConfig.sandbox, engine: 'hcs' } };
 

@@ -80,6 +80,8 @@ export function selectSuites(
   changed: readonly string[],
   suites: readonly Suite[],
   reach: ReadonlyMap<string, SuiteReach>,
+  /** The source files (src/**\/*.ts) whose text names this non-source file: the code that runs or reads it. */
+  mentions: (file: string) => readonly string[] = () => [],
 ): Selection {
   const reasons = new Map<string, string>();
   const add = (name: string, why: string): void => {
@@ -112,13 +114,19 @@ export function selectSuites(
       }
     }
     if (!file.endsWith('.ts')) {
-      const base = path.posix.basename(file).replace(/\.[^.]*$/, '');
-      if (base.length >= 5)
-        for (const s of suites)
-          if (reach.get(s.name)?.source.includes(base)) {
+      // A script, helper or data file counts as covered only by a suite that really runs or reads it: the suite's own
+      // text names it, or the code that runs it is something the suite reaches.
+      const name = path.posix.basename(file);
+      if (name.length >= 5) {
+        const users = mentions(file);
+        for (const s of suites) {
+          const r = reach.get(s.name);
+          if (r && (r.source.includes(name) || users.some((u) => r.files.has(u)))) {
             add(s.name, file);
             mapped = true;
           }
+        }
+      }
     }
     if (!mapped) {
       for (const n of names) add(n, file);
@@ -181,6 +189,39 @@ export function loadReach(root: string, suites: readonly Suite[]): Map<string, S
   return reach;
 }
 
+/** Every src file (except the self-test) that names `file`'s file name, found with one bounded read of src/. */
+export function findMentions(root: string, file: string): string[] {
+  const name = path.posix.basename(file);
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = dir + '/' + e.name;
+      if (e.isDirectory()) {
+        if (rel !== 'src/selftest') walk(rel);
+      } else if (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts') && readSource(root, rel).includes(name)) {
+        found.push(rel);
+      }
+    }
+  };
+  walk('src');
+  return found;
+}
+
+const sourceCache = new Map<string, string>();
+const readSource = (root: string, rel: string): string => {
+  const key = root + '|' + rel;
+  let text = sourceCache.get(key);
+  if (text === undefined) {
+    try {
+      text = fs.readFileSync(path.join(root, rel), 'utf8');
+    } catch {
+      text = ''; // gone or unreadable: it names nothing
+    }
+    sourceCache.set(key, text);
+  }
+  return text;
+};
+
 export interface Changed {
   readonly files: string[];
   /** Short hash the changes are measured against. */
@@ -195,6 +236,7 @@ export async function changedFiles(root: string, base?: string): Promise<Changed
     runProcess(git, ['-c', 'core.quotepath=false', ...args], { cwd: root, timeoutMs: 30000 });
   let ref = base;
   if (!ref) {
+    const head = (await run(['rev-parse', 'HEAD'])).out.trim();
     for (const branch of ['master', 'origin/master']) {
       const r = await run(['merge-base', 'HEAD', branch]);
       if (r.status === 0 && r.out.trim()) {
@@ -202,8 +244,19 @@ export async function changedFiles(root: string, base?: string): Promise<Changed
         break;
       }
     }
+    // On master the merge-base is HEAD itself, so committed work would be invisible: compare with what was pushed.
+    const onMaster = (await run(['symbolic-ref', '--short', '-q', 'HEAD'])).out.trim() === 'master';
+    if (ref && onMaster && ref === head) {
+      const pushed = await run(['rev-parse', '--verify', '-q', 'origin/master']);
+      if (pushed.status !== 0 || !pushed.out.trim())
+        return 'on master and there is no origin/master to compare with (use --base <ref>)';
+      if (pushed.out.trim() === head)
+        return 'on master with nothing ahead of origin/master, so the change cannot be told';
+      const mb = await run(['merge-base', 'HEAD', 'origin/master']);
+      ref = mb.status === 0 && mb.out.trim() ? mb.out.trim() : pushed.out.trim();
+    }
   }
-  if (!ref) return 'no merge-base with master was found';
+  if (!ref) return 'no merge-base with master was found (use --base <ref>)';
   const resolved = await run(['rev-parse', '--short', ref]);
   if (resolved.status !== 0) return 'git does not know "' + ref + '"';
   const files = new Set<string>();

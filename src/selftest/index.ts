@@ -11,7 +11,7 @@ import { createFixtures } from './support/fixtures.js';
 import { createHarness, type RunningHarness } from './support/harness.js';
 import { liveTestsAvailable } from './support/live.js';
 import type { Suite } from './support/suite.js';
-import { changedFiles, describeSelection, loadReach, selectSuites } from './runner/affected.js';
+import { changedFiles, describeSelection, findMentions, loadReach, selectSuites } from './runner/affected.js';
 import { runWithLanes, printSummaryRows } from './runner/lanes-run.js';
 import { workerCount } from './runner/lanes.js';
 import { doneMarker, suiteMarker } from './runner/markers.js';
@@ -306,7 +306,9 @@ export async function selfTest(
     if (typeof changed === 'string') {
       console.log('everything: ' + changed);
     } else {
-      const sel = selectSuites(changed.files, chosen, loadReach(packageRoot, chosen));
+      const sel = selectSuites(changed.files, chosen, loadReach(packageRoot, chosen), (f) =>
+        findMentions(packageRoot, f),
+      );
       console.log(describeSelection(sel, chosen.length, changed.base, changed.files));
       chosen = chosen.filter((s) => sel.suites.includes(s.name));
       if (!sel.everything) scope = 'affected: ' + chosen.length + ' of ' + SUITES.length + ' suites';

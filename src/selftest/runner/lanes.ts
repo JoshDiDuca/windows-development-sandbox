@@ -28,10 +28,21 @@ const FALLBACK_SECONDS: Readonly<Record<string, number>> = {
   'update-service': 10,
 };
 
-export function workerCount(env: NodeJS.ProcessEnv = process.env, cpus: number = os.cpus().length): number {
+/** One lane child (the CLI and the suites loaded, csc and ConPTY on top for live suites). */
+const LANE_BYTES = 700 * 1024 * 1024;
+/** The live and timing lanes only run beside the pool when this much memory is free. */
+const ALONGSIDE_FREE_BYTES = 6 * 1024 * 1024 * 1024;
+
+/** Lanes in the pool: the setting, else up to 3 below the core count, and never more than free memory carries. */
+export function workerCount(
+  env: NodeJS.ProcessEnv = process.env,
+  cpus: number = os.cpus().length,
+  freeBytes: number = os.freemem(),
+): number {
   const set = Number(env.SANDBOX_TEST_WORKERS);
   if (Number.isInteger(set) && set >= 1 && set <= 8) return set;
-  return Math.min(3, Math.max(1, cpus - 2));
+  const byMemory = Math.max(1, Math.floor(freeBytes / LANE_BYTES) - 1);
+  return Math.min(3, Math.max(1, cpus - 2), byMemory);
 }
 
 /** Every suite goes in exactly one lane. `timings` are the seconds of the last run. */
@@ -41,6 +52,7 @@ export function planLanes(
   timings: Readonly<Record<string, number>> = {},
   cpus: number = os.cpus().length,
   onGitHub: boolean = process.env.GITHUB_ACTIONS === 'true',
+  freeBytes: number = os.freemem(),
 ): LanePlan {
   const live = suites.filter((s) => s.live || s.lane === 'live').map((s) => s.name);
   const timing = suites.filter((s) => !(s.live || s.lane === 'live') && s.lane === 'timing').map((s) => s.name);
@@ -61,6 +73,6 @@ export function planLanes(
     pool: buckets.filter((b) => b.names.length).map((b) => ({ kind: 'pool', suites: b.names })),
     timing: timing.length ? { kind: 'timing', suites: timing } : null,
     live: live.length ? { kind: 'live', suites: live } : null,
-    alongside: cpus >= 8 && !onGitHub,
+    alongside: cpus >= 8 && !onGitHub && freeBytes > ALONGSIDE_FREE_BYTES,
   };
 }

@@ -68,6 +68,7 @@ function filesUnder(dir: string, rel = ''): string[] {
 export const engineSuite: Suite = {
   name: 'engine',
   title: 'engine layer, Windows Sandbox engine, storage providers, new settings',
+  runsEntries: ['src/bin/sandbox.ts'],
   run: async (t, f) => {
     t.section('the .wsb through the engine is what it always was');
     for (const c of ENGINE_CASES) {

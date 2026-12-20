@@ -22,6 +22,7 @@ import { log, warn } from '../runtime/log.js';
 import { timedSync } from '../runtime/blocking.js';
 import { session } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
+import { INTERNET_PROBES } from './internet-probes.js';
 
 const netsh = (args: string[]): { status: number | null; out: string } => {
   const r = timedSync('netsh ' + args.slice(0, 1).join(' '), () =>
@@ -46,8 +47,15 @@ const discoverExemptIps = async (): Promise<string[]> => {
 };
 
 const internetWorks = async (): Promise<boolean> => {
+  // Promise.any rejects (AggregateError) only when every probe failed.
   try {
-    return (await fetch('https://nodejs.org', { method: 'HEAD', signal: AbortSignal.timeout(10000) })).status > 0;
+    return await Promise.any(
+      INTERNET_PROBES.map(async (url) => {
+        const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(10000) });
+        if (response.status > 0) return true;
+        throw new Error('no answer from ' + url);
+      }),
+    );
   } catch {
     return false;
   }

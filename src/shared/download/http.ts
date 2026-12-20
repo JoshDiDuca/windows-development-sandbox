@@ -15,13 +15,17 @@ export async function fetchRetry(
     try {
       const response = await fetch(url, {
         ...init,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: init.signal
+          ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
         headers: { 'User-Agent': USER_AGENT, ...(init.headers ?? {}) },
       });
       if (response.ok) return response;
       last = new Error('HTTP ' + response.status + ' for ' + url);
       if (response.status === 404) break;
     } catch (e) {
+      // The caller gave up: no more tries.
+      if (init.signal?.aborted) throw init.signal.reason instanceof Error ? init.signal.reason : e;
       last = e;
     }
     if (i < attempts) await new Promise((r) => setTimeout(r, 3000));

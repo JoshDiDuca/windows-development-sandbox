@@ -1,6 +1,8 @@
 // Picking tool versions and release assets: Node/Go/Python/Java version rules, GitHub release pages, PowerShell 7,
 // cargo-binstall, the small CLI tools (gh, zstd, openssl), when PowerShell 7 is wanted, and the apps' agent add-ons.
 import fs from 'node:fs';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import {
   dartChannelOf,
@@ -16,7 +18,7 @@ import {
   projectUses,
   specFromVersionFile,
 } from '../core/detect/index.js';
-import { parseReleasePage, parseReleaseTags } from '../shared/download/index.js';
+import { Downloader, parseReleasePage, parseReleaseTags } from '../shared/download/index.js';
 import { decidePwsh, pcHasPwsh, PWSH_MAX_BYTES, readPwshScripts, usesPwsh } from '../core/detect/index.js';
 import { projectFolderLines, toolLines } from '../guest/boot/guide-lines.js';
 import { binstallAsset, CLI_TOOLS, decideCli, pwshAsset, type CliSettings } from '../guest/toolchains/catalogue.js';
@@ -762,5 +764,100 @@ export const toolchainsSuite: Suite = {
         !many.join().includes('(c)'),
       'several projects: the tools of each one that was set up, by name',
     );
+
+    t.section('downloads: a body that breaks or stalls is retried');
+    {
+      const body = crypto.randomBytes(2 * 1024 * 1024);
+      const sha = crypto.createHash('sha256').update(body).digest('hex');
+      const folder = t.dir('downloads');
+      // How each request to a path is answered, in order; the last entry repeats.
+      const plans = new Map<string, ('good' | 'cut' | 'stall' | 'missing')[]>();
+      const requests = new Map<string, number>();
+      const server = http.createServer((req, res) => {
+        const key = req.url ?? '/';
+        const n = requests.get(key) ?? 0;
+        requests.set(key, n + 1);
+        const plan = plans.get(key) ?? ['good'];
+        const how = plan[Math.min(n, plan.length - 1)];
+        if (how === 'missing') {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, { 'content-length': String(body.length) });
+        if (how === 'good') {
+          res.end(body);
+        } else if (how === 'cut') {
+          res.write(body.subarray(0, 1024 * 1024));
+          setTimeout(() => res.socket?.destroy(), 50);
+        } else {
+          res.write(body.subarray(0, 100 * 1024)); // then nothing: the socket is closed with the server below
+        }
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+      const downloader = (): Downloader => {
+        const d = new Downloader();
+        d.idleTimeoutMs = 300;
+        d.bodyAttempts = 2;
+        return d;
+      };
+      const parts = (): string[] => fs.readdirSync(folder).filter((f) => f.endsWith('.part') || f.includes('.old-'));
+      const same = (file: string): boolean => fs.existsSync(file) && fs.readFileSync(file).equals(body);
+      try {
+        plans.set('/cut', ['cut', 'good']);
+        const cut = path.join(folder, 'cut.bin');
+        await downloader().file(base + '/cut', cut, sha);
+        t.check(
+          same(cut) && requests.get('/cut') === 2,
+          'a body that broke half way is fetched again and arrives whole',
+        );
+        t.equal(parts(), [], 'no partial file is left behind after a retry');
+
+        plans.set('/stall', ['stall', 'good']);
+        const stall = path.join(folder, 'stall.bin');
+        await downloader().file(base + '/stall', stall, sha);
+        t.check(
+          same(stall) && requests.get('/stall') === 2,
+          'a body that stalls is dropped after the idle time and fetched again',
+        );
+
+        plans.set('/stuck', ['stall']);
+        const message = await t.thrownMessage(() =>
+          downloader().file(base + '/stuck', path.join(folder, 'stuck.bin'), sha),
+        );
+        t.includes(message, 'no data from', 'a download that always stalls fails and says why');
+        t.check(
+          !fs.existsSync(path.join(folder, 'stuck.bin')) && parts().length === 0,
+          'a failed download leaves no file',
+        );
+
+        plans.set('/same', ['good']);
+        const both = path.join(folder, 'both.bin');
+        await Promise.all([downloader().file(base + '/same', both, sha), downloader().file(base + '/same', both, sha)]);
+        t.check(
+          same(both) && parts().length === 0,
+          'two downloads of one file at once both finish and leave no partial file',
+        );
+
+        plans.set('/gone', ['missing']);
+        await t.thrownMessage(() => downloader().file(base + '/gone', path.join(folder, 'gone.bin')));
+        t.check(requests.get('/gone') === 1, 'a 404 is not retried');
+
+        const old = path.join(folder, 'old.bin');
+        fs.writeFileSync(old, 'old content');
+        plans.set('/new', ['good']);
+        await downloader().file(base + '/new', old, sha);
+        t.check(same(old) && parts().length === 0, 'an existing file is replaced');
+        await t.thrownMessage(() => downloader().file(base + '/new', old, '0'.repeat(64)));
+        t.check(same(old), 'a checksum mismatch keeps the old file', fs.readFileSync(old).subarray(0, 20).toString());
+        t.check(
+          requests.get('/new') === 2 && parts().length === 0,
+          'a checksum mismatch is not retried and leaves nothing',
+        );
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
   },
 };

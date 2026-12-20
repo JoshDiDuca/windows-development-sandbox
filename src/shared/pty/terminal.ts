@@ -49,6 +49,9 @@ function drainInput(stream: NodeJS.ReadStream): Promise<void> {
   });
 }
 
+/** Output the terminal has not taken yet before the socket is paused. */
+const MAX_PENDING_OUTPUT = 8 * 1024 * 1024;
+
 /** Longest wait for the console's input mode before typed keys are sent anyway (it normally takes about 2 s). */
 const VT_WAIT_MS = 10000;
 
@@ -164,6 +167,7 @@ export function runTerminalClient(
       if (!resizeTimer) sendSize();
     }, 500);
 
+    let paused = false;
     socket.on('data', (chunk: Buffer) => {
       let frames: Frame[];
       try {
@@ -179,6 +183,16 @@ export function runTerminalClient(
           mouse.watch(out);
           guard.watchOutput(out.toString('latin1'));
           stdout.write(out);
+          // A terminal that cannot keep up (a pipe): stop reading until it has caught up. ptyhost then fills this
+          // viewer's outbox and drops it, instead of this process growing without limit.
+          if (stdout.writableLength > MAX_PENDING_OUTPUT && !paused) {
+            paused = true;
+            socket.pause();
+            stdout.once('drain', () => {
+              paused = false;
+              socket.resume();
+            });
+          }
         } else if (frame.type === FrameType.Console) passthrough = frame.payload.toString('latin1') === 'conpty.dll';
         else if (frame.type === FrameType.Restarting) {
           mouse.reset();

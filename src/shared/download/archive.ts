@@ -56,14 +56,20 @@ async function extract(archive: string, destination: string, members: string[]):
   if (status !== 0) throw new Error('Could not extract ' + archive);
 }
 
-export function findFile(root: string, name: string, maxDepth = 4): string | null {
-  if (maxDepth < 0 || !fs.existsSync(root)) return null;
-  const entries = fs.readdirSync(root, { withFileTypes: true });
+/** The first file called `name` under `root`: a folder's files before its subfolders, at most `maxDepth` deep. */
+export async function findFileAsync(root: string, name: string, maxDepth = 4): Promise<string | null> {
+  if (maxDepth < 0) return null;
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(root, { withFileTypes: true });
+  } catch {
+    return null; // missing or unreadable folder: nothing to find there
+  }
   for (const entry of entries)
     if (entry.isFile() && entry.name.toLowerCase() === name.toLowerCase()) return path.join(root, entry.name);
   for (const entry of entries)
     if (entry.isDirectory()) {
-      const found = findFile(path.join(root, entry.name), name, maxDepth - 1);
+      const found = await findFileAsync(path.join(root, entry.name), name, maxDepth - 1);
       if (found) return found;
     }
   return null;

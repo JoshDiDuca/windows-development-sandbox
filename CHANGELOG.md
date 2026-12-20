@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.38.0 (2026-12-20)
 
 - Unreal builds: the VC++ runtime follows the newest installer (kept or the engine's), vctip.exe is removed from the kept Visual Studio, and the boot summary names the GPU.
 - Git Bash upgraded at boot when its runtime is older than 3.6: `rm -rf`, `sed -i`, `mv` and `rmdir` work on mapped folders again.

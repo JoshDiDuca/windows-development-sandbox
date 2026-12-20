@@ -24,11 +24,24 @@ const LifeSchema = z.object({
         })
         .nullable(),
       report: z.string().max(1000).optional(),
+      /** Seconds between the sandbox's last heartbeat and the moment the watcher saw it gone. */
+      heartbeatAgeS: z.number().int().min(0).max(100000000).optional(),
+      /** Why a harmless end happened (cause is null then): "closed on this PC ...". */
+      closed: z.string().max(400).optional(),
+      /** The VM crash dump kept for this end, when there was one. */
+      dump: z.string().max(1000).optional(),
     })
     .optional(),
   reported: z.boolean().optional(),
 });
 export type Life = z.output<typeof LifeSchema>;
+
+/** What the watcher saw at the moment the sandbox's programs were gone. */
+export interface EndExtra {
+  readonly heartbeatAgeS?: number;
+  readonly closed?: string;
+  readonly dump?: string;
+}
 
 /** <storage>\sync\<data>-life.json: how the running (or last) sandbox lived and ended. */
 export class LifeRecord {
@@ -59,10 +72,20 @@ export class LifeRecord {
   /**
    * The watcher saw the sandbox close while this PC kept running: closed by you (no cause), or by sleep / low memory.
    */
-  end(cause: StopCause | null, now = new Date(), report: string | null = null): void {
+  end(cause: StopCause | null, now = new Date(), report: string | null = null, extra: EndExtra = {}): void {
     const life = this.read();
     if (life && !life.ended)
-      this.file.write({ ...life, ended: { at: now.toISOString(), cause, ...(report ? { report } : {}) } });
+      this.file.write({
+        ...life,
+        ended: {
+          at: now.toISOString(),
+          cause,
+          ...(report ? { report } : {}),
+          ...(extra.heartbeatAgeS !== undefined ? { heartbeatAgeS: extra.heartbeatAgeS } : {}),
+          ...(extra.closed ? { closed: extra.closed } : {}),
+          ...(extra.dump ? { dump: extra.dump } : {}),
+        },
+      });
   }
 
   /**

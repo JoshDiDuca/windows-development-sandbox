@@ -16,6 +16,8 @@ const ADVICE: Record<StopKind, string> = {
     'Hyper-V, which runs the sandbox, reported an error. Closing other virtual machines, updating the graphics driver, or turning vGPU off usually helps; sandbox logs --crash has the events.',
   vanished:
     'If you did not close its window, this is the known pattern of heavy builds plus a GPU game with vGPU on: turn vGPU off or run fewer builds at once. sandbox logs --crash says what it was doing in its last seconds.',
+  closed: 'Nothing to fix: it was closed on this PC.',
+  hung: 'Heavy writes through the shared folders can stall the sandbox. sandbox logs --crash has its last memory lines and what it was doing.',
   memory:
     'Give the sandbox less RAM (sandbox.maxMemoryMb, sandbox.reserveHostMb) or run fewer builds at once inside it.',
 };
@@ -29,7 +31,7 @@ export function stopWarning(
   find: (since: string) => StopCause | null,
   crashReport: () => string | null = () => null,
 ): string | null {
-  if (life.ended && !life.ended.cause) return null;
+  if (life.ended && (!life.ended.cause || life.ended.cause.kind === 'closed')) return null;
   const cause = life.ended ? life.ended.cause : find(life.lastSeen);
   const what = cause
     ? cause.text + ' at ' + when(cause.at) + '. ' + ADVICE[cause.kind]

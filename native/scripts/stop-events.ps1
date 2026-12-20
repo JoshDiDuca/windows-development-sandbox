@@ -5,7 +5,7 @@ param([Parameter(Mandatory = $true)][datetime]$Since)
 $ErrorActionPreference = 'Stop'
 
 $filters = @(
-    @{ LogName = 'System'; Id = 1074, 6008, 41, 42, 2004; StartTime = $Since },
+    @{ LogName = 'System'; Id = 1074, 6006, 6008, 41, 42, 109, 2004; StartTime = $Since },
     @{ LogName = 'System'; Id = 1001; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; StartTime = $Since },
     @{ LogName = 'Microsoft-Windows-Hyper-V-Worker-Admin'; Id = 18590, 40001; StartTime = $Since },
     # Hardware errors Windows reported (WHEA: CPU, memory, bus, disk).
@@ -29,7 +29,7 @@ function Get-EventDetail($record) {
     # The plain power events say nothing more; the resource-exhaustion event (2004) lists the biggest memory users.
     # Kernel-Power 41 carries the stop code of a blue screen (0 when there was none: a freeze or power loss).
     if ($record.Id -eq 41) { return 'BugcheckCode ' + [string]$record.Properties[0].Value }
-    if ($record.Id -in 42, 6008) { return '' }
+    if ($record.Id -in 42, 6006, 6008, 109) { return '' }
     $message = [string]$record.Message
     $max = if ($record.Id -eq 2004) { $maxResourceMessage } else { $maxMessage }
     return $message.Substring(0, [math]::Min($max, $message.Length))

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertNoLinks, safeText } from '../../core/util/index.js';
+import { writeFileAtomic } from '../../shared/io/index.js';
 import { vgpuWarning } from '../launch/risk-notes.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
@@ -25,6 +26,8 @@ import {
 import { bugcheckCode, explainStop, readStopEvents, type StopCause, type StopEvent } from './stop-events.js';
 
 const KEEP_REPORTS = 20;
+/** Copies kept in <data>\logs\crashes, where the next sandbox and its agents can read why the last one ended. */
+const KEEP_DATA_COPIES = 10;
 const MEMORY_TAIL_BYTES = 16 * 1024;
 
 /** A gap longer than this between "last seen running" and the restart means the PC stopped responding first. */
@@ -54,7 +57,7 @@ export interface CrashExtra {
 }
 
 /** The ends that get a crash report (not updates, restarts and sleep: those are plain). */
-const REPORTED: readonly StopCause['kind'][] = ['sandboxCrash', 'crash', 'memory', 'gpu', 'hyperv', 'vanished'];
+const REPORTED: readonly StopCause['kind'][] = ['sandboxCrash', 'crash', 'memory', 'gpu', 'hyperv', 'vanished', 'hung'];
 
 function crashDir(storageRoot: string): string {
   return path.join(storageRoot, 'logs', 'crashes');
@@ -329,6 +332,45 @@ function memoryLogTail(dataPath: string): string {
   }
 }
 
+/** A file name for a time ("2026-12-18T03-16-00-000Z"). */
+const stampName = (iso: string): string => iso.replace(/[:.]/g, '-');
+
+/**
+ * Puts a copy of the report in <data>\logs\crashes\<time>.txt (the newest 10 stay) so the next sandbox
+ * sees why the last one ended; the data folder survives the wipe. The text is this PC's own (guest strings already went
+ * through safeText); the folder is checked for links first. Returns the copy's path, or null.
+ */
+export function copyReportToData(dataPath: string, at: string, text: string): string | null {
+  try {
+    const root = hostDataRoot(dataPath);
+    const dir = path.join(hostDataFolder(dataPath, 'logs'), 'crashes');
+    assertNoLinks(root, dir);
+    fs.mkdirSync(dir, { recursive: true });
+    assertNoLinks(root, dir);
+    const file = path.join(dir, stampName(at) + '.txt');
+    writeFileAtomic(file, text);
+    const old = fs
+      .readdirSync(dir)
+      .filter((f) => /^[\w.-]+\.txt$/.test(f))
+      .sort()
+      .slice(0, -KEEP_DATA_COPIES);
+    for (const name of old) {
+      const target = path.join(dir, name);
+      if (fs.lstatSync(target).isFile()) fs.rmSync(target, { force: true });
+    }
+    return file;
+  } catch {
+    // The data folder is the guest's: a link or a locked file means no copy, never a failed report.
+    return null;
+  }
+}
+
+/** A saved report: its path on this PC, and the VM crash dump it names (when one was kept). */
+export interface SavedReport {
+  readonly file: string;
+  readonly dump: string | null;
+}
+
 /**
  * When the sandbox ended in a crash (its own, this PC's, power, low memory): writes the report and returns its path.
  */
@@ -338,12 +380,22 @@ export function saveCrashReport(
   lastSeen: string,
   known: StopCause | null = null,
 ): string | null {
+  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known)?.file ?? null;
+}
+
+/** saveCrashReport, also naming the VM dump. The report is copied to the data folder as well (copyReportToData). */
+export function saveCrashReportFull(
+  storageRoot: string,
+  dataPath: string,
+  lastSeen: string,
+  known: StopCause | null = null,
+): SavedReport | null {
   const events = readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot);
   const cause = explainStop(events) ?? known;
   if (!cause || !REPORTED.includes(cause.kind)) return null;
   const dir = crashDir(storageRoot);
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'crash-' + cause.at.replace(/[:.]/g, '-') + '.txt');
+  const file = path.join(dir, 'crash-' + stampName(cause.at) + '.txt');
   const since = new Date(Date.parse(lastSeen) - 10 * 60 * 1000);
   const windir = process.env.SystemRoot ?? 'C:\\Windows';
   const memoryNow = readHostMemory(storageRoot);
@@ -355,24 +407,23 @@ export function saveCrashReport(
   const vmwpDump = isVmwpCrash(cause) ? newestVmwpDump(dumps) : null;
   const info = vmwpDump ? readMiniDump(storageRoot, vmwpDump) : null;
   const dumpShows = info ? dumpLines(info) : [];
-  fs.writeFileSync(
-    file,
-    crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
-      hostMemoryLog: hostMemoryTail(storageRoot, dataPath),
-      vgpu,
-      ...(heartbeat ? { lastInside: heartbeatLine(heartbeat) } : {}),
-      dumps,
-      ...(windows ? { windows } : {}),
-      ...(graphics.length ? { graphics } : {}),
-      ...(dumpShows.length ? { dumpShows } : {}),
-      ...(memoryNow ? { hostMemoryNow: hostMemoryLine(memoryNow) } : {}),
-    }),
-  );
+  const text = crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
+    hostMemoryLog: hostMemoryTail(storageRoot, dataPath),
+    vgpu,
+    ...(heartbeat ? { lastInside: heartbeatLine(heartbeat) } : {}),
+    dumps,
+    ...(windows ? { windows } : {}),
+    ...(graphics.length ? { graphics } : {}),
+    ...(dumpShows.length ? { dumpShows } : {}),
+    ...(memoryNow ? { hostMemoryNow: hostMemoryLine(memoryNow) } : {}),
+  });
+  fs.writeFileSync(file, text);
+  copyReportToData(dataPath, cause.at, text);
   for (const old of fs
     .readdirSync(dir)
     .filter((f) => f.startsWith('crash-'))
     .sort()
     .slice(0, -KEEP_REPORTS))
     fs.rmSync(path.join(dir, old), { force: true });
-  return file;
+  return { file, dump: vmwpDump };
 }

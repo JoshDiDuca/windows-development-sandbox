@@ -532,8 +532,8 @@ export const heavyLoadSuite: Suite = {
       (lastEndOf(life, beat, false)?.text ?? '').includes('disks were overloaded') &&
         lastEndOf(life, beat, true) === null &&
         lastEndOf(null, beat, false) === null &&
-        lastEndOf({ ...life, ended: { at: life.lastSeen, cause: null } }, beat, false) === null,
-      'last end: an unexpected end names the disks; running, no record or a normal close say nothing',
+        lastEndOf({ ...life, ended: { at: life.lastSeen, cause: null } }, beat, false)?.crashed === false,
+      'last end: an unexpected end names the disks; running or no record say nothing; a normal close is "not a crash"',
     );
 
     t.section('Windows Sandbox programs left behind by a dead sandbox');

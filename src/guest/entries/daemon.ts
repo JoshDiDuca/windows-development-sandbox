@@ -6,6 +6,7 @@
 import { startRelays } from '../daemon/relays.js';
 import { startClipboardBridge } from '../daemon/clipboard.js';
 import { startProcessCollector } from '../audit/process-audit.js';
+import { startEventTail } from '../audit/event-tail.js';
 import { safely, safelyAsync } from '../daemon/state.js';
 import { log, warn } from '../runtime/log.js';
 import { adoptBootSecrets } from '../runtime/secrets.js';
@@ -34,5 +35,6 @@ safelyAsync('live folders', () => startLiveFolders(liveKey));
 safely('port forwards', startRelays);
 safelyAsync('clipboard', startClipboardBridge);
 safely('audit', () => startProcessCollector(() => sessions.roots()));
+safely('event tail', () => startEventTail());
 safely('service sign-ins', startAccountWatch);
 safely('heartbeat', () => startHeartbeat(() => sessions.count));

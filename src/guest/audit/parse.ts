@@ -121,3 +121,74 @@ export function parseProcessEvents(
   }
   return { lines, last };
 }
+
+/** One record of the System or Application event log, as the event tail keeps it. */
+export interface TailRecord {
+  readonly recordId: number;
+  readonly eventId: number;
+  readonly log: string;
+  readonly provider: string;
+  readonly at: string;
+  readonly detail: string;
+}
+
+const TAIL_MAX_EVENTS = 100;
+const TAIL_XML_LIMIT = 4 * 1024 * 1024;
+
+const xmlText = (s: string): string =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim();
+
+/** What an event says in one short phrase: the crashing program and code for app crashes and hangs, else its data. */
+function tailDetail(eventId: number, provider: string, data: readonly string[]): string {
+  if (/^application error$/i.test(provider) && eventId === 1000 && data.length >= 7)
+    return 'program ' + data[0] + ' crashed in ' + data[3] + ' code ' + data[6];
+  if (/^application hang$/i.test(provider) && eventId === 1002 && data.length >= 1)
+    return 'program ' + data[0] + ' stopped responding';
+  return data.slice(0, 3).join(' | ').slice(0, 240);
+}
+
+/**
+ * Reads the events of `wevtutil qe <log> /f:xml` (pure, bounded): the records newer than `afterId`, oldest
+ * first, and the newest record id seen (`afterId` when none are newer). Anything else is skipped.
+ */
+export function parseEventTail(xml: string, log: string, afterId: number): { records: TailRecord[]; newest: number } {
+  const records: TailRecord[] = [];
+  let newest = afterId;
+  for (const chunk of xml.slice(0, TAIL_XML_LIMIT).split('</Event>').slice(0, TAIL_MAX_EVENTS)) {
+    const recordId = Number(/<EventRecordID>(\d{1,12})<\/EventRecordID>/.exec(chunk)?.[1]);
+    const eventId = Number(/<EventID(?: [^>]{0,100})?>(\d{1,6})<\/EventID>/.exec(chunk)?.[1]);
+    if (!Number.isFinite(recordId) || !Number.isFinite(eventId) || recordId <= afterId) continue;
+    const provider = xmlText(/<Provider Name=['"]([^'"]{1,100})['"]/.exec(chunk)?.[1] ?? '?');
+    const at = /SystemTime=['"]([^'"]{1,40})['"]/.exec(chunk)?.[1] ?? '';
+    const data = [...chunk.matchAll(/<Data(?: Name=['"][^'"]{0,60}['"])?>([^<]{0,300})<\/Data>/g)]
+      .slice(0, 12)
+      .map((m) => xmlText(m[1] ?? ''));
+    records.push({ recordId, eventId, log, provider, at, detail: tailDetail(eventId, provider, data) });
+    if (recordId > newest) newest = recordId;
+  }
+  return { records: records.sort((a, b) => a.recordId - b.recordId), newest };
+}
+
+/** One log line for a record (pure). */
+export function tailLine(r: TailRecord): string {
+  return r.at + ' ' + r.log + ' ' + r.provider + ' ' + r.eventId + (r.detail ? ' ' + r.detail : '');
+}
+
+/** The lines that still fit under `capBytes` when the file holds `currentBytes` (pure; keeps the oldest). */
+export function fitToCap(currentBytes: number, lines: readonly string[], capBytes: number): string[] {
+  const fit: string[] = [];
+  let size = currentBytes;
+  for (const line of lines) {
+    size += Buffer.byteLength(line, 'utf8') + 1;
+    if (size > capBytes) break;
+    fit.push(line);
+  }
+  return fit;
+}

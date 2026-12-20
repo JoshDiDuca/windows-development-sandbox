@@ -1,0 +1,125 @@
+// The guest's own crash evidence. The sandbox's event log and crash folders vanish when it closes, so every minute the
+// daemon copies new records of the System and Application logs that matter (blue screens, unexpected stops, memory
+// exhaustion, disk errors, application crashes and hangs) to C:\AgentData\logs\events-<boot>.log, which survives the
+// wipe, and counts new Unreal crash reports of the active projects. Best effort: it never stops anything.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execResultAsync } from '../runtime/process.js';
+import { fitToCap, parseEventTail, tailLine } from './parse.js';
+import { isWin, dryRun, logsDir, run } from '../runtime/paths.js';
+import { log, warn } from '../runtime/log.js';
+import { workspace } from '../runtime/session.js';
+import { errMsg } from '../../core/util/errors.js';
+
+const PASS_MS = 60 * 1000;
+export const EVENT_LOG_CAP_BYTES = 2 * 1024 * 1024;
+const MAX_PROJECTS = 16;
+
+const wevtutil = (): string => path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'wevtutil.exe');
+
+/** System: bug check, power loss, memory, disk errors, dirty shutdown. Application: crashes and hangs. */
+const LOGS = [
+  { name: 'System', ids: [1001, 41, 2004, 153, 129, 55, 6008] },
+  { name: 'Application', ids: [1000, 1001, 1002] },
+] as const;
+
+const queryFor = (ids: readonly number[], after: number): string =>
+  '*[System[(' +
+  ids.map((i) => 'EventID=' + i).join(' or ') +
+  ')' +
+  (after > 0 ? ' and EventRecordID>' + after : '') +
+  ']]';
+
+const two = (n: number): string => String(n).padStart(2, '0');
+
+/** Starts the tail for the daemon's life; `projects` gives the folders of the active projects. */
+export function startEventTail(projects: () => readonly string[] = activeProjects): void {
+  if (!isWin || dryRun) return;
+  const d = new Date();
+  const boot =
+    '' +
+    d.getFullYear() +
+    two(d.getMonth() + 1) +
+    two(d.getDate()) +
+    '-' +
+    two(d.getHours()) +
+    two(d.getMinutes()) +
+    two(d.getSeconds());
+  const file = path.join(logsDir, 'events-' + boot + '.log');
+  const last = new Map<string, number>();
+  const crashCounts = new Map<string, number>();
+  let busy = false;
+  let full = false;
+
+  const append = async (lines: readonly string[]): Promise<void> => {
+    if (!lines.length || full) return;
+    const size = await fs.promises.stat(file).then(
+      (s) => s.size,
+      () => 0,
+    );
+    const fit = fitToCap(size, lines, EVENT_LOG_CAP_BYTES);
+    if (fit.length) await fs.promises.appendFile(file, fit.join('\n') + '\n');
+    if (fit.length < lines.length) {
+      full = true;
+      warn('events: ' + path.basename(file) + ' reached its size cap; no more events are kept this boot');
+    }
+  };
+
+  const pass = async (): Promise<void> => {
+    if (busy) return;
+    busy = true;
+    try {
+      await fs.promises.mkdir(logsDir, { recursive: true });
+      for (const l of LOGS) {
+        const after = last.get(l.name) ?? 0;
+        const r = await execResultAsync(
+          wevtutil(),
+          ['qe', l.name, '/q:' + queryFor(l.ids, after), '/rd:true', '/c:20', '/f:xml'],
+          { maxBytes: 8 * 1024 * 1024 },
+        );
+        if (r.status !== 0) continue;
+        const { records, newest } = parseEventTail(r.stdout, l.name, after);
+        last.set(l.name, newest);
+        await append(records.map(tailLine));
+      }
+      await append(await unrealCrashLines(projects(), crashCounts));
+    } catch (e) {
+      warn('events: ' + errMsg(e));
+    } finally {
+      busy = false;
+    }
+  };
+  log('Events: new crash and error events go to ' + file + ' (kept after the sandbox closes).');
+  void pass();
+  setInterval(() => void pass(), PASS_MS).unref?.();
+}
+
+/** The project folders the sandbox works in: the launch folder and the projects registered since. */
+function activeProjects(): readonly string[] {
+  const found = new Set<string>([workspace]);
+  try {
+    for (const p of run.listProjectStatus()) found.add(p.workspace);
+  } catch {
+    // No project status files yet: only the launch folder.
+  }
+  return [...found].slice(0, MAX_PROJECTS);
+}
+
+/** "Unreal: N new crash reports in <project>\Saved\Crashes" for each project whose folder grew (first level). */
+async function unrealCrashLines(projects: readonly string[], seen: Map<string, number>): Promise<string[]> {
+  const lines: string[] = [];
+  for (const project of projects.slice(0, MAX_PROJECTS)) {
+    const dir = path.join(project, 'Saved', 'Crashes');
+    let count: number;
+    try {
+      count = (await fs.promises.readdir(dir)).length;
+    } catch {
+      continue; // not an Unreal project, or no crashes yet
+    }
+    const before = seen.get(dir);
+    seen.set(dir, count);
+    if (before === undefined ? count > 0 : count > before)
+      lines.push(new Date().toISOString() + ' Unreal: ' + (count - (before ?? 0)) + ' new crash reports in ' + dir);
+  }
+  return lines;
+}

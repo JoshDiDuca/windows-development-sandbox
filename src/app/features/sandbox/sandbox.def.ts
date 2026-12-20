@@ -59,11 +59,15 @@ export const SandboxStatusSchema = z.object({
     .object({ text: z.string().describe('Memory protection is off (sandbox.pressureResponse)') })
     .optional()
     .describe('Memory protection is off'),
-  /** How the last sandbox ended when nobody closed it (it is not running now). */
+  /** How the last sandbox ended and why (it is not running now). */
   lastEnd: z
-    .object({ text: z.string().describe('What happened'), at: z.string().describe('When (ISO time)') })
+    .object({
+      text: z.string().describe('What happened'),
+      at: z.string().describe('When (ISO time)'),
+      crashed: z.boolean().optional().describe('False when it was closed or this PC restarted: nothing went wrong'),
+    })
     .optional()
-    .describe('The last sandbox ended unexpectedly'),
+    .describe('How the last sandbox ended'),
   /** Windows Sandbox programs left behind by a sandbox that is gone (Windows then refuses to start a new one). */
   leftover: z
     .object({ text: z.string().describe('What was found') })
@@ -270,7 +274,14 @@ function facts(o: SandboxStatus): Fact[] {
       ? [fact('memory', 'Memory', o.memoryProtection.text, { tone: 'warn', valueKind: 'sentence' })]
       : []),
     ...(o.leftover ? [fact('leftover', 'Windows Sandbox', o.leftover.text, { tone: 'warn' })] : []),
-    ...(o.lastEnd ? [fact('lastEnd', 'Last sandbox', o.lastEnd.text, { tone: 'warn' })] : []),
+    ...(o.lastEnd
+      ? [
+          fact('lastEnd', 'Last sandbox', o.lastEnd.text, {
+            valueKind: 'sentence',
+            ...(o.lastEnd.crashed === false ? {} : { tone: 'warn' as const }),
+          }),
+        ]
+      : []),
     fact('account', 'Account', s.account ?? 'none selected', { valueKind: 'sentence' }),
     fact('sync', 'Background sync', s.syncWatcher ? 'on' : 'off', { valueKind: 'sentence' }),
   ];
@@ -341,7 +352,7 @@ export function sandboxPage(o: SandboxStatus): Page {
               : action(hideWindow, {}, { key: 'h', verb: 'hide', importance: 3 }),
             action(stopSandbox, {}, { key: 'x', verb: 'stop', importance: 1 }),
           ]
-        : o.lastEnd
+        : o.lastEnd && o.lastEnd.crashed !== false
           ? [
               link({ kind: 'view', view: 'logs', params: { name: CRASH } }, 'Show crash report', {
                 verb: 'show',

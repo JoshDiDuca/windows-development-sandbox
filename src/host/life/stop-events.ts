@@ -42,6 +42,10 @@ export const STOP_KINDS = [
   'hyperv',
   /** Nothing was logged, but the sandbox was working and left no word of leaving. */
   'vanished',
+  /** Its programs ended with no fault while it still answered: its window or process was closed. Not a crash. */
+  'closed',
+  /** It stopped answering well before its programs ended, with no fault logged (how a share stall looks). */
+  'hung',
 ] as const;
 export type StopKind = (typeof STOP_KINDS)[number];
 export interface StopCause {
@@ -107,6 +111,10 @@ export function explainStop(events: StopEvent[]): StopCause | null {
           text: 'Windows stopped unexpectedly (a freeze, a crash, a power cut, or the power button held down)',
         },
       ];
+    if (e.id === 6006 && p.includes('eventlog'))
+      return [{ kind: 'restart', at: e.at, text: 'this PC was shut down or restarted' }];
+    if (e.id === 109 && p.includes('kernel-power'))
+      return [{ kind: 'restart', at: e.at, text: 'this PC was shut down or restarted (Kernel-Power 109)' }];
     if (e.id === 42 && p.includes('kernel-power'))
       return [{ kind: 'sleep', at: e.at, text: 'this PC went to sleep or hibernated' }];
     if (e.id === 2004 && p.includes('resource-exhaustion'))
@@ -174,6 +182,62 @@ export function explainStop(events: StopEvent[]): StopCause | null {
     return [];
   });
   return causes.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0] ?? null;
+}
+
+/** A heartbeat younger than this at the end means the sandbox still answered. */
+export const FRESH_BEAT_S = 30;
+/** A heartbeat older than this at the end means it had stopped answering. */
+export const HUNG_BEAT_S = 60;
+
+/** What is known when the sandbox's programs are seen gone. */
+export interface EndFacts {
+  readonly events: readonly StopEvent[];
+  /** Seconds between the sandbox's last heartbeat (this run's) and the end; null when there was none. */
+  readonly heartbeatAgeS: number | null;
+  /** When this PC booted (ISO), or null when unknown (the watcher saw the end itself, so the PC did not restart). */
+  readonly pcBootAt: string | null;
+  /** The last time the sandbox was seen running (ISO). */
+  readonly lastBeatAt: string;
+  readonly endAt: string;
+  /** It was stopped in order (`sandbox stop`) or shut itself down: its last heartbeat said "ending". */
+  readonly orderly?: boolean;
+}
+
+/**
+ * Why a sandbox ended (pure), in this order: a Windows event (restart, blue screen, VM crash ...); this PC booted after
+ * the sandbox's last sign of life; stopped in order; a fresh heartbeat with no fault ("closed" on this PC, not a
+ * crash); a stale one ("hung"). Null when none applies (between 30 and 60 s, or no heartbeat): the caller then falls
+ * back to `vanishedCause`.
+ */
+export function explainEnd(f: EndFacts): StopCause | null {
+  const logged = explainStop([...f.events]);
+  if (logged) return logged;
+  const boot = f.pcBootAt === null ? NaN : Date.parse(f.pcBootAt);
+  if (Number.isFinite(boot) && boot > Date.parse(f.lastBeatAt))
+    return { kind: 'restart', at: f.pcBootAt as string, text: 'this PC restarted while the sandbox ran' };
+  if (f.orderly)
+    return {
+      kind: 'closed',
+      at: f.endAt,
+      text: 'the sandbox was stopped or shut itself down in order',
+    };
+  if (f.heartbeatAgeS === null) return null;
+  if (f.heartbeatAgeS < FRESH_BEAT_S)
+    return {
+      kind: 'closed',
+      at: f.endAt,
+      text: 'the sandbox was closed on this PC (its window closed or its process ended), not a crash',
+    };
+  if (f.heartbeatAgeS > HUNG_BEAT_S)
+    return {
+      kind: 'hung',
+      at: f.endAt,
+      text:
+        'the sandbox stopped answering ' +
+        Math.round(f.heartbeatAgeS) +
+        ' s before it ended (this is how a share stall looks)',
+    };
+  return null;
 }
 
 /**

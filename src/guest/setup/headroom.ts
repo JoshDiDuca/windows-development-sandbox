@@ -19,9 +19,9 @@ export const HEADROOM_LOG = path.join(logsDir, 'headroom.log');
 const HEADROOM_LOG_LIMIT = 20 * 1024 * 1024;
 
 /** Whether Headroom's own health check answers on the port (not some other program that took it). */
-function answersAsHeadroom(port: number): Promise<boolean> {
+function answersAsHeadroom(port: number, timeoutMs = 3000): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/livez', timeout: 3000 }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/livez', timeout: timeoutMs }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => {
@@ -72,6 +72,12 @@ async function startProxy(env: NodeJS.ProcessEnv): Promise<boolean> {
     fs.closeSync(out);
   }
   return true;
+}
+
+/** The proxy's base URL when it answers as Headroom within 2 s, else null. Never waits for it to start. */
+export async function probeHeadroom(env: NodeJS.ProcessEnv): Promise<string | null> {
+  if (!installedAddon('headroom') || env.ANTHROPIC_BASE_URL) return null;
+  return (await answersAsHeadroom(HEADROOM_PORT, 2000)) ? headroomUrl(HEADROOM_PORT) : null;
 }
 
 /**

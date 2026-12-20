@@ -471,6 +471,11 @@ export const bootRunnerSuite: Suite = {
         'the shell start-up PATH is not critical and the environment does not wait for it',
       );
       t.check(pre?.exclusive === true, 'the pre-agent hooks run exclusively');
+      t.check(
+        !ancestors('session').has('headroomReady') &&
+          BOOT_TASKS.some((d) => d.id === 'headroomReady' && 'background' in d && d.background),
+        'the first session does not wait for Headroom (its proxy task is a background one)',
+      );
       const before = (first: string, second: string): boolean => ancestors(second).has(first);
       const orders: [string, string][] = [
         ['network', 'toolchains'],
@@ -479,7 +484,7 @@ export const bootRunnerSuite: Suite = {
         ['vpn', 'githubLogin'],
         ['vpn', 'agentProvision'],
         ['gitConfig', 'githubLogin'],
-        ['headroomReady', 'managedSettings'],
+        ['headroomSpawn', 'managedSettings'],
         ['managedSettings', 'guide'],
         ['bootEnv', 'guide'],
         ['claudeProfile', 'mcpServers'],

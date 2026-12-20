@@ -14,6 +14,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - VC++ runtime: one bad or unreadable installer is skipped (the newest good one is used), versions are remembered per installer, and the graphics-card query runs only when Vulkan is on.
 - Tests: a lane that crashes after its suites passed fails the run, `--affected` on master compares with origin/master, scripts count as covered only by a suite that runs them, and a suite that runs a program must declare it. Lanes are limited by free memory.
 - `sandbox history` drops an agent prompt from the end of the command line, not an option's value that equals it.
+- Faster boot: the first agent session no longer waits for the Headroom proxy. If it is not up yet, the first session talks to the API directly and the managed settings are rewritten when Headroom answers, so later sessions use it.
 
 ## 1.38.2 (2026-12-21)
 

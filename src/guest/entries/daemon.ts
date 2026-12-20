@@ -19,6 +19,7 @@ import { governor } from '../governor/index.js';
 import { startAccountWatch } from '../daemon/accounts.js';
 import { startHeartbeat } from '../daemon/heartbeat.js';
 import { startHygiene } from '../hygiene/service.js';
+import { startHeadroomLogTrim } from '../setup/headroom.js';
 
 process.on('uncaughtException', (e) => warn('daemon: unexpected error (continuing): ' + (e.stack ?? errMsg(e))));
 process.on('unhandledRejection', (e) => warn('daemon: unexpected error (continuing): ' + errMsg(e)));
@@ -40,3 +41,4 @@ safely('event tail', () => startEventTail());
 safely('service sign-ins', startAccountWatch);
 safely('heartbeat', () => startHeartbeat(() => sessions.count));
 safelyAsync('hygiene', startHygiene);
+safely('Headroom log', startHeadroomLogTrim);

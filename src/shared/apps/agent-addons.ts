@@ -183,7 +183,16 @@ export function headroomUrl(port: number = HEADROOM_PORT): string {
   return 'http://127.0.0.1:' + port;
 }
 
-/** `headroom proxy` on loopback, forwarding only to Anthropic's API, with no telemetry. */
+/**
+ * The compressors that run offline. Kompress is left out: it needs a model download that HEADROOM_OFFLINE refuses, so
+ * it only warned (about 200 lines a boot) and compressed nothing.
+ */
+export const HEADROOM_COMPRESSORS = 'smart_crusher,code_aware,search,log,tabular,config,html,image';
+
+/**
+ * `headroom proxy` on loopback, forwarding only to Anthropic's API, with no telemetry and none of the polling that
+ * HEADROOM_OFFLINE refuses anyway (subscription usage).
+ */
 export function headroomArgs(port: number = HEADROOM_PORT): string[] {
   return [
     'proxy',
@@ -194,6 +203,9 @@ export function headroomArgs(port: number = HEADROOM_PORT): string[] {
     '--anthropic-api-url',
     HEADROOM_UPSTREAM,
     '--no-telemetry',
+    '--no-subscription-tracking',
+    '--compressor',
+    HEADROOM_COMPRESSORS,
   ];
 }
 

@@ -19,7 +19,7 @@ import { syncClaudeMem } from '../sync/index.js';
 import type { SyncState } from '../sync/sync-state.js';
 import { RunDir } from '../shared/channel/index.js';
 import { z } from 'zod';
-import { rotateLog, writeJsonAtomic } from '../shared/io/index.js';
+import { rotateLog, rotateOpenLog, writeJsonAtomic } from '../shared/io/index.js';
 import type { Suite } from './support/suite.js';
 
 export const hostileInputSuite: Suite = {
@@ -289,6 +289,28 @@ export const hostileInputSuite: Suite = {
     t.check(
       !fs.existsSync(logFile) && fs.readFileSync(logFile + '.1', 'utf8') === 'y'.repeat(11),
       'it replaces the older copy',
+    );
+    // The writer keeps the file open (Headroom runs for the sandbox's life): copy, empty in place, carry on appending.
+    const openLog = t.at('rotate', 'open.log');
+    const fd = fs.openSync(openLog, 'a');
+    try {
+      fs.writeSync(fd, 'a'.repeat(30));
+      t.check(!(await rotateOpenLog(openLog, 30, 2)), 'an open log at the limit stays');
+      fs.writeSync(fd, 'b');
+      t.check(await rotateOpenLog(openLog, 30, 2), 'an open log over the limit is rotated');
+      fs.writeSync(fd, 'new');
+      fs.writeSync(fd, 'c'.repeat(40));
+      await rotateOpenLog(openLog, 30, 2);
+      fs.writeSync(fd, 'last');
+    } finally {
+      fs.closeSync(fd);
+    }
+    t.check(
+      fs.readFileSync(openLog, 'utf8') === 'last' &&
+        fs.readFileSync(openLog + '.1', 'utf8') === 'new' + 'c'.repeat(40) &&
+        fs.readFileSync(openLog + '.2', 'utf8') === 'a'.repeat(30) + 'b' &&
+        !fs.existsSync(openLog + '.3'),
+      'the writer carries on at the start of the emptied file, and only two older copies are kept',
     );
   },
 };

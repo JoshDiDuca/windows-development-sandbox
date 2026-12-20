@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { rotateLog } from '../../shared/io/index.js';
+import { rotateLog, rotateOpenLog } from '../../shared/io/index.js';
 import { HEADROOM_PORT, headroomArgs, headroomEnv, headroomUrl } from '../../shared/apps/index.js';
 import { logsDir } from '../runtime/paths.js';
 import { portOpen, waitForPort } from '../runtime/ports.js';
@@ -15,8 +15,18 @@ import { installedAddon } from './agent-addons.js';
 /** The proxy's log (it redacts keys and tokens in what it logs). */
 export const HEADROOM_LOG = path.join(logsDir, 'headroom.log');
 
-/** The proxy logs every request and the file lives on the data disk: past this it is kept as headroom.log.1. */
+/**
+ * The proxy logs every request and the file lives on the data disk: past this size it is kept as headroom.log.1 (older
+ * copies as .2), at the start of the proxy and, while it runs, every minute (`startHeadroomLogTrim`).
+ */
 const HEADROOM_LOG_LIMIT = 20 * 1024 * 1024;
+const HEADROOM_LOG_COPIES = 2;
+const LOG_CHECK_MS = 60_000;
+
+/** Keeps headroom.log under its limit while the proxy runs (the daemon calls this once; the proxy has the file open). */
+export function startHeadroomLogTrim(): void {
+  setInterval(() => void rotateOpenLog(HEADROOM_LOG, HEADROOM_LOG_LIMIT, HEADROOM_LOG_COPIES), LOG_CHECK_MS).unref();
+}
 
 /** Whether Headroom's own health check answers on the port (not some other program that took it). */
 function answersAsHeadroom(port: number, timeoutMs = 3000): Promise<boolean> {

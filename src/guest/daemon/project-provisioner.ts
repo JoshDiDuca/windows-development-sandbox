@@ -18,7 +18,7 @@ import { errMsg } from '../../core/util/errors.js';
 import { writeGuides } from '../boot/guide.js';
 import { withProject } from '../runtime/project-context.js';
 import { saveProjectStatus } from '../boot/project-status.js';
-import { addMachineEnvironment, agentEnv } from '../setup/environment.js';
+import { addMachineEnvironmentAsync, agentEnv } from '../setup/environment.js';
 import { projectHooks, runHooksAsync } from '../setup/hooks.js';
 import { setupToolchains } from '../toolchains/index.js';
 
@@ -137,7 +137,7 @@ async function setUp(spec: ProjectSpec, say: (message: string) => void): Promise
   fs.writeFileSync(specFile, JSON.stringify(spec));
   env.AGENT_PROJECT_FILE = specFile;
   // New terminal tabs see the new tools too, after everything the boot project has (never in place of it).
-  addMachineEnvironment(tools.vars, [...tools.prepend, ...tools.append], true);
+  await addMachineEnvironmentAsync(tools.vars, [...tools.prepend, ...tools.append], true);
   try {
     writeShell(spec, env, [
       ...Object.keys(tools.vars),

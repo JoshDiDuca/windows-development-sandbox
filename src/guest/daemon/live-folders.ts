@@ -26,10 +26,10 @@ const EXIT_NOT_MAPPED = 4;
 /** The bind filter, behind an interface so the self-test can run the handler without one. */
 export interface BindPort {
   /** BindMount map: 0 done, 3 the share is not there (yet), anything else failed. */
-  map(folder: string, share: string, readOnly: boolean): number;
-  unmap(folder: string): number;
+  map(folder: string, share: string, readOnly: boolean): Promise<number>;
+  unmap(folder: string): Promise<number>;
   /** BindMount mapped: 0 mapped, 4 not mapped, anything else unknown. */
-  mapped(folder: string): number;
+  mapped(folder: string): Promise<number>;
 }
 
 const StateSchema = z.object({
@@ -66,6 +66,11 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 
 export class LiveFolderHandler {
   private queue: Promise<void> = Promise.resolve();
+  /** The pass over run\live that is running now (one at a time; the next tick finds it done). */
+  private scanning: Promise<void> | null = null;
+  /** Whether a key is known: without one the feature is off and run\live is not even listed. */
+  private keyed = false;
+  private storeChecked = false;
 
   constructor(private readonly o: LiveFolderOptions) {}
 
@@ -81,7 +86,10 @@ export class LiveFolderHandler {
     try {
       const text = fs.readFileSync(this.o.stateFile, 'utf8');
       const parsed = StateSchema.safeParse(JSON.parse(text));
-      if (parsed.success && parsed.data.launchId === this.o.launchId) return parsed.data;
+      if (parsed.success && parsed.data.launchId === this.o.launchId) {
+        if (parsed.data.key) this.keyed = true;
+        return parsed.data;
+      }
     } catch {
       // No state yet (or unreadable): a fresh one for this launch.
     }
@@ -97,6 +105,7 @@ export class LiveFolderHandler {
   setKey(key: string): void {
     if (!LIVE_KEY.test(key)) return;
     this.save({ ...this.read(), key });
+    this.keyed = true;
   }
 
   /** C:\Workspace\<name> from a checked name only. */
@@ -105,12 +114,26 @@ export class LiveFolderHandler {
     return path.win32.join(this.o.workspaces ?? WORKSPACES_GUEST, name);
   }
 
-  /** One pass over run\live: every file is claimed (deleted) at once; valid ones are handled one after another. */
+  /** Starts one pass over run\live (when none runs and a key is known); see pass(). */
   tick(): void {
+    if (!this.keyed && !this.storeChecked) {
+      this.storeChecked = true;
+      this.read(); // a key stored by an earlier daemon of this launch turns the feature on
+    }
+    if (!this.keyed || this.scanning) return;
+    this.scanning = this.pass()
+      .catch((e: unknown) => this.log('live folder: ' + errMsg(e)))
+      .finally(() => {
+        this.scanning = null;
+      });
+  }
+
+  /** Every file in run\live is claimed (deleted) at once; valid ones are handled one after another. */
+  private async pass(): Promise<void> {
     const dir = this.o.run.liveDir;
     let names: string[];
     try {
-      names = fs.readdirSync(dir);
+      names = await fs.promises.readdir(dir);
     } catch {
       return; // no requests yet
     }
@@ -119,14 +142,14 @@ export class LiveFolderHandler {
       const file = path.join(dir, name);
       let envelope: unknown = null;
       try {
-        const stat = fs.lstatSync(file);
+        const stat = await fs.promises.lstat(file);
         if (stat.isFile() && stat.size <= MAX_REQUEST_BYTES && /^[A-Za-z0-9_-]{1,64}\.json$/.test(name))
-          envelope = JSON.parse(fs.readFileSync(file, 'utf8'));
+          envelope = JSON.parse(await fs.promises.readFile(file, 'utf8'));
       } catch {
         envelope = null;
       } finally {
         try {
-          fs.rmSync(file, { recursive: true, force: true });
+          await fs.promises.rm(file, { recursive: true, force: true });
         } catch {
           // Locked for a moment: the next pass deletes it (the id is then seen already).
         }
@@ -138,9 +161,10 @@ export class LiveFolderHandler {
     }
   }
 
-  /** Waits for what tick() queued (tests). */
-  idle(): Promise<void> {
-    return this.queue;
+  /** Waits for the pass tick() started and what it queued (tests). */
+  async idle(): Promise<void> {
+    await this.scanning;
+    await this.queue;
   }
 
   async handle(envelope: unknown): Promise<void> {
@@ -181,7 +205,7 @@ export class LiveFolderHandler {
     const tries = this.o.tries ?? 20;
     let code = EXIT_NO_SHARE;
     for (let i = 0; i < tries; i++) {
-      code = this.o.bind.map(folder, share, readOnly);
+      code = await this.o.bind.map(folder, share, readOnly);
       if (code !== EXIT_NO_SHARE) return code;
       await (this.o.sleep ?? wait)(500);
     }
@@ -210,8 +234,8 @@ export class LiveFolderHandler {
       const state = this.read();
       const known = state.mappings.find((m) => m.folder === p.folder);
       if (!known) return { ok: false, message: 'no live folder at ' + folder };
-      const code = this.o.bind.unmap(folder);
-      if (code !== EXIT_OK || this.o.bind.mapped(folder) !== EXIT_NOT_MAPPED)
+      const code = await this.o.bind.unmap(folder);
+      if (code !== EXIT_OK || (await this.o.bind.mapped(folder)) !== EXIT_NOT_MAPPED)
         return { ok: false, message: 'the folder could not be hidden again (are files in it open?)' };
       const after = this.read();
       this.save({ ...after, mappings: after.mappings.filter((m) => m.folder !== p.folder) });
@@ -230,7 +254,7 @@ export class LiveFolderHandler {
           ? { ok: true, message: 'read the test share', token }
           : { ok: false, message: 'the test share holds no token' };
       } finally {
-        this.o.bind.unmap(folder);
+        await this.o.bind.unmap(folder);
       }
     }
     const code = await this.mapWithRetry(folder, share, p.readOnly);
@@ -254,13 +278,13 @@ export class LiveFolderHandler {
   }
 
   /** When the daemon starts: the recorded mappings this launch made, made again where they are gone. */
-  reapply(): number {
+  async reapply(): Promise<number> {
     let done = 0;
     for (const m of this.read().mappings) {
       const folder = this.folderPath(m.folder);
-      if (this.o.bind.mapped(folder) === EXIT_OK) continue;
+      if ((await this.o.bind.mapped(folder)) === EXIT_OK) continue;
       fs.mkdirSync(path.dirname(folder), { recursive: true });
-      if (this.o.bind.map(folder, m.share, m.readOnly) === EXIT_OK) done++;
+      if ((await this.o.bind.map(folder, m.share, m.readOnly)) === EXIT_OK) done++;
       else this.log('live folder ' + folder + ' could not be shown again');
     }
     return done;

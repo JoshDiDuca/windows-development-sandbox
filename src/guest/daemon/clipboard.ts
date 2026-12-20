@@ -3,7 +3,7 @@
 // Never logs text.
 import { spawn } from 'node:child_process';
 import { CLIPBOARD_LINE_MAX, CLIPBOARD_MAX_BYTES, fromBase64Text, toBase64Text } from '../../shared/clipboard/index.js';
-import { ensureCompiled, ensureCompiledAsync } from '../runtime/csc.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
 import { errMsg } from '../../core/util/errors.js';
 import { warn } from '../runtime/log.js';
 import { isWin, run, testMode } from '../runtime/paths.js';
@@ -12,9 +12,27 @@ import { GuestClipboardBridge, type GuestClipboardHelper } from './clipboard-bri
 
 const REPLY_TIMEOUT_MS = 5000;
 
+/** The compiled helper, once it exists (openHelper is synchronous: the bridge asks again when this is still null). */
+let helperExe: string | null = null;
+
+/** Compiles the helper in the background and remembers where it is. */
+function buildHelper(): Promise<string | null> {
+  return ensureCompiledAsync('clipboardbridge').then(
+    (exe) => (helperExe = exe),
+    (e: unknown) => {
+      warn('Clipboard: the helper could not be built: ' + errMsg(e).slice(0, 300));
+      return null;
+    },
+  );
+}
+
 function openHelper(): GuestClipboardHelper | null {
+  if (!helperExe) {
+    void buildHelper();
+    return null;
+  }
   try {
-    const child = spawn(ensureCompiled('clipboardbridge'), ['serve', '--max-bytes', String(CLIPBOARD_MAX_BYTES)], {
+    const child = spawn(helperExe, ['serve', '--max-bytes', String(CLIPBOARD_MAX_BYTES)], {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     });
@@ -100,12 +118,8 @@ function openHelper(): GuestClipboardHelper | null {
 export async function startClipboardBridge(): Promise<void> {
   const settings = session.clipboard;
   if (!settings?.bridge || !isWin || testMode) return;
-  try {
-    await ensureCompiledAsync('clipboardbridge'); // the helper is then built when openHelper asks for it
-  } catch (e) {
-    // The bridge still starts: it asks for the helper again and reports and retries as before.
-    warn('Clipboard: the helper could not be built: ' + errMsg(e).slice(0, 300));
-  }
+  // The bridge starts either way: a helper that is not built yet makes openHelper return null, and it asks again.
+  await buildHelper();
   new GuestClipboardBridge({
     run,
     toPc: settings.toPc,

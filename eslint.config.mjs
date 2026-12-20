@@ -32,7 +32,6 @@ const BLOCKING_ALLOWED = [
   'src/guest/runtime/process.ts', // defines the sync variants for command entry points
   'src/guest/runtime/csc.ts', // defines ensureCompiled for command entry points
   'src/guest/entries/gitguard.ts', // the git shim proxies one git call and its exit code
-  'src/guest/agents/claude-user.ts', // the interactive claude-user command
   'src/guest/setup/hooks.ts', // hooks inherit the terminal; the runner runs them exclusive
   'src/guest/daemon/idle-shutdown.ts', // shuts the sandbox down
   'src/guest/devtools/**/*.ts', // sbx-* commands run by tool.js, not boot tasks

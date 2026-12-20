@@ -1,9 +1,9 @@
-// `claude-user`: start Claude with another saved account. Usage: claude-user list | add <name> | remove <name> | <name>
+// agent-account (and claude-user): named second logins for agents.
 import { dropInheritedModulePath } from '../../shared/system.js';
-import { runClaudeUser } from '../agents/claude-user.js';
+import { runAgentAccount } from '../agents/agent-account.js';
 
 dropInheritedModulePath();
-runClaudeUser(process.argv.slice(2)).then(
+runAgentAccount(process.argv.slice(2)).then(
   (code) => {
     process.exitCode = code;
   },

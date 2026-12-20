@@ -51,8 +51,8 @@ import { primaryProject, saveProjectStatus } from './project-status.js';
 import { dryRun, isWin, localDir, logsDir, run, toolsDir } from '../runtime/paths.js';
 import { currentTask, log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
 import { mkdirp } from '../runtime/fs.js';
-import { claudeDir, session, stateDir, workspace } from '../runtime/session.js';
-import { ClaudeUserStore, claudeUserCommandText, syncAccountShims } from '../agents/claude-users.js';
+import { claudeDir, session, workspace } from '../runtime/session.js';
+import { refreshShims } from '../agents/agent-account.js';
 import { applyBootEnvironment, BOOT_SECRETS_VARIABLE, takeSecrets } from '../runtime/secrets.js';
 import type { SecretsFile } from '../../shared/channel/secrets.js';
 import { setBackgroundWork, setSandboxStatus } from '../runtime/status.js';
@@ -144,15 +144,6 @@ function writeAgentCommands(dir: string): void {
   ))
     fs.writeFileSync(path.join(dir, shim.command + '.cmd'), shimText(shim, install));
   fs.writeFileSync(path.join(dir, 'sbx-agent.cmd'), sbxAgentText(install));
-  if (session.agents?.claude) writeClaudeUserCommands(dir);
-}
-
-/** `claude-user` and one `claude-user-<name>` per saved Claude account (stale ones removed). */
-function writeClaudeUserCommands(dir: string): void {
-  const script = path.join(path.dirname(process.argv[1]), 'claude-user.js');
-  fs.writeFileSync(path.join(dir, 'claude-user.cmd'), claudeUserCommandText({ node: process.execPath, script }));
-  const names = new ClaudeUserStore(path.join(stateDir, 'claude-users'), warn).list().map((u) => u.name);
-  syncAccountShims(dir, names);
 }
 
 async function waitForPrimary(): Promise<boolean> {
@@ -408,8 +399,10 @@ export class Boot {
       browserGpu: () => keepBrowsersOffGpu(),
       // 3 - developer tools
       toolchains: () => this.toolchains(),
-      dbCommands: () => {
-        if (!dryRun) this.dbBin = writeDbCommand();
+      dbCommands: async () => {
+        if (dryRun) return;
+        this.dbBin = writeDbCommand();
+        await refreshShims();
       },
       allowOnly: async () => {
         if (await applyAllowOnly())

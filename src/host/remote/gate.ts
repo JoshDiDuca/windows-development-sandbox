@@ -144,7 +144,7 @@ export function deviceName(value: unknown): string {
 }
 
 export class RemoteGate {
-  private readonly peers = new WeakMap<net.Socket, Promise<WindowsAccount | null>>();
+  private readonly peers = new WeakMap<net.Socket, Promise<PeerAnswer>>();
   private readonly wrong = new Map<string, number[]>();
   private readonly tracked = new Set<Tracked>();
   private lan: { server: https.Server; bound: LanAddress; port: number; fingerprint: string; notAfter: string } | null =

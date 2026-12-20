@@ -46,7 +46,8 @@ docs/development.md. Designs: docs/design/.
   (`NEVER_LOOSER` in `core/local-config/overrides.ts`). Never add storage, executables, secrets or host folders to
   `LocalOverrides`. Machine-wide protections (`core/local-config/policy.ts`) are never loosened.
 - **Import boundaries** are checked on the build output by the `layout` suite (`src/selftest/layout.test.ts`): host,
-  cli, core, sync and shared import no guest file; guest code imports only the portable core (`PORTABLE_CORE`); no test
+  cli, core, sync and shared import no guest file; guest code imports no host, cli, sync or app file, and from core only
+`PORTABLE_CORE`; no test
   loads `guest/runtime/session.ts` or `log.ts` (side effects on import). A guest file that tests rely on goes in
   `PURE_GUEST` there, not in this file.
 - **Boot tasks and the daemon never block.** ESLint refuses spawnSync, execSync, execFileSync, cpSync and the sync

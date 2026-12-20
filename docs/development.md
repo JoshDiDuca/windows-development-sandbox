@@ -41,7 +41,8 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
   compile SandboxTools and HostTools. They never sleep for a fixed time: they poll until the condition holds, with long
   deadlines, and print the viewer's screen and the daemon log when a check fails. Keep it that way: a flaky test is a
   bug in the test or the product. Under heavy load they can still flake, so run once more before calling a failure real.
-- The `layout` suite checks the compiled imports: guest code reaches only the portable core (`PORTABLE_CORE`), host,
+- The `layout` suite checks the compiled imports: guest code reaches no host, cli, sync or selftest file and from core
+  only the portable core (`PORTABLE_CORE`), host,
   cli, core, sync and shared import no guest file, no test loads the guest runtime (`guest/runtime/session.js` and
   `log.js` read session.json and create the log folder on import), the pure guest files tests rely on (`PURE_GUEST`)
   stay that way, nothing imports an entry point, and there are no import cycles. It also checks that the commands in

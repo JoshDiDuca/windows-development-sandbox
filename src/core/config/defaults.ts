@@ -73,6 +73,7 @@ export const DEFAULTS: Config = {
     refresh: false,
     updateAgents: true,
     git: { enabled: true, access: 'full', attribution: false },
+    claude: { autoModeSandboxContext: true },
     terminal: { enabled: true },
     conpty: { enabled: true },
   },

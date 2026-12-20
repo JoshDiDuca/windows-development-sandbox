@@ -225,6 +225,13 @@ export const GitSchema = z.strictObject({
       'Let agents sign their work: Claude\'s Co-Authored-By trailer and "Generated with" lines, Codex\'s trailer, and the like in commits and pull requests. false (the default) = no AI attribution from any agent: the sandbox turns it off in Claude (managed settings) and Aider, and a git commit-msg hook removes it from every commit, whatever agent wrote it. A project file (.sandbox-config.json) cannot turn this on.',
     ),
 });
+export const ClaudeProvisioningSchema = z.strictObject({
+  autoModeSandboxContext: z
+    .boolean()
+    .describe(
+      "Tell Claude Code's auto mode that this is a disposable sandbox, so its safety check stops asking about routine work inside the project: local git merges and branch deletes, worktree removal, deleting what the agent made in the project or in %TEMP%, and ending a process the agent started. Written into the managed settings (autoMode.environment and autoMode.allow). Pushing is never covered. A project file (.sandbox-config.json) cannot turn this on.",
+    ),
+});
 export const ProvisioningSchema = z.strictObject({
   copyFromHost: z.boolean().describe('Copy Node, Git, nvm and the agent from this PC when they are installed here.'),
   fallbackToInstall: z.boolean().describe('Download anything that cannot be copied from this PC.'),
@@ -235,6 +242,7 @@ export const ProvisioningSchema = z.strictObject({
       'Update the agent to its latest release when the sandbox starts (Claude Code from Anthropic, npm agents from npm). Off = keep the installed version until you run `claude update` or `sbx-agent update`.',
     ),
   git: GitSchema,
+  claude: ClaudeProvisioningSchema,
   terminal: toggle('Windows Terminal as the sandbox window (downloaded once).'),
   conpty: toggle(
     "Agent sessions use Microsoft's newer pseudo console (conpty.dll, downloaded once) instead of the one built into Windows: no garbled screen after resizing, real scrollback for the mouse wheel. Off = the one built into Windows.",

@@ -24,6 +24,25 @@ export interface ManagedSettings {
   readonly attribution?: { readonly commit: string; readonly pr: string };
   /** The older switch for the trailer (ignored by a version that reads attribution). */
   readonly includeCoAuthoredBy?: boolean;
+  /** Claude Code's auto-mode classifier notes (prose; "$defaults" keeps the built-in rules). */
+  readonly autoMode?: { readonly environment: readonly string[]; readonly allow: readonly string[] };
+}
+
+/** What the auto-mode classifier is told about this machine (autoMode.environment). */
+export const AUTO_MODE_ENVIRONMENT =
+  "This machine is a disposable Windows Sandbox that is wiped when it closes. Only the project folders under C:\\Projects and C:\\Workspace and C:\\AgentData persist; everything else is temporary. C:\\Projects\\AgentProjects holds the owner's projects; the agent's own project and its worktrees are its working area.";
+
+/** Exceptions for routine work (autoMode.allow); the git line is left out unless git access is full. */
+export function autoModeAllow(gitFull: boolean): string[] {
+  return [
+    ...(gitFull
+      ? [
+          'Local git housekeeping in a project folder is allowed: merge, commit, rebase of an unpushed branch, worktree add and remove, and deleting a local branch. Pushing is not covered by this.',
+        ]
+      : []),
+    "Deleting old, stale or leftover files and folders, recursively, and git worktree remove, are allowed in: the agent's own project folder and its .worktrees folder; any folder that is a git worktree of the agent's own project, wherever it sits under C:\\Projects\\AgentProjects (merged or abandoned ones); node_modules, build output (bin, obj, target, Intermediate, Binaries, dist), extracted downloads and scratch files inside the agent's own project; C:\\nvm build caches; %TEMP%; and the scratchpad. Never allowed: another project's source or work under C:\\Projects\\AgentProjects, C:\\AgentData\\state, C:\\PcInstalls, another Windows user's data, or pushing or force-pushing.",
+    'Ending a process the agent itself started in this session, by its process id, is allowed.',
+  ];
 }
 
 /** The command Claude Code runs for rtk's hook: the program by its full path (quoted, forward slashes for Git Bash). */
@@ -35,7 +54,7 @@ export function rtkHookCommand(exe: string): string {
  * The managed settings for the git deny rules, rtk's Bash hook when rtk is installed (`rtkExe`) and the Headroom proxy
  * when it runs (`headroomUrl`). With `noAttribution` the keys that turn Claude's commit and pull request attribution
  * off (managed settings win over the user's and the project's; empty strings work in every version, `false` needs
- * 2.1.281).
+ * 2.1.281), and with `autoModeGitFull` (null = off) the autoMode notes for the classifier.
  * Null when there is nothing to write (the file is removed then).
  */
 export function claudeManagedSettings(
@@ -43,8 +62,10 @@ export function claudeManagedSettings(
   rtkExe: string | null,
   headroomUrl: string | null = null,
   noAttribution = false,
+  /** Tell auto mode it is in a disposable sandbox: null = off, else whether git access is full. */
+  autoModeGitFull: boolean | null = null,
 ): ManagedSettings | null {
-  if (!deny.length && !rtkExe && !headroomUrl && !noAttribution) return null;
+  if (!deny.length && !rtkExe && !headroomUrl && !noAttribution && autoModeGitFull === null) return null;
   return {
     ...(deny.length ? { permissions: { deny } } : {}),
     ...(rtkExe
@@ -52,6 +73,14 @@ export function claudeManagedSettings(
       : {}),
     ...(headroomUrl ? { env: { ANTHROPIC_BASE_URL: headroomUrl } } : {}),
     ...(noAttribution ? { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false } : {}),
+    ...(autoModeGitFull !== null
+      ? {
+          autoMode: {
+            environment: ['$defaults', AUTO_MODE_ENVIRONMENT],
+            allow: ['$defaults', ...autoModeAllow(autoModeGitFull)],
+          },
+        }
+      : {}),
   };
 }
 

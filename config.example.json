@@ -120,6 +120,9 @@
       "access": "full",
       "attribution": false
     },
+    "claude": {
+      "autoModeSandboxContext": true
+    },
     "terminal": {
       "enabled": true
     },

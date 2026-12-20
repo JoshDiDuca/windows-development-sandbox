@@ -1,16 +1,19 @@
 // Git access modes ("full", "readonly", "none"): which git commands the guard allows and the matching Claude deny
 // rules.
+import os from 'node:os';
 import { gitDecision } from '../guest/git/decision.js';
 import { gitDenyRules } from '../guest/setup/git-rules.js';
 import { attributionEnvironment, stripAttribution } from '../guest/setup/attribution.js';
 import { msysRuntimeOk } from '../shared/git/index.js';
 import { claudeManagedSettings } from '../shared/apps/index.js';
+import { DEFAULTS } from '../core/config/index.js';
+import { normalizeOverrides } from '../core/local-config/index.js';
 import type { Suite } from './support/suite.js';
 
 export const gitAccessSuite: Suite = {
   name: 'git-access',
   title: 'git access modes and Claude deny rules',
-  run: (t) => {
+  run: async (t) => {
     t.section('readonly');
     const allowed = (args: string[], mode = 'readonly'): boolean => gitDecision(args, mode).allow;
     const reading = [
@@ -142,6 +145,34 @@ export const gitAccessSuite: Suite = {
         mixed.attribution?.pr === '',
       'the other managed keys (deny rules, env) are untouched',
     );
+    t.section('auto mode told it is in a sandbox');
+    const am = claudeManagedSettings([], null, null, false, true);
+    t.check(
+      am?.autoMode?.environment[0] === '$defaults' &&
+        am.autoMode.environment[1]?.includes('disposable Windows Sandbox') === true &&
+        am.autoMode.allow[0] === '$defaults' &&
+        am.autoMode.allow.some((r) => r.includes('merge') && r.includes('Pushing is not covered')) &&
+        am.autoMode.allow.some(
+          (r) => r.includes('%TEMP%') && r.includes('recursively') && r.includes('C:\\AgentData\\state'),
+        ) &&
+        am.autoMode.allow.some((r) => r.includes('process id')) &&
+        am.permissions === undefined,
+      'on: environment and allow start with $defaults and hold the sandbox text, the git, cleanup and process rules',
+    );
+    t.check(
+      !claudeManagedSettings([], null, null, false, false)?.autoMode?.allow.some((r) =>
+        r.includes('Local git housekeeping'),
+      ) &&
+        claudeManagedSettings(['Bash(git push:*)'], null, null, false, null)?.autoMode === undefined &&
+        claudeManagedSettings([], null, null, false, null) === null,
+      'git access not full: no git rule; off: no autoMode key and no file when nothing else is needed',
+    );
+    await t.throws(
+      () => normalizeOverrides({ provisioning: { claude: { autoModeSandboxContext: true } } }, os.tmpdir(), 'x'),
+      'not allowed',
+      'a project file cannot set it at all',
+    );
+    t.check(DEFAULTS.provisioning.claude.autoModeSandboxContext === true, 'on by default');
     t.check(
       attributionEnvironment('aider', false).AIDER_ATTRIBUTE_CO_AUTHORED_BY === 'false' &&
         Object.keys(attributionEnvironment('aider', true)).length === 0 &&

@@ -43,6 +43,7 @@ Settings > General.
 | `attach.confirmCtrlC`                          | (default on) a single Ctrl+C (also Ctrl+D, Ctrl+Z, Ctrl+\) is held back, and not sent to the agent (a hint points at Esc), so no Ctrl key cancels its work or its subagents. Off: a lone Ctrl+C is sent again. Esc still stops an agent. After you copy (select with the mouse: the sandbox window copies on select) or the agent copies, Ctrl+C is not sent until you press another key or click, also in the web terminal and whatever this setting says; Esc still stops an agent |
 | `provisioning.git.access`                      | `full`, `readonly` or `none` ([git access](security.md#git-access))                                                                                                     |
 | `provisioning.git.attribution`                | (default **off**) AI attribution in commits and pull requests. Off = none from any agent: see [AI attribution](#ai-attribution). A project file cannot turn it on |
+| `provisioning.claude.autoModeSandboxContext`  | (default **on**) tells Claude Code's auto mode it runs in a disposable sandbox: see [Auto mode](#auto-mode-in-the-sandbox). A project file cannot turn it on |
 | `secrets.allow`, `secrets.patterns`            | let named variables through, or strip more ([secrets](security.md#secrets))                                                                                             |
 | `downloads.requireChecksum`                    | refuse downloads that have no published checksum (default off; downloads that have one are always checked)                                                              |
 | `sharing.otherUsers`                           | let other Windows users of this PC use a sandbox you start ([several users](security.md#several-users-on-one-pc)). Default off; your settings only                      |
@@ -568,3 +569,18 @@ How the sandbox behaves under heavy load: [troubleshooting](troubleshooting.md#t
 Limits: a repo that sets its own `core.hooksPath` (husky) bypasses the hook (Claude's and Aider's switches still
 apply); the hook does not rewrite a pull request text made by an agent (`gh pr create --body`); a commit made on this
 PC is not touched. A project's `.sandbox-config.json` cannot turn attribution on.
+
+## Auto mode in the sandbox
+
+Claude Code's auto mode runs a safety check on each action, and it does not know it is inside a disposable sandbox, so it
+sometimes asked you to approve local merges, worktree removal or cleanup. While `provisioning.claude.autoModeSandboxContext`
+is on (the default), the sandbox writes `autoMode.environment` and `autoMode.allow` into Claude's managed settings. Both
+start with `"$defaults"`, so Claude's built-in rules stay. They say: this is a disposable Windows Sandbox; only the project
+folders and `C:\AgentData` persist; and the following are allowed: local git housekeeping in a project folder (merge,
+rebase of an unpushed branch, worktree add and remove, branch delete), deleting old or leftover files and
+folders (recursively) and `git worktree remove` in the agent's own project and its worktrees (also merged or abandoned
+worktree folders elsewhere under `C:\Projects\AgentProjects`), in `C:\nvm` build caches, `%TEMP%` and the scratchpad
+(never another project's work, `C:\AgentData\state`, `C:\PcInstalls` or another user's data), and ending a process the agent started, by its process id. Pushing is not
+covered, and the git sentence is left out when `provisioning.git.access` is `readonly` or `none` (the git deny rules still
+apply in every mode). No shell allow rules are added. Check with `claude auto-mode config`. Turn it off with
+`"provisioning": { "claude": { "autoModeSandboxContext": false } }`. A project's `.sandbox-config.json` cannot turn it on.

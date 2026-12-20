@@ -2,7 +2,8 @@
 // have the highest precedence and cannot be overridden by user or project settings, so they carry the hard rules (the
 // git access mode), the sandbox's own hooks (rtk, when it is installed) and the Headroom proxy's address while it runs
 // (env.ANTHROPIC_BASE_URL) and, unless provisioning.git.attribution is on, empty attribution (no Claude trailer in
-// commits or pull requests). Rewritten every boot; removed when there is nothing to write. Your Claude settings from
+// commits or pull requests) and, unless provisioning.claude.autoModeSandboxContext is off, autoMode notes that say
+// this is a disposable sandbox. Rewritten every boot; removed when there is nothing to write. Your Claude settings from
 // this PC are never changed for this.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,10 +25,18 @@ export function writeManagedSettings(
   headroom: string | null = null,
   /** provisioning.git.attribution: false (the default) turns Claude's commit and pull request attribution off. */
   allowAttribution: boolean = session.provisioning.git.attribution === true,
+  /** provisioning.claude.autoModeSandboxContext: tell Claude's auto mode it is in a disposable sandbox. */
+  autoModeContext: boolean = session.provisioning.claude.autoModeSandboxContext === true,
 ): void {
   const file = managedSettingsFile();
   const rtk = installedRtk();
-  const settings = claudeManagedSettings(gitDenyRules(access), rtk, headroom, !allowAttribution);
+  const settings = claudeManagedSettings(
+    gitDenyRules(access),
+    rtk,
+    headroom,
+    !allowAttribution,
+    autoModeContext ? access === 'full' : null,
+  );
   if (!settings) {
     fs.rmSync(file, { force: true });
     return;

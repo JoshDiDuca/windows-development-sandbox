@@ -23,7 +23,7 @@ import {
   type WebBackend,
 } from '../host/web/index.js';
 import { encodeFrame, FrameReader, FrameType, MOUSE_OFF, type Endpoint } from '../shared/pty/index.js';
-import { CSRF_HEADER, CSRF_VALUE, parseClientMessage, type WebSession } from '../shared/web/index.js';
+import { CSRF_HEADER, CSRF_VALUE, parseClientMessage, TouchScroll, type WebSession } from '../shared/web/index.js';
 import type { Suite } from './support/suite.js';
 
 const TOKEN = 'a'.repeat(64);
@@ -688,6 +688,19 @@ export const webSuite: Suite = {
       await server.stop();
       fake.stop();
     }
+
+    t.section('touch scrolling');
+    const touch = new TouchScroll();
+    touch.start(1, 300);
+    t.equal(touch.move(1, 290, 16), 0, 'a drag under one row scrolls nothing');
+    t.equal(touch.move(1, 250, 16), 3, 'dragging up 50 px in all scrolls 3 rows and carries the rest');
+    t.equal(touch.move(1, 250, 16), 0, 'a finger that stands still scrolls nothing');
+    t.equal(touch.move(1, 300, 16), -3, 'dragging back down scrolls the other way');
+    touch.start(2, 300);
+    t.equal(touch.move(2, 100, 16), 0, 'two fingers (a pinch) do not scroll');
+    touch.start(1, 300);
+    touch.end();
+    t.equal(touch.move(1, 100, 16), 0, 'a finger that lifted scrolls nothing until the next touch');
 
     t.section('the state file');
     const store = new WebStore(t.dir('web-state'), () => undefined);

@@ -7,6 +7,7 @@ import {
   Box,
   Button,
   Group,
+  Menu,
   Paper,
   Text,
   TextInput,
@@ -18,8 +19,11 @@ import {
   IconArrowLeft,
   IconChevronDown,
   IconChevronUp,
+  IconDots,
+  IconLogout,
   IconMaximize,
   IconMinimize,
+  IconPlugConnected,
   IconSearch,
   IconTextDecrease,
   IconTextIncrease,
@@ -28,8 +32,9 @@ import {
 import { useCallback, useRef, useState } from 'react';
 import { queryById, type SessionsList } from '../../../src/app/features/defs';
 import type { OperationAction } from '../../../src/app/kernel/index';
-import { ActionButton } from '../render/actions';
+import { ActionButton, offered, useAct } from '../render/actions';
 import { ItemIcon } from '../render/icons';
+import { EmptyState } from '../render/states';
 import { navigate, viewPath } from '../router';
 import { useQueryData } from '../rpc/hooks';
 import { FONT_SIZES, TerminalView, type TerminalHandle } from '../terminal/TerminalView';
@@ -103,6 +108,9 @@ export function TerminalPage({ id }: { readonly id: string }) {
   const [state, setState] = useState<ConnectionState>('connecting');
   const [detail, setDetail] = useState<string | undefined>();
   const [searching, setSearching] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  const [everConnected, setEverConnected] = useState(false);
+  const [tries, setTries] = useState(0);
   // A phone starts small enough for a useful number of columns; a size you chose is kept.
   const [fontSize, setFontSize] = useLocalStorage<number>({
     key: 'terminal-font-size',
@@ -111,7 +119,7 @@ export function TerminalPage({ id }: { readonly id: string }) {
   const terminal = useRef<TerminalHandle | null>(null);
   const detach = useRef<() => void>(() => undefined);
   const { toggle: toggleFullscreen, fullscreen } = useFullscreen();
-  const touch = useMediaQuery('(pointer: coarse)');
+  const touch = useMediaQuery('(pointer: coarse)', false, { getInitialValueInEffect: false });
   const sessions = useQueryData(SESSIONS!, {}).data as SessionsList | undefined;
   const session = sessions?.sessions.find((s) => s.id === id);
 
@@ -119,6 +127,8 @@ export function TerminalPage({ id }: { readonly id: string }) {
     setState(next);
     setDetail(text);
   }, []);
+  const onConnected = useCallback(() => setEverConnected(true), []);
+  const act = useAct();
   const onReady = useCallback((close: () => void) => {
     detach.current = close;
   }, []);
@@ -141,6 +151,9 @@ export function TerminalPage({ id }: { readonly id: string }) {
     danger: true,
     description: 'Stop this session and every program it started',
   };
+  // A session that was never reached and is gone (or will not open) says so instead of retrying on a blank screen.
+  const unreachable =
+    !everConnected && (state === 'failed' || (state === 'reconnecting' && sessions !== undefined && !session));
   const leave = (): void => {
     detach.current();
     navigate(viewPath('sessions'));
@@ -173,6 +186,11 @@ export function TerminalPage({ id }: { readonly id: string }) {
             />
           </Box>
         </Tooltip>
+        {readOnly && (
+          <Badge color="gray" variant="light" style={{ flex: 'none' }}>
+            View only
+          </Badge>
+        )}
         <Group gap="xs" ml="auto" wrap="nowrap">
           <div className="terminal-tools" role="toolbar" aria-label="Terminal">
             <Tooltip label="Find (Ctrl+Shift+F)">
@@ -203,27 +221,98 @@ export function TerminalPage({ id }: { readonly id: string }) {
               </ActionIcon>
             </Tooltip>
           </div>
-          {session?.phase === 'running' && <ActionButton action={close} size="xs" />}
+          {state === 'failed' && !unreachable && (
+            <Button size="xs" variant="default" onClick={() => terminal.current?.reconnect()}>
+              Reconnect
+            </Button>
+          )}
+          <Box visibleFrom="xs">{session?.phase === 'running' && <ActionButton action={close} size="xs" />}</Box>
           <Tooltip label="Leave this page; the session keeps running">
             <Button size="xs" variant="default" onClick={leave} visibleFrom="xs">
               Detach
             </Button>
           </Tooltip>
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <ActionIcon aria-label="More" hiddenFrom="xs" size="lg">
+                <IconDots size={18} />
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item
+                leftSection={<IconTextDecrease size={16} />}
+                onClick={() => resize(-1)}
+                closeMenuOnClick={false}
+              >
+                Smaller text
+              </Menu.Item>
+              <Menu.Item
+                leftSection={<IconTextIncrease size={16} />}
+                onClick={() => resize(1)}
+                closeMenuOnClick={false}
+              >
+                Larger text
+              </Menu.Item>
+              <Menu.Item leftSection={<IconLogout size={16} />} onClick={leave}>
+                Detach
+              </Menu.Item>
+              {session?.phase === 'running' && offered(close) && (
+                <Menu.Item color="red" leftSection={<IconX size={16} />} onClick={() => void act(close)}>
+                  End session
+                </Menu.Item>
+              )}
+            </Menu.Dropdown>
+          </Menu>
         </Group>
       </Group>
       {searching && <SearchBox terminal={terminal.current} close={() => setSearching(false)} />}
-      <TerminalView ref={terminal} sessionId={id} fontSize={fontSize} onState={onState} onReady={onReady} />
-      {touch && (
+      {unreachable ? (
+        <div className="terminal-gone">
+          <EmptyState
+            title={session ? 'Could not open this session' : 'This session has ended'}
+            text={session ? 'The sandbox did not answer for it.' : 'It is no longer in the sandbox.'}
+            icon={IconPlugConnected}
+            action={
+              <Group gap="xs">
+                <Button onClick={leave}>Back to sessions</Button>
+                {session && (
+                  <Button
+                    variant="default"
+                    onClick={() => {
+                      setState('connecting');
+                      setDetail(undefined);
+                      setTries((n) => n + 1);
+                    }}
+                  >
+                    Reconnect
+                  </Button>
+                )}
+              </Group>
+            }
+          />
+        </div>
+      ) : (
+        <TerminalView
+          key={tries}
+          ref={terminal}
+          sessionId={id}
+          fontSize={fontSize}
+          onState={onState}
+          onReady={onReady}
+          onReadOnly={setReadOnly}
+          onConnected={onConnected}
+        />
+      )}
+      {touch && !readOnly && !unreachable && (
         <div className="key-bar" role="toolbar" aria-label="Keys">
           {KEY_ROW.map((k) => (
             <Button
               key={k.label}
               size="compact-sm"
               variant="default"
-              onClick={() => {
-                terminal.current?.type(k.bytes);
-                terminal.current?.focus();
-              }}
+              // Keep the focus where it is: a tap must not raise the phone keyboard or claim the session's size.
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => terminal.current?.type(k.bytes)}
             >
               {k.label}
             </Button>

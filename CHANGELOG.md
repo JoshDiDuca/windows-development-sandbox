@@ -6,6 +6,18 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off
+  under the key bar, and the key bar keeps full labels and scrolls sideways. Tapping a key no longer raises the phone
+  keyboard or resizes the session. Smaller text, Larger text, Detach and End session sit behind a "..." menu on narrow
+  screens.
+- **Web terminal: view-only and gone sessions.** A view-only terminal says "View only", hides the key bar and does not
+  open the keyboard. A session that is gone shows "This session has ended" instead of reconnecting forever on a blank
+  screen; a terminal that gave up has a Reconnect button, and unlocking the phone or the network coming back retries
+  (time spent asleep no longer counts towards giving up).
+- **Web terminal opens at its final size** (no second, corrected size), and WebGL is used only on a real GPU.
+
 ## 1.35.0
 
 - **Toolchain steps no longer freeze each other.** Version checks, signature checks, helper compiles, registry reads and

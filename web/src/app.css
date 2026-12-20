@@ -815,6 +815,20 @@ h1.mantine-Title-root {
   padding: 10px 6px 6px 14px;
   overflow: hidden;
   background: var(--app-terminal);
+  /* A finger drag scrolls the scrollback (TerminalView), not the page. */
+  touch-action: none;
+}
+
+.terminal-fit {
+  width: 100%;
+  height: 100%;
+}
+
+.terminal-gone {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
 }
 
 .terminal-search {
@@ -831,6 +845,13 @@ h1.mantine-Title-root {
   overflow-x: auto;
   border-top: 1px solid var(--app-border);
   background: var(--app-sidebar);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Keys keep their full labels; the row scrolls sideways instead of squeezing them. */
+.key-bar > * {
+  flex: none;
 }
 
 /* The command palette (Ctrl+K): two lines of description at most, and the soft accent for the chosen entry. */

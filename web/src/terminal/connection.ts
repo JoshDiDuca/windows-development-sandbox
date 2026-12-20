@@ -15,6 +15,8 @@ export interface ConnectionEvents {
 const BASE_WAIT_MS = 500;
 const MAX_WAIT_MS = 30_000;
 const GIVE_UP_MS = 5 * 60_000;
+/** A session that never answers (it does not exist, or was removed) is given up on after this many tries. */
+const MAX_FIRST_FAILURES = 5;
 
 export class TerminalConnection {
   private socket: WebSocket | null = null;
@@ -23,6 +25,11 @@ export class TerminalConnection {
   private reconnectSince = 0;
   private closed = false;
   private finished = false;
+  /** Gave up reconnecting (not ended): retryNow() may try again. */
+  private gaveUp = false;
+  /** The session has answered at least once. */
+  private everReady = false;
+  private failuresBeforeReady = 0;
   private suspended = false;
   /** A read error from the bridge gets one more try (a hiccup should not end the terminal for good). */
   private errorRetried = false;
@@ -65,6 +72,8 @@ export class TerminalConnection {
         this.attempt = 0;
         this.reconnectSince = 0;
         this.errorRetried = false;
+        this.everReady = true;
+        this.failuresBeforeReady = 0;
         this.events.reset();
         this.events.readOnly(message.readOnly === true);
         this.events.state('connected');
@@ -89,10 +98,18 @@ export class TerminalConnection {
       if (this.socket !== socket) return;
       this.socket = null;
       if (this.closed || this.finished || this.suspended) return;
-      if (!this.reconnectSince) this.reconnectSince = Date.now();
-      if (Date.now() - this.reconnectSince >= GIVE_UP_MS) {
-        this.events.state('failed', 'Could not reconnect to the session. Close and reopen the terminal to try again.');
+      if (!this.everReady && ++this.failuresBeforeReady >= MAX_FIRST_FAILURES) {
+        this.events.state('failed', 'Could not open this session.');
         this.finished = true;
+        this.gaveUp = true;
+        return;
+      }
+      // Time the page was hidden or the phone offline (asleep) does not count towards giving up.
+      if (!this.reconnectSince || document.hidden || !navigator.onLine) this.reconnectSince = Date.now();
+      if (Date.now() - this.reconnectSince >= GIVE_UP_MS) {
+        this.events.state('failed', 'Could not reconnect to the session.');
+        this.finished = true;
+        this.gaveUp = true;
         return;
       }
       const ceiling = Math.min(MAX_WAIT_MS, BASE_WAIT_MS * 2 ** Math.min(this.attempt++, 6));
@@ -143,6 +160,19 @@ export class TerminalConnection {
     this.attempt = 0;
     this.reconnectSince = 0;
     this.connect();
+  }
+
+  /** Try again now, also after giving up (the Reconnect button, the phone unlocking, the network coming back). */
+  retryNow(): void {
+    if (this.closed || (this.finished && !this.gaveUp)) return;
+    this.finished = false;
+    this.gaveUp = false;
+    this.suspended = false;
+    window.clearTimeout(this.timer);
+    this.attempt = 0;
+    this.reconnectSince = 0;
+    this.failuresBeforeReady = 0;
+    if (!this.socket) this.connect();
   }
 
   /** Detach: closes the socket and never reconnects. The session keeps running in the sandbox. */

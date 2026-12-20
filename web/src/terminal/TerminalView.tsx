@@ -18,6 +18,7 @@ import {
   CtrlCDecider,
   classifyInput,
   hasClipboardWrite,
+  TouchScroll,
 } from '../../../src/shared/web/index';
 import { TerminalConnection, type ConnectionState } from './connection';
 
@@ -52,6 +53,8 @@ export interface TerminalHandle {
   type(text: string): void;
   setFontSize(size: number): void;
   focus(): void;
+  /** Tries the connection again now (after it gave up). */
+  reconnect(): void;
 }
 
 interface TerminalViewProps {
@@ -60,12 +63,25 @@ interface TerminalViewProps {
   readonly onState: (state: ConnectionState, detail?: string) => void;
   /** Called with a function that ends the connection (detach). */
   readonly onReady: (detach: () => void) => void;
+  /** True while the session only lets this browser look. */
+  readonly onReadOnly?: (readOnly: boolean) => void;
+  /** The session has answered at least once. */
+  readonly onConnected?: () => void;
 }
 
 /** Tells the user why a Ctrl+C was not sent; one notice at a time. */
 function showHint(message: string): void {
   notifications.hide('ctrl-c');
   notifications.show({ id: 'ctrl-c', message, autoClose: CTRL_C_CONFIRM_MS });
+}
+
+/** WebGL only on a real GPU: software WebGL (remote desktops, VMs) can hang the page; the DOM renderer is fine. */
+function hasGoodWebgl(): boolean {
+  try {
+    return document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true }) !== null;
+  } catch {
+    return false;
+  }
 }
 
 function openLink(_event: MouseEvent, uri: string): void {
@@ -75,7 +91,7 @@ function openLink(_event: MouseEvent, uri: string): void {
 }
 
 export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(function TerminalView(
-  { sessionId, fontSize, onState, onReady },
+  { sessionId, fontSize, onState, onReady, onReadOnly, onConnected },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -84,6 +100,11 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
   const fit = useRef<FitAddon | null>(null);
   const send = useRef<(text: string) => void>(() => undefined);
   const canType = useRef(false);
+  const reconnectNow = useRef<() => void>(() => undefined);
+  const readOnlyHandler = useRef(onReadOnly);
+  readOnlyHandler.current = onReadOnly;
+  const connectedHandler = useRef(onConnected);
+  connectedHandler.current = onConnected;
   // Dark or light follows the app (which follows the operating system or the toggle).
   const dark = useComputedColorScheme('dark') === 'dark';
   const startDark = useRef(dark);
@@ -102,6 +123,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
         fit.current?.fit();
       },
       focus: () => terminal.current?.focus(),
+      reconnect: () => reconnectNow.current(),
     }),
     [],
   );
@@ -127,13 +149,32 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
     term.open(element);
-    const webgl = new WebglAddon();
-    webgl.onContextLoss(() => webgl.dispose());
-    try {
-      term.loadAddon(webgl);
-    } catch {
-      // WebGL can be unavailable in remote or software-rendered browsers; xterm keeps its DOM renderer.
-      webgl.dispose();
+    // A finger dragging up or down scrolls the scrollback (xterm has no touch scrolling); a tap still focuses.
+    const touch = new TouchScroll();
+    const rowPx = (): number => {
+      const rows = element.querySelector('.xterm-rows')?.getBoundingClientRect().height;
+      return rows && term.rows ? rows / term.rows : 16;
+    };
+    const onTouchStart = (e: TouchEvent): void => touch.start(e.touches.length, e.touches[0]?.clientY ?? 0);
+    const onTouchMove = (e: TouchEvent): void => {
+      const lines = touch.move(e.touches.length, e.touches[0]?.clientY ?? 0, rowPx());
+      if (lines !== 0) term.scrollLines(lines);
+      if (e.cancelable) e.preventDefault();
+    };
+    const onTouchEnd = (): void => touch.end();
+    element.addEventListener('touchstart', onTouchStart, { passive: true });
+    element.addEventListener('touchmove', onTouchMove, { passive: false });
+    element.addEventListener('touchend', onTouchEnd);
+    element.addEventListener('touchcancel', onTouchEnd);
+    if (hasGoodWebgl()) {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      try {
+        term.loadAddon(webgl);
+      } catch {
+        // WebGL can be unavailable in remote or software-rendered browsers; xterm keeps its DOM renderer.
+        webgl.dispose();
+      }
     }
     // Ctrl+C with text selected copies it, as everywhere else. Without one, CtrlCDecider decides: after a selection made
     // inside the program it is "copy" and not sent; otherwise a lone Ctrl+C is held and a second one soon after sent.
@@ -168,12 +209,24 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
         if (state !== 'connected') {
           canType.current = false;
           term.options.disableStdin = true;
-        } else term.options.disableStdin = !canType.current;
+        } else {
+          term.options.disableStdin = !canType.current;
+          connectedHandler.current?.();
+        }
         onState(state, detail);
       },
       readOnly: (value) => {
         canType.current = !value;
         term.options.disableStdin = value;
+        // A look-only terminal must not raise the phone keyboard.
+        if (term.textarea) {
+          term.textarea.readOnly = value;
+          if (value) {
+            term.textarea.setAttribute('inputmode', 'none');
+            term.textarea.blur();
+          } else term.textarea.removeAttribute('inputmode');
+        }
+        readOnlyHandler.current?.(value);
       },
       output: (bytes) => {
         if (hasClipboardWrite(latin1.decode(bytes))) decider.selection();
@@ -229,8 +282,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     const onVisibility = (): void => {
       window.clearTimeout(hiddenTimer);
       if (document.hidden) hiddenTimer = window.setTimeout(() => connection.suspend(), HIDDEN_RELEASE_MS);
-      else connection.resume();
+      else {
+        connection.resume();
+        connection.retryNow();
+      }
     };
+    const onOnline = (): void => connection.retryNow();
+    reconnectNow.current = () => connection.retryNow();
     const onPageHide = (event: PageTransitionEvent): void => {
       if (event.persisted) connection.suspend();
       else connection.close();
@@ -241,11 +299,28 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
 
     onReady(() => connection.close());
-    connection.open(term.cols, term.rows);
-    term.focus();
+    // Open once the fonts and layout have settled, so the first size sent is the final one (a second, corrected size
+    // makes the agent redraw).
+    let disposed = false;
+    void document.fonts.ready.then(() =>
+      window.requestAnimationFrame(() => {
+        if (disposed) return;
+        fitter.fit();
+        connection.open(term.cols, term.rows);
+        if (!term.textarea?.readOnly) term.focus();
+      }),
+    );
     return () => {
+      disposed = true;
+      element.removeEventListener('touchstart', onTouchStart);
+      element.removeEventListener('touchmove', onTouchMove);
+      element.removeEventListener('touchend', onTouchEnd);
+      element.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('online', onOnline);
+      reconnectNow.current = () => undefined;
       window.clearTimeout(hiddenTimer);
       window.clearTimeout(fitTimer);
       term.textarea?.removeEventListener('focus', claim);
@@ -266,5 +341,11 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     if (terminal.current) terminal.current.options.theme = dark ? DARK : LIGHT;
   }, [dark]);
 
-  return <div ref={host} className="terminal-host" />;
+  // The padding sits on the outer box and the terminal fills the inner one: fitting measures the inner box, so the last
+  // row is never cut off.
+  return (
+    <div className="terminal-host">
+      <div ref={host} className="terminal-fit" />
+    </div>
+  );
 });

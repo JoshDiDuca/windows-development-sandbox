@@ -51,8 +51,18 @@ function currentBeat(ending: boolean): Heartbeat {
   return buildHeartbeat(governor.snapshot(), countSessions(), os.uptime(), os.freemem(), os.totalmem(), now(), ending);
 }
 
+/** Set once an orderly end began: the timer's beats must not overwrite the "ending" one. */
+let ending = false;
+let timer: NodeJS.Timeout | null = null;
+
 function writeBeat(): void {
+  if (ending) return;
   void writer.writeJson(run.heartbeatFile, currentBeat(false));
+}
+
+function stopTimer(): void {
+  if (timer) clearInterval(timer);
+  timer = null;
 }
 
 /**
@@ -60,10 +70,24 @@ function writeBeat(): void {
  * sandbox was not lost. A sandbox that just vanishes leaves a busy heartbeat instead.
  */
 export function markEnding(): void {
+  ending = true;
+  stopTimer();
   try {
     writeJsonAtomic(run.heartbeatFile, currentBeat(true));
   } catch (e) {
     warn('heartbeat: ' + errMsg(e));
+  }
+  // A beat already being written lands after the line above; this one is queued behind it.
+  void writer.writeJson(run.heartbeatFile, currentBeat(true));
+}
+
+/** The shutdown was given up (a request arrived): the heartbeat goes on as before. */
+export function resumeHeartbeat(): void {
+  ending = false;
+  writeBeat();
+  if (!timer) {
+    timer = setInterval(writeBeat, BEAT_MS);
+    timer.unref();
   }
 }
 
@@ -71,12 +95,12 @@ export function markEnding(): void {
 export function startHeartbeat(sessionCount: () => number): void {
   countSessions = sessionCount;
   writeBeat();
-  const timer = setInterval(writeBeat, BEAT_MS);
+  stopTimer();
+  timer = setInterval(writeBeat, BEAT_MS);
   timer.unref();
   // Windows shutting down or the console closing: say so, then end (the default for these signals).
   for (const signal of ['SIGHUP', 'SIGBREAK', 'SIGTERM'] as const)
     process.on(signal, () => {
-      clearInterval(timer);
       markEnding();
       process.exit(0);
     });

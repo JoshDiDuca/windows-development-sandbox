@@ -122,6 +122,9 @@ export function TerminalPage({ id }: { readonly id: string }) {
   const touch = useMediaQuery('(pointer: coarse)', false, { getInitialValueInEffect: false });
   const sessions = useQueryData(SESSIONS!, {}).data as SessionsList | undefined;
   const session = sessions?.sessions.find((s) => s.id === id);
+  // A brand-new session may be reached before the list has it: "gone" only counts once it was listed.
+  const listed = useRef(false);
+  if (session) listed.current = true;
 
   const onState = useCallback((next: ConnectionState, text?: string) => {
     setState(next);
@@ -153,7 +156,7 @@ export function TerminalPage({ id }: { readonly id: string }) {
   };
   // A session that was never reached and is gone (or will not open) says so instead of retrying on a blank screen.
   const unreachable =
-    !everConnected && (state === 'failed' || (state === 'reconnecting' && sessions !== undefined && !session));
+    !everConnected && (state === 'failed' || (state === 'reconnecting' && listed.current && sessions !== undefined && !session));
   const leave = (): void => {
     detach.current();
     navigate(viewPath('sessions'));

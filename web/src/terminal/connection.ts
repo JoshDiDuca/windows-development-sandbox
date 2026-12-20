@@ -91,6 +91,7 @@ export class TerminalConnection {
           return;
         }
         this.finished = true;
+        this.gaveUp = true;
         this.events.state('failed', message.message);
       }
     };

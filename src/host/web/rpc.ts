@@ -183,12 +183,20 @@ export class RpcSession {
       return;
     }
     if (!this.permitted(id, query, input, 'query')) return;
-    const stop: Subscription = this.live.watch(query, input, (event) => {
-      if (this.subscriptions.get(id) !== stop) return;
+    // The hub may answer at once (cached data) before watch() has returned: hold that event until the id is known.
+    const held: { stop?: Subscription } = {};
+    const early: Parameters<Parameters<LiveHub['watch']>[2]>[0][] = [];
+    const deliver = (event: (typeof early)[number]): void => {
       if ('output' in event) this.send({ t: 'data', id, output: event.output });
       else this.send({ t: 'error', id, error: toWireError(event.error) });
+    };
+    const watching: Subscription = this.live.watch(query, input, (event) => {
+      if (!held.stop) early.push(event);
+      else if (this.subscriptions.get(id) === held.stop) deliver(event);
     });
-    this.subscriptions.set(id, stop);
+    held.stop = watching;
+    this.subscriptions.set(id, watching);
+    for (const event of early) deliver(event);
   }
   private unsubscribe(id: string): void {
     const stop = this.subscriptions.get(id);

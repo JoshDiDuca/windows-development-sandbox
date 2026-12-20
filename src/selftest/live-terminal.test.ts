@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { encodeFrame, FrameType } from '../shared/pty/index.js';
+import { encodeFrame, FrameType, HelloFlag, resizeFrame } from '../shared/pty/index.js';
 import { SYSTEM } from '../shared/system.js';
 import { GateEventSchema, type GateEvent } from '../guest/governor/core.js';
 import { CSC, openViewer, tail, WAIT, type Viewer } from './support/live.js';
@@ -49,6 +49,7 @@ static class MouseAgent
             if (got == "K") Say("\x1b[2J\x1b[HCLEARED\r\n");
             if (got == "D") Say("\x1b[?1002hDRAG-ON\r\n");
             if (got == "A") Say("\x1b[?1003hMOVE-ON\r\n");
+            if (got == "S") Say("SIZE=" + Console.WindowWidth + "x" + Console.WindowHeight + "\r\n");
             if (got == "q") break;
         }
         // Exits with mouse tracking still on (like a crash): the client must turn it off.
@@ -548,6 +549,32 @@ export const liveTerminalSuite: Suite = {
           'the terminal is never sent an alternate screen (1049, 47, 1047) or a clear of its scrollback',
           'sent: ' + JSON.stringify(sent),
         );
+
+        {
+          // A viewer that only watches (HELLO flag Watch, the web UI's view-only devices) never changes the size.
+          const sizeNow = async (): Promise<string> => {
+            const from = screen().length;
+            send('S');
+            await t.waitFor(() => /SIZE=\d+x\d+/.test(screen().slice(from)), WAIT.screen);
+            return /SIZE=(\d+x\d+)/.exec(screen().slice(from))?.[1] ?? 'unknown';
+          };
+          const sizeBefore = await sizeNow();
+          const watcher = await openViewer(
+            { addresses: ['127.0.0.1'], port: innerPort, token: 'tok' },
+            { cols: 40, rows: 10, flags: HelloFlag.Watch },
+          );
+          viewers.push(watcher);
+          watcher.socket.write(resizeFrame(33, 7));
+          watcher.socket.write(encodeFrame(FrameType.Input, Buffer.from('zz')));
+          await new Promise((r) => setTimeout(r, 700));
+          const sizeAfter = await sizeNow();
+          t.check(
+            sizeBefore !== 'unknown' && sizeAfter === sizeBefore && !screen().includes('got zz'),
+            'a watching viewer sets no size (hello or resize) and its input is ignored',
+            'before ' + sizeBefore + ', after ' + sizeAfter,
+          );
+          watcher.close();
+        }
 
         if (kind) {
           // A viewer that joins after the agent cleared its screen: the replay starts at the clear, the modes come

@@ -21,6 +21,9 @@ export interface StaticFile {
   readonly type: string;
   /** Hashed asset names never change, so browsers may keep them. */
   readonly immutable: boolean;
+  /** Pre-compressed siblings (<file>.br, <file>.gz), when the build wrote them. */
+  readonly br?: string;
+  readonly gz?: string;
 }
 
 export class StaticFiles {
@@ -53,6 +56,19 @@ export class StaticFiles {
     const ext = path.extname(file).toLowerCase();
     const type = TYPES[ext];
     if (!type) return null;
-    return { file, type, immutable: /-[A-Z0-9]{8}\.(js|css|woff2?)$/.test(path.basename(file)) };
+    const immutable = /-[A-Z0-9]{8}\.(js|css|woff2?)$/.test(path.basename(file));
+    if (ext !== '.js' && ext !== '.css') return { file, type, immutable };
+    const br = this.sibling(file + '.br');
+    const gz = this.sibling(file + '.gz');
+    return { file, type, immutable, ...(br ? { br } : {}), ...(gz ? { gz } : {}) };
+  }
+
+  /** A compressed copy beside a file inside the root, or undefined (links are not followed). */
+  private sibling(file: string): string | undefined {
+    try {
+      return fs.lstatSync(file).isFile() ? file : undefined;
+    } catch {
+      return undefined;
+    }
   }
 }

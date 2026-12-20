@@ -17,8 +17,11 @@ export const FrameType = {
   Console: 21,
 } as const;
 
-/** HELLO flags: control-only connections get no output and never size the console; a query only asks for STATUS. */
-export const HelloFlag = { ControlOnly: 1, Query: 2 } as const;
+/**
+ * HELLO flags: control-only connections get no output and never size the console; a query only asks for STATUS; a
+ * watch connection gets output but never sets the size and its input is ignored.
+ */
+export const HelloFlag = { ControlOnly: 1, Query: 2, Watch: 4 } as const;
 
 /**
  * Viewers ping this often; ptyhost counts a viewer as gone after 15 s of silence (e.g. its terminal tab was closed).

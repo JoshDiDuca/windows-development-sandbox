@@ -17,7 +17,8 @@ projects, apps, accounts, settings (VPN and GitHub included) and maintenance. Ev
 
 The menu has the same under Maintenance > Web UI (keys `s`, `o`, `x`). The address alone does not sign you in: use
 `sandbox web open`. The server stays while a page of it is open, also in a hidden tab, and stops by itself 20 minutes
-after the last page closes (5 when no sandbox runs). None of these can be set by a project.
+after the last page closes (5 when no sandbox runs), except while LAN access is on: then it stays up so a phone can
+come back later. None of these can be set by a project.
 
 ## Shells and closing sessions
 
@@ -155,7 +156,8 @@ browser (React app, xterm.js)  ──HTTP + WebSocket──>  sandbox web (Node,
   with 1008). To the browser, binary = output (through the same `OutputFilter` as `attach`, so OSC 52 never arrives),
   text = `ready` / `restarting` / `exit` / `error`. The server connects to the session's ptyhost only at sandbox
   addresses, sends HELLO with the session token and PING every 5 s, holds output back when the browser is slow and
-  closes it after a minute. Several browsers may watch one session.
+  closes it after a minute (a view-only device sends HELLO with the Watch flag: it never sets the session's size
+and its input is ignored). Several browsers may watch one session.
 - **Mouse:** xterm.js reports clicks, the wheel, drags and moves as the program asked (DECSET 1000, 1002, 1003 with SGR
   1006). When the program restarts or exits, the server first tells the browser to stop mouse tracking, so a drag in an
   ended terminal selects text again.

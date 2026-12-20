@@ -26,7 +26,8 @@ import {
   waitForPtyHost,
 } from '../sessions/pty-host.js';
 import { agents } from '../agents/agent-installer.js';
-import { agentArguments } from '../agents/agent-files.js';
+import { attributionEnvironment } from '../setup/attribution.js';
+import { agentArguments, agentEnvironment } from '../agents/agent-files.js';
 import { saveClaudeMem } from '../setup/claude-mem.js';
 import { saveLocalState } from '../agents/local-state.js';
 import { projectHooks, runHooksAsync, type HookTarget } from '../setup/hooks.js';
@@ -146,7 +147,11 @@ const agentProgram = async (
   return {
     command: commandLine(launch.file, [...base, ...req.args]),
     restartCommand: commandLine(launch.file, [...base, ...(harness.resumeArguments ?? [])]),
-    environment: harness.environment,
+    // Your own environment wins; attribution is switched off for agents that have an environment switch for it.
+    environment: {
+      ...attributionEnvironment(req.harness, session.provisioning.git.attribution === true),
+      ...agentEnvironment(harness.environment),
+    },
   };
 };
 

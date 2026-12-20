@@ -36,9 +36,19 @@ const group = (g: EnvGroup, kind: 'flag' | 'number' | 'text', rows: readonly Row
     ...extra,
   }));
 
-/** The variable that sets how many subagents run at once (Claude's code default is 20). */
+/**
+ * The variable that sets how many subagents run at once. Claude's docs say its default is "at least 20": newer
+ * builds read the limit from a setting Anthropic controls (tengu_amber_kestrel, subagent_concurrency_cap in the
+ * binary), so the real number can differ per plan and over time. Not set means exactly that default; the docs name
+ * no maximum.
+ */
 export const MAX_SUBAGENTS_VAR = 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS';
-export const MAX_SUBAGENTS_DEFAULT = 20;
+export const MAX_SUBAGENTS_DEFAULT =
+  "10 (sandbox default; Claude's own limit is at least 20 and set by Anthropic for your plan)";
+/** The sandbox's own value while you set none. */
+export const MAX_SUBAGENTS_SANDBOX = '10';
+/** The value that means "Claude's own limit": the sandbox then sets nothing. */
+export const OWN_LIMIT = 'default';
 
 export const CLAUDE_ENV: readonly EnvVarSpec[] = [
   ...group('Subagents', 'number', [
@@ -46,7 +56,7 @@ export const CLAUDE_ENV: readonly EnvVarSpec[] = [
       MAX_SUBAGENTS_VAR,
       'Subagents at once',
       'How many subagents may run at the same time.',
-      { min: 1, max: 1000, defaultText: String(MAX_SUBAGENTS_DEFAULT) },
+      { min: 1, max: 1000, defaultText: MAX_SUBAGENTS_DEFAULT },
     ],
     [
       'CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH',
@@ -311,6 +321,7 @@ export function envValue(
   const value = raw === null ? '' : raw.trim();
   if (value === '') return { save: null };
   if (!spec) return { save: value };
+  if (spec.name === MAX_SUBAGENTS_VAR && value.toLowerCase() === OWN_LIMIT) return { save: OWN_LIMIT };
   if (spec.kind === 'flag') {
     const word = value.toLowerCase();
     if (['1', 'true', 'on', 'yes'].includes(word)) return { save: '1' };

@@ -2,6 +2,8 @@
 // rules.
 import { gitDecision } from '../guest/git/decision.js';
 import { gitDenyRules } from '../guest/setup/git-rules.js';
+import { attributionEnvironment, stripAttribution } from '../guest/setup/attribution.js';
+import { claudeManagedSettings } from '../shared/apps/index.js';
 import type { Suite } from './support/suite.js';
 
 export const gitAccessSuite: Suite = {
@@ -81,5 +83,69 @@ export const gitAccessSuite: Suite = {
     t.check(!readonlyRules.some((r) => r.startsWith('Read(')), 'readonly: reading .git is not denied');
     t.check(noneRules.includes('Bash(git:*)'), 'none: every git command is denied');
     t.check(noneRules.includes('Read(**/.git/**)'), 'none: reading .git is denied too');
+
+    t.section('AI attribution');
+    const trailer = 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>';
+    t.equal(
+      stripAttribution('Fix the thing\n\nBody line.\n\n' + trailer + '\n'),
+      'Fix the thing\n\nBody line.\n',
+      'a Claude trailer is removed, with the blank line before it',
+    );
+    t.equal(
+      stripAttribution('Add x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n' + trailer + '\n'),
+      'Add x\n',
+      'the Generated with line and the trailer both go',
+    );
+    t.equal(
+      stripAttribution(
+        'Fix\n\nco-authored-by: CODEX <codex@openai.com>\nCo-authored-by: GitHub Copilot <c@github.com>\nCo-authored-by: Cursor Agent <x@cursor.com>\n',
+      ),
+      'Fix\n',
+      'Codex, Copilot and Cursor trailers go, whatever the case',
+    );
+    t.equal(
+      stripAttribution(
+        'Fix\n\nCo-authored-by: Alice <alice@example.com>\n' + trailer + '\nSigned-off-by: Bob <b@example.com>\n',
+      ),
+      'Fix\n\nCo-authored-by: Alice <alice@example.com>\nSigned-off-by: Bob <b@example.com>\n',
+      'other co-authors and trailers stay',
+    );
+    for (const plain of [
+      'Fix the parser\n\nIt now reads claude.json and the codex folder.\n',
+      'Generated with the schema tool\n',
+      'Co-authored-by: Alice <alice@example.com>\n',
+      '',
+    ])
+      t.equal(stripAttribution(plain), plain, 'a message with no attribution is unchanged: ' + JSON.stringify(plain));
+    t.equal(stripAttribution('Fix\r\n\r\n' + trailer + '\r\n'), 'Fix\r\n', 'CRLF messages keep their line endings');
+    t.equal(stripAttribution(trailer + '\n'), '', 'a message that was only attribution becomes empty');
+
+    t.section('Claude managed attribution settings');
+    const off = claudeManagedSettings([], null, null, true);
+    t.equal(
+      [off?.attribution, off?.includeCoAuthoredBy],
+      [{ commit: '', pr: '' }, false],
+      'attribution off: empty commit and pull request text, and the older switch false',
+    );
+    const on = claudeManagedSettings(['Bash(git push:*)'], null, 'http://127.0.0.1:8787');
+    t.check(
+      claudeManagedSettings([], null) === null &&
+        on?.attribution === undefined &&
+        on?.includeCoAuthoredBy === undefined,
+      'attribution allowed: neither key is written, and nothing at all when nothing else is needed',
+    );
+    const mixed = claudeManagedSettings(['Bash(git push:*)'], null, 'http://127.0.0.1:8787', true);
+    t.check(
+      mixed?.permissions?.deny.length === 1 &&
+        mixed.env?.ANTHROPIC_BASE_URL === 'http://127.0.0.1:8787' &&
+        mixed.attribution?.pr === '',
+      'the other managed keys (deny rules, env) are untouched',
+    );
+    t.check(
+      attributionEnvironment('aider', false).AIDER_ATTRIBUTE_CO_AUTHORED_BY === 'false' &&
+        Object.keys(attributionEnvironment('aider', true)).length === 0 &&
+        Object.keys(attributionEnvironment('claude', false)).length === 0,
+      'aider gets its attribution variables only while attribution is off',
+    );
   },
 };

@@ -9,7 +9,8 @@ import { log } from '../runtime/log.js';
 import { logsDir } from '../runtime/paths.js';
 import { resolveCached } from '../toolchains/version-cache.js';
 import { tool, type ToolEnv } from '../toolchains/tool-env.js';
-import { portOpen } from '../runtime/ports.js';
+import { portOpen, waitForPort } from '../runtime/ports.js';
+import { startOutside } from '../hygiene/outside.js';
 import { clearStaleLocks, createOnce, dataFor } from './server.js';
 import { DatabaseServer } from './database-server.js';
 
@@ -70,22 +71,25 @@ export class PostgresServer extends DatabaseServer {
       throw new Error('port ' + plan.port + ' is already in use (change databases.postgres.port)');
     await clearStaleLocks(data, ['postmaster.pid'], plan.port);
     // postgres.exe refuses to run as an administrator (the sandbox user is one); pg_ctl drops the rights first.
-    await execAsync(
-      path.join(bin, 'pg_ctl.exe'),
-      [
-        'start',
-        '-D',
-        data,
-        '-w',
-        '-t',
-        '60',
-        '-l',
-        path.join(logsDir, 'postgres.log'),
-        '-o',
-        '-p ' + plan.port + ' -c listen_addresses=localhost',
-      ],
-      { stdio: 'ignore' },
-    );
+    const pgArgs = [
+      'start',
+      '-D',
+      data,
+      '-w',
+      '-t',
+      '60',
+      '-l',
+      path.join(logsDir, 'postgres.log'),
+      '-o',
+      '-p ' + plan.port + ' -c listen_addresses=localhost',
+    ];
+    // Outside every session's job, so it keeps serving the other sessions when the one that started it ends.
+    if (await startOutside(path.join(bin, 'pg_ctl.exe'), pgArgs, path.join(logsDir, 'postgres-start.log'), bin)) {
+      if (!(await waitForPort(plan.port, 60)))
+        throw new Error(
+          'postgres did not start listening on port ' + plan.port + '; see ' + path.join(logsDir, 'postgres.log'),
+        );
+    } else await execAsync(path.join(bin, 'pg_ctl.exe'), pgArgs, { stdio: 'ignore' });
     Object.assign(env.vars, { PGHOST: 'localhost', PGPORT: String(plan.port), PGUSER: 'postgres' });
     env.prepend.push(bin);
     env.summary.push(

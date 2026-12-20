@@ -299,6 +299,15 @@ export interface GuestSession {
   codex?: Config['codex'];
   /** sandbox.pressureResponse: the daemon slows builds down when memory runs low. */
   pressureResponse?: boolean;
+  /** The agent-hygiene settings (null = "off"); launch folders of older versions lack it: the defaults apply. */
+  hygiene?: {
+    endSessionProcesses: boolean;
+    strayMinutes: number | null;
+    noticeMinutes: number | null;
+    diskWarnGb: number | null;
+    diskCleanGb: number | null;
+    keepInProjects: boolean;
+  };
   /** Apps to install (catalogue ids and your own programs); missing in launch folders of older versions. */
   apps?: Config['apps'];
   /** audit.enabled and audit.processes: the sandbox reports the programs it starts (host keeps the log). */

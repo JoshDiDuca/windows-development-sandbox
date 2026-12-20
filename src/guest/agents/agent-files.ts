@@ -33,6 +33,11 @@ export interface AgentShim {
   readonly target: string;
   /** Flags the shim puts before the arguments of the caller (codex: the sandbox's own settings). */
   readonly arguments?: readonly string[];
+  /**
+   * jobrun.exe: the shim then starts the agent through `jobrun --session`, which gives this run a job of its own that
+   * the kernel closes when the run ends (a closed terminal tab included), ending everything the agent started.
+   */
+  readonly jobrun?: string;
 }
 
 /** One shim per configured agent that can be installed here (a name that is not a plain command word is skipped). */
@@ -67,6 +72,14 @@ export function pendingPath(exe: string): string {
 export function shimText(shim: AgentShim, install: { node: string; script: string }): string {
   const sbxAgent = '"' + install.node + '" "' + install.script + '" ';
   const updateWord = SELF_UPDATE[shim.command];
+  /** `endlocal & <program> <flags> %*` (opencode keeps its data path out of the ended local environment). */
+  const runLine = (program: string): string =>
+    'endlocal & ' +
+    (shim.command === 'opencode' ? 'set "XDG_DATA_HOME=%XDG_DATA_HOME%" & ' : '') +
+    program +
+    ' ' +
+    (shim.arguments?.length ? shim.arguments.join(' ') + ' ' : '') +
+    '%*';
   return [
     '@echo off',
     'setlocal',
@@ -88,11 +101,52 @@ export function shimText(shim: AgentShim, install: { node: string; script: strin
     'if errorlevel 1 exit /b 1',
     ...(updateWord ? ['goto run', ':update', sbxAgent + 'update ' + shim.name, 'exit /b %errorlevel%'] : []),
     ':run',
-    shim.command === 'opencode'
-      ? 'endlocal & set "XDG_DATA_HOME=%XDG_DATA_HOME%" & "%SBX_REAL%" %*'
-      : 'endlocal & "%SBX_REAL%" ' + (shim.arguments?.length ? shim.arguments.join(' ') + ' ' : '') + '%*',
+    ...(shim.jobrun
+      ? [
+          'if not exist "' + shim.jobrun + '" goto direct',
+          runLine('"' + shim.jobrun + '" --session "%SBX_REAL%"'),
+          'exit /b %errorlevel%',
+          ':direct',
+        ]
+      : []),
+    runLine('"%SBX_REAL%"'),
     '',
   ].join('\r\n');
+}
+
+/** A word for sh: single-quoted. */
+function shellQuote(text: string): string {
+  return "'" + text.replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * The text of the extensionless `<command>` next to `<command>.cmd`: Git Bash does not run .cmd files by bare name, so
+ * without it `claude` there finds the installed program itself and skips the job wrapper. LF line endings. The install
+ * on first use and the update word stay in the .cmd (`cmdFile`), which this calls with `cmd //c`.
+ */
+export function shellShimText(shim: AgentShim, cmdFile: string): string {
+  const updateWord = SELF_UPDATE[shim.command];
+  const flags = (shim.arguments ?? []).map(shellQuote).join(' ');
+  const withFlags = (program: string): string => 'exec ' + program + (flags ? ' ' + flags : '') + ' "$@"';
+  const real = '"$(cygpath -u ' + shellQuote(shim.target) + ')"';
+  const lines = [
+    '#!/bin/sh',
+    '# ' + shim.command + ": the agent through the sandbox's job wrapper (see " + shim.command + '.cmd)',
+  ];
+  const viaCmd = 'exec cmd //c ' + shellQuote(cmdFile) + ' "$@"';
+  if (updateWord) lines.push('[ "$1" = ' + shellQuote(updateWord) + ' ] && ' + viaCmd);
+  const pending = '"$(cygpath -u ' + shellQuote(pendingPath(shim.target)) + ')"';
+  lines.push('[ -e ' + real + ' ] || ' + viaCmd, '[ -e ' + pending + ' ] && ' + viaCmd);
+  if (shim.jobrun) {
+    const jobrun = '"$(cygpath -u ' + shellQuote(shim.jobrun) + ')"';
+    lines.push(
+      'if [ -x ' + jobrun + ' ]; then',
+      '  ' + withFlags(jobrun + ' --session ' + shellQuote(shim.target)),
+      'fi',
+    );
+  }
+  lines.push(withFlags(real), '');
+  return lines.join('\n');
 }
 
 /** The x.y.z at the start of a version text (`2.1.325 (Claude Code)` -> `2.1.325`), or null. */

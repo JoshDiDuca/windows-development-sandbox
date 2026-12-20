@@ -6,6 +6,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Closing an agent's terminal ends everything it started** (new setting `sandbox.endSessionProcesses`, default on, plus the settings the next hygiene packages use: `strayProcessMinutes`, `idleProcessNoticeMinutes`, `diskWarnGb`, `diskCleanGb`, `keepAgentsInProjects`). Each session gets its own Windows job that the kernel closes when the session ends, the tab is closed or the agent is killed: leftover bash, python, PowerShell and detached programs end with it. `claude`, `codex` ... typed in Windows Terminal, PowerShell or Git Bash go through it too (and so join the agents' memory job). Dev servers end with their session; `sbx-db` databases keep running. See docs/troubleshooting.md#programs-an-agent-leaves-running.
+
 ## 1.38.1 (2026-12-21)
 
 - Sandboxes start again on PCs with vGPU and a large memory limit (1.38.0 asked Windows for more memory than it could map at start, and answered "not enough resources"). With vGPU the size now follows the memory free at launch (minus 6 GB); a start that Windows still refuses is retried 2 GB smaller, up to 3 times, and the size that worked is remembered. Without vGPU nothing changes.

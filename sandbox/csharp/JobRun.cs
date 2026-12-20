@@ -3,10 +3,20 @@
 // csc.exe (C# 5) and run by path:
 //   JobRun <command line>   runs it with this program's standard handles and returns its exit code
 //   JobRun --in-job         prints "yes" or "no": is this process in the agents' job (the self-test asks)
-// The job is never given limits here: memgov (and ptyhost, when it creates the job) set them.
+//   JobRun --session <command line>
+//                           the same, plus a job of its own for this one run (kill-on-close): when JobRun ends (the
+//                           program exited, the terminal tab was closed, JobRun was killed) the kernel ends everything
+//                           the program started, detached children included. Ctrl+C and Ctrl+Break only reach the
+//                           program: JobRun ignores them itself. PTYHOST_END_PROCESSES=0 turns the job off.
+//   JobRun --outside <log file> <command line>
+//                           starts the command line outside every job (WMI), output appended to the log file, and
+//                           prints its process id: for servers every session shares (databases)
+// The job of the agents is never given limits here: memgov (and ptyhost, when it creates the job) set them.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -16,6 +26,14 @@ static class JobRun
     private const uint JobObjectAssignProcess = 0x1;
     private const uint JobObjectQuery = 0x4;
     private const uint CreateSuspended = 0x00000004;
+    private const string SessionJobPrefix = "Local\\AgentSandboxSession-";
+    private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+    private const uint CtrlCEvent = 0;
+    private const uint CtrlBreakEvent = 1;
+    private const uint MoveReplaceExisting = 0x1;
+    private const uint MoveWriteThrough = 0x8;
+    private const uint ProcessQueryLimited = 0x1000;
     private const int StartfUseStdHandles = 0x00000100;
     private const int StdInputHandle = -10;
     private const int StdOutputHandle = -11;
@@ -56,8 +74,65 @@ static class JobRun
         public int ThreadId;
     }
 
+    // JOBOBJECT_BASIC_LIMIT_INFORMATION, IO_COUNTERS and JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobBasicLimit
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobExtendedLimit
+    {
+        public JobBasicLimit BasicLimitInformation;
+        public IoCounters IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    private delegate bool ConsoleHandler(uint ctrlType);
+
+    /// <summary>Kept in a field: the console calls it for as long as the process runs.</summary>
+    private static ConsoleHandler ctrlHandler;
+
     private static class NativeMethods
     {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetConsoleCtrlHandler(ConsoleHandler handler, bool add);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JobExtendedLimit info, int length);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool MoveFileExW(string existing, string replacement, uint flags);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr OpenJobObjectW(uint desiredAccess, bool inheritHandle, string name);
 
@@ -90,6 +165,9 @@ static class JobRun
 
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern int GetProcessId(IntPtr process);
     }
 
     /// <summary>The agents' job; the self-test uses a job of its own (a name in the same family), as ptyhost does.</summary>
@@ -131,7 +209,8 @@ static class JobRun
         {
             at++;
         }
-        return line.Substring(at);
+        // cmd.exe leaves a space before a redirection (`jobrun --in-job >> log`).
+        return line.Substring(at).TrimEnd();
     }
 
     private static int InJob()
@@ -170,14 +249,153 @@ static class JobRun
         return job;
     }
 
-    private static int Run(string commandLine)
+    /// <summary>The marker folder (PTYHOST_JOBS_DIR, or the daemon's jobs folder).</summary>
+    private static string JobsDir()
+    {
+        string dir = Environment.GetEnvironmentVariable("PTYHOST_JOBS_DIR");
+        if (string.IsNullOrEmpty(dir))
+        {
+            dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AgentSandboxDaemon", "jobs");
+        }
+        return dir;
+    }
+
+    /// <summary>When the process started (FILETIME), 0 when it cannot be read.</summary>
+    private static long StartTime(IntPtr process)
+    {
+        long creation;
+        long exit;
+        long kernel;
+        long user;
+        return NativeMethods.GetProcessTimes(process, out creation, out exit, out kernel, out user) ? creation : 0;
+    }
+
+    /// <summary>
+    /// One run's job: the program is in it, and the kernel ends everything in it when the last handle closes (this
+    /// program ending in any way). Null when it cannot be made: the program then runs as it would with plain JobRun.
+    /// </summary>
+    private sealed class SessionJob
+    {
+        private IntPtr handle;
+        private readonly string markerFile;
+        private readonly string name;
+
+        private SessionJob(IntPtr handle, string name, string markerFile)
+        {
+            this.handle = handle;
+            this.name = name;
+            this.markerFile = markerFile;
+        }
+
+        public static SessionJob Create(string id)
+        {
+            string test = Environment.GetEnvironmentVariable("PTYHOST_JOB_NAME");
+            string name = !string.IsNullOrEmpty(test) && test.StartsWith(AgentJobName + "Test", StringComparison.Ordinal)
+                ? test + "-Session-" + id
+                : SessionJobPrefix + id;
+            IntPtr job = NativeMethods.CreateJobObjectW(IntPtr.Zero, name);
+            if (job == IntPtr.Zero)
+            {
+                Fail("CreateJobObject", Marshal.GetLastWin32Error());
+                return null;
+            }
+            JobExtendedLimit info = new JobExtendedLimit();
+            info.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
+            if (!NativeMethods.SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(JobExtendedLimit))))
+            {
+                Fail("SetInformationJobObject", Marshal.GetLastWin32Error());
+                NativeMethods.CloseHandle(job);
+                return null;
+            }
+            return new SessionJob(job, name, Path.Combine(JobsDir(), id + ".json"));
+        }
+
+        private static void Fail(string step, int error)
+        {
+            Console.Error.WriteLine("jobrun: session job: " + step + " failed (" + error + "); what the program starts is not ended with it");
+        }
+
+        public bool Assign(IntPtr process)
+        {
+            if (NativeMethods.AssignProcessToJobObject(handle, process))
+            {
+                return true;
+            }
+            Fail("AssignProcessToJobObject", Marshal.GetLastWin32Error());
+            return false;
+        }
+
+        /// <summary>Lists the job for whoever looks after the session's processes (written aside, then moved over).</summary>
+        public void WriteMarker(string id, IntPtr child)
+        {
+            try
+            {
+                IntPtr self = NativeMethods.GetCurrentProcess();
+                string json = "{\"job\":\"" + name.Replace("\\", "\\\\") + "\",\"kind\":\"agent\",\"session\":\"" + id + "\",\"owner\":{\"pid\":" +
+                    Process.GetCurrentProcess().Id + ",\"start\":\"" + StartTime(self) + "\"},\"root\":{\"pid\":" +
+                    NativeMethods.GetProcessId(child) + ",\"start\":\"" + StartTime(child) + "\"}}";
+                Directory.CreateDirectory(Path.GetDirectoryName(markerFile));
+                string temp = markerFile + ".tmp";
+                File.WriteAllText(temp, json);
+                NativeMethods.MoveFileExW(temp, markerFile, MoveReplaceExisting | MoveWriteThrough);
+            }
+            catch (IOException)
+            {
+                // A job nobody lists still ends its processes when it closes.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Same.
+            }
+        }
+
+        /// <summary>Deletes the marker, then closes the handle: the kernel ends what is left.</summary>
+        public void Close()
+        {
+            if (handle == IntPtr.Zero)
+            {
+                return;
+            }
+            try
+            {
+                File.Delete(markerFile);
+            }
+            catch (IOException)
+            {
+                // A stale marker is removed by whoever scans the folder (its job no longer exists).
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Same.
+            }
+            NativeMethods.CloseHandle(handle);
+            handle = IntPtr.Zero;
+        }
+    }
+
+    /// <summary>Ctrl+C and Ctrl+Break reach the program (it shares the console), never this wrapper; closing the tab does.</summary>
+    private static bool OnConsoleEvent(uint ctrlType)
+    {
+        return ctrlType == CtrlCEvent || ctrlType == CtrlBreakEvent;
+    }
+
+    private static int Run(string commandLine, bool session)
     {
         int jobError;
         IntPtr job = OpenJob(out jobError);
         IntPtr process = IntPtr.Zero;
         IntPtr thread = IntPtr.Zero;
+        SessionJob own = null;
+        string id = null;
         try
         {
+            if (session)
+            {
+                // Handlers are not inherited: the program's own Ctrl+C handling stays as it was.
+                ctrlHandler = OnConsoleEvent;
+                NativeMethods.SetConsoleCtrlHandler(ctrlHandler, true);
+                id = "t" + Process.GetCurrentProcess().Id + "-" + StartTime(NativeMethods.GetCurrentProcess());
+            }
             StartupInfo startup = new StartupInfo();
             startup.Cb = Marshal.SizeOf(typeof(StartupInfo));
             startup.Flags = StartfUseStdHandles;
@@ -199,9 +417,23 @@ static class JobRun
             {
                 Console.Error.WriteLine("jobrun: not in the agents' job (error " + Marshal.GetLastWin32Error() + ")");
             }
+            if (session)
+            {
+                // After the agents' job: a process cannot join a parent job once it is in a child.
+                own = SessionJob.Create(id);
+                if (own != null && !own.Assign(process))
+                {
+                    own.Close();
+                    own = null;
+                }
+            }
             if (NativeMethods.ResumeThread(thread) == 0xFFFFFFFF)
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            if (own != null)
+            {
+                own.WriteMarker(id, process);
             }
             NativeMethods.WaitForSingleObject(process, Infinite);
             uint code;
@@ -213,6 +445,10 @@ static class JobRun
         }
         finally
         {
+            if (own != null)
+            {
+                own.Close();
+            }
             if (thread != IntPtr.Zero)
             {
                 NativeMethods.CloseHandle(thread);
@@ -228,21 +464,112 @@ static class JobRun
         }
     }
 
+    /// <summary>The first token of `text` (quoted or not) and the rest after it.</summary>
+    private static string TakeToken(string text, out string rest)
+    {
+        text = text.TrimStart(' ', '\t');
+        string token;
+        if (text.Length > 0 && text[0] == '"')
+        {
+            int close = text.IndexOf('"', 1);
+            token = close < 0 ? text.Substring(1) : text.Substring(1, close - 1);
+            rest = close < 0 ? "" : text.Substring(close + 1);
+        }
+        else
+        {
+            int space = text.IndexOf(' ');
+            token = space < 0 ? text : text.Substring(0, space);
+            rest = space < 0 ? "" : text.Substring(space);
+        }
+        rest = rest.TrimStart(' ', '\t');
+        return token;
+    }
+
+    /// <summary>Starts the command line through WMI, so it belongs to no job (not this one, not the agents').</summary>
+    private static int RunOutside(string logFile, string commandLine)
+    {
+        try
+        {
+            string comspec = Environment.GetEnvironmentVariable("ComSpec");
+            if (string.IsNullOrEmpty(comspec))
+            {
+                comspec = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            }
+            // WMI gives the child the environment of its own service host: pass this program's.
+            System.Collections.IDictionary vars = Environment.GetEnvironmentVariables();
+            string[] pairs = new string[vars.Count];
+            int n = 0;
+            foreach (System.Collections.DictionaryEntry e in vars)
+            {
+                pairs[n++] = e.Key + "=" + e.Value;
+            }
+            using (ManagementClass startupClass = new ManagementClass("Win32_ProcessStartup"))
+            using (ManagementBaseObject startup = startupClass.CreateInstance())
+            using (ManagementClass processClass = new ManagementClass("Win32_Process"))
+            using (ManagementBaseObject parameters = processClass.GetMethodParameters("Create"))
+            {
+                startup["ShowWindow"] = (ushort)0;
+                startup["EnvironmentVariables"] = pairs;
+                parameters["CommandLine"] = "\"" + comspec + "\" /d /s /c \"" + commandLine + " >> \"" + logFile + "\" 2>&1\"";
+                parameters["CurrentDirectory"] = Environment.CurrentDirectory;
+                parameters["ProcessStartupInformation"] = startup;
+                using (ManagementBaseObject result = processClass.InvokeMethod("Create", parameters, null))
+                {
+                    uint status = Convert.ToUInt32(result["ReturnValue"]);
+                    if (status != 0)
+                    {
+                        Console.Error.WriteLine("jobrun: could not start it outside the session (WMI returned " + status + ")");
+                        return ExitFailed;
+                    }
+                    Console.WriteLine(Convert.ToUInt32(result["ProcessId"]));
+                    return 0;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("jobrun: could not start it outside the session (" + e.Message + ")");
+            return ExitFailed;
+        }
+    }
+
     static int Main(string[] args)
     {
         string commandLine = ChildCommandLine();
         if (commandLine.Length == 0)
         {
-            Console.Error.WriteLine("usage: jobrun <command line> | jobrun --in-job");
+            Console.Error.WriteLine("usage: jobrun [--session] <command line> | jobrun --outside <log file> <command line> | jobrun --in-job");
             return ExitUsage;
         }
         if (commandLine == "--in-job")
         {
             return InJob();
         }
+        bool session = false;
+        if (commandLine.StartsWith("--outside ", StringComparison.Ordinal))
+        {
+            string rest;
+            string logFile = TakeToken(commandLine.Substring("--outside ".Length), out rest);
+            if (logFile.Length == 0 || rest.Length == 0)
+            {
+                Console.Error.WriteLine("usage: jobrun --outside <log file> <command line>");
+                return ExitUsage;
+            }
+            return RunOutside(logFile, rest);
+        }
+        if (commandLine.StartsWith("--session ", StringComparison.Ordinal))
+        {
+            commandLine = commandLine.Substring("--session ".Length).TrimStart(' ', '\t');
+            session = Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") != "0";
+            if (commandLine.Length == 0)
+            {
+                Console.Error.WriteLine("usage: jobrun --session <command line>");
+                return ExitUsage;
+            }
+        }
         try
         {
-            return Run(commandLine);
+            return Run(commandLine, session);
         }
         catch (Win32Exception e)
         {

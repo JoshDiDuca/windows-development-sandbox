@@ -8,7 +8,14 @@ import { mergeToolchains } from '../toolchains/setup.js';
 import { tool } from '../toolchains/tool-env.js';
 import { installedAddon } from '../setup/agent-addons.js';
 import { agents } from '../agents/agent-installer.js';
-import { agentArguments, agentShims, codexArguments, sbxAgentText, shimText } from '../agents/agent-files.js';
+import {
+  agentArguments,
+  agentShims,
+  codexArguments,
+  sbxAgentText,
+  shellShimText,
+  shimText,
+} from '../agents/agent-files.js';
 import { codexBootConfig, opencodeBootConfig, resetMachineBound, restoreLocalState } from '../agents/local-state.js';
 import { installShellPath } from '../setup/shell-path.js';
 import { linkProfileDirsAsync } from '../agents/profile-links.js';
@@ -29,7 +36,7 @@ import { loginGithub, prepareGithubFolder } from '../setup/github-token.js';
 import { applyServiceAccounts } from '../accounts/apply.js';
 import { devToolsFor } from '../devtools/registry.js';
 import { ensurePtyHostAsync } from '../sessions/pty-host.js';
-import { warmHelpers } from '../runtime/csc.js';
+import { ensureCompiledAsync, warmHelpers } from '../runtime/csc.js';
 import { trimKeptCaches } from '../toolchains/kept-caches.js';
 import { pruneToolLeftovers } from '../toolchains/leftovers.js';
 import { wanted } from '../toolchains/detect.js';
@@ -101,14 +108,14 @@ function startDaemon(env: NodeJS.ProcessEnv, secrets: SecretsFile): void {
  * `sbx-db` for terminals and `sandbox db`: this boot's Node running runtime\db.js (on the sandbox's disk, rewritten
  * each boot).
  */
-function writeDbCommand(): string {
+async function writeDbCommand(): Promise<string> {
   const dir = mkdirp(path.join(localDir, 'bin'));
   const db = path.join(path.dirname(process.argv[1]), 'db.js');
   fs.writeFileSync(
     path.join(dir, 'sbx-db.cmd'),
     '@setlocal\r\n@set AGENT_LOG_PREFIX=db\r\n@"' + process.execPath + '" "' + db + '" %*\r\n',
   );
-  writeAgentCommands(dir);
+  await writeAgentCommands(dir);
   writeDevToolCommands(dir);
   return dir;
 }
@@ -133,16 +140,26 @@ function writeDevToolCommands(dir: string): void {
 
 /**
  * `claude`, `codex` ... by name in every terminal tab, installed yet or not (the command installs the agent on first
- * use), and `sbx-agent`. Written to the sandbox's disk each boot, next to `sbx-db`.
+ * use), and `sbx-agent`. Written to the sandbox's disk each boot, next to `sbx-db`. Each one starts the agent through
+ * jobrun, so closing a terminal tab ends what the agent started (sandbox.endSessionProcesses); a Git Bash shim without
+ * extension is written beside each, because Git Bash would otherwise find the installed program first.
  */
-function writeAgentCommands(dir: string): void {
+async function writeAgentCommands(dir: string): Promise<void> {
   const install = { node: process.execPath, script: path.join(path.dirname(process.argv[1]), 'agent.js') };
+  const jobrun =
+    isWin && session.hygiene?.endSessionProcesses !== false
+      ? await ensureCompiledAsync('jobrun').catch(() => null)
+      : null;
   for (const shim of agentShims(
     toolsDir,
     session.agents ?? {},
     session.codex ? { codex: codexArguments(session.codex) } : {},
-  ))
-    fs.writeFileSync(path.join(dir, shim.command + '.cmd'), shimText(shim, install));
+  )) {
+    const wrapped = jobrun ? { ...shim, jobrun } : shim;
+    const cmdFile = path.join(dir, shim.command + '.cmd');
+    fs.writeFileSync(cmdFile, shimText(wrapped, install));
+    fs.writeFileSync(path.join(dir, shim.command), shellShimText(wrapped, cmdFile));
+  }
   fs.writeFileSync(path.join(dir, 'sbx-agent.cmd'), sbxAgentText(install));
 }
 
@@ -401,7 +418,7 @@ export class Boot {
       toolchains: () => this.toolchains(),
       dbCommands: async () => {
         if (dryRun) return;
-        this.dbBin = writeDbCommand();
+        this.dbBin = await writeDbCommand();
         await refreshShims();
       },
       allowOnly: async () => {

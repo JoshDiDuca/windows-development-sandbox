@@ -9,6 +9,9 @@
 // PTYHOST_TREE_FILE: where the program's process tree (ProcessTree: what it started, by id and start time) is kept
 // while it runs; deleted when ptyhost ends it itself. A file left behind means ptyhost did not get to: the session
 // daemon then runs --end-tree on it.
+// PTYHOST_SESSION_ID / PTYHOST_SESSION_KIND ("agent" or "shell") / PTYHOST_END_PROCESSES ("0" = off) / PTYHOST_JOBS_DIR:
+// each program run gets a job object of its own (SessionJob) that ends everything in it when ptyhost closes it after the
+// program exited (or when ptyhost itself dies): what the program started and left running ends with it.
 // Wire format, both directions: [type:1][length:4, little endian][payload]
 //   client -> host  1 HELLO   [cols:2][rows:2][flags:1][token utf8]   flags bit 0 = control-only (no output, no sizing),
 //                                                                    bit 1 = status query (answered with STATUS, then closed)
@@ -1457,15 +1460,17 @@ sealed class PseudoConsole : IDisposable
     private readonly FileStream input;
     private readonly Thread pump;
     private readonly ProcessTree tree;
+    private readonly SessionJob session;
     private readonly Log log;
     private readonly object gate = new object();
     private bool closed;
     private bool disposed;
 
-    private PseudoConsole(IntPtr handle, IntPtr process, FileStream input, Thread pump, Log log)
+    private PseudoConsole(IntPtr handle, IntPtr process, SessionJob session, FileStream input, Thread pump, Log log)
     {
         this.handle = handle;
         this.process = process;
+        this.session = session;
         this.input = input;
         this.pump = pump;
         this.log = log;
@@ -1488,12 +1493,13 @@ sealed class PseudoConsole : IDisposable
         }
         inRead.Dispose();
         outWrite.Dispose();
-        IntPtr process = Native.Spawn(commandLine, handle, log);
+        SessionJob session;
+        IntPtr process = Native.Spawn(commandLine, handle, log, out session);
         FileStream output = new FileStream(outRead, FileAccess.Read);
         Thread pump = new Thread(() => Pump(output, onOutput, log));
         pump.IsBackground = true;
         pump.Start();
-        return new PseudoConsole(handle, process, new FileStream(inWrite, FileAccess.Write), pump, log);
+        return new PseudoConsole(handle, process, session, new FileStream(inWrite, FileAccess.Write), pump, log);
     }
 
     public int WaitForExit()
@@ -1510,7 +1516,17 @@ sealed class PseudoConsole : IDisposable
         {
             log.Write("ended " + ended + " process(es) the program left running");
         }
+        CloseSessionJob();
         return (int)code;
+    }
+
+    /// <summary>Closes the session's job: the kernel ends everything of the program that is still running.</summary>
+    private void CloseSessionJob()
+    {
+        if (session != null && session.Close())
+        {
+            log.Write("session job closed");
+        }
     }
 
     public void Write(byte[] data)
@@ -1561,6 +1577,7 @@ sealed class PseudoConsole : IDisposable
     public void Dispose()
     {
         Close();
+        CloseSessionJob();
         lock (gate)
         {
             if (disposed)
@@ -1713,6 +1730,182 @@ sealed class Log
 }
 
 /// <summary>
+/// One program run's job object (PTYHOST_END_PROCESSES not "0"): the program joins it while suspended, and when ptyhost
+/// closes the last handle (after the program exited, or because ptyhost itself died) the kernel ends every process
+/// still in it: orphans, detached processes, whatever the program started. Nested inside the agents' job. The handle
+/// is never given to the program. A marker file lists the job for whoever looks after the session's processes.
+/// </summary>
+sealed class SessionJob
+{
+    private const int ExtendedLimitInformation = 9;
+    private const uint LimitKillOnJobClose = 0x00002000;
+    private const uint MoveReplaceExisting = 0x1;
+    private const uint MoveWriteThrough = 0x8;
+    private const string JobPrefix = "Local\\AgentSandboxSession-";
+    private const string AgentJobTestPrefix = "Local\\AgentSandboxAgentsJobTest";
+    private static readonly Regex SafeId = new Regex("^[A-Za-z0-9_-]{1,64}$");
+
+    private static class NativeMethods
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref Native.JobExtendedLimit info, int length);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool MoveFileExW(string existing, string replacement, uint flags);
+
+        [DllImport("kernel32.dll")]
+        public static extern int GetCurrentProcessId();
+
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr handle);
+    }
+
+    private readonly string name;
+    private readonly string id;
+    private readonly string markerFile;
+    private IntPtr handle;
+
+    private SessionJob(IntPtr handle, string name, string id, string markerFile)
+    {
+        this.handle = handle;
+        this.name = name;
+        this.id = id;
+        this.markerFile = markerFile;
+    }
+
+    /// <summary>The job, or null when this is switched off or it cannot be made (logged; the process tree still works).</summary>
+    public static SessionJob Create(Log log)
+    {
+        if (Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") == "0")
+        {
+            return null;
+        }
+        string id = Environment.GetEnvironmentVariable("PTYHOST_SESSION_ID");
+        if (string.IsNullOrEmpty(id) || !SafeId.IsMatch(id))
+        {
+            id = Guid.NewGuid().ToString("N").Substring(0, 12);
+        }
+        string test = Environment.GetEnvironmentVariable("PTYHOST_JOB_NAME");
+        string name = !string.IsNullOrEmpty(test) && test.StartsWith(AgentJobTestPrefix, StringComparison.Ordinal)
+            ? test + "-Session-" + id
+            : JobPrefix + id;
+        IntPtr job = NativeMethods.CreateJobObjectW(IntPtr.Zero, name);
+        if (job == IntPtr.Zero)
+        {
+            Failed(log, "CreateJobObject", Marshal.GetLastWin32Error());
+            return null;
+        }
+        Native.JobExtendedLimit info = new Native.JobExtendedLimit();
+        info.BasicLimitInformation.LimitFlags = LimitKillOnJobClose;
+        if (!NativeMethods.SetInformationJobObject(job, ExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(Native.JobExtendedLimit))))
+        {
+            Failed(log, "SetInformationJobObject", Marshal.GetLastWin32Error());
+            NativeMethods.CloseHandle(job);
+            return null;
+        }
+        string dir = Environment.GetEnvironmentVariable("PTYHOST_JOBS_DIR");
+        if (string.IsNullOrEmpty(dir))
+        {
+            dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AgentSandboxDaemon", "jobs");
+        }
+        return new SessionJob(job, name, id, Path.Combine(dir, id + ".json"));
+    }
+
+    private static void Failed(Log log, string step, int error)
+    {
+        log.Write("session job: " + step + " failed (" + error + "); what the program starts is ended by the process tree instead");
+    }
+
+    /// <summary>Puts the (suspended) program in the job; false (job closed) when that fails.</summary>
+    public bool Assign(IntPtr process, Log log)
+    {
+        if (NativeMethods.AssignProcessToJobObject(handle, process))
+        {
+            return true;
+        }
+        Failed(log, "AssignProcessToJobObject", Marshal.GetLastWin32Error());
+        NativeMethods.CloseHandle(handle);
+        handle = IntPtr.Zero;
+        return false;
+    }
+
+    private static long StartTime(IntPtr process)
+    {
+        long creation;
+        long exit;
+        long kernel;
+        long user;
+        return NativeMethods.GetProcessTimes(process, out creation, out exit, out kernel, out user) ? creation : 0;
+    }
+
+    /// <summary>
+    /// Lists the job: {"job":..,"kind":"agent|shell","session":..,"owner":{"pid","start"},"root":{"pid","start"}}, start
+    /// times as FILETIME strings. Written aside and moved over, like the process tree's record.
+    /// </summary>
+    public void WriteMarker(IntPtr program, int programId, Log log)
+    {
+        string kind = Environment.GetEnvironmentVariable("PTYHOST_SESSION_KIND") == "shell" ? "shell" : "agent";
+        string json = "{\"job\":\"" + name.Replace("\\", "\\\\") + "\",\"kind\":\"" + kind + "\",\"session\":\"" + id + "\",\"owner\":{\"pid\":" +
+            NativeMethods.GetCurrentProcessId() + ",\"start\":\"" + StartTime(NativeMethods.GetCurrentProcess()) +
+            "\"},\"root\":{\"pid\":" + programId + ",\"start\":\"" + StartTime(program) + "\"}}";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(markerFile));
+            string temp = markerFile + ".tmp";
+            File.WriteAllText(temp, json);
+            NativeMethods.MoveFileExW(temp, markerFile, MoveReplaceExisting | MoveWriteThrough);
+        }
+        catch (IOException e)
+        {
+            log.Write("session job: the marker could not be written (" + e.Message + ")");
+        }
+        catch (UnauthorizedAccessException e)
+        {
+            log.Write("session job: the marker could not be written (" + e.Message + ")");
+        }
+    }
+
+    /// <summary>Deletes the marker, then closes the handle: the kernel ends what is left. False when already closed.</summary>
+    public bool Close()
+    {
+        lock (this)
+        {
+            if (handle == IntPtr.Zero)
+            {
+                return false;
+            }
+            try
+            {
+                File.Delete(markerFile);
+            }
+            catch (IOException)
+            {
+                // A stale marker is removed by whoever scans the folder (its job no longer exists).
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Same.
+            }
+            NativeMethods.CloseHandle(handle);
+            handle = IntPtr.Zero;
+            return true;
+        }
+    }
+}
+
+/// <summary>
 /// The pseudo console: the newer conpty.dll (+ OpenConsole.exe next to it) when PTYHOST_CONPTY names one, else the one
 /// built into Windows. Windows 10/11 before 24H2 ship a ConPTY that re-renders the screen instead of passing the
 /// program's output through, which garbles wide characters after a resize and loses mouse input and scrollback.
@@ -1772,7 +1965,7 @@ static class Native
 
     // JOBOBJECT_BASIC_LIMIT_INFORMATION, IO_COUNTERS and JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
     [StructLayout(LayoutKind.Sequential)]
-    private struct JobBasicLimit
+    public struct JobBasicLimit
     {
         public long PerProcessUserTimeLimit;
         public long PerJobUserTimeLimit;
@@ -1786,7 +1979,7 @@ static class Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct IoCounters
+    public struct IoCounters
     {
         public ulong ReadOperationCount;
         public ulong WriteOperationCount;
@@ -1812,7 +2005,7 @@ static class Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct JobExtendedLimit
+    public struct JobExtendedLimit
     {
         public JobBasicLimit BasicLimitInformation;
         public IoCounters IoInfo;
@@ -2039,8 +2232,9 @@ static class Native
     }
 
     /// <summary>Starts `commandLine` attached to the pseudo console. Null std handles: never leak our own stdio into the child.</summary>
-    public static IntPtr Spawn(string commandLine, IntPtr pseudoConsole, Log log)
+    public static IntPtr Spawn(string commandLine, IntPtr pseudoConsole, Log log, out SessionJob session)
     {
+        session = null;
         IntPtr job = AgentJob(log);
         IntPtr size = IntPtr.Zero;
         NativeMethods.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
@@ -2054,18 +2248,31 @@ static class Native
             info.StartupInfo.dwFlags = UseStdHandles;
             info.lpAttributeList = attributes;
             ProcessInformation pi;
-            if (!NativeMethods.CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, ExtendedStartupInfoPresent | (job != IntPtr.Zero ? CreateSuspended : 0), IntPtr.Zero, null, ref info, out pi))
+            if (!NativeMethods.CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, ExtendedStartupInfoPresent | CreateSuspended, IntPtr.Zero, null, ref info, out pi))
             {
                 throw new IOException("CreateProcess failed (" + Marshal.GetLastWin32Error() + "): " + commandLine);
             }
-            if (job != IntPtr.Zero)
+            // Suspended until it is in its jobs, so nothing it starts can be outside them. The agents' job first: a
+            // process cannot join a parent job once it is in a child, and the session's job nests inside it.
+            if (job != IntPtr.Zero && !NativeMethods.AssignProcessToJobObject(job, pi.hProcess))
             {
-                // Suspended until it is in the job, so nothing it starts can be outside.
-                if (!NativeMethods.AssignProcessToJobObject(job, pi.hProcess))
+                log.Write("agent job: could not add the agent (" + Marshal.GetLastWin32Error() + "); it runs without the memory limit");
+            }
+            try
+            {
+                session = SessionJob.Create(log);
+                if (session != null && !session.Assign(pi.hProcess, log))
                 {
-                    log.Write("agent job: could not add the agent (" + Marshal.GetLastWin32Error() + "); it runs without the memory limit");
+                    session = null;
                 }
+            }
+            finally
+            {
                 NativeMethods.ResumeThread(pi.hThread);
+            }
+            if (session != null)
+            {
+                session.WriteMarker(pi.hProcess, pi.dwProcessId, log);
             }
             NativeMethods.CloseHandle(pi.hThread);
             return pi.hProcess;

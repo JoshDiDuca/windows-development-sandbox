@@ -50,6 +50,8 @@ export interface PtyHostOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   id: string;
+  /** A shell is the user's: only the session's end ends what it started. */
+  kind: 'agent' | 'shell';
   remote: boolean;
 }
 
@@ -66,7 +68,10 @@ const conptyDll = (): string | null => {
     : null;
 };
 
-/** Starts ptyhost detached, so closing a terminal tab never kills the agent; only the agent exiting ends it. */
+/**
+ * Starts ptyhost detached, so closing a terminal tab never kills the agent; when the agent exits, ptyhost closes the
+ * session's job and everything it started ends.
+ */
 export function startPtyHost(o: PtyHostOptions): ChildProcess {
   fs.mkdirSync(run.treesDir, { recursive: true });
   const env: NodeJS.ProcessEnv = {
@@ -74,6 +79,9 @@ export function startPtyHost(o: PtyHostOptions): ChildProcess {
     PTYHOST_BIND: o.remote ? 'any' : 'loopback',
     PTYHOST_TREE_FILE: run.treeFile(o.id),
     PTYHOST_NOTICE_FILE: run.noticeFile,
+    PTYHOST_SESSION_ID: o.id,
+    PTYHOST_SESSION_KIND: o.kind,
+    PTYHOST_END_PROCESSES: session.hygiene?.endSessionProcesses === false ? '0' : '1',
   };
   delete env.PTYHOST_CONPTY;
   const dll = conptyDll();

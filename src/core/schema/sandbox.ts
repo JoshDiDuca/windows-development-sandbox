@@ -83,6 +83,36 @@ export const SandboxSchema = z.strictObject({
     .describe(
       'When the sandbox (or this PC) runs low on memory, slow builds down in steps, like a PC that gets slower instead of failing: build programs get lower CPU and memory priority, then less CPU, then compilers take turns (the waiting ones briefly suspended and trimmed to the paging file). Nothing is stopped or killed, and the agents themselves are never touched. A memory gate also holds new compilers and linkers for a moment when the memory of the build programs grows faster than 4 GB in 3 seconds (3 GB with vGPU), and lets them go one at a time. Yours only: a project file cannot change it.',
     ),
+  endSessionProcesses: z
+    .boolean()
+    .describe(
+      "When a session ends or its terminal is closed, everything it started ends too (background programs, servers, orphaned shells): each session's programs live in a Windows job that the kernel closes with it. Databases started with sbx-db keep running. Yours only: a project file cannot change it.",
+    ),
+  strayProcessMinutes: z
+    .union([z.literal('off'), z.number().int().min(5).max(1440)])
+    .describe(
+      'Minutes after which a program an agent left behind, whose parent is gone and that has done nothing, is ended (it is never one that works, listens on a port or shows a window). 5-1440, or "off". Yours only: a project file cannot change it.',
+    ),
+  idleProcessNoticeMinutes: z
+    .union([z.literal('off'), z.number().int().min(30).max(10080)])
+    .describe(
+      'Minutes of doing nothing after which the agent is told about a program it started (it is only told, never ended). 30-10080, or "off". Yours only: a project file cannot change it.',
+    ),
+  diskWarnGb: z
+    .union([z.literal('off'), z.number().int().min(1).max(100)])
+    .describe(
+      'Agents are warned when the sandbox\'s own disk (C:) has less than this many GB free. 1-100, or "off". Yours only: a project file cannot change it.',
+    ),
+  diskCleanGb: z
+    .union([z.literal('off'), z.number().int().min(1).max(100)])
+    .describe(
+      'Below this many GB free on C:, old temp files, crash dumps and download caches are cleaned (never project or build folders). 1-100, or "off"; at most sandbox.diskWarnGb. Yours only: a project file cannot change it.',
+    ),
+  keepAgentsInProjects: z
+    .boolean()
+    .describe(
+      "Claude's Write and Edit tools only write in project folders, C:\\AgentData, the temp folder and C:\\nvm\\work (the sandbox's own disk is small and lost when it closes). Yours only: a project file cannot change it.",
+    ),
   vGpu: z
     .boolean()
     .describe(

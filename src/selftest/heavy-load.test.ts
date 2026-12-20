@@ -6,6 +6,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DEFAULTS } from '../core/config/index.js';
 import { isWin } from '../core/util/index.js';
+import { robocopyAsync } from '../guest/runtime/process.js';
+import { MAX_UNSAVED_MS, shouldSave } from '../guest/setup/save-schedule.js';
 import { hostToolsSources } from '../host/native.js';
 import { SYSTEM } from '../shared/system.js';
 import { GuestRequestSchema, PressureStatusSchema } from '../shared/channel/index.js';
@@ -1224,6 +1226,52 @@ export const heavyLoadSuite: Suite = {
       "the report has the freeze, the meanings, this PC's memory, dumps and vGPU; a repeated event is shown once",
       report,
     );
+
+    t.section('when claude-mem is saved');
+    {
+      const MIN = 60 * 1000;
+      const idle = { saved: 'a', seen: 'a', savedAt: 0 };
+      t.check(!shouldSave(idle, 'a', 99 * MIN, false), 'nothing changed since the save: not saved, however old');
+      t.check(
+        !shouldSave({ ...idle, seen: 'a' }, 'b', 2 * MIN, false),
+        'changed for the first time: not saved yet (the writer may still be busy)',
+      );
+      t.check(shouldSave({ ...idle, seen: 'b' }, 'b', 4 * MIN, false), 'the same changed print twice: quiet, saved');
+      t.check(
+        !shouldSave({ ...idle, seen: 'b' }, 'c', MAX_UNSAVED_MS - MIN, false) &&
+          shouldSave({ ...idle, seen: 'b' }, 'c', MAX_UNSAVED_MS, false),
+        'changing at every look: saved when the last save is 10 minutes old',
+      );
+      t.check(shouldSave({ ...idle, seen: 'b' }, 'c', MIN, true), 'forced (session end, shutdown): saved at once');
+      t.check(!shouldSave(idle, 'a', MIN, true), 'forced but unchanged since the save: not saved');
+      t.check(
+        !shouldSave({ saved: null, seen: null, savedAt: 0 }, 'x', MIN, false) &&
+          shouldSave({ saved: null, seen: null, savedAt: 0 }, 'x', MIN, true),
+        'never saved: the first look waits, a forced save goes',
+      );
+    }
+
+    t.section('robocopy mirrors but leaves excluded files alone');
+    if (!isWin) t.check(true, 'skipped: robocopy is Windows only');
+    else {
+      const source = t.at('mirror-exclude', 'source');
+      const target = t.at('mirror-exclude', 'target');
+      fs.mkdirSync(path.join(source, 'sub'), { recursive: true });
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(path.join(source, 'keep.txt'), 'new');
+      fs.writeFileSync(path.join(source, 'sub', 'inner.txt'), 'inner');
+      fs.writeFileSync(path.join(source, 'skip.db'), 'source database');
+      fs.writeFileSync(path.join(target, 'extra.txt'), 'old');
+      fs.writeFileSync(path.join(target, 'extra.db'), 'kept database');
+      await robocopyAsync(source, target, { mirror: true, exclude: ['*.db'], threads: 2 });
+      t.check(
+        !fs.existsSync(path.join(target, 'extra.txt')) &&
+          fs.readFileSync(path.join(target, 'extra.db'), 'utf8') === 'kept database' &&
+          !fs.existsSync(path.join(target, 'skip.db')) &&
+          fs.readFileSync(path.join(target, 'sub', 'inner.txt'), 'utf8') === 'inner',
+        'a mirror purges extra.txt, keeps the excluded extra.db and does not copy skip.db',
+      );
+    }
 
     t.section('the C# helpers compile (C# 5, the csc that ships with Windows)');
     if (!isWin || !fs.existsSync(SYSTEM.csc())) {

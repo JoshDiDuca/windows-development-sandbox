@@ -51,7 +51,7 @@ Settings > General.
 | `sandbox.engine`                               | **(Alpha)** `"windows-sandbox"` (default) or `"hcs"` (see [the HCS engine](#the-hcs-engine-alpha))                                                                      |
 | `harnesses`                                    | the agents and how they are installed ([agent settings](#agent-settings))                                                                                               |
 
-Settings for one toolchain (MSVC, Unreal, Rust, Mesa, CLI tools, the game and mobile ones) are in
+Settings for one toolchain (MSVC, Unreal, Rust, Mesa, CLI tools, and the game ones) are in
 [toolchains](toolchains.md).
 
 Many settings are **yours only**: a project's `.sandbox-config.json` cannot set them. These include storage, sharing,

@@ -11,7 +11,7 @@ import { auditView } from '../../app/features/audit/index.js';
 import { projectsView } from '../../app/features/projects/index.js';
 import { sandboxView } from '../../app/features/sandbox/index.js';
 import { sessionsView } from '../../app/features/sessions/index.js';
-import { storageView } from '../../app/features/storage/index.js';
+import { buildDiskView, storageView } from '../../app/features/storage/index.js';
 import { settingsView } from '../../app/features/settings/index.js';
 import { engineView } from '../../app/features/engine/index.js';
 import { updatesView } from '../../app/features/updates/index.js';
@@ -43,6 +43,7 @@ export const MENU_VIEWS: readonly MenuViewPlace[] = [
   { view: healthView, section: 'Maintenance' },
   { view: dataView, section: 'Maintenance' },
   { view: storageView, section: 'Maintenance' },
+  { view: buildDiskView, section: 'Maintenance' },
   { view: logsView, section: 'Maintenance' },
   { view: auditView, section: 'Maintenance' },
   { view: updatesView, section: 'Maintenance' },

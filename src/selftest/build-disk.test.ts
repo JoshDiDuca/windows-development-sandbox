@@ -1,0 +1,203 @@
+// The build disk's PC side (docs/design/build-disk-2026-12.md, section 5): the PC never opens the image and only
+// deletes it on a reset; a project file cannot turn it on; the limits hold; a link under the storage root is refused.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { DEFAULTS } from '../core/config/index.js';
+import { BuildDiskSchema, buildDiskFolderProblem } from '../core/schema/build-disk.js';
+import type { Config } from '../core/types.js';
+import { generateSandbox } from '../host/launch/index.js';
+import { buildDiskPaths, maxImageBytes, prepareBuildDisk, resetBuildDisk } from '../host/storage/index.js';
+import { BUILD_DISK_IMAGES_GUEST } from '../shared/paths/index.js';
+import { SYSTEM } from '../shared/system.js';
+import type { Suite } from './support/suite.js';
+
+const GIB = 1024 ** 3;
+const ON = { ...DEFAULTS.storage.buildDisk, enabled: true, maxGb: 16 };
+const roomy = { freeBytes: (): number => 500 * GIB };
+
+export const buildDiskSuite: Suite = {
+  name: 'build-disk',
+  title: 'build disk: host safety and settings',
+  run: async (t, f) => {
+    t.section('settings');
+    t.equal(DEFAULTS.storage.buildDisk.enabled, false, 'off by default');
+    t.check(BuildDiskSchema.safeParse(DEFAULTS.storage.buildDisk).success, 'the defaults are valid');
+    t.check(!BuildDiskSchema.safeParse({ ...ON, maxGb: 8 }).success, 'maxGb has a floor (16)');
+    t.check(!BuildDiskSchema.safeParse({ ...ON, maxGb: 4096 }).success, 'maxGb has a ceiling (2048)');
+    t.check(!BuildDiskSchema.safeParse({ ...ON, minFreeGb: 1 }).success, 'minFreeGb has a floor (5)');
+    for (const bad of ['.git', 'Source', 'content', 'Config\\x', '..\\x', 'a\\..\\b', 'C:\\x', 'a/b', 'x.', '']) {
+      t.check(buildDiskFolderProblem(bad) !== null, 'refused as an extra folder: "' + bad + '"');
+    }
+    for (const good of ['node_modules', 'obj', 'target\\debug', 'a.b-c_d']) {
+      t.equal(buildDiskFolderProblem(good), null, 'accepted as an extra folder: "' + good + '"');
+    }
+
+    t.section('a project file cannot set it');
+    const dirC = t.dir('work-bd');
+    f.writeLocal(dirC, { storage: { buildDisk: { enabled: true } } });
+    await t.throws(
+      () => f.run({ cwd: dirC, trustConfig: true }),
+      'storage is not allowed',
+      'a .sandbox-config.json with storage.buildDisk is refused',
+    );
+
+    t.section('prepareBuildDisk: what the PC checks');
+    const fresh = (name: string): { root: string; folder: string; image: string } => {
+      const root = t.dir(name);
+      return { root, ...buildDiskPaths(root) };
+    };
+    t.equal(
+      prepareBuildDisk({ ...ON, enabled: false }, t.dir('off'), roomy),
+      { mapping: null, note: null },
+      'off: nothing',
+    );
+    t.check(!fs.existsSync(path.join(t.at('off'), 'build-disk')), 'off: no folder is made');
+
+    const ok = fresh('ok');
+    const plan = prepareBuildDisk(ON, ok.root, roomy);
+    t.equal(
+      plan.mapping,
+      { host: ok.folder, guest: BUILD_DISK_IMAGES_GUEST, readOnly: false },
+      'on: the folder is mapped read-write at C:\\AgentBuildDisk',
+    );
+    t.check(fs.statSync(ok.folder).isDirectory(), 'the folder was made');
+
+    const kept = (p: ReturnType<typeof fresh>, why: string): void => {
+      t.check(fs.existsSync(p.image) || fs.existsSync(p.folder), why + ': nothing was deleted');
+    };
+
+    const extra = fresh('extra');
+    fs.mkdirSync(extra.folder);
+    fs.writeFileSync(path.join(extra.folder, 'build.disk'), 'x');
+    fs.writeFileSync(path.join(extra.folder, 'notes.txt'), 'x');
+    const extraPlan = prepareBuildDisk(ON, extra.root, roomy);
+    t.equal(extraPlan.mapping, null, 'an extra entry: not mapped');
+    t.includes(extraPlan.note ?? '', 'unexpected files', 'an extra entry: says why');
+    kept(extra, 'an extra entry');
+    t.check(fs.existsSync(extra.image), 'an extra entry: the image is still there');
+
+    const dirImage = fresh('dir-image');
+    fs.mkdirSync(dirImage.image, { recursive: true });
+    t.equal(prepareBuildDisk(ON, dirImage.root, roomy).mapping, null, 'a folder named build.disk: not mapped');
+
+    const big = fresh('big');
+    fs.mkdirSync(big.folder);
+    fs.writeFileSync(big.image, '');
+    fs.truncateSync(big.image, maxImageBytes(ON.maxGb) + 1);
+    const bigPlan = prepareBuildDisk(ON, big.root, roomy);
+    t.equal(bigPlan.mapping, null, 'an oversized image: not mapped');
+    t.check(
+      fs.statSync(big.image).size === maxImageBytes(ON.maxGb) + 1,
+      'an oversized image: left alone, never deleted',
+    );
+
+    const low = fresh('low');
+    const lowPlan = prepareBuildDisk(ON, low.root, { freeBytes: () => 10 * GIB });
+    t.equal(lowPlan.mapping, null, 'low free space (under minFreeGb): not mapped');
+    t.equal(prepareBuildDisk(ON, low.root, { freeBytes: () => null }).mapping, null, 'unknown free space: not mapped');
+    t.check(
+      prepareBuildDisk(ON, low.root, { freeBytes: () => ON.minFreeGb * GIB }).mapping !== null,
+      'exactly minFreeGb free is enough',
+    );
+
+    const inUse = fresh('in-use');
+    fs.mkdirSync(inUse.folder);
+    fs.writeFileSync(inUse.image, 'image');
+    const fd = fs.openSync(inUse.image, 'r');
+    try {
+      t.check(
+        prepareBuildDisk(ON, inUse.root, roomy).mapping !== null,
+        'an image held open by something else is still mapped',
+      );
+    } finally {
+      fs.closeSync(fd);
+    }
+    t.check(fs.existsSync(inUse.image), 'in use: never deleted');
+
+    // A junction in place of the folder (made on the local disk: mapped folders cannot hold links).
+    const linked = fresh('linked');
+    const target = t.dir('link-target');
+    fs.writeFileSync(path.join(target, 'precious.txt'), 'mine');
+    const mk = spawnSync(SYSTEM.cmd(), ['/c', 'mklink', '/J', linked.folder, target], { encoding: 'utf8' });
+    if (mk.status === 0) {
+      t.equal(prepareBuildDisk(ON, linked.root, roomy).mapping, null, 'a junction as the folder: not mapped');
+      await t.throws(() => resetBuildDisk(linked.root, () => false), 'link', 'a junction as the folder: reset refuses');
+      t.check(fs.existsSync(path.join(target, 'precious.txt')), 'the junction target is untouched');
+    } else t.skip('a junction could not be made here');
+
+    t.section('reset');
+    const reset = fresh('reset');
+    fs.mkdirSync(reset.folder);
+    fs.writeFileSync(reset.image, 'image');
+    fs.writeFileSync(path.join(reset.root, 'other.txt'), 'keep');
+    await t.throws(
+      () => resetBuildDisk(reset.root, () => true),
+      'sandbox is running',
+      'reset refuses while a sandbox runs',
+    );
+    t.check(fs.existsSync(reset.image), 'reset while running: the image stays');
+    const done = resetBuildDisk(reset.root, () => false);
+    t.equal([done.removed, done.bytes], [1, 5], 'reset removes the image and counts it');
+    t.check(
+      !fs.existsSync(reset.image) && fs.existsSync(path.join(reset.root, 'other.txt')),
+      'only the build disk folder content went',
+    );
+    t.equal(
+      resetBuildDisk(fresh('none').root, () => false),
+      { removed: 0, bytes: 0 },
+      'no folder: nothing to do',
+    );
+
+    t.section('the launch');
+    const launchRoot = async (cfg: Config): Promise<ReturnType<typeof generateSandbox>> => {
+      const run = await f.run({}, cfg);
+      return generateSandbox({
+        packageRoot: t.packageRoot,
+        run,
+        harnessArgs: [],
+        probe: f.probe,
+        buildDiskProbes: roomy,
+      });
+    };
+    const off = await launchRoot(f.makeConfig());
+    t.excludes(fs.readFileSync(off.wsbPath, 'utf8'), 'AgentBuildDisk', 'off: the .wsb has no build disk folder');
+    t.excludes(
+      fs.readFileSync(path.join(off.launchPath, 'session.json'), 'utf8'),
+      'buildDisk',
+      'off: session.json has no buildDisk',
+    );
+    const onCfg = f.makeConfig();
+    onCfg.storage.buildDisk = { ...ON, folders: ['node_modules'] };
+    const on = await launchRoot(onCfg);
+    const wsb = fs.readFileSync(on.wsbPath, 'utf8');
+    t.includes(wsb, '<SandboxFolder>C:\\AgentBuildDisk</SandboxFolder>', 'on: the .wsb maps C:\\AgentBuildDisk');
+    t.check(
+      on.mappings.filter((m) => m.guest === BUILD_DISK_IMAGES_GUEST && !m.readOnly).length === 1,
+      'on: one read-write mapping of it',
+    );
+    const session = JSON.parse(fs.readFileSync(path.join(on.launchPath, 'session.json'), 'utf8')) as {
+      buildDisk?: unknown;
+    };
+    t.equal(
+      session.buildDisk,
+      { maxGb: 16, minFreeGb: 30, folders: ['node_modules'], copyBinaries: true },
+      'on: session.json carries only the limits, folders and copyBinaries',
+    );
+
+    t.section('the PC never opens the image');
+    const dir = path.join(t.packageRoot, 'src', 'host', 'storage', 'build-disk');
+    if (fs.existsSync(dir)) {
+      const banned =
+        /child_process|\bspawn|\bexec(Sync|File)?\b|openSync|readFileSync|readFile\b|createReadStream|createWriteStream|writeFile|copyFile|\brename|\bopen\(|\.ps1|virtdisk/;
+      for (const name of fs.readdirSync(dir)) {
+        const code = fs
+          .readFileSync(path.join(dir, name), 'utf8')
+          .split('\n')
+          .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+          .join('\n');
+        t.check(!banned.test(code), 'build-disk/' + name + ' never opens, reads, copies or runs anything on the image');
+      }
+    } else t.skip('the source folder is not next to the build (no source scan)');
+  },
+};

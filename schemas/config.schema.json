@@ -312,6 +312,40 @@
           "maximum": 4096,
           "description": "(beta) Largest size, in GB, the disk image of storage.contained may grow to."
         },
+        "buildDisk": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Keep build outputs (Unreal Intermediate and Binaries, Rust targets) on a disk image the sandbox mounts as a local drive, instead of writing them through the shared project folder. Faster, and it survives the sandbox. The outputs are then not in the project folder on this PC (see copyBinaries). Yours only: a project file (.sandbox-config.json) cannot set it."
+            },
+            "maxGb": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 2048,
+              "description": "Size of the build disk in GB. The file on this PC grows up to this as it fills. Changing it needs \"sandbox build-disk reset\"."
+            },
+            "minFreeGb": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 500,
+              "description": "The build disk is not made or used when this PC's drive has less free space than this many GB."
+            },
+            "folders": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Extra folder names (relative, in the project root) to keep on the build disk, for example \"node_modules\" or \"obj\". Each is used in every project where it exists."
+            },
+            "copyBinaries": {
+              "type": "boolean",
+              "description": "After a build in the sandbox, copy the Unreal Binaries folder back into the project folder so the editor on this PC finds them. Only used when the build disk is on."
+            }
+          },
+          "additionalProperties": false
+        },
         "warnDataGb": {
           "type": "number",
           "minimum": 0,

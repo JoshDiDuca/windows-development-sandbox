@@ -240,6 +240,17 @@ export const VpnStatusSchema = z.object({
   updatedAt: TimeSchema,
 });
 
+/** The guest writes run/build-disk.json: how the build disk is doing (validated and capped on the host). */
+export const BuildDiskStatusSchema = z.object({
+  state: z.enum(['ready', 'preparing', 'off', 'failed']),
+  message: Text(200),
+  sizeGb: z.number().min(0).max(1e6),
+  usedGb: z.number().min(0).max(1e6),
+  /** How many folders are redirected onto the disk. */
+  bound: z.number().int().min(0).max(100000),
+});
+
+export type BuildDiskStatus = z.output<typeof BuildDiskStatusSchema>;
 export type VpnStatus = z.output<typeof VpnStatusSchema>;
 export type ProjectSpec = z.output<typeof ProjectSpecSchema>;
 export type ProjectStatus = z.output<typeof ProjectStatusSchema>;

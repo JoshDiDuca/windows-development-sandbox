@@ -59,6 +59,11 @@ export const SandboxStatusSchema = z.object({
     .object({ text: z.string().describe('Memory protection is off (sandbox.pressureResponse)') })
     .optional()
     .describe('Memory protection is off'),
+  /** The build disk (storage.buildDisk) when it is on or a file of it is left: one line for the status. */
+  buildDisk: z
+    .object({ text: z.string().describe('Its state in a line'), warn: z.boolean().describe('It needs a look') })
+    .optional()
+    .describe('The build disk'),
   /** How the last sandbox ended and why (it is not running now). */
   lastEnd: z
     .object({
@@ -124,6 +129,7 @@ export const sandboxStatus = defineQuery({
         projects: o.projects,
         otherSessions: o.otherSessions,
         repoGuard: o.repoGuard,
+        ...(o.buildDisk ? { buildDisk: o.buildDisk } : {}),
         ...(o.lastEnd ? { lastEnd: o.lastEnd } : {}),
         ...(o.leftover ? { leftover: o.leftover } : {}),
       };
@@ -272,6 +278,14 @@ function facts(o: SandboxStatus): Fact[] {
       : []),
     ...(o.memoryProtection
       ? [fact('memory', 'Memory', o.memoryProtection.text, { tone: 'warn', valueKind: 'sentence' })]
+      : []),
+    ...(o.buildDisk
+      ? [
+          fact('buildDisk', 'Build disk', o.buildDisk.text, {
+            valueKind: 'sentence',
+            ...(o.buildDisk.warn ? { tone: 'warn' as const } : {}),
+          }),
+        ]
       : []),
     ...(o.leftover ? [fact('leftover', 'Windows Sandbox', o.leftover.text, { tone: 'warn' })] : []),
     ...(o.lastEnd

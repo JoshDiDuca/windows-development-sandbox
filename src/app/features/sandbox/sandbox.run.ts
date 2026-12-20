@@ -19,6 +19,9 @@ import { requireOnPc, requireRunning } from '../../../cli/commands/context.js';
 import { hereDir } from '../../../cli/commands/projects/here.js';
 import { lookAtSandbox, useSharedSandbox, type SandboxView } from '../../../cli/commands/shared-use.js';
 import { SandboxService } from '../../../cli/services/index.js';
+import { buildDiskImageBytes } from '../../../host/storage/index.js';
+import { RunDir } from '../../../shared/channel/index.js';
+import { buildDiskLine } from '../storage/storage.def.js';
 import { implement, typedConfirm } from '../../context.js';
 import { cancelled } from '../../kernel/index.js';
 import {
@@ -30,6 +33,20 @@ import {
   vmDumps,
   type SandboxStatus,
 } from './sandbox.def.js';
+
+/** The build disk's status row: only when it is on or its file is left behind (the sandbox's word is validated). */
+function buildDiskRow(view: SandboxView, running: boolean): SandboxStatus['buildDisk'] {
+  const { config } = view.ctx.loaded;
+  const b = config.storage.buildDisk;
+  const imageBytes = buildDiskImageBytes(view.ctx.storageRoot);
+  if (!b.enabled && imageBytes === null) return undefined;
+  const said = running ? new RunDir(view.ctx.dataPath).readBuildDiskStatus() : null;
+  const guest = said ? { ...said, message: safeText(said.message) } : null;
+  return {
+    text: buildDiskLine({ enabled: b.enabled, maxGb: b.maxGb, imageBytes, guest }),
+    warn: guest?.state === 'failed',
+  };
+}
 
 /** Another user's sandbox that is not shared: whose it is, and nothing else. */
 function limitedStatus(view: SandboxView, folder: string): SandboxStatus {
@@ -59,7 +76,9 @@ export const sandboxStatusRun = implement(sandboxStatus, async (asked) => {
   const { storageRoot, dataPath } = view.ctx;
   const lastEnd = readLastEnd(() => new LifeRecord(storageRoot, dataPath).read(), dataPath, report.sandbox.running);
   const leftover = report.sandbox.running ? judgeSandbox(await readSandboxFacts(storageRoot, dataPath, false)) : null;
+  const buildDisk = buildDiskRow(view, report.sandbox.running);
   return {
+    ...(buildDisk ? { buildDisk } : {}),
     ...(lastEnd ? { lastEnd } : {}),
     ...(leftover?.state === 'leftover' ? { leftover: { text: leftover.why } } : {}),
     ...(view.line ? { shared: { line: view.line, limited: false, startedBy: view.ctx.borrowed?.user ?? null } } : {}),

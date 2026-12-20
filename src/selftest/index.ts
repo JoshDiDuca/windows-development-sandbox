@@ -57,6 +57,7 @@ import { detectSuite } from './detect.test.js';
 import { generateSuite } from './generate.test.js';
 import { engineSuite } from './engine.test.js';
 import { containedSuite } from './contained.test.js';
+import { buildDiskSuite } from './build-disk.test.js';
 import { storageHelperSuite } from './storage-helper.test.js';
 import { hcsSuite } from './hcs.test.js';
 import { liveFoldersSuite } from './live-folders.test.js';
@@ -120,6 +121,7 @@ export const SUITES: Suite[] = [
   generateSuite,
   engineSuite,
   containedSuite,
+  buildDiskSuite,
   storageHelperSuite,
   hcsSuite,
   liveFoldersSuite,

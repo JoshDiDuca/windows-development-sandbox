@@ -407,6 +407,19 @@ const COMMAND_LIST = [
     json,
   },
   {
+    name: 'build-disk',
+    summary: 'the disk image that keeps build outputs off the shared project folder: its size, or delete it',
+    group: 'Data',
+    examples: [
+      'sandbox build-disk                 is it on, how big is it',
+      'sandbox build-disk reset           delete the file: builds start from scratch (asks first)',
+    ],
+    args: [{ name: 'action', description: 'status or reset', required: false, choices: ['status', 'reset'] }],
+    options: [bool('--yes', 'do not ask before deleting', { short: '-y', noMenu: true })],
+    json,
+  },
+
+  {
     name: 'unreal',
     summary:
       "Unreal Engine: the sandbox's engines, this PC's engines and assets, register an engine folder, open the launcher",

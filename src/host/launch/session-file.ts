@@ -12,7 +12,7 @@ import type {
 } from '../../core/types.js';
 import { clipboardLine, type ClipboardPlan } from '../../core/clipboard.js';
 import { resolveToolchains } from '../../core/detect/index.js';
-import { hubName, PROJECTS_GUEST, substDrives } from '../../shared/paths/index.js';
+import { BUILD_DISK_IMAGES_GUEST, hubName, PROJECTS_GUEST, substDrives } from '../../shared/paths/index.js';
 import { hostClaudeDir } from '../profile/index.js';
 import type { BootProjects } from './boot-projects.js';
 import { databaseCatalog } from './database-plan.js';
@@ -31,6 +31,18 @@ export interface SessionParts {
   readonly memoryMb: number;
   /** What sandbox.clipboard really gives this launch. */
   readonly clipboard: ClipboardPlan;
+}
+
+/** session.json's buildDisk: only when this launch really maps the image folder (the PC's checks passed). */
+function buildDiskSession(
+  b: GenerateOptions['run']['config']['storage']['buildDisk'],
+  mappings: readonly ResolvedMapping[],
+): Pick<GuestSession, 'buildDisk'> {
+  const mapped = mappings.some((m) => m.guest === BUILD_DISK_IMAGES_GUEST && !m.readOnly);
+  if (!b.enabled || !mapped) return {};
+  return {
+    buildDisk: { maxGb: b.maxGb, minFreeGb: b.minFreeGb, folders: [...b.folders], copyBinaries: b.copyBinaries },
+  };
 }
 
 /** What was found on this PC to copy instead of download. */
@@ -113,6 +125,7 @@ export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSess
     ),
     agents: Object.fromEntries(Object.entries(config.harnesses).map(([name, h]) => [name, { ...h, environment: {} }])),
     ...(o.pcInstalls?.manifest.items.length ? { pcInstalls: o.pcInstalls.manifest } : {}),
+    ...buildDiskSession(config.storage.buildDisk, parts.mappings),
     ...(o.accountLeases?.length ? { accountLeases: [...o.accountLeases] } : {}),
   };
 }

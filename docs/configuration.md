@@ -104,6 +104,35 @@ it. The same folder works for an install for just you and one for everyone, so s
 - **Always pinned:** after a move or `sandbox storage use`, `storage.root` is written to your `config.json`, so an older
   version finds the data too.
 
+### Build disk
+
+`storage.buildDisk` keeps build outputs (Unreal `Intermediate`, `Binaries`, `DerivedDataCache`, and the build-tool cache) in a
+disk image that the **sandbox** makes and mounts as a local drive (`C:\BuildDisk`), instead of writing thousands of
+small files through the shared project folder. Paths do not change: the same folders show the disk's files. Small-file
+work is 5 to 50 times faster; a real Unreal build is about 10 % faster (compiling is CPU-bound). Off by default, and
+yours only: a project's `.sandbox-config.json` cannot turn it on.
+
+| Setting                            | Default | Meaning                                                                                              |
+| ---------------------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `storage.buildDisk.enabled`        | `false` | Use it.                                                                                              |
+| `storage.buildDisk.maxGb`          | `128`   | 16 to 2048. Size of the disk; the file on this PC grows up to this. A change needs `sandbox build-disk reset`. |
+| `storage.buildDisk.minFreeGb`      | `30`    | 5 to 500. Not made or used when this PC's drive has less free space.                                |
+| `storage.buildDisk.folders`        | `[]`    | Extra folder names in the project root to keep on the disk (`node_modules`, `obj`). Never `.git`, `Source`, `Content`, `Config`. |
+| `storage.buildDisk.copyBinaries`   | `true`  | After a build, copy Unreal `Binaries` back into the project folder so the editor on this PC finds them. |
+
+- **The file** is `<storage>\build-disk\build.disk` (no `.vhdx` on purpose: double-clicking does nothing). Never
+  attach it by hand in Disk Management. Keep the storage root out of OneDrive and similar sync tools: it is one large,
+  constantly changing file. The default storage root is on the Windows drive: check there is room, move the storage
+  root first (Maintenance > Storage), or lower `maxGb`.
+- **Changes on this PC:** the project's `Intermediate` and `Binaries` there stop changing while the sandbox builds (see
+  `copyBinaries`). Source, Content, Config and `.git` always stay in the project folder. A folder with files tracked by
+  git is never moved to the disk.
+- **`sandbox build-disk`** shows whether it is on, the file's size and what the sandbox says; **`sandbox build-disk
+  reset`** deletes the file (asks first; refuses while a sandbox runs). That is the way to shrink it, apply a new
+  `maxGb`, or start over after a build that fails oddly following a crash. `sandbox status` has a "Build disk" row.
+- **To undo:** turn it off and reset. Your project folders were never changed by it.
+- Safety: [security](security.md#build-disk).
+
 ### Contained storage (Beta)
 
 **Beta, not yet tried on a real PC.** The code is tested with a fake disk and the scripts in a dry-run mode.

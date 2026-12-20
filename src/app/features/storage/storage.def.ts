@@ -8,6 +8,7 @@ import {
   defineOperation,
   defineQuery,
   defineView,
+  plural,
   type Fact,
   type Page,
   type Section,
@@ -254,4 +255,127 @@ export const storageView = defineView({
   pickers: [browseFolder],
   inputs: () => ({ storage: { measure: true } }),
   build: ({ storage, contained }) => storagePage(storage, contained),
+});
+
+const BuildDiskGuestSchema = z.object({
+  state: z.enum(['ready', 'preparing', 'off', 'failed']).describe('What the sandbox says it is doing with the disk'),
+  message: z.string().describe('Its last message'),
+  sizeGb: z.number().describe('Size of the disk inside the sandbox in GB'),
+  usedGb: z.number().describe('Used inside it in GB'),
+  bound: z.number().describe('Folders kept on it'),
+});
+
+export const BuildDiskStatusSchema = z.object({
+  enabled: z.boolean().describe('storage.buildDisk.enabled'),
+  maxGb: z.number().describe('storage.buildDisk.maxGb'),
+  minFreeGb: z.number().describe('storage.buildDisk.minFreeGb'),
+  copyBinaries: z.boolean().describe('storage.buildDisk.copyBinaries'),
+  folders: z.array(z.string()).describe('storage.buildDisk.folders'),
+  folder: z.string().describe('The folder on this PC that holds the image'),
+  image: z.string().describe('The image file'),
+  imageBytes: z.number().nullable().describe('Its size on this PC; null when there is none'),
+  running: z.boolean().describe('A sandbox is running (only then the sandbox status below is current)'),
+  guest: BuildDiskGuestSchema.nullable().describe('What the sandbox reports; null when none runs or it said nothing'),
+});
+export type BuildDiskStatus = z.output<typeof BuildDiskStatusSchema>;
+
+/** The one line of the disk's state: "ready, 12 GB of 128 GB used, 9 folders", "on, starts with the next sandbox". */
+export function buildDiskLine(o: Pick<BuildDiskStatus, 'enabled' | 'maxGb' | 'imageBytes' | 'guest'>): string {
+  if (o.guest && o.guest.state !== 'off')
+    return (
+      (o.guest.state === 'ready'
+        ? 'ready, ' +
+          o.guest.usedGb.toFixed(1) +
+          ' of ' +
+          o.guest.sizeGb +
+          ' GB used, ' +
+          plural(o.guest.bound, 'folder')
+        : o.guest.state) + (o.guest.message ? ': ' + o.guest.message : '')
+    );
+  if (!o.enabled)
+    return o.imageBytes === null ? 'off' : 'off (the file is still on this PC; sandbox build-disk reset removes it)';
+  return o.imageBytes === null ? 'on, made by the next sandbox' : 'on, used by the next sandbox';
+}
+
+export const buildDiskStatus = defineQuery({
+  id: 'storage.buildDiskStatus',
+  title: 'Build disk',
+  summary: 'the disk image that keeps build outputs off the shared project folder',
+  input: z.object({}),
+  output: BuildDiskStatusSchema,
+  text: (o) =>
+    [
+      'Build disk: ' + buildDiskLine(o),
+      '  setting:  storage.buildDisk.enabled = ' +
+        o.enabled +
+        ' (limit ' +
+        o.maxGb +
+        ' GB, needs ' +
+        o.minFreeGb +
+        ' GB free on this PC)',
+      '  file:     ' +
+        o.image +
+        (o.imageBytes === null ? ' (not made yet)' : ' (' + bytesText(o.imageBytes) + ' on this PC)'),
+      '  Binaries: ' + (o.copyBinaries ? 'copied back to the project folder after a build' : 'stay on the disk'),
+      ...(o.folders.length ? ['  extra folders: ' + o.folders.join(', ')] : []),
+      '',
+      'Delete the file (a fresh start, or a new limit): sandbox build-disk reset',
+    ].join('\n'),
+  cli: { name: 'build-disk', action: 'status', json: true },
+});
+
+export const buildDiskReset = defineOperation({
+  id: 'storage.buildDiskReset',
+  title: 'Reset the build disk…',
+  summary: 'delete the build disk file: builds start from scratch',
+  danger: true,
+  input: z.object({}),
+  output: z.object({ message: z.string().describe('What happened'), bytes: z.number().describe('Bytes freed') }),
+  text: (o) => o.message,
+  cli: { name: 'build-disk', action: 'reset' },
+});
+
+/** The Build disk page. */
+export function buildDiskPage(o: BuildDiskStatus): Page {
+  const line = buildDiskLine(o);
+  const section: Section = {
+    id: 'build-disk',
+    title: 'Build disk',
+    description:
+      'Unreal Intermediate and Binaries (and extra folders you list) live in a disk image the sandbox mounts as a local drive: faster, and kept between sandboxes. This PC never opens the image.',
+    facts: [
+      {
+        id: 'state',
+        label: 'State',
+        value: line,
+        valueKind: 'sentence',
+        tone: o.guest?.state === 'failed' ? 'warn' : o.guest?.state === 'ready' ? 'ok' : 'muted',
+      },
+      {
+        id: 'setting',
+        label: 'Turned on',
+        value: o.enabled ? 'yes' : 'no',
+        description: 'Setting: storage.buildDisk.enabled',
+      },
+      {
+        id: 'file',
+        label: 'File on this PC',
+        value: o.imageBytes === null ? 'not made yet' : bytesText(o.imageBytes),
+        description: o.image,
+      },
+      { id: 'limit', label: 'Limit', value: o.maxGb + ' GB' },
+      { id: 'binaries', label: 'Binaries', value: o.copyBinaries ? 'copied back after a build' : 'stay on the disk' },
+    ],
+    actions: o.imageBytes === null ? [] : [action(buildDiskReset, {})],
+  };
+  return { title: 'Build disk', sections: [section] };
+}
+
+export const buildDiskView = defineView({
+  id: 'buildDisk',
+  title: 'Build disk',
+  summary: 'The disk image for build outputs: its size and a reset.',
+  queries: { buildDisk: buildDiskStatus },
+  operations: [buildDiskReset],
+  build: ({ buildDisk }) => buildDiskPage(buildDisk),
 });

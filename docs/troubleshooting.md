@@ -303,6 +303,18 @@ itself:
 If it still happens, turn vGPU off (`sandbox config set sandbox.vGpu false`) while you build, or play the game outside
 the sandbox.
 
+## Build disk
+
+For `storage.buildDisk` ([configuration](configuration.md#build-disk)). `sandbox build-disk` shows its state.
+
+| Problem                                                              | What to do                                                                                                                         |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| "Build disk is off for this launch: ... less than N GB free"         | Free space on the storage drive, lower `storage.buildDisk.minFreeGb`, or move the storage root. The sandbox started without it     |
+| "... unexpected files in the build disk folder" / "not a plain file" | Something else is in `<storage>\build-disk`. Nothing was deleted. Run `sandbox build-disk reset` (it deletes the whole folder)    |
+| "... bigger than its limit"                                          | You lowered `maxGb` after the file grew. `sandbox build-disk reset` makes a fresh, smaller one                                     |
+| A build fails oddly after the sandbox crashed                        | A file written just before the crash may be wrong. `sandbox build-disk reset` starts clean                                          |
+| "A sandbox is running" on reset                                      | Stop it first (`sandbox stop`): the disk is in use                                                                                  |
+
 ## Contained storage (Beta)
 
 For `storage.contained: "vhdx"` ([configuration](configuration.md#contained-storage-beta)). **Beta, not yet tried on a

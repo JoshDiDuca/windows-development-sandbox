@@ -172,6 +172,8 @@ export interface GenerateOptions {
   pcInstalls?: { mappings: ResolvedMapping[]; manifest: PcInstallManifest };
   /** The data set's mappings from a storage provider (contained storage); else the data folder is one mapping. */
   dataMappings?: ResolvedMapping[];
+  /** Tests: free space on this PC's drive for the build disk's check (default: asked from the drive). */
+  buildDiskProbes?: { freeBytes(dir: string): number | null };
 }
 export interface Generated {
   wsbPath: string;
@@ -311,6 +313,11 @@ export interface GuestSession {
   agents?: Record<string, Harness>;
   /** pcInstalls: what is mapped read-only under C:\PcInstalls (paths in the sandbox only); older launches lack it. */
   pcInstalls?: PcInstallManifest;
+  /**
+   * The build disk this launch uses (storage.buildDisk): present only when the PC prepared the image folder and mapped
+   * it at C:\AgentBuildDisk. Never read from a project file. copyBinaries: copy Unreal Binaries back after a build.
+   */
+  buildDisk?: { maxGb: number; minFreeGb: number; folders: string[]; copyBinaries: boolean };
   /** Service sign-ins whose lease this launch holds: the sandbox hands renewed ones back (names only). */
   accountLeases?: ServiceKind[];
 }

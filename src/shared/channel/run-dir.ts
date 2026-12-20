@@ -11,11 +11,13 @@ import {
   IdSchema,
   PressureStatusSchema,
   ProjectStatusSchema,
+  BuildDiskStatusSchema,
   SandboxStatusSchema,
   SessionStatusSchema,
   VpnStatusSchema,
 } from './schema.js';
 import type {
+  BuildDiskStatus,
   GuestRequest,
   GuestResponse,
   Heartbeat,
@@ -82,6 +84,8 @@ export class RunDir {
   readonly root: string;
   readonly sandboxFile: string;
   readonly vpnFile: string;
+  /** How the build disk is doing (build-disk.json). */
+  readonly buildDiskFile: string;
   /** What the memory governor in the sandbox is doing (pressure.json). */
   readonly pressureFile: string;
   /** The line the memory governor wants shown in the agents' terminals (ptyhost prints it when the file changes). */
@@ -120,6 +124,7 @@ export class RunDir {
     this.root = path.join(dataDir, 'run');
     this.sandboxFile = path.join(this.root, 'sandbox.json');
     this.vpnFile = path.join(this.root, 'vpn.json');
+    this.buildDiskFile = path.join(this.root, 'build-disk.json');
     this.pressureFile = path.join(this.root, 'pressure.json');
     this.noticeFile = path.join(this.root, 'terminal-notice.txt');
     this.heartbeatFile = path.join(this.root, 'heartbeat.json');
@@ -173,6 +178,9 @@ export class RunDir {
   }
   readVpnStatus(): VpnStatus | null {
     return readGuestValid(VpnStatusSchema, this.vpnFile);
+  }
+  readBuildDiskStatus(): BuildDiskStatus | null {
+    return readGuestValid(BuildDiskStatusSchema, this.buildDiskFile);
   }
   readPressure(): PressureStatus | null {
     return readGuestValid(PressureStatusSchema, this.pressureFile);

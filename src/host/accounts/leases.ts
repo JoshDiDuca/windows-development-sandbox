@@ -17,17 +17,22 @@ const LeaseSchema = z.object({
   delivered: z.string().max(128).nullable(),
 });
 /**
- * Room for one lease per kind, plus one per data set for the kinds several sandboxes share. An entry that is not a
- * valid lease (a kind this version no longer has) is skipped, so one old entry never hides the others.
+ * Room for one lease per kind, plus one per data set for the kinds several sandboxes share. An entry of a kind this
+ * version no longer has is skipped, so one old entry never hides the others.
  */
 const LeasesSchema = z.object({
   leases: z
     .array(z.unknown())
     .max(SERVICE_KINDS.length * 64)
-    .transform((entries) =>
+    .transform((entries, ctx) =>
       entries.flatMap((entry) => {
         const lease = LeaseSchema.safeParse(entry);
-        return lease.success ? [lease.data] : [];
+        if (lease.success) return [lease.data];
+        // Only a kind this version no longer has is dropped; any other invalid entry fails the read.
+        const kind = (entry as { kind?: unknown } | null)?.kind;
+        if (typeof kind === 'string' && !(SERVICE_KINDS as readonly string[]).includes(kind)) return [];
+        ctx.addIssue({ code: 'custom', message: 'invalid lease entry' });
+        return z.NEVER;
       }),
     ),
 });

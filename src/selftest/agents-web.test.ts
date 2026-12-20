@@ -19,7 +19,7 @@ import {
   takeHandoffs,
 } from '../host/accounts/index.js';
 import { generateSandbox, toolchainsOnForBoot } from '../host/launch/index.js';
-import { handoffDir } from '../host/accounts/index.js';
+import { accountsDir, handoffDir } from '../host/accounts/index.js';
 import { clearSecrets, SecretStore } from '../host/secrets/index.js';
 import { applyServiceAccounts } from '../guest/accounts/apply.js';
 import type { GuestAdapter } from '../guest/accounts/adapter.js';
@@ -522,6 +522,23 @@ export const agentsWebSuite: Suite = {
       kept ? cookiesToRestore(kept, NOW + 2 * DAY).map((c) => c.name) : [],
       ['__Secure-next-auth.session-token'],
       'only cookies still valid are written back',
+    );
+
+    t.section('lease file entries');
+    const kind0 = SERVICE_KINDS[0];
+    const goodLease = { kind: kind0, dataSet: 'd1', launchId: 'L1', issuedAt: 'x', delivered: null };
+    const leaseRoot = (name: string, entries: unknown[]): AccountLeases => {
+      const dir = t.dir('lease-' + name);
+      t.write(path.join(accountsDir(dir), 'leases.json'), JSON.stringify({ leases: entries }));
+      return new AccountLeases(dir);
+    };
+    t.check(
+      leaseRoot('retired', [{ ...goodLease, kind: 'retired-kind' }, goodLease]).holder(kind0)?.launchId === 'L1',
+      'a lease of a kind this version no longer has is skipped, the others stay',
+    );
+    t.check(
+      leaseRoot('corrupt', [goodLease, { ...goodLease, kind: kind0, launchId: '' }]).holder(kind0) === null,
+      'a corrupt lease of a live kind fails the read: it is not quietly dropped',
     );
 
     t.section('several sandboxes hand Comet back');

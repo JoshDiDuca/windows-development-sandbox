@@ -138,7 +138,18 @@ function keepInHistory(typed: readonly string[], passthrough: readonly string[])
 }
 
 /** Commands that run for as long as the user uses them: an error nobody caught does not change their exit code. */
-const KEEPS_RUNNING = new Set(['menu', '_web', '_watch']);
+const KEEPS_RUNNING = new Set(['menu', '_web', '_watch', 'launch', 'attach', 'host', 'resume', 'start']);
+
+/** True when `name` is one of the configured agents (`sandbox claude ...` typed directly). */
+function isConfiguredAgent(name: string | undefined, argv: readonly string[]): boolean {
+  if (!name || commandSpec(name)) return false;
+  const at = argv.indexOf('--config');
+  try {
+    return Boolean(loadConfig(at >= 0 ? argv[at + 1] : undefined).config.harnesses[name]);
+  } catch {
+    return false;
+  }
+}
 
 export function run(argv: string[], preset?: Preset): void {
   dropInheritedModulePath();
@@ -149,8 +160,9 @@ export function run(argv: string[], preset?: Preset): void {
     (code) => {
       // A background error does not stop a command, but it must not end as a success either (an agent session and
       // the long-running commands keep their own code).
-      const first = argv.find((a) => !a.startsWith('-'));
-      const longLived = Boolean(preset?.harness) || KEEPS_RUNNING.has(first ?? 'menu');
+      const first = withoutConfig(argv).find((a) => !a.startsWith('-'));
+      const longLived =
+        Boolean(preset?.harness) || KEEPS_RUNNING.has(first ?? 'menu') || isConfiguredAgent(first, argv);
       process.exitCode = code === 0 && sawUnexpected() && !longLived ? 1 : code;
     },
     (e: unknown) => {

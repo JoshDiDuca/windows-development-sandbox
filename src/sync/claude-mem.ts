@@ -87,12 +87,34 @@ const parkHostDatabases = (hostDir: string): void => {
 };
 
 /**
+ * A guest save cut off between its two renames leaves `claude-mem.db.previous` (the newest data) and no database:
+ * put it back before anything else looks at the store.
+ */
+const recoverPrevious = (store: string): void => {
+  for (const suffix of ['', '-wal']) {
+    const live = path.join(store, 'claude-mem.db' + suffix);
+    const previous = live + '.previous';
+    const isFile = (f: string): boolean => {
+      try {
+        return fs.lstatSync(f).isFile();
+      } catch {
+        return false; // not there
+      }
+    };
+    if (!isFile(previous) || isFile(live)) continue;
+    fs.renameSync(previous, live);
+    fs.rmSync(live + '.incoming', { force: true });
+  }
+};
+
+/**
  * Direction is decided by which side's database changed since the last sync. If BOTH changed, the side about to be
  * overwritten is kept as `<dir>.conflict-<time>` first, so nothing is ever lost.
  */
 export function syncClaudeMem(hostDir: string, store: string, state: SyncState, direction: 'in' | 'out'): MemResult {
   assertTestWritable(direction === 'in' ? store : hostDir);
   if (isLink(store)) throw new Error('Refusing to sync claude-mem: ' + store + ' is a link.');
+  if (dirExists(store)) recoverPrevious(store);
   const hostStamp = stampOf(hostDir);
   const guestStamp = stampOf(store);
   if (hostStamp === 0 && guestStamp === 0 && !dirExists(hostDir)) return 'none';

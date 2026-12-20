@@ -15,6 +15,8 @@ import {
   safeRemove,
   writeFileAtomicAsync,
 } from '../shared/io/index.js';
+import { syncClaudeMem } from '../sync/index.js';
+import type { SyncState } from '../sync/sync-state.js';
 import { RunDir } from '../shared/channel/index.js';
 import { z } from 'zod';
 import { rotateLog, writeJsonAtomic } from '../shared/io/index.js';
@@ -220,6 +222,34 @@ export const hostileInputSuite: Suite = {
         writer.stores < 50 &&
         errors.length === 0,
       '50 quick writes leave the newest status, no temp file, and fewer than 50 real writes (' + writer.stores + ')',
+    );
+
+    t.section('a guest save cut off between its two renames');
+    const cutHost = t.at('cut-host');
+    const cutStore = t.at('cut-store');
+    const cutHostDb = t.write(path.join(cutHost, 'claude-mem.db'), 'old');
+    t.write(path.join(cutStore, 'claude-mem.db.previous'), 'newest');
+    t.write(path.join(cutStore, 'claude-mem.db.incoming'), 'half');
+    t.write(path.join(cutStore, 'claude-mem.db-wal.previous'), 'newest-wal');
+    const stampNow = (f: string): number => fs.statSync(f).mtimeMs;
+    const cutState: SyncState = {
+      hostClaudeDir: cutHost,
+      hostWorkspace: cutHost,
+      guestWorkspace: cutStore,
+      memHostStamp: fs.statSync(cutHostDb).mtimeMs,
+      memGuestStamp: 1,
+    };
+    syncClaudeMem(cutHost, cutStore, cutState, 'in');
+    t.check(
+      fs.readFileSync(path.join(cutStore, 'claude-mem.db'), 'utf8') === 'newest' &&
+        fs.readFileSync(path.join(cutStore, 'claude-mem.db-wal'), 'utf8') === 'newest-wal' &&
+        !fs.existsSync(path.join(cutStore, 'claude-mem.db.incoming')),
+      'a store left with only its .previous files gets them back, and the PC sync-in does not wipe them',
+    );
+    syncClaudeMem(cutHost, cutStore, { ...cutState, memGuestStamp: 1, memHostStamp: stampNow(cutHostDb) }, 'out');
+    t.check(
+      fs.readFileSync(path.join(cutHost, 'claude-mem.db'), 'utf8') === 'newest',
+      'and the newest database is then copied out to this PC',
     );
 
     t.section('a log that grows for ever (Headroom appends to one on the data disk)');

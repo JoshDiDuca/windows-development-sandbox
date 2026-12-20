@@ -185,8 +185,22 @@ export const cliSuite: Suite = {
         historyArgv(['exec', '--', 'curl', '-H', 'x'], ['curl', '-H', 'x']),
         historyArgv(['launch', '--harness', 'claude', '--resume', 'abc'], ['--resume', 'abc']),
         historyArgv(['status'], []),
+        historyArgv(['claude', 'deploy with key sk-1', '--yes'], ['deploy with key sk-1']),
+        historyArgv(['claude', '--yes', 'deploy sk-1'], ['deploy sk-1']),
+        historyArgv(['claude', '--yes', 'sk-1', '--', '--x', 'sk-2'], ['sk-1', '--x', 'sk-2']),
+        historyArgv(['launch', '--harness', 'claude', 'sk-1', '--yes', '--', 'sk-2'], ['sk-1', 'sk-2']),
+        historyArgv(['claude', 'a', 'b', '--yes'], ['a', 'b']),
       ],
-      [null, ['launch', '--harness', 'claude'], ['status']],
+      [
+        null,
+        ['launch', '--harness', 'claude'],
+        ['status'],
+        ['claude', '--yes'],
+        ['claude', '--yes'],
+        ['claude', '--yes'],
+        ['launch', '--harness', 'claude', '--yes'],
+        ['claude', '--yes'],
+      ],
       'history never keeps exec, sign-in commands or what goes to an agent',
     );
     recordUnexpected(new Error('x'), 'test');

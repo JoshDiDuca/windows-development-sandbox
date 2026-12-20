@@ -4,6 +4,7 @@ import _ from 'lodash';
 import fs from 'node:fs';
 import { DEFAULTS, loadConfig, mergeConfig, validateConfig } from '../core/config/index.js';
 import { diffText, exportSettings, loosening, planImport } from '../app/features/settings/settings-share.js';
+import type { Config } from '../core/types.js';
 import type { AppContext } from '../app/context.js';
 import { fakeIO } from '../app/kernel/index.js';
 import { runDefinition } from '../app/registry.js';
@@ -153,6 +154,40 @@ export const configSuite: Suite = {
       ],
       [['readOnly: true -> false'], 0, 1],
       'an import lists what loosens a protection or lets other people in apart from the ordinary changes',
+    );
+    const wide = loadConfig(
+      t.writeJson(t.at('share', 'wide.json'), {
+        storage: { root: t.dir('share', 'storage4') },
+        projects: { allowOutsideMappings: false },
+        network: { allowOnly: ['a.example.com'], blockHosts: ['bad.example.com'] },
+      }),
+    ).config;
+    const widens = (json: string, from: Config = wide): number => loosening(planImport(json, from), from).length;
+    const openFrom = (v: string | boolean): Config =>
+      mergeConfig(wide, { projects: { allowOutsideMappings: v } }) as Config;
+    t.equal(
+      [
+        widens('{"projects":{"allowOutsideMappings":true}}'),
+        widens('{"projects":{"allowOutsideMappings":"ask"}}'),
+        widens('{"projects":{"allowOutsideMappings":false}}', openFrom(true)),
+        widens('{"projects":{"allowOutsideMappings":"ask"}}', openFrom(true)),
+        widens('{"network":{"allowOnly":[]}}'),
+        widens('{"network":{"allowOnly":["a.example.com","b.example.com"]}}'),
+        widens('{"network":{"allowOnly":["b.example.com"]}}'),
+        widens(
+          '{"network":{"allowOnly":["a.example.com"]}}',
+          mergeConfig(wide, { network: { allowOnly: [] } }) as Config,
+        ),
+        widens('{"network":{"blockHosts":[]}}'),
+        widens('{"network":{"blockHosts":["other.example.com"]}}'),
+        widens('{"network":{"blockHosts":["bad.example.com","more.example.com"]}}'),
+      ],
+      [1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0],
+      'an import is asked about apart when it widens allowOutsideMappings, allowOnly or blockHosts, and not when it tightens',
+    );
+    t.check(
+      planImport('{"toolchains":{"android":{"enabled":true}}}', wide).changes.every((c) => c.key[1] !== 'android'),
+      'a retired setting in a shared file is not written',
     );
     const longText = diffText([{ key: ['x'], from: 'a'.repeat(2000), to: 'b' }])[0];
     t.check(

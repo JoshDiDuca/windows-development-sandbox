@@ -16,10 +16,18 @@ const NEVER_KEPT = new Set(['exec', 'account', 'vpn', 'github', 'remote', 'confi
 /** What history keeps of a command line: nothing for NEVER_KEPT, and never what goes to the agent or the program. */
 export function historyArgv(argv: readonly string[], passthrough: readonly string[]): string[] | null {
   if (!argv.length || NEVER_KEPT.has(argv[0]) || HIDDEN.has(argv[0])) return null;
-  // The agent's own arguments are always the trailing operands.
-  const own = passthrough.length ? argv.slice(0, Math.max(0, argv.length - passthrough.length)) : [...argv];
-  const cut = own.indexOf('--');
-  return cut < 0 ? own : own.slice(0, cut);
+  // Nothing after `--` is kept. Options may follow the operands (`claude "prompt" --yes`), so take the operands out
+  // where they stand instead of cutting the tail.
+  const cut = argv.indexOf('--');
+  const head = cut < 0 ? [...argv] : argv.slice(0, cut);
+  let next = 0;
+  return head.filter((token, i) => {
+    if (i > 0 && next < passthrough.length && token === passthrough[next]) {
+      next++;
+      return false;
+    }
+    return true;
+  });
 }
 
 export function readHistory(): History {

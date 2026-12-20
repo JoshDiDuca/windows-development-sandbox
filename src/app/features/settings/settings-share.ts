@@ -4,7 +4,7 @@
 // core/schema): the settings run functions use these; the menu and the web only see the operations.
 import { parse, type ParseError } from 'jsonc-parser';
 import _ from 'lodash';
-import { DEFAULTS, mergeConfig } from '../../../core/config/index.js';
+import { DEFAULTS, dropRetired, mergeConfig } from '../../../core/config/index.js';
 import { ConfigSchema, describeIssues, secretPaths } from '../../../core/schema/index.js';
 import { loosenedRequests } from '../../../core/local-config/index.js';
 import type { Config, Overrides } from '../../../core/types.js';
@@ -142,7 +142,7 @@ export function planImport(text: string, current: Config): ImportPlan {
     return { ...none, problems: ['The file is not a settings file (a JSON object is expected).'] };
   const raw = _.omit(parsed as Record<string, unknown>, '$schema');
   const skipped: Skipped[] = [];
-  const safe = (prune(raw, [], false, skipped) ?? {}) as Record<string, unknown>;
+  const safe = dropRetired(prune(raw, [], false, skipped) ?? {}) as Record<string, unknown>;
   const checked = ConfigSchema.safeParse(mergeConfig(DEFAULTS, safe));
   if (!checked.success) return { ...none, skipped, problems: describeIssues(checked.error) };
   const changes: SettingChange[] = [];
@@ -172,6 +172,22 @@ export function diffText(lines: readonly DiffLine[]): string[] {
 /** Settings that let other people in: changing them from a file is always asked about on its own. */
 const OPENS_ACCESS: readonly string[] = ['sharing.', 'web.remote.'];
 
+const OUTSIDE_RANK: Readonly<Record<string, number>> = { false: 0, ask: 1, true: 2 };
+const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+
+/** Settings whose change can widen access, each decided on its old and new value (a change that tightens is not). */
+const WIDENS: Readonly<Record<string, (from: unknown, to: unknown) => boolean>> = {
+  'projects.allowOutsideMappings': (from, to) => (OUTSIDE_RANK[String(to)] ?? 2) > (OUTSIDE_RANK[String(from)] ?? 0),
+  // Empty means no limit: emptying the list, or adding a host to a list that limits, widens it.
+  'network.allowOnly': (from, to) => {
+    const before = asList(from);
+    const after = asList(to);
+    return before.length > 0 && (after.length === 0 || after.some((h) => !before.includes(h)));
+  },
+  // A host leaves the block list.
+  'network.blockHosts': (from, to) => asList(from).some((h) => !asList(to).includes(h)),
+};
+
 /**
  * The lines of an import that loosen a protection: what a project file may not do (`loosenedRequests`) and what lets
  * other people in. These are asked apart, and `--yes` never answers them.
@@ -182,6 +198,10 @@ export function loosening(plan: ImportPlan, current: Config): DiffLine[] {
   const loosened = new Set(loosenedRequests(current, asked).map((r) => r.key));
   return plan.lines.filter((line) => {
     const key = line.key.join('.');
-    return loosened.has(key) || OPENS_ACCESS.some((prefix) => key.startsWith(prefix));
+    return (
+      loosened.has(key) ||
+      OPENS_ACCESS.some((prefix) => key.startsWith(prefix)) ||
+      (WIDENS[key]?.(line.from, line.to) ?? false)
+    );
   });
 }

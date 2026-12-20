@@ -5,13 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { linkOnPath, removeRefusal } from '../../shared/io/safe-remove.js';
 import { errMsg } from '../../core/util/errors.js';
-import {
-  pickTrim,
-  TRIM_BELOW_BYTES,
-  TRIM_MIN_AGE_MS,
-  TRIM_TARGET_BYTES,
-  type BuildFolder,
-} from './build-trim-rules.js';
+import { pickTrim, trimLimits, TRIM_MIN_AGE_MS, type BuildFolder } from './build-trim-rules.js';
+import { BUILD_DISK } from '../builddisk/plan.js';
+import { buildDiskMounted } from '../builddisk/status.js';
+import { DISK_CARGO_TARGETS } from '../toolchains/native/cargo-config.js';
 import { localDir } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
 
@@ -63,15 +60,33 @@ async function sizeOf(root: string, deadline: number): Promise<number> {
   return bytes;
 }
 
+/** One volume with build folders: C: (Rust targets and MSBuild folders) or the build disk (its Rust targets). */
+interface Volume {
+  readonly roots: readonly string[];
+  readonly drive: string;
+  readonly onBuildDisk: boolean;
+}
+
 export class BuildTrim {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
   private lastNothingLog = 0;
 
-  constructor(
-    private readonly roots: readonly string[] = [path.join(localDir, 'cargo-target'), path.join(localDir, 'msbuild')],
-    private readonly drive: string = (process.env.SystemDrive ?? 'C:') + '\\',
-  ) {}
+  /** `volumes` is for tests; by default C: and, while it is mounted, the build disk against its own size. */
+  constructor(private readonly volumes: (() => readonly Volume[]) | null = null) {}
+
+  private currentVolumes(): readonly Volume[] {
+    if (this.volumes) return this.volumes();
+    const c: Volume = {
+      roots: [path.join(localDir, 'cargo-target'), path.join(localDir, 'msbuild')],
+      drive: (process.env.SystemDrive ?? 'C:') + '\\',
+      onBuildDisk: false,
+    };
+    // Mounted by the boot; the folders are only listed and deleted, never created, so a stale status does no harm.
+    return buildDiskMounted()
+      ? [c, { roots: [DISK_CARGO_TARGETS], drive: BUILD_DISK.mount + '\\', onBuildDisk: true }]
+      : [c];
+  }
 
   /** Checks every 5 minutes for the rest of the sandbox's life. */
   start(): void {
@@ -80,9 +95,9 @@ export class BuildTrim {
     this.timer.unref();
   }
 
-  private async freeBytes(): Promise<number> {
-    const stat = await fs.promises.statfs(this.drive);
-    return stat.bavail * stat.bsize;
+  private async space(drive: string): Promise<{ free: number; total: number }> {
+    const stat = await fs.promises.statfs(drive);
+    return { free: stat.bavail * stat.bsize, total: stat.blocks * stat.bsize };
   }
 
   /** One check; never throws and never overlaps itself. */
@@ -90,13 +105,7 @@ export class BuildTrim {
     if (this.busy) return;
     this.busy = true;
     try {
-      const free = await this.freeBytes();
-      if (free >= TRIM_BELOW_BYTES) return;
-      const removed = await this.trim(TRIM_TARGET_BYTES - free);
-      if (removed === 0 && Date.now() - this.lastNothingLog > NOTHING_LOG_MS) {
-        this.lastNothingLog = Date.now();
-        warn('C: is nearly full and no build folder can be removed');
-      }
+      for (const volume of this.currentVolumes()) await this.checkVolume(volume);
     } catch (e) {
       warn('build folder trimmer: ' + errMsg(e));
     } finally {
@@ -104,10 +113,28 @@ export class BuildTrim {
     }
   }
 
-  private async candidates(): Promise<(BuildFolder & { readonly root: string })[]> {
+  private async checkVolume(volume: Volume): Promise<void> {
+    let space: { free: number; total: number };
+    try {
+      space = await this.space(volume.drive);
+    } catch (e) {
+      warn('build folder trimmer: ' + volume.drive + ' not read: ' + errMsg(e)); // e.g. the disk was just detached
+      return;
+    }
+    const limits = trimLimits(space.total, volume.onBuildDisk);
+    if (space.free >= limits.below) return;
+    const name = volume.onBuildDisk ? 'The build disk' : 'C:';
+    const removed = await this.trim(limits.target - space.free, volume);
+    if (removed === 0 && Date.now() - this.lastNothingLog > NOTHING_LOG_MS) {
+      this.lastNothingLog = Date.now();
+      warn(name + ' is nearly full and no build folder can be removed');
+    }
+  }
+
+  private async candidates(volume: Volume): Promise<(BuildFolder & { readonly root: string })[]> {
     const found: (BuildFolder & { readonly root: string })[] = [];
     const deadline = Date.now() + SIZE_BUDGET_MS;
-    for (const root of this.roots) {
+    for (const root of volume.roots) {
       let names: fs.Dirent[];
       try {
         names = await fs.promises.readdir(root, { withFileTypes: true });
@@ -130,8 +157,8 @@ export class BuildTrim {
   }
 
   /** Deletes old folders until `needBytes` is covered; the number removed. */
-  private async trim(needBytes: number): Promise<number> {
-    const all = await this.candidates();
+  private async trim(needBytes: number, volume: Volume): Promise<number> {
+    const all = await this.candidates(volume);
     const roots = new Map(all.map((c) => [c.path, c.root]));
     let removed = 0;
     for (const folder of pickTrim(all, Date.now(), needBytes)) {
@@ -139,7 +166,7 @@ export class BuildTrim {
       try {
         if (await this.remove(folder.path, root)) {
           removed++;
-          log('C: is low: removed the build folder ' + folder.path + ' (' + (folder.bytes / GB).toFixed(1) + ' GB)');
+          log((volume.onBuildDisk ? 'The build disk' : 'C:') + ' is low: removed the build folder ' + folder.path + ' (' + (folder.bytes / GB).toFixed(1) + ' GB)');
         }
       } catch (e) {
         warn('build folder trimmer: ' + folder.path + ' not removed: ' + errMsg(e));
@@ -158,4 +185,5 @@ export class BuildTrim {
   }
 }
 
+export type { Volume };
 export const buildTrim = new BuildTrim();

@@ -49,8 +49,8 @@ import { dartHints } from '../host/launch/hints/dart.js';
 import { engineHints } from '../host/launch/hints/engines.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
-import { resolveTargetDir, stripBuildCaps } from '../guest/toolchains/native/cargo-config.js';
-import { pickTrim, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
+import { chooseLocalBase, DISK_CARGO_TARGETS, resolveTargetDir, stripBuildCaps } from '../guest/toolchains/native/cargo-config.js';
+import { pickTrim, trimLimits, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
 import type { Suite } from './support/suite.js';
 
 export const toolchainsSuite: Suite = {
@@ -120,6 +120,28 @@ export const toolchainsSuite: Suite = {
       ['a', 'b', 'edge'],
       'pickTrim returns everything old enough when that is not enough',
     );
+
+    const C_BASE = 'C:\\nvm\\cargo-target';
+    t.equal(
+      [
+        chooseLocalBase('ready', true, C_BASE).base,
+        chooseLocalBase('preparing', true, C_BASE).base,
+        chooseLocalBase('ready', false, C_BASE).base,
+        chooseLocalBase('failed', true, C_BASE).base,
+        chooseLocalBase('off', true, C_BASE).base,
+        chooseLocalBase(null, true, C_BASE).base,
+      ],
+      [DISK_CARGO_TARGETS, C_BASE, C_BASE, C_BASE, C_BASE, C_BASE],
+      'Rust targets go on the build disk only when it is ready and marked; else C:\\nvm',
+    );
+    const gb = 1024 ** 3;
+    t.equal(trimLimits(100 * gb, false), { below: 8 * gb, target: 12 * gb }, 'C: trims under 8 GB free, to 12 GB');
+    t.equal(
+      trimLimits(128 * gb, true),
+      { below: 128 * gb * 0.06, target: 128 * gb * 0.1 },
+      'the build disk trims against its own size: 6 % free, down to 10 %',
+    );
+    t.equal(trimLimits(16 * gb, true), { below: 8 * gb, target: 8 * gb }, 'a small build disk asks for at most half');
 
     t.section('version pickers');
     const releases = [

@@ -13,19 +13,38 @@ import { cargoLinkerVar } from '../../../shared/memory/index.js';
 import { linkerSlots } from '../../governor/decide.js';
 import { errMsg } from '../../../core/util/errors.js';
 import { log, warn } from '../../runtime/log.js';
-import { stripBuildCaps } from './cargo-config.js';
+import { chooseLocalBase, stripBuildCaps } from './cargo-config.js';
+import { BUILD_DISK } from '../../builddisk/plan.js';
+import { readBuildDiskStatus } from '../../builddisk/status.js';
 
 export { resolveTargetDir, stripBuildCaps } from './cargo-config.js';
 
 /** The sandbox-disk folder with one build folder per checkout when targetDir is "local" (the cargo shim reads it). */
 const localTargets = (): string => path.join(localDir, 'cargo-target');
 
+/**
+ * Where "local" targets go for the shells and sessions that start from now: the build disk when it is attached
+ * (so they survive the wipe), else the sandbox disk. Read once per environment, never changes a running build.
+ */
+function targetBase(): { readonly base: string; readonly onDisk: boolean } {
+  const state = readBuildDiskStatus()?.state ?? null;
+  return chooseLocalBase(state, state !== null && exists(path.join(BUILD_DISK.mount, '.builddisk')), localTargets());
+}
+
 /** One summary line for the agent: where cargo builds. */
 export function targetSummary(rust: Toolchains['rust']): string {
   const target = cargoTarget(rust.targetDir);
   if (target) return 'rust builds: ' + target + ' (CARGO_TARGET_DIR)';
-  if (rust.targetDir === 'local')
-    return 'rust builds: ' + localTargets() + '\\<checkout>-<hash> on the sandbox disk, one per checkout';
+  if (rust.targetDir === 'local') {
+    const { base, onDisk } = targetBase();
+    return (
+      'rust builds: ' +
+      base +
+      '\\<checkout>-<hash> on the ' +
+      (onDisk ? 'build disk (kept between sandboxes)' : 'sandbox disk') +
+      ', one per checkout'
+    );
+  }
   return rust.targetDir === 'shared'
     ? 'rust builds: target\\ in each project (shared with this PC)'
     : 'rust builds: target\\sandbox in each project (on the mapped workspace)';
@@ -188,7 +207,7 @@ export function rustCaches(rust: Toolchains['rust']): Record<string, string> {
   const target = cargoTarget(rust.targetDir);
   return {
     ...(target ? { CARGO_TARGET_DIR: target } : {}),
-    ...(rust.targetDir === 'local' ? { AGENT_CARGO_LOCAL_BASE: localTargets() } : {}),
+    ...(rust.targetDir === 'local' ? { AGENT_CARGO_LOCAL_BASE: targetBase().base } : {}),
     ...(process.env.SCCACHE_DIR ? {} : { SCCACHE_DIR: path.join(dataDir, 'cache', 'sccache') }),
   };
 }

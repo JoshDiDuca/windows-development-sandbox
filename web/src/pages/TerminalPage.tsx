@@ -156,7 +156,8 @@ export function TerminalPage({ id }: { readonly id: string }) {
   };
   // A session that was never reached and is gone (or will not open) says so instead of retrying on a blank screen.
   const unreachable =
-    !everConnected && (state === 'failed' || (state === 'reconnecting' && listed.current && sessions !== undefined && !session));
+    !everConnected &&
+    (state === 'failed' || (state === 'reconnecting' && listed.current && sessions !== undefined && !session));
   const leave = (): void => {
     detach.current();
     navigate(viewPath('sessions'));

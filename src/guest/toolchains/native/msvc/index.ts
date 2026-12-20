@@ -46,7 +46,7 @@ export async function setupMsvc(env: ToolEnv, config: Toolchains['msvc']): Promi
     // Written last and atomically: without it (an interrupted install) the next boot starts over.
     writeJsonAtomic(MARKER, done);
   }
-  removeTelemetry(done.msvc);
+  removeTelemetry(ROOT);
   const vc = vcvars(ROOT, done.msvc, done.sdk);
   writeVcvars(vc);
   await installVswhere(done.msvc);

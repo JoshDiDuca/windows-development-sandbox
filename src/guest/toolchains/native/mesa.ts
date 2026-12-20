@@ -7,6 +7,7 @@ import { SYSTEM } from '../../../shared/system.js';
 import { dryRun } from '../../runtime/paths.js';
 import { execAsync, execOutputAsync } from '../../runtime/process.js';
 import { scriptArgs } from '../../../shared/scripts.js';
+import { parseAdapters, pickAdapter } from '../../../shared/native-tools.js';
 import { exists } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
 import { errMsg } from '../../../core/util/errors.js';
@@ -45,7 +46,15 @@ export async function setupMesa(env: ToolEnv, config: Toolchains['mesa']): Promi
   env.summary.push(
     "mesa (software OpenGL 4.5): copy opengl32.dll + libgallium_wgl.dll from %MESA_DIR% next to a game's .exe",
   );
-  if (config.vulkan) await setupLavapipe(env, dir);
+  const gpu = await pickedGpu();
+  if (config.vulkan) await setupLavapipe(env, dir, gpu !== null);
+  env.summary.push(
+    gpu
+      ? 'gpu: ' +
+          gpu +
+          " (vGPU: Direct3D 12; Vulkan through Dozen; OpenGL only through Mesa's software driver; no CUDA, NVAPI or DXR acceleration structures)"
+      : 'gpu: none (sandbox.vGpu off): software Vulkan (lavapipe) and OpenGL (Mesa) only',
+  );
 }
 
 /** LunarG's newest SDK version per platform ({"windows": "1.4.363.1", ...}). */
@@ -76,7 +85,7 @@ async function runtimeVersions(): Promise<string[]> {
  * Sandbox has no Vulkan loader). The loader ignores VK_DRIVER_FILES in elevated processes, and everything in the
  * sandbox runs elevated, so lavapipe is registered where the loader looks (HKLM; the registry is new every boot).
  */
-const setupLavapipe = async (env: ToolEnv, mesaDir: string): Promise<void> => {
+const setupLavapipe = async (env: ToolEnv, mesaDir: string, gpu: boolean): Promise<void> => {
   const icd = path.join(mesaDir, arch === 'arm64' ? 'lvp_icd.aarch64.json' : 'lvp_icd.x86_64.json');
   if (!exists(icd)) throw new Error('this Mesa build has no lavapipe (' + path.basename(icd) + ')');
   const dir = tool('vulkan');
@@ -108,7 +117,6 @@ const setupLavapipe = async (env: ToolEnv, mesaDir: string): Promise<void> => {
   // sandbox.vGpu: the sandbox sees this PC's GPU through Direct3D 12, and Dozen runs Vulkan on it. Programs prefer it
   // over lavapipe (a GPU before a CPU device); lavapipe stays for the ones that need it.
   const dozen = path.join(mesaDir, arch === 'arm64' ? 'dzn_icd.aarch64.json' : 'dzn_icd.x86_64.json');
-  const gpu = await hasGpu();
   if (gpu && exists(dozen)) await register(dozen);
   env.prepend.push(dir);
   env.summary.push(
@@ -118,9 +126,12 @@ const setupLavapipe = async (env: ToolEnv, mesaDir: string): Promise<void> => {
   );
 };
 
-/** A real display adapter (sandbox.vGpu on), not only the remote display or basic render driver. */
-const hasGpu = async (): Promise<boolean> =>
-  (await execOutputAsync(SYSTEM.powershell(), scriptArgs('get-gpu-names.ps1', []), { timeout: 30000 }))
-    .split(/\r?\n/)
-    .map((n) => n.trim())
-    .some((n) => n && !/^Microsoft (Remote Display|Basic (Render|Display))/i.test(n));
+/**
+ * The display adapter programs should get (the discrete one when the PC has two), null without a real GPU. Measured
+ * 2026-12-20 (RTX 4080 SUPER + the CPU's AMD iGPU): Dozen already lists the RTX first, and neither vulkan_dzn.dll nor
+ * libgallium_wgl.dll know MESA_D3D12_DEFAULT_ADAPTER_NAME, so nothing is set to steer them.
+ */
+const pickedGpu = async (): Promise<string | null> =>
+  pickAdapter(
+    parseAdapters(await execOutputAsync(SYSTEM.powershell(), scriptArgs('get-gpu-names.ps1', []), { timeout: 30000 })),
+  );

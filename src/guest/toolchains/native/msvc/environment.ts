@@ -2,10 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkdirp } from '../../../runtime/fs.js';
-import { warn } from '../../../runtime/log.js';
+import { log, warn } from '../../../runtime/log.js';
 import { errMsg } from '../../../../core/util/errors.js';
 import { ensureCompiledAsync } from '../../../runtime/csc.js';
-import { hostBin, ROOT } from './tree.js';
+import { ROOT } from './tree.js';
 
 /** Where build tools look for vswhere (local to the sandbox, so it is written each boot). */
 const VSWHERE_DIR = path.join(
@@ -82,13 +82,39 @@ export async function installVswhere(msvc: string): Promise<void> {
 
 /**
  * cl.exe and link.exe start vctip.exe (Visual Studio's telemetry uploader), which lingers after the build and keeps the
- * folder locked, so `sandbox repair` / `data clean` could not delete tools\msvc. Neither VSCMD_SKIP_SENDTELEMETRY nor
- * the TurnOffSwitch registry value stops it; without the file the compiler simply skips it. Nothing else needs it.
+ * folder locked (and held a build's output pipe open until it ended: Unreal builds hung on it), so `sandbox repair` /
+ * `data clean` could not delete tools\msvc. Neither VSCMD_SKIP_SENDTELEMETRY nor the TurnOffSwitch registry value stops
+ * it; without the file the compiler simply skips it. Nothing else needs it. Removed from every
+ * `VC\Tools\MSVC\<version>\bin\Host*\*\` under `root` (the portable tree, or a Visual Studio folder); the count of
+ * files removed is logged.
  */
-export function removeTelemetry(msvc: string): void {
-  try {
-    fs.rmSync(hostBin(msvc, 'vctip.exe'), { force: true });
-  } catch (e) {
-    warn("Could not remove MSVC's telemetry helper (vctip.exe); it may keep tools\\msvc locked: " + errMsg(e));
+export function removeTelemetry(root: string): void {
+  const dirs = (parent: string): string[] => {
+    try {
+      return fs
+        .readdirSync(parent, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name);
+    } catch {
+      return []; // not there: this tree has no such folder
+    }
+  };
+  const versions = path.join(root, 'VC', 'Tools', 'MSVC');
+  let removed = 0;
+  for (const version of dirs(versions)) {
+    const bin = path.join(versions, version, 'bin');
+    for (const host of dirs(bin).filter((d) => /^Host/i.test(d))) {
+      for (const target of dirs(path.join(bin, host))) {
+        const file = path.join(bin, host, target, 'vctip.exe');
+        if (!fs.existsSync(file)) continue;
+        try {
+          fs.rmSync(file, { force: true });
+          removed++;
+        } catch (e) {
+          warn("Could not remove MSVC's telemetry helper (" + file + '); it may keep a folder locked: ' + errMsg(e));
+        }
+      }
+    }
   }
+  if (removed > 0) log('Removed vctip.exe (' + removed + ' files) from ' + root);
 }

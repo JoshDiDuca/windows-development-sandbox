@@ -5,12 +5,16 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logsDir } from './paths.js';
 import { fileLines } from './log-line.js';
+import { AppendFile } from './append-file.js';
 
 fs.mkdirSync(logsDir, { recursive: true });
 const logFile = path.join(
   logsDir,
   (process.env.AGENT_LOG_PREFIX ?? 'guest') + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.log',
 );
+
+const out = new AppendFile(logFile);
+process.on('exit', () => out.flushSync());
 
 /** Who is logging: the boot task (its stage and title) and whether the console stays silent. */
 export interface LogContext {
@@ -55,7 +59,7 @@ export function routeConsole(next: ConsoleSink | null): void {
 const append = (message: string, ctx: LogContext | undefined): void => {
   try {
     const lines = fileLines(message, new Date(), ctx?.task);
-    if (lines.length) fs.appendFileSync(logFile, lines.join('\n') + '\n');
+    if (lines.length) out.append(lines.join('\n') + '\n');
   } catch {
     /* logging must never break the run */
   }

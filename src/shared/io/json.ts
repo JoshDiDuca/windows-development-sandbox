@@ -53,3 +53,28 @@ export function writeFileAtomic(file: string, text: string): void {
     }
   }
 }
+
+/** writeFileAtomic without blocking: same temp-file + rename, retried with timers instead of a blocking sleep. */
+export async function writeFileAtomicAsync(file: string, text: string): Promise<void> {
+  assertTestWritable(file);
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const temp = file + '.' + process.pid + '-' + Math.random().toString(36).slice(2) + '.tmp';
+  await fs.promises.writeFile(temp, text, { encoding: 'utf8', flag: 'wx' });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fs.promises.rename(temp, file);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (attempt >= 8 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) {
+        await fs.promises.rm(temp, { force: true });
+        throw e;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 50 * attempt));
+    }
+  }
+}
+
+export async function writeJsonAtomicAsync(file: string, value: unknown): Promise<void> {
+  return writeFileAtomicAsync(file, JSON.stringify(value, null, 2) + '\n');
+}

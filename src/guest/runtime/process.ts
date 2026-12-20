@@ -245,7 +245,14 @@ const ROBOCOPY_PASSES = [
   ['/MT:1', '/R:4', '/W:3'],
 ];
 
-function robocopyArgs(from: string, to: string, files: readonly string[], pass: string[], mirror: boolean): string[] {
+function robocopyArgs(
+  from: string,
+  to: string,
+  files: readonly string[],
+  pass: string[],
+  mirror: boolean,
+  exclude: readonly string[] = [],
+): string[] {
   const what = files.length ? files : [mirror ? '/MIR' : '/E'];
   return [
     from,
@@ -254,6 +261,7 @@ function robocopyArgs(from: string, to: string, files: readonly string[], pass: 
     ...(files.length ? [] : [pass[0]]),
     pass[1],
     pass[2],
+    ...(exclude.length ? ['/XF', ...exclude] : []),
     '/NFL',
     '/NDL',
     '/NJH',
@@ -279,17 +287,40 @@ function robocopyError(from: string, to: string, code: number | null, output: st
   );
 }
 
-/** robocopy without blocking: same two passes, flags and error text as robocopy(); `mirror` uses /MIR instead of /E. */
+/** A file name pattern with `*` and `?` as a regular expression (the non-Windows stand-in for robocopy's /XF). */
+function globToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp('^' + escaped + '$', 'i');
+}
+
+/**
+ * robocopy without blocking: same two passes, flags and error text as robocopy(); `mirror` uses /MIR instead of /E,
+ * `exclude` are file name patterns left alone on both sides (/XF: not copied, not purged), `threads` replaces /MT:16 in
+ * the first pass.
+ */
 export async function robocopyAsync(
   from: string,
   to: string,
-  o: { readonly files?: readonly string[]; readonly mirror?: boolean } = {},
+  o: {
+    readonly files?: readonly string[];
+    readonly mirror?: boolean;
+    readonly exclude?: readonly string[];
+    readonly threads?: number;
+  } = {},
 ): Promise<void> {
   const files = o.files ?? [];
+  const exclude = o.exclude ?? [];
   if (!isWin) {
     if (o.mirror) await fs.promises.rm(to, { recursive: true, force: true });
     if (!files.length) {
-      await fs.promises.cp(from, to, { recursive: true });
+      const skip = exclude.map(globToRegExp);
+      await fs.promises.cp(from, to, {
+        recursive: true,
+        filter: (source) => !skip.some((re) => re.test(path.basename(source))),
+      });
       return;
     }
     await fs.promises.mkdir(to, { recursive: true });
@@ -299,8 +330,12 @@ export async function robocopyAsync(
   }
   let code: number | null = null;
   let output = '';
-  for (const pass of ROBOCOPY_PASSES) {
-    const result = await execResultAsync(SYSTEM.robocopy(), robocopyArgs(from, to, files, pass, o.mirror === true));
+  for (const [index, base] of ROBOCOPY_PASSES.entries()) {
+    const pass = index === 0 && o.threads !== undefined ? ['/MT:' + o.threads, base[1], base[2]] : base;
+    const result = await execResultAsync(
+      SYSTEM.robocopy(),
+      robocopyArgs(from, to, files, pass, o.mirror === true, exclude),
+    );
     code = robocopyExitCode(result.status);
     output = result.stdout + result.stderr;
     if (!robocopyFailed(code)) return;

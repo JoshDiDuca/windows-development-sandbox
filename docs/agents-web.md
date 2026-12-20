@@ -81,9 +81,11 @@ Turn on **Perplexity (desktop app)** (`perplexity-desktop`, about 300 MB). The a
 (product `9P9XG917PWCJ`, package family `PerplexityAI.PerplexityApp_3jh4kjrg4dzr2`; the old installer gives a 404), and
 Windows Sandbox has no Store. So **this PC** fetches the package and the sandbox installs it:
 
-1. At every launch with the app on, your PC runs `winget download --id 9P9XG917PWCJ --source msstore` (script
-   `native\scripts\get-store-package.ps1`), with **your own** Windows and Microsoft Store access. No account token is
-   held, asked for or hard-coded anywhere. The original signed `.msix` and its frameworks (VCLibs ...) are kept in
+1. At every launch with the app on, your PC downloads the package from Microsoft's public Store delivery servers
+   (script `native\scripts\get-store-package.ps1`: product `9P9XG917PWCJ` -> display catalogue -> update service, the
+   same servers the Store app uses). **No account, no sign-in and no winget are needed** (`winget download --source
+   msstore` needs a signed-in Microsoft account and was why this failed on every launch). Every file is checked against
+   the digest the service lists, and Windows checks the publisher's signature at install. The `.msix` is kept in
    `<storage>\store-packages\9P9XG917PWCJ` and looked for again after 30 days (a failed look keeps the old copy). To
    fetch again now, delete that folder.
 2. The files are hashed on your PC and copied into the data folder (`toolspps\perplexity-desktop.package`, with
@@ -94,17 +96,11 @@ Windows Sandbox has no Store. So **this PC** fetches the package and the sandbox
    **Start > Sandbox apps**) starts the app through `start-store-app.ps1` with its own profile
    (`%LOCALAPPDATA%\AgentSandbox\perplexity-app-profile`) and a DevTools port on `127.0.0.1`.
 
-If winget or the Store is not available on your PC, the launch goes on: it prints what failed and the sandbox skips the
-app. Windows does not let the signed package be exported from an already installed app, so the winget download is the
-one route used; the fallback of copying the installed folder would lose the signature.
-
-The fetch asks winget for the 64-bit build (`--architecture x64`) and keeps the app plus its frameworks (VCLibs,
-WindowsAppRuntime ...) from winget's `Dependencies` folder; 32-bit and ARM frameworks are dropped. The sandbox hands the
-frameworks to `Add-AppxPackage -DependencyPath`. When the app is not installed, you are told twice: the launch prints
-`Perplexity (desktop app): NOT installed in this sandbox. <reason>. Fix: ...` in yellow, and the sandbox's boot summary
-and log say `not installed - <reason>`. If **Perplexity app** is shared in Accounts (`accounts.perplexityapp.share`) but
-the app itself is not ticked in Apps, the launch also says so: sharing a sign-in does not install the app. To check the
-fetch by hand: `winget download --id 9P9XG917PWCJ --source msstore --architecture x64 --download-directory <empty folder>`.
+If this PC cannot reach the Store servers, the launch goes on: it prints what failed and the sandbox skips the app
+(one warning, only because you turned the app on). The app needs no Store licence or sign-in to install: Windows
+Sandbox accepts the signed package with `Add-AppxPackage`, and the app starts and runs there. Its Windows local-access
+features (Settings > Permissions) are Perplexity's own and need a Perplexity plan; the Computer MCP
+(`sbx-perplexity-computer`) is the cloud agent.
 
 **Your sign-in.** The app is an Electron program: its cookies are encrypted with a key that Windows (DPAPI) seals to your
 PC account, so they cannot open in a sandbox, and reading them would be what password stealers do. So, as for Comet,
@@ -115,8 +111,8 @@ DevTools once the app is running (reload its window if it was already showing th
 Comet's apply: several sandboxes at once, the last hand-back wins, and nothing but those cookies travels.
 
 **What is checked where.** The catalogue, the sign-in kind, the manifest, the fetch and staging (with a fake Store
-tool), the hash check and the command lines are in the self-test (`npm test store-app`). Not tested on a machine
-without the Store: the real `winget download` (needs your PC), the app starting with the DevTools port, and the cookie
+tool), the hash check and the command lines are in the self-test (`npm test store-app`). Checked by hand in a sandbox: the
+real download, `Add-AppxPackage` and the app starting with the DevTools port, and the cookie
 round trip with the real app.
 
 ## Comet MCP, Chrome DevTools MCP, Browser Use MCP

@@ -52,6 +52,11 @@ static class PtyHost
             return 2;
         }
         Log log = new Log(args[4]);
+        // A thread that throws ends the process on .NET 4: at least say why.
+        AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+        {
+            log.Write("FATAL (thread) " + e.ExceptionObject);
+        };
         try
         {
             ClientHub hub = new ClientHub(Encoding.UTF8.GetBytes(args[1]), short.Parse(args[2]), short.Parse(args[3]));
@@ -205,6 +210,7 @@ sealed class Listener
     private const int HandshakeTimeoutMs = 10000;
     private const int KeepAliveIdleMs = 10000;
     private const int KeepAliveIntervalMs = 3000;
+    private const int AcceptRetryMs = 200;
 
     private readonly int port;
     private readonly ClientHub hub;
@@ -231,26 +237,38 @@ sealed class Listener
         {
             while (true)
             {
-                TcpClient tcp = listener.AcceptTcpClient();
-                if (Interlocked.Increment(ref connections) > MaxConnections)
+                try
                 {
-                    Interlocked.Decrement(ref connections);
-                    tcp.Close();
-                    continue;
-                }
-                tcp.NoDelay = true;
-                KeepAlive(tcp.Client);
-                Background(delegate
-                {
-                    try
-                    {
-                        Serve(tcp);
-                    }
-                    finally
+                    TcpClient tcp = listener.AcceptTcpClient();
+                    if (Interlocked.Increment(ref connections) > MaxConnections)
                     {
                         Interlocked.Decrement(ref connections);
+                        tcp.Close();
+                        continue;
                     }
-                });
+                    tcp.NoDelay = true;
+                    KeepAlive(tcp.Client);
+                    Background(delegate
+                    {
+                        try
+                        {
+                            Serve(tcp);
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref connections);
+                        }
+                    });
+                }
+                catch (SocketException e)
+                {
+                    log.Write("accept: " + e.Message);
+                    Thread.Sleep(AcceptRetryMs);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
             }
         });
     }
@@ -306,6 +324,10 @@ sealed class Listener
         catch (ObjectDisposedException)
         {
             // Closed while reading.
+        }
+        catch (Exception e)
+        {
+            log.Write("connection: " + e);
         }
         finally
         {
@@ -943,7 +965,7 @@ sealed class ClientHub
         }
     }
 
-    /// <summary>Queues a frame; a client whose outbox is full has stopped reading and is disconnected.</summary>
+    /// <summary>Queues a frame; a client whose outbox is full has stopped reading and is dropped (see Drop).</summary>
     private void Send(Client client, byte type, byte[] payload)
     {
         bool queued;
@@ -957,8 +979,18 @@ sealed class ClientHub
         }
         if (!queued)
         {
-            Kill(client);
+            Drop(client);
         }
+    }
+
+    /// <summary>
+    /// Disconnects a client that has stopped reading, from code that holds replayGate: the client leaves the lists at
+    /// once, and the wait for its writer (Kill) happens on a pool thread, so one stuck viewer never delays the others.
+    /// </summary>
+    private void Drop(Client client)
+    {
+        Retire(client);
+        ThreadPool.QueueUserWorkItem(delegate { Kill(client); });
     }
 }
 
@@ -1056,6 +1088,8 @@ sealed class ProcessTree
     /// <summary>The program (closing the console ends it), spared by EndAll (0 in --end-tree: none).</summary>
     private readonly int root;
     private readonly Timer timer;
+    /// <summary>Where a failure of the background follow is written (null in --end-tree).</summary>
+    private readonly Log log;
     /// <summary>Where the tree is recorded (PTYHOST_TREE_FILE), or null.</summary>
     private readonly string recordFile;
     private int recorded = -1;
@@ -1063,8 +1097,9 @@ sealed class ProcessTree
     private List<ProcessEntry> lastSnapshot;
     private bool ended;
 
-    public ProcessTree(IntPtr rootProcess)
+    public ProcessTree(IntPtr rootProcess, Log log)
     {
+        this.log = log;
         root = NativeMethods.GetProcessId(rootProcess);
         long start = StartTime(root);
         if (root != 0 && start != 0)
@@ -1091,13 +1126,20 @@ sealed class ProcessTree
 
     private void Follow(object unused)
     {
-        lock (gate)
+        try
         {
-            if (!ended)
+            lock (gate)
             {
-                Refresh();
-                Record();
+                if (!ended)
+                {
+                    Refresh();
+                    Record();
+                }
             }
+        }
+        catch (Exception e)
+        {
+            log.Write("process tree: " + e);
         }
     }
 
@@ -1427,7 +1469,7 @@ sealed class PseudoConsole : IDisposable
         this.input = input;
         this.pump = pump;
         this.log = log;
-        tree = new ProcessTree(process);
+        tree = new ProcessTree(process, log);
     }
 
     public static PseudoConsole Start(string commandLine, short cols, short rows, Action<byte[]> onOutput, Log log)
@@ -1448,7 +1490,7 @@ sealed class PseudoConsole : IDisposable
         outWrite.Dispose();
         IntPtr process = Native.Spawn(commandLine, handle, log);
         FileStream output = new FileStream(outRead, FileAccess.Read);
-        Thread pump = new Thread(() => Pump(output, onOutput));
+        Thread pump = new Thread(() => Pump(output, onOutput, log));
         pump.IsBackground = true;
         pump.Start();
         return new PseudoConsole(handle, process, new FileStream(inWrite, FileAccess.Write), pump, log);
@@ -1530,7 +1572,7 @@ sealed class PseudoConsole : IDisposable
         }
     }
 
-    private static void Pump(FileStream output, Action<byte[]> onOutput)
+    private static void Pump(FileStream output, Action<byte[]> onOutput, Log log)
     {
         byte[] buffer = new byte[PumpBufferBytes];
         try
@@ -1540,7 +1582,15 @@ sealed class PseudoConsole : IDisposable
             {
                 byte[] chunk = new byte[n];
                 Buffer.BlockCopy(buffer, 0, chunk, 0, n);
-                onOutput(chunk);
+                try
+                {
+                    onOutput(chunk);
+                }
+                catch (Exception e)
+                {
+                    // A failing viewer must not end the pump.
+                    log.Write("output: " + e);
+                }
             }
         }
         catch (IOException)

@@ -314,6 +314,45 @@ export const liveTerminalSuite: Suite = {
         read('job-second.log'),
       );
     }
+    t.section('a viewer that stops reading never delays the others');
+    {
+      // The program prints a lot after a short pause; one viewer connects and never reads. Output to the second,
+      // reading viewer must not wait for it (what the stuck one's buffers absorb is not asserted: it is dropped only
+      // once its 4096-frame outbox overflows, which this much output may not reach).
+      const jobName = 'Local\\AgentSandboxAgentsJobTest' + process.pid + '-stuck-' + Date.now();
+      const command =
+        '"' +
+        SYSTEM.cmd() +
+        '" /c "ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,200000) do @echo %i & echo STUCK-TEST-END"';
+      const port = await freePort();
+      const host = spawn(ptyhost, [String(port), 'tok', '100', '30', t.at('stuck.log'), command], {
+        env: { ...process.env, PTYHOST_BIND: 'loopback', PTYHOST_BACKSTOP_MB: 'none', PTYHOST_JOB_NAME: jobName },
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      const viewers: Viewer[] = [];
+      try {
+        const attach = { addresses: ['127.0.0.1'], port, token: 'tok' };
+        const stuck = await openViewer(attach);
+        viewers.push(stuck);
+        stuck.socket.pause();
+        const reader = await openViewer(attach);
+        viewers.push(reader);
+        const finished = await t.waitFor(() => reader.output().includes('STUCK-TEST-END'), 20000);
+        t.check(
+          Boolean(finished),
+          'a second viewer sees all the output within 20 s while another viewer never reads',
+          'screen: ' + tail(reader.output()),
+        );
+      } finally {
+        for (const v of viewers) v.close();
+        try {
+          if (host.exitCode === null) host.kill();
+        } catch {
+          /* it ended between the check and the kill: nothing left to stop */
+        }
+      }
+    }
     t.section('the memory gate: a burst is held at once and let go in turn');
     {
       // A job of the test's own (never the agents' real one) for both ptyhosts and memgov.

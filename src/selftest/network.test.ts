@@ -14,6 +14,7 @@ import {
   subtractIps,
 } from '../shared/network/index.js';
 import { expandAllowList, hostAllowed, withBlockedHosts } from '../shared/network/index.js';
+import { INTERNET_PROBES, internetFromProbes } from '../guest/network/internet-probes.js';
 import type { Suite } from './support/suite.js';
 
 export const networkSuite: Suite = {
@@ -141,5 +142,16 @@ export const networkSuite: Suite = {
     );
     t.equal(withBlockedHosts(once, ['telemetry.example.com']), once, 'blockHosts: applying again changes nothing');
     t.check(!withBlockedHosts(once, []).includes('telemetry'), 'blockHosts: an empty list removes the section');
+
+    t.section('internet probes (the LAN block stays unless every site fails)');
+    t.check(
+      !internetFromProbes([false, false, false]) && !internetFromProbes([]),
+      'no probe answered: the internet is not working',
+    );
+    t.check(
+      internetFromProbes([false, true, false]) && internetFromProbes([true]),
+      'one probe answered: the internet works',
+    );
+    t.check(INTERNET_PROBES.length >= 3, 'more than one site decides whether the internet works');
   },
 };

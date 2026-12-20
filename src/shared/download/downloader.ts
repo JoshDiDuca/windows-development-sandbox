@@ -7,7 +7,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { safeRemove } from '../io/index.js';
 import type { Limiter } from '../concurrency/index.js';
 import { fetchRetry } from './http.js';
-import { extractArchive, findFile, moveIntoPlace, stagingFolder } from './archive.js';
+import { extractArchive, findFileAsync, moveIntoPlace, stagingFolder } from './archive.js';
 
 /** Expected checksums of a download; any that are given must match. */
 export interface Checksums {
@@ -39,11 +39,20 @@ export interface ArchiveOptions extends Checksums {
  */
 export type DownloadWatcher = () => ((fraction: number) => void) | null;
 
+const RETRY_PAUSE_MS = 3000;
+
+/** A finished download that is not the file that was promised: never retried. */
+class ChecksumError extends Error {}
+
 export class Downloader {
   /** downloads.requireChecksum: refuse anything without an expected hash. The guest sets it from session.json. */
   requireChecksum = false;
   /** The guest's net pool: how many HTTP bodies stream at once. Host code leaves it null. */
   limit: Limiter | null = null;
+  /** No bytes for this long aborts a download attempt (tests lower it). */
+  idleTimeoutMs = 60000;
+  /** How many times a download whose body broke or stalled is started again (tests lower it). */
+  bodyAttempts = 3;
   private watcher: DownloadWatcher | null = null;
 
   /** Reports coarse progress of the downloads that start from now on to `watcher` (null: stop). */
@@ -68,53 +77,102 @@ export class Downloader {
       );
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    // Only the hashes that will be checked (sha512 of a 330 MB archive is not free).
-    const checks = (['sha256', 'sha512', 'sha1'] as const).flatMap((kind) => {
-      const want = sums[kind]?.trim().toLowerCase();
-      return want ? [{ want, hash: crypto.createHash(kind) }] : [];
-    });
-    // Written to <destination>.part and moved into place only once complete and verified, so an interrupted download
-    // never leaves a partial file under the real name.
-    const partial = destination + '.part';
-    // Only the transfer holds a net slot; the signature check and the rename below stay outside it.
-    const transfer = async (): Promise<void> => {
-      const response = await fetchRetry(url, {}, 3, 20 * 60 * 1000);
-      if (!response.body) throw new Error('Empty response for ' + url);
-      // Progress for the boot screen: every 10% or 5 s at most, never per chunk; called here so it knows who is
-      // downloading.
-      const size = Number(response.headers.get('content-length')) || 0;
-      const report = size > 0 ? (this.watcher?.() ?? null) : null;
-      let received = 0;
-      let tenth = 0;
-      let reportedAt = Date.now();
-      const tap = new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          for (const c of checks) c.hash.update(chunk);
-          if (report) {
-            received += chunk.length;
-            const now = Math.floor((received * 10) / size);
-            if (now !== tenth || Date.now() - reportedAt > 5000) {
-              tenth = now;
-              reportedAt = Date.now();
-              try {
-                report(Math.min(1, received / size));
-              } catch {
-                /* progress never breaks a download */
-              }
-            }
-          }
-          done(null, chunk);
-        },
+    // Written to a partial file of its own (two downloads of one file never share one) and moved into place only once
+    // complete and verified, so an interrupted download never leaves a partial file under the real name.
+    const partial = destination + '.' + process.pid + '-' + crypto.randomBytes(4).toString('hex') + '.part';
+    let report: ((fraction: number) => void) | null | undefined;
+    let reported = 0;
+    // One attempt: fresh hashes, one abort controller; each attempt holds a net slot only for itself.
+    const attempt = async (): Promise<void> => {
+      // Only the hashes that will be checked (sha512 of a 330 MB archive is not free).
+      const checks = (['sha256', 'sha512', 'sha1'] as const).flatMap((kind) => {
+        const want = sums[kind]?.trim().toLowerCase();
+        return want ? [{ want, hash: crypto.createHash(kind) }] : [];
       });
-      await pipeline(Readable.fromWeb(response.body as WebReadableStream), tap, fs.createWriteStream(partial));
+      const controller = new AbortController();
+      let idle: NodeJS.Timeout | undefined;
+      const arm = (): void => {
+        clearTimeout(idle);
+        idle = setTimeout(() => {
+          controller.abort(new Error('no data from ' + url + ' for ' + Math.round(this.idleTimeoutMs / 1000) + ' s'));
+        }, this.idleTimeoutMs);
+        idle.unref();
+      };
+      const transfer = async (): Promise<void> => {
+        arm();
+        try {
+          const response = await fetchRetry(url, { signal: controller.signal }, 3, 20 * 60 * 1000);
+          if (!response.body) throw new Error('Empty response for ' + url);
+          // Progress for the boot screen: every 10% or 5 s at most, never per chunk; the reporter is asked for once,
+          // here, so it knows who is downloading.
+          const size = Number(response.headers.get('content-length')) || 0;
+          if (report === undefined && size > 0) report = this.watcher?.() ?? null;
+          let received = 0;
+          let tenth = 0;
+          let reportedAt = Date.now();
+          const tap = new Transform({
+            transform(chunk: Buffer, _encoding, done) {
+              arm();
+              for (const c of checks) c.hash.update(chunk);
+              if (report && size > 0) {
+                received += chunk.length;
+                const now = Math.floor((received * 10) / size);
+                if (now !== tenth || Date.now() - reportedAt > 5000) {
+                  tenth = now;
+                  reportedAt = Date.now();
+                  reported = Math.max(reported, Math.min(1, received / size));
+                  try {
+                    report(reported);
+                  } catch {
+                    /* progress never breaks a download */
+                  }
+                }
+              }
+              done(null, chunk);
+            },
+          });
+          await pipeline(Readable.fromWeb(response.body as WebReadableStream), tap, fs.createWriteStream(partial), {
+            signal: controller.signal,
+          });
+        } catch (e) {
+          // An abort from the idle timer says why; the pipeline's own AbortError does not.
+          throw controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : e;
+        } finally {
+          clearTimeout(idle);
+        }
+      };
+      await (this.limit ? this.limit.run(transfer) : transfer());
+      if (checks.some((c) => c.hash.digest('hex') !== c.want)) throw new ChecksumError('Checksum mismatch for ' + url);
     };
     try {
-      await (this.limit ? this.limit.run(transfer) : transfer());
-      if (checks.some((c) => c.hash.digest('hex') !== c.want)) throw new Error('Checksum mismatch for ' + url);
+      let last: unknown;
+      for (let n = 1; n <= this.bodyAttempts; n++) {
+        try {
+          await attempt();
+          last = null;
+          break;
+        } catch (e) {
+          last = e;
+          const message = e instanceof Error ? e.message : String(e);
+          // A wrong file or a missing one will not get better on a second try.
+          if (e instanceof ChecksumError || message.includes('HTTP 404') || n === this.bodyAttempts) break;
+          fs.rmSync(partial, { force: true });
+          await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
+        }
+      }
+      if (last) throw last instanceof Error ? last : new Error(String(last));
       if (sums.verify) await sums.verify(partial);
-      // Mapped folders refuse rename-over, so the old file goes first.
-      fs.rmSync(destination, { force: true });
-      fs.renameSync(partial, destination);
+      // Mapped folders refuse rename-over: the old file moves aside first and comes back if the new one cannot go in.
+      const aside = destination + '.old-' + crypto.randomBytes(4).toString('hex');
+      const hadOld = fs.existsSync(destination);
+      if (hadOld) await fs.promises.rename(destination, aside);
+      try {
+        await fs.promises.rename(partial, destination);
+      } catch (e) {
+        if (hadOld) await fs.promises.rename(aside, destination);
+        throw e;
+      }
+      if (hadOld) await fs.promises.rm(aside, { force: true });
     } finally {
       fs.rmSync(partial, { force: true });
     }
@@ -143,7 +201,7 @@ export class Downloader {
       await extractArchive(archive, extracted, options.members);
       let root = extracted;
       if (options.locate) {
-        const found = findFile(extracted, options.locate);
+        const found = await findFileAsync(extracted, options.locate);
         if (!found) throw new Error(options.locate + ' not found in ' + url);
         root = path.dirname(found);
         for (let i = 0; i < (options.up ?? 0) && path.dirname(root).startsWith(extracted); i++)

@@ -220,13 +220,19 @@ export async function changedFiles(root: string, base?: string): Promise<Changed
 }
 
 /** The line printed before running: what was chosen and why. */
-export function describeSelection(sel: Selection, total: number, base: string): string {
+export function describeSelection(
+  sel: Selection,
+  total: number,
+  base: string,
+  changed: readonly string[] = [],
+): string {
   if (sel.everything) return 'everything: ' + sel.everything + ' (' + total + ' suites)';
   const only = sel.suites.filter((n) => sel.reasons.get(n) !== 'always');
-  if (only.length === 0)
-    return (
-      'nothing changed since ' + base + ': layout and the always-run suites only (' + sel.suites.length + ' suites)'
-    );
+  if (only.length === 0) {
+    const docsOnly = changed.length > 0 && changed.every((f) => NO_TESTS.some((p) => matchesPattern(f, p)));
+    const lead = docsOnly ? 'only docs and tooling files changed since ' : 'nothing changed since ';
+    return lead + base + ': layout and the always-run suites only (' + sel.suites.length + ' suites)';
+  }
   const list = sel.suites.map((n) => n + (sel.reasons.get(n) === 'always' ? '' : ' (' + sel.reasons.get(n) + ')'));
   return 'affected (base ' + base + '): ' + sel.suites.length + ' suites \u2014 ' + list.join(', ');
 }

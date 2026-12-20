@@ -307,7 +307,7 @@ export async function selfTest(
       console.log('everything: ' + changed);
     } else {
       const sel = selectSuites(changed.files, chosen, loadReach(packageRoot, chosen));
-      console.log(describeSelection(sel, chosen.length, changed.base));
+      console.log(describeSelection(sel, chosen.length, changed.base, changed.files));
       chosen = chosen.filter((s) => sel.suites.includes(s.name));
       if (!sel.everything) scope = 'affected: ' + chosen.length + ' of ' + SUITES.length + ' suites';
     }

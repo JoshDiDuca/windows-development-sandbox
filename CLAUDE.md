@@ -19,7 +19,7 @@ docs/development.md. Designs: docs/design/.
 
 ## Before you say it is done
 - `npm run build` (tsc + esbuild bundle + schemas). Commit changed `schemas/*.json`.
-- Run the affected suites plus `layout`: `npm test -- <suite>,<suite>,layout`. The full `npm test` runs once per
+- Run the affected suites: `npm test -- --affected` (it always adds `layout` and the guard suites). The full `npm test` runs once per
   integration or release. Gate on the text `ALL TESTS PASSED`, not the exit code. Live suites (ConPTY, daemon, git
   shim) can flake under load: run once more before calling a failure real.
 - `npm run lint` (ESLint, including the layer boundaries) and `npm run format:check` pass.

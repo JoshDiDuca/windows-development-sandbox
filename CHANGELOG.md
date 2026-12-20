@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- Git Bash upgraded at boot when its runtime is older than 3.6: `rm -rf`, `sed -i`, `mv` and `rmdir` work on mapped folders again.
 - Web UI: other people sign in on this PC with a name and password you give them (`sandbox web user-add`, Remote access > Web users); the Windows named-pipe sign-in is gone.
 - claude-mem: a save cut off partway is recovered on the PC; agent prompts never stay in command history; importing settings asks before loosening folder mappings or network rules.
 - **claude-mem saves are safer.** A session end saves at once; a failed restore or a much smaller database never

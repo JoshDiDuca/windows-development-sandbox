@@ -6,6 +6,15 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- claude-mem saves: a restore that never ran or failed blocks saves (not only a failed one), a database you shrank on purpose (claude-mem cleaning up) is still saved, and a save that is refused is shown in the boot summary or console, not only in the log. A cut-off save no longer leaves a stale log beside the new database, and a stuck backup no longer blocks the next save.
+- Syncing claude-mem on your PC no longer discards the newest finished save after a cut-off.
+- Git for Windows: the PortableGit the sandbox installs is a fixed 2.x release with a checksum, an unreadable `uname` keeps the current Git instead of downloading again on every boot, the check is remembered per Git build, and an old Git copy is deleted in the background.
+- VC++ runtime: one bad or unreadable installer is skipped (the newest good one is used), versions are remembered per installer, and the graphics-card query runs only when Vulkan is on.
+- Tests: a lane that crashes after its suites passed fails the run, `--affected` on master compares with origin/master, scripts count as covered only by a suite that runs them, and a suite that runs a program must declare it. Lanes are limited by free memory.
+- `sandbox history` drops an agent prompt from the end of the command line, not an option's value that equals it.
+
 ## 1.38.2 (2026-12-21)
 
 - The vGPU start retry is sturdier: the size that worked is remembered with the free memory from before the start, so the next launch really uses it. A retry waits until the failed start has fully closed. Only a real memory refusal (Hyper-V 3275 or 3122) retries; other restore errors no longer shrink the sandbox. Watching stops after 45 seconds, says what it is doing, and no longer freezes the terminal.

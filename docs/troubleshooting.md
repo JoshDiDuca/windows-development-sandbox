@@ -171,6 +171,9 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   as a crash ("ended suddenly while it was working"; the guest cannot tell a closed window from a crash). The report
   says what it was doing in its last seconds, and also reads graphics driver resets (Display 4101, GPU live kernel
   events) and Hyper-V or `vmwp.exe` errors. Closing the window while it sits idle is still on purpose.
+- **A headless sandbox takes up to about 3 minutes to close.** Before it shuts down at idle it saves claude-mem and the
+  agent's state (up to 120 s), the accounts (up to 30 s) and lets go of the build disk (up to 10 s). Nothing is lost by
+  waiting.
 - **"A program that runs the sandbox VM (vmwp.exe) crashed."** That program is part of Windows (Hyper-V), so the fault is
   in Windows' own code or a driver it uses (with vGPU on, usually the graphics driver). To learn which, let Windows keep
   a dump of it: after such a crash the next interactive launch asks once ("Keep a crash dump of the sandbox's VM?",

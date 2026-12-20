@@ -5,6 +5,8 @@
 import { z } from 'zod';
 // The file rather than the barrel: the barrel's handlers need the registry, which needs the commands.
 import { withOperationCommands } from './operations/spec.js';
+// A pure *.def.ts, so the manifest stays free of Node-heavy code.
+import { SERVICE_NAMES_TEXT } from '../app/features/accounts/services.def.js';
 
 const ChoicesSchema = z
   .union([z.array(z.string()), z.enum(['harnesses', 'accounts', 'sessions'])])
@@ -321,8 +323,7 @@ const COMMAND_LIST = [
       },
       {
         name: 'name',
-        description:
-          'account name, or the service (status, import, login, logout): epic, steam, unity, cfx, keystore, play, expo, appstore, perplexity, comet or perplexityapp',
+        description: 'account name, or the service (status, import, login, logout): ' + SERVICE_NAMES_TEXT,
         required: false,
         choices: 'accounts',
       },
@@ -561,6 +562,12 @@ const COMMAND_LIST = [
     ],
     options: [
       text('--workspace', 'dir', '(check) the project folder; default: the current one'),
+      text(
+        '--scope',
+        'user|project',
+        "(set, reset, list) your settings (user, the default) or this folder's .sandbox-config.json (project)",
+        { when: ['set', 'reset', 'list'] },
+      ),
       bool('--with-paths', '(export) keep folders and files of this PC in the file', { when: 'export' }),
       bool('--yes', '(import) do not ask before changing your settings', { short: '-y', when: 'import', noMenu: true }),
     ],
@@ -568,6 +575,7 @@ const COMMAND_LIST = [
       'sandbox config set sandbox.memoryMb 8192',
       'sandbox config get sandbox.memoryMb',
       'sandbox config reset sandbox.memoryMb',
+      'sandbox config set sandbox.headless true --scope project',
       'sandbox config list',
       'sandbox config export team-settings.json',
       'sandbox config import team-settings.json',

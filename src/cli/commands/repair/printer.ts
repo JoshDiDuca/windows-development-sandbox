@@ -1,6 +1,7 @@
 // How doctor and repair look: headings per group, one line per result as it finishes (a "Checking ..." line while it
 // runs on a terminal), "What it means" and "Fix" under what is not ok, and the summary. The engine's only printing.
 import { summaryText } from '../../../app/features/health/index.js';
+import { safeText } from '../../../core/util/index.js';
 import { c, canAnimate } from '../../output/index.js';
 import type { Check, CheckResult, RepairStatus, Summary } from './types.js';
 import type { RunHooks } from './engine.js';
@@ -21,6 +22,9 @@ const GLYPH: Record<RepairStatus, { tty: string; plain: string; paint: (t: strin
 };
 
 const MAX_LINES = 6;
+
+/** Check texts can quote names the sandbox made: never with their control codes. */
+const clean = (text: string): string => safeText(text);
 
 export class HealthPrinter {
   private group: string | null = null;
@@ -82,12 +86,12 @@ export class HealthPrinter {
   result(r: CheckResult): void {
     this.heading(r.group);
     const note = r.timedOut ? ' (took too long)' : '';
-    this.out.write('  ' + this.glyph(r.status) + ' ' + c.bold(r.name) + ': ' + r.detail + note + '\n');
+    this.out.write('  ' + this.glyph(r.status) + ' ' + c.bold(r.name) + ': ' + clean(r.detail) + note + '\n');
     if (r.status === 'ok') return;
-    if (r.means) this.out.write('      What it means: ' + r.means + '\n');
-    if (r.fixable && r.plan) this.out.write('      Fix: sandbox repair will ' + r.plan + '\n');
-    else if (r.fix) this.out.write('      Fix: ' + r.fix + '\n');
-    for (const line of (r.lines ?? []).slice(0, MAX_LINES)) this.out.write('        ' + line + '\n');
+    if (r.means) this.out.write('      What it means: ' + clean(r.means) + '\n');
+    if (r.fixable && r.plan) this.out.write('      Fix: sandbox repair will ' + clean(r.plan) + '\n');
+    else if (r.fix) this.out.write('      Fix: ' + clean(r.fix) + '\n');
+    for (const line of (r.lines ?? []).slice(0, MAX_LINES)) this.out.write('        ' + clean(line) + '\n');
     if ((r.lines?.length ?? 0) > MAX_LINES)
       this.out.write('        ... and ' + (r.lines!.length - MAX_LINES) + ' more\n');
   }
@@ -96,22 +100,23 @@ export class HealthPrinter {
   private fixed(r: CheckResult): void {
     this.heading(r.group);
     if (r.status === 'fixed') {
-      this.out.write('  ' + this.glyph('fixed') + ' ' + c.bold(r.name) + ': ' + (r.applied?.done ?? r.detail) + '\n');
+      this.out.write(
+        '  ' + this.glyph('fixed') + ' ' + c.bold(r.name) + ': ' + clean(r.applied?.done ?? r.detail) + '\n',
+      );
       return;
     }
     const prefix = '  ' + this.glyph('needs-you') + ' ' + c.bold(r.name) + ': ';
-    this.out.write(prefix + 'the fix did not work' + (r.error ? ' (' + r.error + ')' : '') + '\n');
-    if (r.fix) this.out.write('      Fix: ' + r.fix + '\n');
+    this.out.write(prefix + 'the fix did not work' + (r.error ? ' (' + clean(r.error) + ')' : '') + '\n');
+    if (r.fix) this.out.write('      Fix: ' + clean(r.fix) + '\n');
   }
 
   /** What repair will change, listed before it asks. */
   plan(fixable: readonly CheckResult[]): void {
     this.out.write('\n' + c.bold('Repair will change:') + '\n');
     fixable.forEach((r, i) => {
-      this.out.write('  ' + (i + 1) + '. ' + r.name + ': ' + (r.plan ?? r.detail) + '\n');
-      for (const line of (r.lines ?? []).slice(0, MAX_LINES)) this.out.write('       ' + line + '\n');
+      this.out.write('  ' + (i + 1) + '. ' + r.name + ': ' + clean(r.plan ?? r.detail) + '\n');
+      for (const line of (r.lines ?? []).slice(0, MAX_LINES)) this.out.write('       ' + clean(line) + '\n');
     });
-    this.out.write('Nothing is deleted except leftovers; your settings, logins and projects are never removed.\n');
   }
 
   summary(results: readonly CheckResult[], s: Summary): void {
@@ -120,7 +125,7 @@ export class HealthPrinter {
     const left = results.filter((r) => r.status === 'needs-you');
     if (left.length) {
       this.out.write('\n' + c.bold('Still needs you:') + '\n');
-      for (const r of left) this.out.write('  - ' + r.name + ': ' + (r.fix ?? r.detail) + '\n');
+      for (const r of left) this.out.write('  - ' + r.name + ': ' + clean(r.fix ?? r.detail) + '\n');
     }
   }
 

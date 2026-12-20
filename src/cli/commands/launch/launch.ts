@@ -494,11 +494,7 @@ class Launcher {
       if (extras.waitUntilReady) return 0;
       // Without an agent there is no session to attach to: the sandbox itself is the result.
       if (options.noAgent) {
-        console.log(
-          'Sandbox ready. Its window has a terminal in ' +
-            config.guestWorkspace +
-            '; from here: sandbox exec -- <command>, sandbox stop.',
-        );
+        console.log('Sandbox ready. Its window has a terminal in ' + config.guestWorkspace + '.');
         return 0;
       }
       return attachHere(ctx, await waitForStart(ctx, generated.launchId, 'Starting ' + run.harnessName));

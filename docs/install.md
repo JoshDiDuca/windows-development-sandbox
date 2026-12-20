@@ -160,7 +160,7 @@ helper's log in `%ProgramData%\AgentSandbox\logs` stays until your saved data is
 # 1. Windows Sandbox, in an admin PowerShell, then reboot
 Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All
 
-# 2. The package (needs Node.js 20+; updates then come through npm)
+# 2. The package (needs Node.js 22+; updates then come through npm)
 npm install -g windows-development-sandbox
 
 # 3. Check

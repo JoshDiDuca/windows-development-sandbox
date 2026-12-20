@@ -3,7 +3,10 @@ import path from 'node:path';
 import _ from 'lodash';
 import fs from 'node:fs';
 import { DEFAULTS, loadConfig, mergeConfig, validateConfig } from '../core/config/index.js';
-import { diffText, exportSettings, planImport } from '../app/features/settings/settings-share.js';
+import { diffText, exportSettings, loosening, planImport } from '../app/features/settings/settings-share.js';
+import type { AppContext } from '../app/context.js';
+import { fakeIO } from '../app/kernel/index.js';
+import { runDefinition } from '../app/registry.js';
 import { readJsonc } from '../core/util/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -133,6 +136,46 @@ export const configSuite: Suite = {
         planImport('[1]', mine).problems.length > 0 &&
         planImport('{', mine).problems.length > 0,
       'an import refuses a file that is not valid settings',
+    );
+    const strict = loadConfig(
+      t.writeJson(t.at('share', 'strict.json'), {
+        storage: { root: t.dir('share', 'storage3') },
+        readOnly: true,
+        sandbox: { memoryMb: 2048 },
+      }),
+    );
+    const loosePlan = planImport('{"readOnly": false, "sandbox": {"memoryMb": 4096}}', strict.config);
+    t.equal(
+      [
+        diffText(loosening(loosePlan, strict.config)),
+        loosening(planImport('{"sandbox": {"memoryMb": 4096}}', strict.config), strict.config).length,
+        loosening(planImport('{"sharing": {"otherUsers": true}}', strict.config), strict.config).length,
+      ],
+      [['readOnly: true -> false'], 0, 1],
+      'an import lists what loosens a protection or lets other people in apart from the ordinary changes',
+    );
+    const longText = diffText([{ key: ['x'], from: 'a'.repeat(2000), to: 'b' }])[0];
+    t.check(
+      longText.includes('(2002 characters)') && longText.length < 560,
+      'an import shows a long value nearly whole, with its length',
+      String(longText.length),
+    );
+    const asked = t.writeJson(t.at('share', 'asked.json'), { readOnly: false, sandbox: { memoryMb: 4096 } });
+    const importCtx = { loaded: strict, storageRoot: t.temp } as unknown as AppContext;
+    const declined = fakeIO([true, false]);
+    const outcome = (await runDefinition('settings.import', importCtx, { settingsFile: asked }, declined.io)) as {
+      changed: number;
+      message: string;
+    };
+    const saved = readJsonc<{ readOnly?: boolean; sandbox?: { memoryMb?: number } }>(strict.configPath!);
+    t.check(
+      outcome.changed === 1 &&
+        saved.sandbox?.memoryMb === 4096 &&
+        saved.readOnly === true &&
+        outcome.message.includes('Protections not changed: readOnly') &&
+        declined.seen.questions.length === 2,
+      'importing with the protection declined applies only the ordinary change and says what it left',
+      JSON.stringify({ outcome, saved }),
     );
 
     const home = t.dir('share', 'home');

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { buildProgram, parseCli } from './args.js';
 import { COMMANDS, commandSpec } from './manifest.js';
-import { recordHistory } from './history.js';
+import { historyArgv, recordHistory } from './history.js';
 import { menu } from './menu/index.js';
 import { closest, validateOptions } from './validate.js';
 import { loadConfig } from '../core/config/index.js';
@@ -12,7 +12,7 @@ import { takeHiddenInstallNotice } from '../host/install/index.js';
 import { c } from './output/index.js';
 import { dropInheritedModulePath } from '../shared/system.js';
 import { withConfig, hoistConfig, withoutConfig } from './argv.js';
-import { recordUnexpected, report } from './report.js';
+import { recordUnexpected, report, sawUnexpected } from './report.js';
 import { versionText } from './version.js';
 import { HANDLERS } from './commands/index.js';
 import { definitionHandler, operationHandler } from './operations/index.js';
@@ -108,7 +108,7 @@ export async function main(rawArgv: string[], preset: Preset = {}): Promise<numb
     return (await import('../selftest/index.js')).selfTest(PACKAGE_ROOT, options.positionals);
   // repair must run even when the config file is broken (createContext would refuse it).
   if (options.command === 'repair') {
-    recordHistory(withoutConfig(typed));
+    keepInHistory(typed, []);
     return commands.repairCommand(PACKAGE_ROOT, entry, options);
   }
   // update works on the install, not on a sandbox: it needs no settings (and a broken file must not stop it).
@@ -127,9 +127,18 @@ export async function main(rawArgv: string[], preset: Preset = {}): Promise<numb
   commands.updatesBeforeCommand(entry, options.command);
   await commands.storageBeforeCommand(ctx, options.command);
   // Only what parsed and validated is offered again by the menu, without the --config (it is the same every time).
-  recordHistory(withoutConfig(typed));
+  keepInHistory(typed, options.passthrough);
   return (await handler(ctx)) ?? 0;
 }
+
+/** Remembers a typed command for the menu, minus whatever must never be kept (see historyArgv). */
+function keepInHistory(typed: readonly string[], passthrough: readonly string[]): void {
+  const argv = historyArgv(withoutConfig([...typed]), passthrough);
+  if (argv) recordHistory(argv);
+}
+
+/** Commands that run for as long as the user uses them: an error nobody caught does not change their exit code. */
+const KEEPS_RUNNING = new Set(['menu', '_web', '_watch']);
 
 export function run(argv: string[], preset?: Preset): void {
   dropInheritedModulePath();
@@ -138,7 +147,11 @@ export function run(argv: string[], preset?: Preset): void {
   process.on('uncaughtException', (e) => recordUnexpected(e, 'uncaught exception'));
   main(argv, preset).then(
     (code) => {
-      process.exitCode = code;
+      // A background error does not stop a command, but it must not end as a success either (an agent session and
+      // the long-running commands keep their own code).
+      const first = argv.find((a) => !a.startsWith('-'));
+      const longLived = Boolean(preset?.harness) || KEEPS_RUNNING.has(first ?? 'menu');
+      process.exitCode = code === 0 && sawUnexpected() && !longLived ? 1 : code;
     },
     (e: unknown) => {
       process.exitCode = report(e);

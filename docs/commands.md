@@ -196,7 +196,7 @@ More in [Unity](unity.md).
 |                                   |                                                                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `sandbox setup`                   | check this PC (edition, virtualization, Windows Sandbox, RAM, disk, Node) and offer fixes, then a restart of Windows |
-| `sandbox doctor [--fix] [--json]` | check this PC, the install, your data, settings, the sandbox, agents and network, and offer to fix what it can       |
+| `sandbox doctor [--fix] [--json]` | check this PC, the install, your data, settings, the sandbox, agents and network, and offer to fix what it can. Exits 1 when something needs you (like `repair`)       |
 | `sandbox repair [--yes] [--json]` | list what it would fix, ask once, fix it and check again. Writes a log to `<storage>\logs\repair-<time>.log`         |
 | `sandbox generate`                | a dry run: what a launch would do, without starting anything                                                         |
 | `sandbox audit [options]`         | what your agents ran, changed and committed (see below)                                                              |
@@ -225,8 +225,8 @@ same on its Activity page.
 | `sandbox account login <service>` / `logout <service> [-y]`          | type a key or token to keep / forget one everywhere                                                                                 |
 | `sandbox config`                                                     | a short summary: settings file, default agent, storage                                                                              |
 | `sandbox config show` / `path` / `init` / `schema`                   | all settings with defaults as JSON / the file's path / create the file / the editor schema                                          |
-| `sandbox config get\|set\|reset <setting> [value]`                   | read, change or reset one setting, e.g. `sandbox config set sandbox.memoryMb 8192`. Secrets show as `***`                           |
-| `sandbox config list [--json]`                                       | every setting with its value, by category                                                                                           |
+| `sandbox config get\|set\|reset <setting> [value] [--scope project]`                 | read, change or reset one setting, e.g. `sandbox config set sandbox.memoryMb 8192`. Secrets show as `***`. `--scope project` reads or changes this folder's `.sandbox-config.json` (it then needs your approval again, like any change to that file)                           |
+| `sandbox config list [--scope project] [--json]`                                       | every setting with its value, by category                                                                                           |
 | `sandbox config export [file] [--with-paths]` / `import <file> [-y]` | share your settings ([details](configuration.md#your-settings))                                                                     |
 | `sandbox config check [--workspace <dir>]`                           | check a project's `.sandbox-config.json` and list what it changes, without starting anything                                        |
 | `sandbox github [status\|login\|logout]`                             | a GitHub token for sandboxes ([GitHub token](configuration.md#github-token))                                                        |

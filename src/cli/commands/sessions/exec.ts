@@ -3,7 +3,7 @@ import type { GuestResponse } from '../../../core/types.js';
 import { SandboxChannel } from '../../../host/channel/index.js';
 import { NeedsRestart } from '../../../host/projects/index.js';
 import { fail, safeText } from '../../../core/util/index.js';
-import { printJson, working } from '../../output/index.js';
+import { printJson, shorten, working } from '../../output/index.js';
 import { requireOnPc, requireRunning, type Context } from '../context.js';
 import { readySandbox } from '../launch/index.js';
 import { hereDir, joinHere, provisionJoined } from '../projects/index.js';
@@ -14,7 +14,8 @@ import { DatabasesService } from '../../services/index.js';
 function printExecResult(result: GuestResponse): void {
   if (result.stdout) process.stdout.write(safeText(result.stdout));
   if (result.stderr) process.stderr.write(safeText(result.stderr));
-  if (!result.ok && !result.stdout && !result.stderr) console.error(safeText(result.message));
+  // Why it failed (a timeout, a command that could not start), also when it printed something first.
+  if (!result.ok && result.message) console.error(safeText(result.message));
 }
 
 /** The guest folder for this folder, joining the running sandbox (and setting the project up) when needed. */
@@ -44,7 +45,13 @@ export async function exec(asked: Context): Promise<number> {
   requireRunning();
   const ctx = await useSharedSandbox(asked, { kind: 'use' });
   const cwd = await guestFolderHere(ctx, 'exec');
-  const result = await new SandboxChannel(ctx.dataPath).exec(command, cwd, ctx.options.timeout);
+  const channel = new SandboxChannel(ctx.dataPath);
+  // A long command would look hung: say what is running (the line is gone before the output starts).
+  const result = await working(
+    'Running ' + shorten(command.join(' '), 60) + ' in the sandbox',
+    () => channel.exec(command, cwd, ctx.options.timeout),
+    !ctx.options.json && Boolean(process.stderr.isTTY),
+  );
   if (!printJson(ctx, result)) printExecResult(result);
   return result.exitCode ?? 1;
 }

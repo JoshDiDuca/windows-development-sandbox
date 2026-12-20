@@ -5,11 +5,14 @@ import path from 'node:path';
 import { buildProgram, friendlyError, parseCli } from '../cli/args.js';
 import { askRequired } from '../core/prompt.js';
 import { COMMANDS } from '../cli/manifest.js';
-import { commandLine, readHistory, recordHistory } from '../cli/history.js';
+import { commandLine, historyArgv, readHistory, recordHistory } from '../cli/history.js';
+import { recordUnexpected, sawUnexpected } from '../cli/report.js';
+import { CLI_INPUT_EXEMPT } from '../cli/operations/index.js';
+import { DEFINITIONS } from '../app/features/defs.js';
 import { splitArgs } from '../cli/args.js';
 import { optionProblem } from '../cli/menu/index.js';
 import { cleanTargetOf, type DataEntry } from '../cli/services/index.js';
-import { ago, colorEnabled, shorten } from '../cli/output/index.js';
+import { ago, c as paint, colorEnabled, shorten, stripAnsi, tableLines } from '../cli/output/index.js';
 import { versionText } from '../cli/version.js';
 import { hoistConfig, withoutConfig } from '../cli/argv.js';
 import { closest, validNodeSpec, validPythonSpec } from '../cli/validate.js';
@@ -48,6 +51,30 @@ export const cliSuite: Suite = {
         versionText(['--short'], t.packageRoot) === null &&
         versionText(['--version', 'x'], t.packageRoot) === null,
       '--version says where it runs from; --version --short is the plain number the updater compares',
+    );
+
+    const fieldsOf = (d: (typeof DEFINITIONS)[number]): string[] =>
+      new SchemaNode(d.input).children().map(([name]) => name);
+    const unreachable = DEFINITIONS.flatMap((d) =>
+      d.cli
+        ? fieldsOf(d)
+            .filter(
+              (k) =>
+                !(d.cli!.positional ?? []).includes(k) && !(k in (d.cli!.flags ?? {})) && !CLI_INPUT_EXEMPT[d.id]?.[k],
+            )
+            .map((k) => d.id + '.' + k)
+        : [],
+    );
+    t.equal(unreachable, [], 'every command input is a positional, a flag or exempt with a reason');
+    t.equal(
+      Object.entries(CLI_INPUT_EXEMPT).flatMap(([id, fields]) => {
+        const d = DEFINITIONS.find((x) => x.id === id);
+        return Object.keys(fields)
+          .filter((k) => !d?.cli || !fieldsOf(d).includes(k))
+          .map((k) => id + '.' + k);
+      }),
+      [],
+      'every exemption names a command input that exists',
     );
 
     const start = parseCli(['start', '--headless']);
@@ -152,6 +179,27 @@ export const cliSuite: Suite = {
       readHistory().map((h) => h.argv.join(' ')),
       ['launch --harness claude', 'status'],
       'history: newest first, no duplicates, the menu itself is not recorded',
+    );
+    t.equal(
+      [
+        historyArgv(['exec', '--', 'curl', '-H', 'x'], ['curl', '-H', 'x']),
+        historyArgv(['launch', '--harness', 'claude', '--resume', 'abc'], ['--resume', 'abc']),
+        historyArgv(['status'], []),
+      ],
+      [null, ['launch', '--harness', 'claude'], ['status']],
+      'history never keeps exec, sign-in commands or what goes to an agent',
+    );
+    recordUnexpected(new Error('x'), 'test');
+    t.check(sawUnexpected(), 'a background error is remembered, so the command can exit non-zero');
+    const rows = tableLines([
+      [paint.red('ab'), 'x'],
+      ['abcd', 'y'],
+      ['a\x1b]0;t\x07b', 'z'],
+    ]);
+    t.check(
+      stripAnsi(rows[0]).indexOf('x') === stripAnsi(rows[1]).indexOf('y') && !rows[2].includes('\x1b]'),
+      'table: colour does not move the columns, and cells are printed safe',
+      JSON.stringify(rows),
     );
     t.check(
       validNodeSpec('22') &&

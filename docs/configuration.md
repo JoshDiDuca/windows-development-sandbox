@@ -16,7 +16,8 @@ From the command line:
 - `--config <file>` or `AGENT_SANDBOX_CONFIG` uses another file.
 
 **Sharing settings with a team.** `sandbox config export team.json` writes only what differs from the defaults.
-`sandbox config import team.json` shows each change (`sandbox.memoryMb: 8192 -> 4096`), asks once and applies it. Secrets
+`sandbox config import team.json` shows each change (`sandbox.memoryMb: 8192 -> 4096`) and asks; a change that loosens one of your protections (the ones a project file
+may only tighten, other users' access) is listed apart and asked about on its own, and `--yes` never makes it. Secrets
 (API keys), the data folder (`storage.root`) and folders or files of this PC are never exported or imported
 (`--with-paths` exports the folders and files). Both commands say what they skipped. The menu has the same under
 Settings > General.
@@ -390,7 +391,7 @@ sandbox claude --account work          # this launch only
 The same works for every agent that keeps a login (`--agent codex` and so on). `use` lasts until the next launch;
 `default` stays. When sessions are running, both offer to restart them under the new login (`--no-restart` skips that).
 
-Service sign-ins (Epic, Steam, Unity, a FiveM server key, Android and app-store keys) are in Accounts too:
+Service sign-ins (Epic, Steam, Unity, a FiveM server key, Perplexity) are in Accounts too:
 `sandbox account status | import | login | logout <service>`, and `accounts.<service>.share` (default off) lets
 sandboxes have one. A project file can only turn sharing off. See [accounts](accounts.md).
 A Claude account is one of three kinds, and `account list`, the menu and the web UI say which:

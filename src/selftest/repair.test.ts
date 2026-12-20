@@ -7,6 +7,9 @@ import {
   globalPackages,
   resolvedVersionsValid,
 } from '../cli/commands/repair/finders.js';
+import { healthExitCode } from '../cli/commands/repair/run.js';
+import { HealthPrinter } from '../cli/commands/repair/printer.js';
+import type { CheckResult, Summary } from '../cli/commands/repair/types.js';
 import type { Suite } from './support/suite.js';
 
 export const repairSuite: Suite = {
@@ -79,5 +82,42 @@ export const repairSuite: Suite = {
       ['watcher-default.pid', 'watcher-junk.pid'],
       'stale watcher pid files (dead process or junk) are found; a live one is kept',
     );
+    t.section('exit code and printing');
+    const summary = (needsYou: number): Summary => ({
+      total: 3,
+      ok: 3 - needsYou,
+      fixed: 0,
+      warn: 0,
+      needsYou,
+      skipped: 0,
+      fixable: 0,
+    });
+    t.equal(
+      [healthExitCode(summary(0)), healthExitCode(summary(2))],
+      [0, 1],
+      'doctor and repair exit 1 when something needs you, 0 otherwise',
+    );
+    const written: string[] = [];
+    const printer = new HealthPrinter({ write: (text) => void written.push(text) }, false);
+    const needsYou: CheckResult = {
+      id: 'x',
+      name: 'Folder',
+      group: 'Data folder',
+      status: 'needs-you',
+      detail: 'bad\x1b]0;title\x07name',
+      lines: ['\x1b[2Jx'],
+      fixable: true,
+      plan: 'remove \x1b]0;t\x07it',
+      ms: 1,
+    };
+    printer.result(needsYou);
+    printer.plan([needsYou]);
+    const printed = written.join('');
+    t.check(
+      !printed.includes('\x1b]') && !printed.includes('\x1b[2J') && printed.includes('badname'),
+      'doctor and repair print no escape sequences that came from names the sandbox made',
+      JSON.stringify(printed),
+    );
+    t.check(!printed.includes('never removed'), 'repair does not promise that nothing is removed');
   },
 };

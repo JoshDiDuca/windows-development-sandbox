@@ -1,15 +1,20 @@
-import _ from 'lodash';
 import type { Context } from '../commands/context.js';
 import { scrubSecrets } from '../../core/schema/index.js';
-import { c } from './colors.js';
+import { safeText } from '../../core/util/index.js';
+import { c, stripAnsi } from './colors.js';
 
-/** Rows as aligned columns (the last column is not padded). */
+/** Rows as aligned columns (the last column is not padded). Cells are made safe to print; colour does not count. */
 export function tableLines(rows: readonly (readonly string[])[]): string[] {
-  const widths = _.range(_.max(rows.map((r) => r.length)) ?? 0).map(
-    (i) => _.max(rows.map((r) => (r[i] ?? '').length)) ?? 0,
-  );
-  return rows.map((row) =>
-    row.map((cell, i) => (i === row.length - 1 ? cell : _.padEnd(cell, widths[i] + 2))).join(''),
+  const cells = rows.map((row) => row.map((cell) => safeText(cell)));
+  const widths: number[] = [];
+  for (const row of cells)
+    row.forEach((cell, i) => {
+      widths[i] = Math.max(widths[i] ?? 0, stripAnsi(cell).length);
+    });
+  return cells.map((row) =>
+    row
+      .map((cell, i) => (i === row.length - 1 ? cell : cell + ' '.repeat(widths[i] + 2 - stripAnsi(cell).length)))
+      .join(''),
   );
 }
 

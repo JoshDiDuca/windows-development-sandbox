@@ -3,14 +3,16 @@
 import { gitDecision } from '../guest/git/decision.js';
 import { gitDenyRules } from '../guest/setup/git-rules.js';
 import { attributionEnvironment, stripAttribution } from '../guest/setup/attribution.js';
-import { msysRuntimeOk } from '../shared/git/index.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { msysRuntimeOk, msysRuntimeOld, PORTABLE_GIT, portableGitAsset, swapGit } from '../shared/git/index.js';
 import { claudeManagedSettings } from '../shared/apps/index.js';
 import type { Suite } from './support/suite.js';
 
 export const gitAccessSuite: Suite = {
   name: 'git-access',
   title: 'git access modes and Claude deny rules',
-  run: (t) => {
+  run: async (t) => {
     t.section('readonly');
     const allowed = (args: string[], mode = 'readonly'): boolean => gitDecision(args, mode).allow;
     const reading = [
@@ -151,11 +153,52 @@ export const gitAccessSuite: Suite = {
     t.section('msys runtime');
     t.check(
       !msysRuntimeOk('3.4.9-be82.x86_64') && !msysRuntimeOk('3.5.7') && !msysRuntimeOk('') && !msysRuntimeOk('garbage'),
-      'an old or unreadable MSYS runtime is replaced',
+      'an old or unreadable MSYS runtime does not pass as new',
+    );
+    t.check(
+      msysRuntimeOld('3.4.9-be82.x86_64') &&
+        msysRuntimeOld('3.5.7') &&
+        !msysRuntimeOld('') &&
+        !msysRuntimeOld('garbage'),
+      'only a runtime that was read and is old is replaced: an unreadable one keeps the current Git',
     );
     t.check(
       msysRuntimeOk('3.6.12-d25c02bd.x86_64') && msysRuntimeOk('3.6.0') && msysRuntimeOk('4.0.1'),
       'MSYS 3.6 and newer is kept',
+    );
+    const x64 = portableGitAsset('x64');
+    const arm = portableGitAsset('arm64');
+    t.check(
+      /^v2\.\d+\.\d+(\.\d+)?\.windows\.\d+$/.test(PORTABLE_GIT.tag) &&
+        x64.url.includes('/' + PORTABLE_GIT.tag + '/') &&
+        /^[0-9a-f]{64}$/.test(x64.sha256) &&
+        /^[0-9a-f]{64}$/.test(arm.sha256) &&
+        x64.sha256 !== arm.sha256 &&
+        arm.name.includes('arm64') &&
+        x64.name.includes('64-bit'),
+      'the PortableGit download is a fixed Git 2.x release with a checksum for each architecture',
+    );
+    const verify = async (candidate: string): Promise<void> => {
+      if (!fs.existsSync(path.join(candidate, 'bin', 'bash.exe'))) throw new Error('bash.exe missing');
+    };
+    const root = t.dir('swap-git', 'git');
+    t.write(path.join(root, 'cmd', 'git.exe'), 'old git');
+    const badWork = t.dir('swap-git', 'git.staging-1');
+    t.write(path.join(badWork, 'cmd', 'git.exe'), 'new git without bash');
+    const failed = await swapGit(root, badWork, root + '.old-1', verify).then(
+      () => false,
+      () => true,
+    );
+    t.check(
+      failed && fs.existsSync(path.join(root, 'cmd', 'git.exe')) && !fs.existsSync(root + '.old-1'),
+      'a new Git without bash leaves the current one in place and no git.old folder',
+    );
+    const goodWork = t.dir('swap-git', 'git.staging-2');
+    t.write(path.join(goodWork, 'bin', 'bash.exe'), 'bash');
+    await swapGit(root, goodWork, root + '.old-2', verify);
+    t.check(
+      fs.existsSync(path.join(root, 'bin', 'bash.exe')) && fs.existsSync(path.join(root + '.old-2', 'cmd', 'git.exe')),
+      'a good new Git takes the place, and the old one waits as git.old-<ms>',
     );
   },
 };

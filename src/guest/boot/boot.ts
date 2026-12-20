@@ -463,9 +463,7 @@ export class Boot {
       session: () => this.start(),
       // After the first session runs
       toolchainsLater: () => this.toolchainsLater(),
-      prune: () => {
-        pruneToolLeftovers();
-      },
+      prune: () => pruneToolLeftovers(),
       trimCaches: () => trimKeptCaches(session.toolchains),
     };
   }

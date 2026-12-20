@@ -89,6 +89,26 @@ export function linkOnPath(target: string, root: string): string | null {
   return null;
 }
 
+/** The same checks as safeRemove without blocking the event loop: for big trees on a mapped folder. */
+export async function safeRemoveAsync(target: string, root: string): Promise<void> {
+  const refusal = removeRefusal(target, root);
+  if (refusal) throw new Error('Refusing to delete ' + target + ': ' + refusal);
+  const link = linkOnPath(target, root);
+  if (link) throw new Error('Refusing to delete ' + target + ': ' + link + ' is a link');
+  assertTestWritable(target);
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.lstat(target);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink()) {
+    await fs.promises.unlink(target).catch(() => fs.promises.rmdir(target));
+    return;
+  }
+  await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 2 });
+}
+
 /**
  * Deletes `target` (a folder tree or file) only when it is strictly inside `root` and nothing protected; a link is
  * removed itself, never followed, and a link anywhere between `root` and `target` refuses the delete. Throws instead of

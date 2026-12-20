@@ -7,9 +7,9 @@ import { writeFileAtomic } from '../shared/io/index.js';
 import { refuseInSelfTest } from '../host/test-guard.js';
 import { captureOutput, errMsg, sleep } from '../core/util/index.js';
 import { SYSTEM } from '../shared/system.js';
-import { nativeScript } from '../host/native.js';
+import { hostToolsExe, nativeScript } from '../host/native.js';
 import { RepoGuardStore } from '../host/guard/index.js';
-import { realContainedDeps, sandboxState, spawnDetached } from '../host/sandbox/index.js';
+import { realContainedDeps, sandboxStateAsync, spawnDetached } from '../host/sandbox/index.js';
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
 import { AuditCollector, AuditLog, readAuditSettings } from '../host/audit/index.js';
@@ -49,7 +49,8 @@ import {
 import { clearLiveRecord } from '../host/engines/index.js';
 import { endSharing, sharingDeps } from '../host/sharing/index.js';
 import { PACKAGE_ROOT } from '../core/package-info.js';
-import { syncBack } from './sync-cycle.js';
+import { HistoryOut } from './history.js';
+import { syncBackAsync } from './sync-cycle.js';
 import os from 'node:os';
 
 const WATCH_INTERVAL_MS = 60 * 1000;
@@ -90,9 +91,24 @@ function alive(pid: number): boolean {
   }
 }
 
+/** The start time from HostTools (a few ms) when it is built; '' when it is not, cannot be built or answers badly. */
+function startTicksFromHostTools(pid: number, storageRoot: string): string {
+  try {
+    const exe = hostToolsExe(storageRoot);
+    if (!exe) return '';
+    const out = captureOutput(exe, ['process-start', '--pid', String(pid)], { timeout: 5000 }).trim();
+    return /^\d{1,20}$/.test(out) ? out : '';
+  } catch {
+    // hostToolsExe refuses in the self-test and may fail to build: the PowerShell script answers instead.
+    return '';
+  }
+}
+
 /** When a process started, as UTC ticks (a string, too big for a JSON number), or '' when it is gone or unreadable. */
-export function processStartTicks(pid: number): string {
+export function processStartTicks(pid: number, storageRoot?: string): string {
   if (!Number.isInteger(pid) || pid <= 0) return '';
+  const fast = storageRoot ? startTicksFromHostTools(pid, storageRoot) : '';
+  if (fast !== '') return fast;
   const out = captureOutput(
     SYSTEM.powershell(),
     nativeScript('scripts/get-process-start.ps1', ['-ProcessId', String(pid)]),
@@ -131,7 +147,10 @@ export function pidFileIsLive(text: string, startOf: (pid: number) => string = p
 
 export function watcherRunning(dataPath: string): boolean {
   try {
-    return pidFileIsLive(fs.readFileSync(watcherPidFile(dataPath), 'utf8'));
+    const storageRoot = storageOf(dataPath);
+    return pidFileIsLive(fs.readFileSync(watcherPidFile(dataPath), 'utf8'), (pid) =>
+      processStartTicks(pid, storageRoot),
+    );
   } catch {
     return false;
   }
@@ -174,6 +193,8 @@ export class Watcher {
   private watchdogBusy = false;
   private lastCpu: os.CpuInfo[] = os.cpus();
   private lastHostLog = 0;
+  /** Cursors of the incremental history sync (in memory: a new watcher starts with full copies). */
+  private readonly history = new HistoryOut();
 
   constructor(
     private readonly dataPath: string,
@@ -192,17 +213,17 @@ export class Watcher {
     fs.mkdirSync(path.dirname(watcherLog(this.dataPath)), { recursive: true });
     writeFileAtomic(
       watcherPidFile(this.dataPath),
-      JSON.stringify({ pid: process.pid, start: processStartTicks(process.pid) }),
+      JSON.stringify({ pid: process.pid, start: processStartTicks(process.pid, this.storageRoot) }),
     );
     this.start();
     this.holdContained();
     try {
       await sleep(FIRST_SYNC_MS);
       // Unknown (tasklist failed) is not "closed": keep going until Windows says it is gone.
-      while (sandboxState() !== 'stopped') {
+      while ((await sandboxStateAsync()) !== 'stopped') {
         this.life.beat();
         this.noteSessions();
-        this.sync(false);
+        await this.syncAsync(false);
         await sleep(WATCH_INTERVAL_MS);
       }
       this.recordEnd();
@@ -214,9 +235,9 @@ export class Watcher {
         fs.rmSync(watcherPidFile(this.dataPath), { force: true });
         process.exit(0);
       }, END_DEADLINE_MS).unref();
-      this.sync(true);
+      await this.syncAsync(true);
     } finally {
-      this.stop();
+      await this.stop();
       await this.releaseContained();
     }
     // After stop(): its pid file is gone, so the sandbox started again gets a watcher of its own.
@@ -386,7 +407,7 @@ export class Watcher {
   }
 
   /** The repo guard, then history and (at the end) claude-mem back to this PC. */
-  private sync(final: boolean): void {
+  private async syncAsync(final: boolean): Promise<void> {
     try {
       for (const finding of new RepoGuardStore(this.dataPath).check()) {
         this.note('SECURITY: neutralised a git ' + finding.kind + ' added inside the sandbox: ' + finding.detail);
@@ -397,7 +418,7 @@ export class Watcher {
     }
     recordLastVpn(this.storageRoot, this.dataPath);
     try {
-      const s = syncBack(this.dataPath, final);
+      const s = await syncBackAsync(this.dataPath, final, this.history);
       if (s.history || final)
         this.note(
           (final ? 'sandbox closed; final sync: ' : '') + 'history ' + s.history + ', claude-mem ' + s.claudeMem,
@@ -466,7 +487,7 @@ export class Watcher {
   }
 
   /** Stops what start() started, syncs the filtered workspaces a last time and records the data folder's size. */
-  private stop(): void {
+  private async stop(): Promise<void> {
     this.clipboard?.stop();
     this.awake?.stop();
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
@@ -493,10 +514,11 @@ export class Watcher {
     } catch {
       /* best effort */
     }
+    // Asked once for both checks below: a new sandbox that already started has files of its own there.
+    const state = await sandboxStateAsync();
     // One-shot secrets the sandbox never read (it stopped early) and any login copy left in a launch folder.
     try {
-      // Not when a new sandbox already started: its own files are there.
-      if (sandboxState() === 'stopped') {
+      if (state === 'stopped') {
         clearSecrets(this.storageRoot, this.dataPath);
         clearClipboardFiles(this.dataPath);
       }
@@ -505,7 +527,7 @@ export class Watcher {
     }
     // Live folders (HCS): their shares ended with the sandbox, so their record and key go too.
     try {
-      if (sandboxState() === 'stopped' && clearLiveRecord(this.storageRoot, this.dataPath))
+      if (state === 'stopped' && clearLiveRecord(this.storageRoot, this.dataPath))
         this.note('live folders: record cleared');
     } catch (e) {
       this.note('could not clear the live-folder record: ' + errMsg(e));

@@ -190,16 +190,23 @@ export function syncHistoryIn(
   return projects + sessions;
 }
 
-/** Copies new sandbox history back to this PC (safe while the sandbox runs: transcripts are append-only). */
-export function syncHistoryOut(p: SyncPaths): number {
-  assertTestWritable(p.hostClaudeDir);
+/** What coming back needs to know: guest project folder -> host project folder, and the path translation. */
+function outContext(p: SyncPaths): { byGuest: Map<string, string>; transform: (text: string) => string } {
   // A mirrored workspace on F: really lives at C:\Mirror\F\...; tools that resolve real paths record that one. A
   // project registered later is in the hub (C:\Projects\<name>) and goes back to its real folder on this PC.
   const pairs = pairsOf(p).flatMap((x) =>
     guestWorkspaceAliases(x.guestWorkspace).map((guest): [string, string] => [guest, x.hostWorkspace]),
   );
-  const byGuest = new Map(pairs.map(([guest, host]) => [projectFolderName(guest), projectFolderName(host)]));
-  const transform = (t: string): string => translateAll(t, pairs);
+  return {
+    byGuest: new Map(pairs.map(([guest, host]) => [projectFolderName(guest), projectFolderName(host)])),
+    transform: (t: string): string => translateAll(t, pairs),
+  };
+}
+
+/** Copies new sandbox history back to this PC (safe while the sandbox runs: transcripts are append-only). */
+export function syncHistoryOut(p: SyncPaths): number {
+  assertTestWritable(p.hostClaudeDir);
+  const { byGuest, transform } = outContext(p);
   const guestProjectsDir = path.join(p.guestClaudeDir, 'projects');
   const names =
     dirExists(guestProjectsDir) && !isLink(guestProjectsDir)
@@ -234,4 +241,221 @@ export function syncHistoryOut(p: SyncPaths): number {
     fs.appendFileSync(hostFile, missing.join('\n') + '\n', 'utf8');
   }
   return projects + sessions + missing.length;
+}
+
+/** What a pass remembers of one transcript: how much of the source is taken and how big the host copy is then. */
+interface TranscriptCursor {
+  /** The source's size at the last pass. */
+  size: number;
+  /** Bytes of the source taken so far (up to and including its last newline). */
+  consumed: number;
+  /** Size of the host copy as this watcher left it; any other size means someone else changed it. */
+  destSize: number;
+  /** The last bytes taken: still the same in the source means it only grew. */
+  tail: Buffer;
+}
+
+/** What a pass remembers of the prompt history. */
+interface PromptCursor {
+  guestConsumed: number;
+  hostSize: number;
+  known: Set<string>;
+}
+
+const TAIL_BYTES = 64;
+const NEWLINE = 0x0a;
+
+const lstatOrNull = async (file: string): Promise<fs.Stats | null> => {
+  try {
+    return await fs.promises.lstat(file);
+  } catch {
+    return null;
+  }
+};
+
+/** A link at this path (read: the path is untrusted, so it is never followed). Missing counts as no link. */
+const isLinkAsync = async (file: string): Promise<boolean> => (await lstatOrNull(file))?.isSymbolicLink() === true;
+
+/** Bytes [start, end) of a file (fewer when it is shorter now). */
+async function readRange(file: string, start: number, end: number): Promise<Buffer> {
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(Math.max(0, end - start));
+    let filled = 0;
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, start + filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return buffer.subarray(0, filled);
+  } finally {
+    await handle.close();
+  }
+}
+
+const readLinesAsync = async (file: string): Promise<string[]> => {
+  const stat = await lstatOrNull(file);
+  if (!stat?.isFile() || stat.size > MAX_FILE_BYTES) return [];
+  return (await fs.promises.readFile(file, 'utf8')).split(/\r?\n/).filter((l) => l.trim() !== '');
+};
+
+/**
+ * The watcher's history sync: the same result as syncHistoryOut, but asynchronous and incremental. A transcript that
+ * only grew since the last pass has just its new complete lines translated and appended; anything else (first sight,
+ * a shrink, a host copy changed by someone else) is copied whole, as syncHistoryOut does. The cursors live in memory:
+ * a new watcher process starts with full copies.
+ */
+export class HistoryOut {
+  private readonly cursors = new Map<string, TranscriptCursor>();
+  private prompts: PromptCursor | null = null;
+
+  /** One pass; returns the number of files copied or lines added. */
+  async run(p: SyncPaths): Promise<number> {
+    assertTestWritable(p.hostClaudeDir);
+    const { byGuest, transform } = outContext(p);
+    const guestProjectsDir = path.join(p.guestClaudeDir, 'projects');
+    const names =
+      (await isDirectory(guestProjectsDir)) && !(await isLinkAsync(guestProjectsDir))
+        ? (await fs.promises.readdir(guestProjectsDir)).filter(isSafeFileName)
+        : [];
+    let count = 0;
+    // Only this sandbox's projects: a transcript under any other folder name would be planted into that project on this
+    // PC.
+    for (const name of names.filter((n) => byGuest.has(n)))
+      count += await this.copyTree(
+        path.join(guestProjectsDir, name),
+        path.join(p.hostClaudeDir, 'projects', byGuest.get(name)!),
+        { accept: transcript, skipDirs: NO_MEMORY, transform },
+      );
+    // Only to-do lists come back besides transcripts (small: copied whole).
+    count += await this.copyTree(path.join(p.guestClaudeDir, 'todos'), path.join(p.hostClaudeDir, 'todos'), {
+      accept: json,
+    });
+    return count + (await this.promptHistory(p, transform));
+  }
+
+  private async copyTree(from: string, to: string, options: CopyOptions): Promise<number> {
+    if (!(await isDirectory(from)) || (await isLinkAsync(from)) || (await isLinkAsync(to))) return 0;
+    const accept = options.accept ?? anyFile;
+    let count = 0;
+    for (const entry of await fs.promises.readdir(from, { withFileTypes: true })) {
+      if (!isSafeFileName(entry.name)) continue;
+      const source = path.join(from, entry.name);
+      const destination = path.join(to, entry.name);
+      if (entry.isDirectory()) {
+        if (!options.skipDirs?.test(entry.name)) count += await this.copyTree(source, destination, options);
+      } else if (entry.isFile() && accept(entry.name)) count += await this.copyFile(source, destination, options);
+    }
+    return count;
+  }
+
+  private async copyFile(source: string, destination: string, options: CopyOptions): Promise<number> {
+    // lstat: a file swapped for a link after the listing is not followed.
+    const stat = await lstatOrNull(source);
+    if (!stat?.isFile() || stat.size > MAX_FILE_BYTES) return 0;
+    const existing = await lstatOrNull(destination);
+    if (existing && stat.mtimeMs <= existing.mtimeMs + 1) return 0;
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+    if (existing?.isSymbolicLink()) await fs.promises.rm(destination, { force: true });
+    const transform = options.transform;
+    if (!transform || !DATA_FILE.test(path.basename(destination))) await fs.promises.copyFile(source, destination);
+    else if (!(await this.appendGrowth(source, destination, stat, existing, transform)))
+      await this.copyWhole(source, destination, stat, transform);
+    await fs.promises.utimes(destination, stat.atime, stat.mtime);
+    return 1;
+  }
+
+  /** The source only grew since the last pass and the host copy is as we left it: append the new complete lines. */
+  private async appendGrowth(
+    source: string,
+    destination: string,
+    stat: fs.Stats,
+    existing: fs.Stats | null,
+    transform: (text: string) => string,
+  ): Promise<boolean> {
+    const cursor = this.cursors.get(source);
+    if (!cursor || !existing?.isFile() || existing.size !== cursor.destSize || stat.size < cursor.size) return false;
+    const from = Math.max(0, cursor.consumed - cursor.tail.length);
+    const bytes = await readRange(source, from, stat.size);
+    if (!bytes.subarray(0, cursor.consumed - from).equals(cursor.tail)) return false;
+    const fresh = bytes.subarray(cursor.consumed - from);
+    const complete = fresh.subarray(0, fresh.lastIndexOf(NEWLINE) + 1);
+    const text = transform(complete.toString('utf8'));
+    if (text !== '') await fs.promises.appendFile(destination, text, 'utf8');
+    const taken = Buffer.concat([cursor.tail, complete]);
+    this.cursors.set(source, {
+      size: stat.size,
+      consumed: cursor.consumed + complete.length,
+      destSize: cursor.destSize + Buffer.byteLength(text),
+      tail: taken.subarray(Math.max(0, taken.length - TAIL_BYTES)),
+    });
+    return true;
+  }
+
+  /** The whole transcript, complete lines only (the rest arrives with a later pass), and a fresh cursor. */
+  private async copyWhole(
+    source: string,
+    destination: string,
+    stat: fs.Stats,
+    transform: (text: string) => string,
+  ): Promise<void> {
+    const bytes = await readRange(source, 0, stat.size);
+    const complete = bytes.subarray(0, bytes.lastIndexOf(NEWLINE) + 1);
+    const text = transform(complete.toString('utf8'));
+    await fs.promises.writeFile(destination, text, 'utf8');
+    this.cursors.set(source, {
+      size: stat.size,
+      consumed: complete.length,
+      destSize: Buffer.byteLength(text),
+      tail: complete.subarray(Math.max(0, complete.length - TAIL_BYTES)),
+    });
+  }
+
+  /** Prompt-history lines of this sandbox's projects that this PC does not have yet. */
+  private async promptHistory(p: SyncPaths, transform: (text: string) => string): Promise<number> {
+    const hostFile = path.join(p.hostClaudeDir, 'history.jsonl');
+    const guestFile = path.join(p.guestClaudeDir, 'history.jsonl');
+    const guest = await lstatOrNull(guestFile);
+    if (!guest?.isFile() || guest.size > MAX_FILE_BYTES) return 0;
+    const hostSize = (await lstatOrNull(hostFile))?.size ?? 0;
+    const previous = this.prompts;
+    const intact = previous !== null && guest.size >= previous.guestConsumed;
+    // First pass, the sandbox's file shrank (read it again from the start), or this PC's own Claude wrote to the file
+    // (what it has is read again): the lines this PC has come from its whole file.
+    const cursor: PromptCursor =
+      previous && intact && hostSize === previous.hostSize
+        ? previous
+        : {
+            guestConsumed: previous && intact ? previous.guestConsumed : 0,
+            hostSize,
+            known: new Set(await readLinesAsync(hostFile)),
+          };
+    const bytes = await readRange(guestFile, cursor.guestConsumed, guest.size);
+    const complete = bytes.subarray(0, bytes.lastIndexOf(NEWLINE) + 1);
+    // A last line without its newline is taken when it already is a whole object; it is known by then next time.
+    const lines = bytes
+      .toString('utf8')
+      .split(/\r?\n/)
+      .filter((l) => l.trim() !== '');
+    const hostWorkspaces = pairsOf(p).map((x) => x.hostWorkspace);
+    const missing = lines
+      .filter(isJsonObject)
+      .map(transform)
+      .filter((l) => inProjects(l, hostWorkspaces) && !cursor.known.has(l));
+    if (missing.length) {
+      await fs.promises.mkdir(p.hostClaudeDir, { recursive: true });
+      await fs.promises.appendFile(hostFile, missing.join('\n') + '\n', 'utf8');
+      for (const l of missing) cursor.known.add(l);
+    }
+    this.prompts = {
+      guestConsumed: cursor.guestConsumed + complete.length,
+      hostSize: (await lstatOrNull(hostFile))?.size ?? 0,
+      known: cursor.known,
+    };
+    return missing.length;
+  }
+}
+
+async function isDirectory(dir: string): Promise<boolean> {
+  return (await fs.promises.stat(dir).catch(() => null))?.isDirectory() === true;
 }

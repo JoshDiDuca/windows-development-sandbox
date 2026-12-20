@@ -6,7 +6,7 @@ import { hostClaudeDir, PluginShare } from '../host/profile/index.js';
 import { hostDataFolder, hostDataRoot, storageOf } from '../host/storage/index.js';
 import { hostClaudeMemDir, syncClaudeMem, type MemResult } from './claude-mem.js';
 import { readSyncState, writeSyncState, type SyncState } from './sync-state.js';
-import { syncHistoryIn, syncHistoryOut, type SyncPaths } from './history.js';
+import { syncHistoryIn, syncHistoryOut, type HistoryOut, type SyncPaths } from './history.js';
 
 const guestClaude = (dataPath: string): string => path.join(hostDataFolder(dataPath, 'state'), 'claude');
 const guestMem = (dataPath: string): string => path.join(hostDataFolder(dataPath, 'state'), 'claude-mem');
@@ -82,6 +82,26 @@ export function syncBeforeLaunch(config: Config, dataPath: string, hostWorkspace
 
 /** Syncs the sandbox's history (and, when `final`, claude-mem) back to this PC, as configured for the last launch. */
 export function syncBack(dataPath: string, final: boolean): SyncSummary {
+  const state = startSyncBack(dataPath, final);
+  const summary: SyncSummary = { history: 0, claudeMem: 'disabled' };
+  if (!state) return summary;
+  if (state.syncHistory) summary.history = syncHistoryOut(toPaths(state, dataPath));
+  finishSyncBack(dataPath, state, final, summary);
+  return summary;
+}
+
+/** syncBack for the background watcher: the history part does not block and only moves what grew. */
+export async function syncBackAsync(dataPath: string, final: boolean, history: HistoryOut): Promise<SyncSummary> {
+  const state = startSyncBack(dataPath, final);
+  const summary: SyncSummary = { history: 0, claudeMem: 'disabled' };
+  if (!state) return summary;
+  if (state.syncHistory) summary.history = await history.run(toPaths(state, dataPath));
+  finishSyncBack(dataPath, state, final, summary);
+  return summary;
+}
+
+/** Service sign-ins first, then the saved state (null when there was no launch to sync for). */
+function startSyncBack(dataPath: string, final: boolean): SyncState | null {
   // Service sign-ins the sandbox renewed or you made there (accounts.<kind>.share): sealed here, the plain copy gone;
   // the last sync of a sandbox lets go of its leases.
   try {
@@ -89,12 +109,12 @@ export function syncBack(dataPath: string, final: boolean): SyncSummary {
   } catch {
     // Never stops a sync: a sign-in that could not be taken stays in the data folder for the next cycle.
   }
-  const state = readSyncState(dataPath);
-  const summary: SyncSummary = { history: 0, claudeMem: 'disabled' };
-  if (!state) return summary;
-  if (state.syncHistory) summary.history = syncHistoryOut(toPaths(state, dataPath));
+  return readSyncState(dataPath);
+}
+
+/** What follows the history: at the end the shared plugins and claude-mem, then the state file. */
+function finishSyncBack(dataPath: string, state: SyncState, final: boolean, summary: SyncSummary): void {
   if (final && state.sharePlugins) PluginShare.in(storageOf(dataPath)).saveQuietly(dataPath, guestClaude(dataPath));
   if (final && state.syncClaudeMem && state.syncClaudeMemBack) summary.claudeMem = memSync(dataPath, state, 'out');
   writeSyncState(dataPath, state);
-  return summary;
 }

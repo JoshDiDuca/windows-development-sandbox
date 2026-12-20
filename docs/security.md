@@ -57,6 +57,8 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
   days) hold no API key, no agent `environment` value, no Claude login and no VPN login. Those go in a one-shot file in
   `<data>\secrets` (not in `run\`, so other users of a shared sandbox cannot touch it). The sandbox reads and deletes it
   at once; anything left is removed when the sandbox stops. A shared sandbox never gets your values.
+- **Agent account tokens stay in the sandbox.** Second logins made with `agent-account` (`state\agent-accounts`) stay in the
+  sandbox's persistent state next to the agents' own logins. Your PC never reads them.
 - **What the agent can always see:** its own environment, the login it was started with, and everything in your project
   folder. The agent is an administrator inside. Treat every key you give it as one it can read, use and leak: use keys
   you can revoke, with the smallest rights.

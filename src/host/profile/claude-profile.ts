@@ -2,22 +2,45 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ClaudeProfileConfig, ProfileResult } from '../../core/types.js';
-import { dirExists, ensureDir, fileExists, homeDir, isLink, readJson, writeJson } from '../../core/util/index.js';
+import { dirExists, ensureDir, fileExists, homeDir, readJson, writeJson } from '../../core/util/index.js';
 import { stripMcpServers, stripSettings, type SecretsConfig } from './secrets.js';
 
 const MAX_BYTES = 250 * 1024 * 1024;
 
-/** Real files only: a link inside ~/.claude (even a loop or a dead one) is neither followed nor counted nor copied. */
-function directorySize(dir: string, keep: (full: string) => boolean = () => true): number {
-  let total = 0;
+/** One real file of a tree, relative to its root (with the times the sandbox's mirror compares). */
+interface TreeFile {
+  readonly rel: string;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly atime: Date;
+  readonly mtime: Date;
+}
+
+/**
+ * Every real file under `dir` that `keep` allows, in one walk. A link inside it (even a loop or a dead one) is neither
+ * followed nor listed; `keep` sees folders too, so a refused folder is not entered.
+ */
+function listTree(dir: string, keep: (full: string) => boolean = () => true, base: string = dir): TreeFile[] {
+  const files: TreeFile[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (!keep(full)) continue;
-    if (entry.isDirectory()) total += directorySize(full, keep);
-    else if (entry.isFile()) total += fs.statSync(full).size;
+    if (entry.isDirectory()) files.push(...listTree(full, keep, base));
+    else if (entry.isFile()) {
+      const stat = fs.statSync(full);
+      files.push({
+        rel: path.relative(base, full),
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        atime: stat.atime,
+        mtime: stat.mtime,
+      });
+    }
   }
-  return total;
+  return files;
 }
+
+const totalSize = (files: readonly TreeFile[]): number => files.reduce((sum, f) => sum + f.size, 0);
 
 /** Plugin leftovers Claude never reads: interrupted clones (temp_*) and marketplace backups. */
 function isPluginJunk(parts: readonly string[]): boolean {
@@ -46,12 +69,52 @@ export function pluginFilter(source: string, level: 0 | 1 | 2): (full: string) =
   };
 }
 
-/** The least trimmed level at which the plugins folder fits the cap, or null when even the most trimmed does not. */
-export function pluginTrimLevel(source: string): 0 | 1 | 2 | null {
+/** Whether a file (path relative to the plugins folder, junk already left out) is kept at this trim level. */
+function keptAtLevel(rel: string, level: 0 | 1 | 2): boolean {
+  const parts = rel.split(path.sep);
+  return !(level >= 1 && parts.includes('.git')) && !(level >= 2 && parts.includes('node_modules'));
+}
+
+/** The least trimmed level at which these files (listed with pluginFilter level 0) fit the cap, or null. */
+function trimLevelOf(files: readonly TreeFile[]): 0 | 1 | 2 | null {
   for (const level of [0, 1, 2] as const) {
-    if (directorySize(source, pluginFilter(source, level)) <= MAX_BYTES) return level;
+    if (totalSize(files.filter((f) => keptAtLevel(f.rel, level))) <= MAX_BYTES) return level;
   }
   return null;
+}
+
+/** The least trimmed level at which the plugins folder fits the cap, or null when even the most trimmed does not. */
+export function pluginTrimLevel(source: string): 0 | 1 | 2 | null {
+  return trimLevelOf(listTree(source, pluginFilter(source, 0)));
+}
+
+/**
+ * One file into the launch folder: a hard link to the same file of the previous launch when it is still the same
+ * (size and time as on this PC, within a millisecond: copying a time rounds it), else a copy that keeps the times
+ * (the sandbox's mirror copies only what changed).
+ *
+ * Linking is safe because the other end is never a file on this PC and never writable by the sandbox: launch folders
+ * are written once by this host and mapped read-only into the sandbox (the sandbox mirrors them by copying), and no
+ * code changes a staged file afterwards; pruning a launch folder removes one link and leaves the other's data. Never
+ * link anything that is mapped writable (claude-mem stores, data folders): that would let the sandbox write into a PC
+ * file. A link that fails (another drive, too many links) falls back to a copy.
+ */
+function stageFile(from: string, to: string, file: TreeFile, earlier: string | null): void {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  if (earlier) {
+    const before = path.join(earlier, file.rel);
+    try {
+      const stat = fs.lstatSync(before);
+      if (stat.isFile() && stat.size === file.size && Math.abs(stat.mtimeMs - file.mtimeMs) < 2) {
+        fs.linkSync(before, to);
+        return;
+      }
+    } catch {
+      // Not there, or no link possible: copied below.
+    }
+  }
+  fs.copyFileSync(from, to);
+  fs.utimesSync(to, file.atime, file.mtime);
 }
 
 function validJson(file: string): boolean {
@@ -99,6 +162,8 @@ export function stageClaudeProfile(
   launchPath: string,
   workspaceHost: string,
   secrets: SecretsConfig,
+  /** The launch folder before this one (see previousLaunchPath in launch/generate.ts), or null. */
+  previousLaunch: string | null = null,
 ): ProfileResult {
   const result: ProfileResult = { hostDir: null, staged: [], skipped: [], credentials: false, secretsRemoved: [] };
   if (!settings.enabled) return result;
@@ -130,19 +195,18 @@ export function stageClaudeProfile(
         );
       else fs.copyFileSync(source, destination);
     } else if (dirExists(source)) {
-      const level = name === 'plugins' ? pluginTrimLevel(source) : directorySize(source) > MAX_BYTES ? null : 0;
+      const isPlugins = name === 'plugins';
+      const listed = listTree(source, isPlugins ? pluginFilter(source, 0) : undefined);
+      const level = isPlugins ? trimLevelOf(listed) : totalSize(listed) > MAX_BYTES ? null : 0;
       if (level === null) {
         result.skipped.push(name + ' (over 250 MB)');
         continue;
       }
-      const keep = name === 'plugins' ? pluginFilter(source, level) : (): boolean => true;
-      fs.cpSync(source, destination, {
-        recursive: true,
-        force: true,
-        // Staged files keep their times, so the sandbox's mirror copies only what changed on the next boot.
-        preserveTimestamps: true,
-        filter: (from: string) => from === source || (!isLink(from) && keep(from)),
-      });
+      const staged = listed.filter((f) => keptAtLevel(f.rel, level));
+      fs.mkdirSync(destination, { recursive: true });
+      const earlier = previousLaunch ? path.join(previousLaunch, 'claude-profile', name) : null;
+      for (const file of staged)
+        stageFile(path.join(source, file.rel), path.join(destination, file.rel), file, earlier);
     } else {
       result.skipped.push(name + ' (not found)');
       continue;

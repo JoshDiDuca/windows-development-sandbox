@@ -22,6 +22,7 @@ import {
   sandboxPids,
   useTasklistCache,
   useTasklistRunners,
+  forgetTasklist,
 } from '../host/sandbox/index.js';
 import { staleMountNote } from '../host/storage/index.js';
 import type { Harness } from './support/harness.js';
@@ -337,6 +338,7 @@ export const menuPerfSuite: Suite = {
       const code = await Promise.race([done, sleep(5000).then(() => -1)]);
       t.check(code === 130, 'Ctrl+C leaves the menu');
       const after = calls.sync;
+      forgetTasklist();
       isSandboxRunning();
       t.check(calls.sync === after + 1, 'after the menu, "is the sandbox running?" runs tasklist again');
     } finally {
@@ -344,6 +346,47 @@ export const menuPerfSuite: Suite = {
       useTasklistCache(null);
       if (saved.hostOnly === undefined) delete process.env.AGENT_SANDBOX_HOST_ONLY;
       else process.env.AGENT_SANDBOX_HOST_ONLY = saved.hostOnly;
+    }
+
+    t.section('one process list per launch');
+    {
+      const hostOnly = process.env.AGENT_SANDBOX_HOST_ONLY;
+      process.env.AGENT_SANDBOX_HOST_ONLY = '1';
+      let runs = 0;
+      useTasklistRunners({
+        sync: () => {
+          runs++;
+          return TASKLIST;
+        },
+        async: async () => TASKLIST,
+      });
+      try {
+        isSandboxRunning();
+        isSandboxRunning();
+        t.equal(runs, 1, 'two questions within a second run tasklist once');
+        forgetTasklist();
+        isSandboxRunning();
+        t.equal(runs, 2, 'after forgetTasklist() (a sandbox was started) it runs again');
+        useTasklistCache(() => TASKLIST);
+        isSandboxRunning();
+        t.equal(runs, 2, 'an installed cache still wins');
+        useTasklistCache(null);
+        useTasklistRunners({
+          sync: () => {
+            runs++;
+            return '';
+          },
+          async: async () => '',
+        });
+        isSandboxRunning();
+        isSandboxRunning();
+        t.equal(runs, 4, 'an empty list (tasklist failed) is not kept: the next question tries again');
+      } finally {
+        useTasklistCache(null);
+        useTasklistRunners();
+        if (hostOnly === undefined) delete process.env.AGENT_SANDBOX_HOST_ONLY;
+        else process.env.AGENT_SANDBOX_HOST_ONLY = hostOnly;
+      }
     }
 
     t.section('the status line');

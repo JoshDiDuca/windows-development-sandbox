@@ -4,14 +4,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { syncClaudeMem } from '../sync/index.js';
 import { readSyncState, syncStatePath, type SyncState } from '../sync/index.js';
-import { syncHistoryIn, syncHistoryOut, translatePaths } from '../sync/index.js';
+import { HistoryOut, syncHistoryIn, syncHistoryOut, translatePaths } from '../sync/index.js';
 import { crashReportText, explainStop, LifeRecord, type StopEvent } from '../host/life/index.js';
 import type { Suite } from './support/suite.js';
+
+/** Every file under a folder (relative path -> text), for comparing two results. */
+function readTree(dir: string, base: string = dir): Record<string, string> {
+  const files: Record<string, string> = {};
+  if (!fs.existsSync(dir)) return files;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) Object.assign(files, readTree(full, base));
+    else files[path.relative(base, full)] = fs.readFileSync(full, 'utf8');
+  }
+  return files;
+}
 
 export const syncSuite: Suite = {
   name: 'sync',
   title: 'history and claude-mem sync',
-  run: (t, f) => {
+  run: async (t, f) => {
     const hostWs = 'D:\\Code\\my-app';
     const guestWs = 'C:\\Workspace\\my-app';
 
@@ -123,6 +135,65 @@ export const syncSuite: Suite = {
       'only JSON prompt-history entries of this project come back from the sandbox, nothing else it wrote in that file',
     );
 
+    t.section('history out, incremental');
+    // The same fixture goes through syncHistoryOut (A) and the watcher's HistoryOut (B): same host files.
+    const sideA = f.historySides('hist-a', hostWs, guestWs);
+    const sideB = f.historySides('hist-b', hostWs, guestWs);
+    const incremental = new HistoryOut();
+    const both = (change: (sides: typeof sideA) => void): void => [sideA, sideB].forEach(change);
+    const guestFile = (sides: typeof sideA, ...rest: string[]): string => path.join(sides.guestClaudeDir, ...rest);
+    const hostFileOf = (sides: typeof sideA, ...rest: string[]): string => path.join(sides.hostClaudeDir, ...rest);
+    const transcriptGuest = (sides: typeof sideA): string =>
+      guestFile(sides, 'projects', 'C--Workspace-my-app', 's1.jsonl');
+    const line = (n: number): string => '{"cwd":"C:\\\\Workspace\\\\my-app","n":' + n + ',"text":"é' + n + '"}\n';
+    let clock = 0;
+    const touchGuest = (file: string): void => t.touch(file, (clock += 10));
+    const pass = async (label: string): Promise<void> => {
+      syncHistoryOut(sideA);
+      await incremental.run(sideB);
+      t.equal(
+        readTree(sideB.hostClaudeDir),
+        readTree(sideA.hostClaudeDir),
+        'history out (watcher): ' + label + ' gives the same host files as syncHistoryOut',
+      );
+    };
+    both((s) => touchGuest(t.write(transcriptGuest(s), line(1) + line(2) + line(3))));
+    await pass('the first pass');
+    t.check(
+      readTree(sideB.hostClaudeDir)[path.join('projects', 'D--Code-my-app', 's1.jsonl')]?.includes(
+        'D:\\\\Code\\\\my-app',
+      ) === true,
+      'history out (watcher): paths are translated',
+    );
+    both((s) => touchGuest(t.write(transcriptGuest(s), line(1) + line(2) + line(3) + line(4) + line(5))));
+    await pass('a transcript that grew by two lines');
+    both((s) => touchGuest(t.write(transcriptGuest(s), line(9))));
+    await pass('a transcript replaced by a shorter one');
+    both((s) => {
+      const host = hostFileOf(s, 'projects', 'D--Code-my-app', 's1.jsonl');
+      t.touch(t.write(host, 'edited on this PC\n'), clock + 5);
+      touchGuest(t.write(transcriptGuest(s), line(9) + line(10)));
+    });
+    await pass('a host copy edited by someone else');
+    both((s) => touchGuest(t.write(transcriptGuest(s), line(9) + line(10) + line(11) + '{"cwd":"half')));
+    await pass('a half-written last line (not copied)');
+    both((s) => touchGuest(t.write(transcriptGuest(s), line(9) + line(10) + line(11) + '{"cwd":"half"}\n')));
+    await pass('the last line completed');
+    const prompt = (n: number, project: string): string =>
+      JSON.stringify({ display: 'p' + n, timestamp: n, project }) + '\n';
+    const promptProject = 'C:\\Workspace\\my-app';
+    both((s) => {
+      t.write(hostFileOf(s, 'history.jsonl'), prompt(2, hostWs));
+      t.write(guestFile(s, 'history.jsonl'), prompt(1, promptProject) + prompt(2, promptProject));
+    });
+    await pass('prompt history with a new line and one this PC already has');
+    both((s) => {
+      fs.appendFileSync(hostFileOf(s, 'history.jsonl'), prompt(3, hostWs));
+      fs.appendFileSync(guestFile(s, 'history.jsonl'), prompt(4, promptProject));
+    });
+    await pass('prompt history after this PC appended a line itself');
+    await pass('nothing changed');
+
     t.section('sync state file');
     const stateData = t.at('state-storage', 'data', 'd');
     t.writeJson(syncStatePath(stateData), {
@@ -184,6 +255,39 @@ export const syncSuite: Suite = {
       syncClaudeMem(memHost, memGuest, memState, 'out') === 'conflict' &&
         fs.readdirSync(t.temp).some((name) => name.startsWith('mem-host.conflict-')),
       "claude-mem: both sides changed is a conflict, and this PC's database is kept as .conflict-<time> first",
+    );
+
+    // The database and its log travel as a set: a log the sandbox no longer has must not stay beside the new database.
+    const setHost = t.at('mem-set-host');
+    const setGuest = t.at('mem-set-guest');
+    const settled: SyncState = {
+      hostClaudeDir: hostDot,
+      hostWorkspace: hostWs,
+      guestWorkspace: guestWs,
+      memHostStamp: Number.MAX_SAFE_INTEGER,
+      memGuestStamp: 0,
+    };
+    for (const name of ['claude-mem.db', 'claude-mem.db-wal', 'claude-mem.db-shm'])
+      t.write(path.join(setHost, name), 'old');
+    t.touch(t.write(path.join(setGuest, 'claude-mem.db'), 'new'), 10);
+    syncClaudeMem(setHost, setGuest, { ...settled }, 'out');
+    t.check(
+      fs.readFileSync(path.join(setHost, 'claude-mem.db'), 'utf8') === 'new' &&
+        !fs.existsSync(path.join(setHost, 'claude-mem.db-wal')) &&
+        !fs.existsSync(path.join(setHost, 'claude-mem.db-shm')) &&
+        !fs.readdirSync(setHost).some((n) => n.endsWith('.from-sandbox')),
+      'claude-mem out: a store without a log leaves this PC no stale -wal or -shm, and no temp file',
+    );
+    t.write(path.join(setGuest, 'claude-mem.db-wal'), 'new-wal');
+    t.write(path.join(setGuest, 'claude-mem.db-shm'), 'guest-shm');
+    t.touch(path.join(setGuest, 'claude-mem.db'), 20);
+    syncClaudeMem(setHost, setGuest, { ...settled }, 'out');
+    t.check(
+      fs.readFileSync(path.join(setHost, 'claude-mem.db'), 'utf8') === 'new' &&
+        fs.readFileSync(path.join(setHost, 'claude-mem.db-wal'), 'utf8') === 'new-wal' &&
+        !fs.existsSync(path.join(setHost, 'claude-mem.db-shm')) &&
+        !fs.readdirSync(setHost).some((n) => n.endsWith('.from-sandbox')),
+      'claude-mem out: database and -wal come back together, never the -shm',
     );
 
     t.section('how the last sandbox ended');

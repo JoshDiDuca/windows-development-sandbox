@@ -4,11 +4,11 @@
 //   stdout, a JSON line every --interval seconds (default 2):
 //     {"ramTotalMb":..,"ramAvailMb":..,"commitLimitMb":..,"commitAvailMb":..,"procs":[{"pid":..,"name":"rustc","mb":..,"prio":"normal"}]}
 //     procs = the processes in the agents' job (the job ptyhost makes for everything the agents start), nothing else.
-//     gateHeld = the build programs the memory gate holds right now (0 without a gate).
-//   serve [--interval s] [--gate growthMb:windowMs:releaseMs:maxHoldMs --gate-names a,b,c]
-//     With --gate, the memory gate (see GateLoop) also writes event lines on stdout:
-//     {"event":"gate","kind":"ready|off|trip|hold|release","at":<ms since 1970 UTC>, ...}
-//     Without --gate it never touches the job's completion port and writes no event.
+//     gateHeld = the build programs the edge rule holds right now (0 when none).
+//   serve [--interval s] [--gate-names a,b,c] [--observe]
+//     With --gate-names, the edge rule (see EdgeLoop) also writes event lines on stdout:
+//     {"event":"gate","kind":"ready|off|level|limit|release","at":<ms since 1970 UTC>, ...}
+//     With --observe (or without --gate-names) it only samples: it holds nothing and changes no limit.
 //   stdin, one command per line:
 //     priority <pid> <idle|below|normal>   lowers (or restores) the priority of a process in that job
 //     iopriority <pid> <verylow|low|normal>  the disk queue priority of a process in that job
@@ -57,81 +57,27 @@ static class MemGov
     private const int IoPriorityVeryLow = 0;
     private const int IoPriorityLow = 1;
     private const int IoPriorityNormal = 2;
-    // The memory gate: a notification limit on the agents' job, reported through a completion port.
+    // The edge rule works on the agents' job: it needs the right to change its memory limit (the last-resort backstop).
     private const uint JobObjectSetAttributes = 0x0002;
-    private const int JobObjectAssociateCompletionPortInformation = 7;
-    private const int JobObjectNotificationLimitInformation = 12;
-    private const int JobObjectLimitViolationInformation = 13;
     private const uint JobObjectLimitJobMemory = 0x00000200;
-    private const uint JobMsgNewProcess = 6;
-    private const uint JobMsgExitProcess = 7;
-    private const uint JobMsgAbnormalExitProcess = 8;
-    private const uint JobMsgNotificationLimit = 11;
-    private const uint GatePollMs = 100;
-    private const int GateTickMs = 500;
-    private const int GateRearmStepMb = 64;
+    private const uint ProcessSynchronize = 0x00100000;
+    private const uint WaitObject0 = 0;
+    private const uint EdgePollMs = 100;
+    private const int EdgeTickMs = 500;
+    // A watched program that was not held is forgotten after this long.
+    private const int YoungMs = 5000;
     private const int ErrorAccessDenied = 5;
-    private const int MaxTripList = 64;
     private const int MaxGateNames = 64;
-    private static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
     private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-    // JOBOBJECT_ASSOCIATE_COMPLETION_PORT.
-    [StructLayout(LayoutKind.Sequential)]
-    private struct CompletionPortLink
-    {
-        public IntPtr CompletionKey;
-        public IntPtr CompletionPort;
-    }
-
-    // JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION (48 bytes on x64).
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NotificationLimit
-    {
-        public ulong IoReadBytesLimit;
-        public ulong IoWriteBytesLimit;
-        public long PerJobUserTimeLimit;
-        public ulong JobMemoryLimit;
-        public int RateControlTolerance;
-        public int RateControlToleranceInterval;
-        public uint LimitFlags;
-    }
-
-    // JOBOBJECT_LIMIT_VIOLATION_INFORMATION (80 bytes on x64).
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LimitViolation
-    {
-        public uint LimitFlags;
-        public uint ViolationLimitFlags;
-        public ulong IoReadBytes;
-        public ulong IoReadBytesLimit;
-        public ulong IoWriteBytes;
-        public ulong IoWriteBytesLimit;
-        public long PerJobUserTime;
-        public long PerJobUserTimeLimit;
-        public ulong JobMemory;
-        public ulong JobMemoryLimit;
-        public int RateControlTolerance;
-        public int RateControlToleranceLimit;
-    }
-
-    private sealed class GateSettings
-    {
-        public int GrowthMb;
-        public int WindowMs;
-        public int ReleaseMs;
-        public int MaxHoldMs;
-        public HashSet<string> Names;
-    }
-
-    /// <summary>A process the gate watches (or holds); the handle stays open while it is in Young or GateHeld.</summary>
+    /// <summary>A process the edge rule watches (or holds); the handle stays open while it is in Young or GateHeld.</summary>
     private sealed class Tracked
     {
         public IntPtr Handle;
         public string Name;
         public DateTime Started;
         public DateTime HeldAt;
-        /// <summary>Held by the level rule (low free commit): stays held until free commit recovers, whatever MaxHoldMs says.</summary>
+        /// <summary>Held by the edge rule (low free commit): stays held until free commit recovers.</summary>
         public bool Level;
     }
 
@@ -140,7 +86,6 @@ static class MemGov
         public int Pid;
         public string Name;
         public long HeldMs;
-        public bool Forced;
     }
 
     // JOBOBJECT_CPU_RATE_CONTROL_INFORMATION (CpuRate in hundredths of a percent).
@@ -195,19 +140,7 @@ static class MemGov
         public static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, int length, IntPtr returnLength);
 
         [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool QueryInformationJobObject(IntPtr job, int infoClass, ref LimitViolation info, int length, IntPtr returnLength);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern IntPtr CreateIoCompletionPort(IntPtr file, IntPtr existing, UIntPtr key, uint threads);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool GetQueuedCompletionStatus(IntPtr port, out uint bytes, out UIntPtr key, out IntPtr overlapped, uint ms);
-
-        [DllImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
-        public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref CompletionPortLink info, int length);
-
-        [DllImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
-        public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref NotificationLimit info, int length);
+        public static extern uint WaitForSingleObject(IntPtr handle, uint ms);
 
         [DllImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
         public static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, int length);
@@ -271,30 +204,27 @@ static class MemGov
     private static IntPtr throttleJob = IntPtr.Zero;
     private static volatile bool stop;
 
-    // The memory gate (null gate = off). Young, GateHeld and the ledger Paused are guarded by Gate; the rest belongs to GateLoop.
-    // Output goes through a queue and its own thread, so a daemon that does not read the pipe never blocks the gate or the sampler.
-    // A full outbox means the daemon is not reading: samples and events are dropped, the gate's decisions are not.
+    // The edge rule (null freezable = off). Young, GateHeld and the ledger Paused are guarded by Gate; the rest belongs to EdgeLoop.
+    // Output goes through a queue and its own thread, so a daemon that does not read the pipe never blocks the edge rule or the sampler.
+    // A full outbox means the daemon is not reading: samples and events are dropped, the decisions are not.
     private const int OutboxLines = 256;
     private static readonly BlockingCollection<string> Outbox = new BlockingCollection<string>(OutboxLines);
     private static int droppedLines;
-    private static GateSettings gate = null;
+    private static HashSet<string> freezable = null;
     private static readonly Dictionary<int, Tracked> Young = new Dictionary<int, Tracked>();
     private static readonly Dictionary<int, Tracked> GateHeld = new Dictionary<int, Tracked>();
-    private static List<KeyValuePair<DateTime, long>> window = new List<KeyValuePair<DateTime, long>>();
-    private static DateTime lastTrip = DateTime.MinValue;
     private static DateTime lastRelease = DateTime.MinValue;
-    private static long armedMb = -1;
-    private static HashSet<int> seenPids = new HashSet<int>();
 
-    // The level rule and the live backstop (src/shared/memory/policy.ts has the same numbers and the tests).
-    private const double LevelHoldBelow = 10, LevelHoldUntil = 14, LevelRefuseBelow = 4, LevelRefuseUntil = 6;
+    // The edge rule and the live backstop (EDGE and backstopLimitMb in src/shared/memory/policy.ts: keep the numbers equal).
+    private const double LevelHoldBelow = 3, LevelHoldUntil = 6;
+    private const int ReleaseMs = 2000;
     private const int LevelGrowthLookMs = 4000;
     private const long LevelMinGrowMb = 16;
     private const int LevelHoldGapMs = 3000;
     private const int LevelMaxHeld = 8;
     private const int BackstopEveryMs = 5000;
-    private const long BackstopMinHeadroomMb = 1536;
-    private const long BackstopHeadroomPercent = 3;
+    private const long BackstopMinHeadroomMb = 1024;
+    private const long BackstopHeadroomPercent = 2;
     private const int ExtendedLimitInformation = 9;
     private const int ExtendedLimitSize = 144;
     private const int ExtendedFlagsOffset = 16;
@@ -312,26 +242,26 @@ static class MemGov
     {
         if (args.Length == 0 || args[0] != "serve")
         {
-            Console.Error.WriteLine("usage: memgov serve [--interval seconds] [--gate growthMb:windowMs:releaseMs:maxHoldMs --gate-names a,b,c]");
+            Console.Error.WriteLine("usage: memgov serve [--interval seconds] [--gate-names a,b,c] [--observe]");
             return 2;
         }
         Thread writer = new Thread(WriteOutbox);
         writer.IsBackground = true;
         writer.Start();
         int interval = 2;
-        string gateSpec = null;
         string gateNames = null;
-        for (int i = 1; i + 1 < args.Length; i++)
+        bool observe = false;
+        for (int i = 1; i < args.Length; i++)
         {
-            if (args[i] == "--interval")
+            if (args[i] == "--observe")
+            {
+                observe = true;
+            }
+            else if (i + 1 < args.Length && args[i] == "--interval")
             {
                 int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out interval);
             }
-            else if (args[i] == "--gate")
-            {
-                gateSpec = args[i + 1];
-            }
-            else if (args[i] == "--gate-names")
+            else if (i + 1 < args.Length && args[i] == "--gate-names")
             {
                 gateNames = args[i + 1];
             }
@@ -343,16 +273,16 @@ static class MemGov
         // A memgov that ended without resuming (killed, crashed) left its pauses in the file: undo them first.
         RecoverHeld();
         Thread gateThread = null;
-        if (gateSpec != null)
+        if (!observe && gateNames != null)
         {
-            gate = ParseGate(gateSpec, gateNames);
-            if (gate == null)
+            freezable = ParseNames(gateNames);
+            if (freezable == null)
             {
-                EmitOff("bad --gate");
+                EmitOff("bad --gate-names");
             }
             else
             {
-                gateThread = new Thread(GateLoop);
+                gateThread = new Thread(EdgeLoop);
                 gateThread.IsBackground = true;
                 gateThread.Start();
             }
@@ -382,7 +312,7 @@ static class MemGov
         }
         if (gateThread != null)
         {
-            // The gate lifts its limit and closes its port when it sees stop; give it a moment.
+            // The edge loop puts the job's own limit back when it sees stop; give it a moment.
             gateThread.Join(3000);
         }
         ResumeAll();
@@ -927,28 +857,16 @@ static class MemGov
         }
     }
 
-    // ---- The memory gate -------------------------------------------------------------------------------------------
-    // When the agents' programs gain committed memory faster than GrowthMb per WindowMs, build programs that start
-    // (or just started) are frozen and let go one at a time, oldest first, never longer than MaxHoldMs. Windows tells
-    // us through a notification limit on the job (a completion port); nothing is ever killed.
+    // ---- The edge rule ---------------------------------------------------------------------------------------------
+    // Builds run at full speed. Only at the very edge of memory (free commit under EdgeHoldBelow percent) the biggest
+    // growing build program of the agents' job is frozen, and let go one at a time once memory is back (LevelTick,
+    // ReleaseDue). The last-resort limit on the job stays (LevelTick). Nothing is ever killed. With --observe none of
+    // this runs: memgov only samples.
 
-    /// <summary>growthMb:windowMs:releaseMs:maxHoldMs and the names the gate may freeze; null when either is invalid.</summary>
-    private static GateSettings ParseGate(string spec, string names)
+    /// <summary>The program names the edge rule may freeze (lower case); null when the list is missing or too long.</summary>
+    private static HashSet<string> ParseNames(string names)
     {
-        string[] parts = spec.Split(':');
-        if (parts.Length != 4 || names == null)
-        {
-            return null;
-        }
-        int[] v = new int[4];
-        for (int i = 0; i < 4; i++)
-        {
-            if (!int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out v[i]))
-            {
-                return null;
-            }
-        }
-        if (v[0] < 64 || v[1] < 500 || v[1] > 60000 || v[2] < 100 || v[2] > 60000 || v[3] < 1000 || v[3] > MaxSuspendMs)
+        if (names == null)
         {
             return null;
         }
@@ -961,17 +879,7 @@ static class MemGov
                 set.Add(name);
             }
         }
-        if (set.Count == 0 || set.Count > MaxGateNames)
-        {
-            return null;
-        }
-        GateSettings g = new GateSettings();
-        g.GrowthMb = v[0];
-        g.WindowMs = v[1];
-        g.ReleaseMs = v[2];
-        g.MaxHoldMs = v[3];
-        g.Names = set;
-        return g;
+        return set.Count == 0 || set.Count > MaxGateNames ? null : set;
     }
 
     private static string EventStart(string kind)
@@ -994,11 +902,10 @@ static class MemGov
         Emit(EventStart("off") + ",\"reason\":" + Json(reason) + "}");
     }
 
-    /// <summary>Opens the job, joins its completion port, then reacts to births, exits and notifications until stop.</summary>
-    private static void GateLoop()
+    /// <summary>Opens the job, then every tick checks the edge rule and the last-resort limit until stop.</summary>
+    private static void EdgeLoop()
     {
         IntPtr h = IntPtr.Zero;
-        IntPtr port = IntPtr.Zero;
         try
         {
             // The job does not exist until the first ptyhost makes it.
@@ -1020,70 +927,15 @@ static class MemGov
             {
                 return;
             }
-            bool notify = true;
-            port = NativeMethods.CreateIoCompletionPort(InvalidHandleValue, IntPtr.Zero, UIntPtr.Zero, 1);
-            if (port == IntPtr.Zero)
-            {
-                notify = false;
-            }
-            else
-            {
-                // First drop a dead memgov's port (one port per job), then take the job over.
-                SetPortLink(h, IntPtr.Zero, IntPtr.Zero);
-                if (!SetPortLink(h, new IntPtr(1), port))
-                {
-                    NativeMethods.CloseHandle(port);
-                    port = IntPtr.Zero;
-                    notify = false;
-                }
-            }
-            DateTime now = DateTime.UtcNow;
-            long jobMb = JobCommitMb();
-            window = new List<KeyValuePair<DateTime, long>>();
-            window.Add(new KeyValuePair<DateTime, long>(now, jobMb));
-            if (notify && !SetLimit(h, jobMb + gate.GrowthMb))
-            {
-                notify = false;
-            }
-            if (!notify)
-            {
-                seenPids = new HashSet<int>(JobProcessIds());
-            }
-            Emit(EventStart("ready") + ",\"mode\":\"" + (notify ? "notify" : "poll") + "\",\"growthMb\":" + Num(gate.GrowthMb)
-                + ",\"windowMs\":" + Num(gate.WindowMs) + "}");
+            Emit(EventStart("ready") + ",\"mode\":\"edge\"}");
             DateTime lastTick = DateTime.UtcNow;
             while (!stop)
             {
-                if (notify)
-                {
-                    uint msg;
-                    UIntPtr key;
-                    IntPtr overlapped;
-                    if (NativeMethods.GetQueuedCompletionStatus(port, out msg, out key, out overlapped, GatePollMs))
-                    {
-                        int pid = (int)overlapped.ToInt64();
-                        if (msg == JobMsgNewProcess)
-                        {
-                            OnBirth(pid);
-                        }
-                        else if (msg == JobMsgExitProcess || msg == JobMsgAbnormalExitProcess)
-                        {
-                            OnExit(pid);
-                        }
-                        else if (msg == JobMsgNotificationLimit)
-                        {
-                            OnNotified(h, pid);
-                        }
-                    }
-                }
-                else
-                {
-                    Thread.Sleep((int)GatePollMs);
-                }
-                if ((DateTime.UtcNow - lastTick).TotalMilliseconds >= GateTickMs)
+                Thread.Sleep((int)EdgePollMs);
+                if ((DateTime.UtcNow - lastTick).TotalMilliseconds >= EdgeTickMs)
                 {
                     lastTick = DateTime.UtcNow;
-                    Tick(h, notify);
+                    Tick(h);
                 }
                 ReleaseDue();
             }
@@ -1100,70 +952,9 @@ static class MemGov
                 {
                     SetBackstop(h, originalBackstopMb);
                 }
-                SetLimit(h, 0);
-                SetPortLink(h, IntPtr.Zero, IntPtr.Zero);
                 NativeMethods.CloseHandle(h);
             }
-            if (port != IntPtr.Zero)
-            {
-                NativeMethods.CloseHandle(port);
-            }
         }
-    }
-
-    private static bool SetPortLink(IntPtr h, IntPtr completionKey, IntPtr completionPort)
-    {
-        CompletionPortLink link = new CompletionPortLink();
-        link.CompletionKey = completionKey;
-        link.CompletionPort = completionPort;
-        return NativeMethods.SetInformationJobObject(h, JobObjectAssociateCompletionPortInformation, ref link, Marshal.SizeOf(typeof(CompletionPortLink)));
-    }
-
-    /// <summary>The notification mark in MB of job commit (0 removes it).</summary>
-    private static bool SetLimit(IntPtr h, long mb)
-    {
-        NotificationLimit limit = new NotificationLimit();
-        limit.LimitFlags = mb > 0 ? JobObjectLimitJobMemory : 0;
-        limit.JobMemoryLimit = mb > 0 ? (ulong)(mb * BytesPerMb) : 0;
-        bool ok = NativeMethods.SetInformationJobObject(h, JobObjectNotificationLimitInformation, ref limit, Marshal.SizeOf(typeof(NotificationLimit)));
-        if (ok)
-        {
-            armedMb = mb;
-        }
-        return ok;
-    }
-
-    /// <summary>What the job's processes (not this one) hold in private memory, in MB.</summary>
-    private static long JobCommitMb()
-    {
-        ulong total = 0;
-        int self = SelfId;
-        foreach (int pid in JobProcessIds())
-        {
-            if (pid == self)
-            {
-                continue;
-            }
-            IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited, false, pid);
-            if (process == IntPtr.Zero)
-            {
-                continue;
-            }
-            try
-            {
-                MemoryCounters counters = new MemoryCounters();
-                counters.Size = (uint)Marshal.SizeOf(typeof(MemoryCounters));
-                if (NativeMethods.GetProcessMemoryInfo(process, ref counters, counters.Size))
-                {
-                    total += counters.PrivateUsage.ToUInt64();
-                }
-            }
-            finally
-            {
-                NativeMethods.CloseHandle(process);
-            }
-        }
-        return (long)(total / (ulong)BytesPerMb);
     }
 
     /// <summary>The lower-case program name (no folder, no .exe) of an open process, or null.</summary>
@@ -1179,7 +970,7 @@ static class MemGov
     }
 
     /// <summary>
-    /// Starts watching a process if the gate may freeze it by name; returns its name, or null when it is not one of
+    /// Starts watching a process if the edge rule may freeze it by name; returns its name, or null when it is not one of
     /// those (or is already watched or held).
     /// </summary>
     private static string Track(int pid)
@@ -1188,7 +979,7 @@ static class MemGov
         {
             return null;
         }
-        IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited | ProcessSuspendResume, false, pid);
+        IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited | ProcessSuspendResume | ProcessSynchronize, false, pid);
         if (process == IntPtr.Zero)
         {
             return null;
@@ -1197,7 +988,7 @@ static class MemGov
         try
         {
             string name = ImageName(process);
-            if (name == null || !gate.Names.Contains(name))
+            if (name == null || !freezable.Contains(name))
             {
                 return null;
             }
@@ -1225,69 +1016,14 @@ static class MemGov
         }
     }
 
-    private static void OnBirth(int pid)
+    /// <summary>Whether the process behind an open handle has ended.</summary>
+    private static bool Exited(IntPtr handle)
     {
-        string name = Track(pid);
-        if (name != null && BurstActive(DateTime.UtcNow) && Hold(pid, false))
-        {
-            Emit(EventStart("hold") + ",\"pid\":" + Num(pid) + ",\"name\":" + Json(name) + "}");
-        }
+        return NativeMethods.WaitForSingleObject(handle, 0) == WaitObject0;
     }
 
-    private static void OnExit(int pid)
-    {
-        lock (Gate)
-        {
-            Tracked t;
-            if (Young.TryGetValue(pid, out t))
-            {
-                NativeMethods.CloseHandle(t.Handle);
-                Young.Remove(pid);
-            }
-            if (GateHeld.TryGetValue(pid, out t))
-            {
-                NativeMethods.CloseHandle(t.Handle);
-                GateHeld.Remove(pid);
-                SaveHeld();
-            }
-        }
-    }
-
-    /// <summary>The job crossed its mark. The query re-arms the notification, so it comes first and always.</summary>
-    private static void OnNotified(IntPtr h, int pid)
-    {
-        LimitViolation v = new LimitViolation();
-        bool queried = NativeMethods.QueryInformationJobObject(h, JobObjectLimitViolationInformation, ref v, Marshal.SizeOf(typeof(LimitViolation)), IntPtr.Zero);
-        long jobMb;
-        if (queried && (v.ViolationLimitFlags & JobObjectLimitJobMemory) != 0)
-        {
-            jobMb = (long)(v.JobMemory / (ulong)BytesPerMb);
-        }
-        else
-        {
-            jobMb = JobCommitMb();
-        }
-        Trip(h, true, pid, jobMb);
-    }
-
-    /// <summary>The lowest job commit in the window and when it was.</summary>
-    private static long WindowMin(out DateTime at)
-    {
-        long min = long.MaxValue;
-        at = DateTime.UtcNow;
-        foreach (KeyValuePair<DateTime, long> entry in window)
-        {
-            if (entry.Value < min)
-            {
-                min = entry.Value;
-                at = entry.Key;
-            }
-        }
-        return min;
-    }
-
-    /// <summary>Every GateTickMs: the window, young entries, births in poll mode, the software trip and the moving mark.</summary>
-    private static void Tick(IntPtr h, bool notify)
+    /// <summary>Every EdgeTickMs: the edge rule and the backstop, then the watched handles of programs that ended or were not held.</summary>
+    private static void Tick(IntPtr h)
     {
         try
         {
@@ -1295,20 +1031,15 @@ static class MemGov
         }
         catch (Exception)
         {
-            // The level rule failing once (a process ended while it was read) is skipped; the next tick tries again.
+            // The edge rule failing once (a process ended while it was read) is skipped; the next tick tries again.
         }
         DateTime now = DateTime.UtcNow;
-        long jobMb = JobCommitMb();
-        window.Add(new KeyValuePair<DateTime, long>(now, jobMb));
-        window.RemoveAll(delegate(KeyValuePair<DateTime, long> e) { return (now - e.Key).TotalMilliseconds > gate.WindowMs; });
-        DateTime minAt;
-        long min = WindowMin(out minAt);
         lock (Gate)
         {
             List<int> old = new List<int>();
             foreach (KeyValuePair<int, Tracked> p in Young)
             {
-                if ((now - p.Value.Started).TotalMilliseconds > gate.WindowMs)
+                if ((now - p.Value.Started).TotalMilliseconds > YoungMs || Exited(p.Value.Handle))
                 {
                     old.Add(p.Key);
                 }
@@ -1318,30 +1049,22 @@ static class MemGov
                 NativeMethods.CloseHandle(Young[pid].Handle);
                 Young.Remove(pid);
             }
-        }
-        if (!notify)
-        {
-            List<int> current = JobProcessIds();
-            foreach (int pid in current)
+            List<int> gone = new List<int>();
+            foreach (KeyValuePair<int, Tracked> p in GateHeld)
             {
-                if (!seenPids.Contains(pid))
+                if (Exited(p.Value.Handle))
                 {
-                    OnBirth(pid);
+                    gone.Add(p.Key);
                 }
             }
-            seenPids = new HashSet<int>(current);
-        }
-        if (jobMb - min >= gate.GrowthMb)
-        {
-            Trip(h, notify, 0, jobMb);
-            return;
-        }
-        if (notify)
-        {
-            long target = min + gate.GrowthMb;
-            if (Math.Abs(target - armedMb) >= GateRearmStepMb)
+            foreach (int pid in gone)
             {
-                SetLimit(h, target);
+                NativeMethods.CloseHandle(GateHeld[pid].Handle);
+                GateHeld.Remove(pid);
+            }
+            if (gone.Count > 0)
+            {
+                SaveHeld();
             }
         }
     }
@@ -1367,10 +1090,6 @@ static class MemGov
 
     private static string NextLevel(double freePercent, string previous)
     {
-        if (freePercent < LevelRefuseBelow || (previous == "refuse" && freePercent < LevelRefuseUntil))
-        {
-            return "refuse";
-        }
         if (freePercent < LevelHoldBelow || (previous != "ok" && freePercent < LevelHoldUntil))
         {
             return "hold";
@@ -1508,7 +1227,7 @@ static class MemGov
             lastBackstop = now;
             long headroom = Math.Max(BackstopMinHeadroomMb, limitMb * BackstopHeadroomPercent / 100);
             long room = limitMb - Math.Max(0, usedMb - jobMb) - headroom;
-            long want = Math.Max(jobMb, level == "refuse" ? jobMb : room);
+            long want = Math.Max(jobMb, room);
             if (Math.Abs(want - lastBackstopMb) >= 128 || changed)
             {
                 if (SetBackstop(h, want))
@@ -1583,75 +1302,6 @@ static class MemGov
         return null;
     }
 
-    /// <summary>A burst: freeze the young build programs (and the one that caused it), then move the mark up.</summary>
-    private static void Trip(IntPtr h, bool notify, int causePid, long jobMb)
-    {
-        DateTime now = DateTime.UtcNow;
-        long grew = 0;
-        long ms = 0;
-        if (window.Count > 0)
-        {
-            DateTime minAt;
-            long min = WindowMin(out minAt);
-            grew = Math.Max(0, jobMb - min);
-            ms = Math.Max(0, (long)(now - minAt).TotalMilliseconds);
-        }
-        lastTrip = now;
-        if (causePid > 0)
-        {
-            // The program that caused the notification, even if it is old (a no-op unless the gate may freeze its name).
-            Track(causePid);
-        }
-        List<KeyValuePair<int, Tracked>> victims = new List<KeyValuePair<int, Tracked>>();
-        lock (Gate)
-        {
-            foreach (KeyValuePair<int, Tracked> p in Young)
-            {
-                if (p.Key == causePid || (now - p.Value.Started).TotalMilliseconds < gate.WindowMs)
-                {
-                    victims.Add(p);
-                }
-            }
-        }
-        victims.Sort(delegate(KeyValuePair<int, Tracked> a, KeyValuePair<int, Tracked> b) { return a.Value.Started.CompareTo(b.Value.Started); });
-        StringBuilder held = new StringBuilder();
-        int count = 0;
-        foreach (KeyValuePair<int, Tracked> victim in victims)
-        {
-            string name = victim.Value.Name;
-            if (!Hold(victim.Key, false) || count >= MaxTripList)
-            {
-                continue;
-            }
-            if (count > 0)
-            {
-                held.Append(',');
-            }
-            held.Append("{\"pid\":").Append(Num(victim.Key)).Append(",\"name\":").Append(Json(name)).Append('}');
-            count++;
-        }
-        Emit(EventStart("trip") + ",\"grewMb\":" + Num(grew) + ",\"ms\":" + Num(ms) + ",\"jobMb\":" + Num(jobMb)
-            + ",\"held\":[" + held.ToString() + "]}");
-        window = new List<KeyValuePair<DateTime, long>>();
-        window.Add(new KeyValuePair<DateTime, long>(now, jobMb));
-        if (notify)
-        {
-            SetLimit(h, jobMb + gate.GrowthMb);
-        }
-    }
-
-    /// <summary>
-    /// A burst went through less than WindowMs ago. Not "something is held": with fast compiles the queue would never
-    /// empty, and every later program would start one per ReleaseMs while memory is calm.
-    /// </summary>
-    private static bool BurstActive(DateTime now)
-    {
-        lock (Gate)
-        {
-            return (now - lastTrip).TotalMilliseconds < gate.WindowMs;
-        }
-    }
-
     /// <summary>Freezes a watched process (unless the governor's timed pause has it); false when it was not frozen.</summary>
     private static bool Hold(int pid, bool byLevel)
     {
@@ -1680,7 +1330,7 @@ static class MemGov
         }
     }
 
-    /// <summary>Lets go what is due: anything held MaxHoldMs, and one process (the oldest) every ReleaseMs after a calm moment.</summary>
+    /// <summary>Once free commit is back (level ok): lets go one process (the oldest) every ReleaseMs. No time limit while it is low.</summary>
     private static void ReleaseDue()
     {
         List<Released> done = new List<Released>();
@@ -1691,20 +1341,7 @@ static class MemGov
                 return;
             }
             DateTime now = DateTime.UtcNow;
-            List<int> forced = new List<int>();
-            foreach (KeyValuePair<int, Tracked> p in GateHeld)
-            {
-                if ((now - p.Value.HeldAt).TotalMilliseconds >= gate.MaxHoldMs && !(p.Value.Level && level != "ok"))
-                {
-                    forced.Add(p.Key);
-                }
-            }
-            foreach (int pid in forced)
-            {
-                done.Add(ReleaseOne(pid, now, true));
-            }
-            if (GateHeld.Count > 0 && level == "ok" && (now - lastTrip).TotalMilliseconds >= gate.ReleaseMs
-                && (now - lastRelease).TotalMilliseconds >= gate.ReleaseMs)
+            if (GateHeld.Count > 0 && level == "ok" && (now - lastRelease).TotalMilliseconds >= ReleaseMs)
             {
                 int oldest = 0;
                 DateTime oldestAt = DateTime.MaxValue;
@@ -1716,7 +1353,7 @@ static class MemGov
                         oldestAt = p.Value.HeldAt;
                     }
                 }
-                done.Add(ReleaseOne(oldest, now, false));
+                done.Add(ReleaseOne(oldest, now));
                 lastRelease = now;
             }
             if (done.Count > 0)
@@ -1726,13 +1363,12 @@ static class MemGov
         }
         foreach (Released r in done)
         {
-            Emit(EventStart("release") + ",\"pid\":" + Num(r.Pid) + ",\"name\":" + Json(r.Name) + ",\"heldMs\":" + Num(r.HeldMs)
-                + ",\"forced\":" + (r.Forced ? "true" : "false") + "}");
+            Emit(EventStart("release") + ",\"pid\":" + Num(r.Pid) + ",\"name\":" + Json(r.Name) + ",\"heldMs\":" + Num(r.HeldMs) + "}");
         }
     }
 
     /// <summary>Resumes and forgets one held process. Called with Gate held.</summary>
-    private static Released ReleaseOne(int pid, DateTime now, bool forced)
+    private static Released ReleaseOne(int pid, DateTime now)
     {
         Tracked t = GateHeld[pid];
         NativeMethods.NtResumeProcess(t.Handle);
@@ -1742,7 +1378,6 @@ static class MemGov
         r.Pid = pid;
         r.Name = t.Name;
         r.HeldMs = (long)(now - t.HeldAt).TotalMilliseconds;
-        r.Forced = forced;
         return r;
     }
 

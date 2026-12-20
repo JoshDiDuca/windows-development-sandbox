@@ -1,15 +1,15 @@
-// The memory governor: samples the sandbox's memory every 2 seconds (memgov.exe, sandbox/csharp/MemGov.cs) and turns
-// a dial as it fills: the build programs the agents started get lower priority, lower memory priority, less CPU, and
-// take turns (decide.ts). A memory gate in memgov also holds new compilers when memory grows faster than a few GB in
-// seconds. Builds slow down; nothing fails. What it does goes to the memory log and run\pressure.json.
+// The memory governor: samples the sandbox's memory every 2 seconds (memgov.exe, sandbox/csharp/MemGov.cs), always,
+// whatever sandbox.pressureResponse says (the heartbeat and run\pressure.json need the numbers). Builds run at full
+// speed. When free commit runs low the paging file grows; only at the very edge do build programs get a lower priority
+// and the biggest growing one waits (decide.ts, policy.ts EDGE). With pressureResponse off it only observes. What it
+// does goes to the memory log and run\pressure.json.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { CoalescingWriter } from '../../shared/io/coalescing-writer.js';
-import { BURST_GATE, DIAL_STEPS, maxCompilers, type LoadProfile } from '../../shared/memory/index.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { dataDir } from '../runtime/paths.js';
 import { warn } from '../runtime/log.js';
@@ -87,28 +87,12 @@ class MemGovProcess implements GovernorPort {
     this.send('priority ' + pid + ' ' + to);
   }
 
-  hold(pid: number, ms: number): void {
-    this.send('suspend ' + pid + ' ' + ms);
-  }
-
   setMemoryPriority(pid: number, low: boolean): void {
     this.send('memprio ' + pid + ' ' + (low ? 'low' : 'normal'));
   }
 
   setIoPriority(pid: number, to: 'verylow' | 'low' | 'normal'): void {
     this.send('iopriority ' + pid + ' ' + to);
-  }
-
-  throttle(pid: number): void {
-    this.send('throttle ' + pid);
-  }
-
-  setCpuRate(percent: number): void {
-    this.send('cpurate ' + Math.round(percent));
-  }
-
-  trim(pid: number): void {
-    this.send('trim ' + pid);
   }
 
   private send(line: string): void {
@@ -171,32 +155,72 @@ class MemoryLog {
   }
 }
 
-/** The daemon's governor: on unless sandbox.pressureResponse is off. */
+/** SandboxTools.exe, which logon.cmd built into the logon user's temp folder (null when it is not there). */
+async function sandboxTools(): Promise<string | null> {
+  const names = [path.join(os.tmpdir(), 'agent-sandbox', 'SandboxTools.exe')];
+  names.push(path.join('C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp', 'agent-sandbox', 'SandboxTools.exe'));
+  for (const file of names) {
+    try {
+      await fs.promises.access(file);
+      return file;
+    } catch {
+      // Not here: try the next place.
+    }
+  }
+  return null;
+}
+
+/** `SandboxTools.exe page-file-grow <mb>`: the new size in MB, or null when it did not grow (the reason is logged). */
+async function growPageFile(mb: number): Promise<number | null> {
+  const exe = await sandboxTools();
+  if (exe === null) return null;
+  return new Promise<number | null>((resolve) => {
+    execFile(exe, ['page-file-grow', String(mb)], { windowsHide: true, timeout: 60000 }, (error, stdout) => {
+      const text = String(stdout).trim().slice(0, 200);
+      if (error || !/^\d+$/.test(text)) {
+        warn('governor: the paging file did not grow: ' + (text || (error ? errMsg(error) : 'no answer')));
+        resolve(null);
+      } else resolve(Number(text));
+    });
+  });
+}
+
+/** Free MB on C: (null when Windows will not say). */
+async function diskFreeMb(): Promise<number | null> {
+  try {
+    const s = await fs.promises.statfs('C:\\');
+    return Math.floor((s.bavail * s.bsize) / 1048576);
+  } catch {
+    // No answer: the paging file simply does not grow this time.
+    return null;
+  }
+}
+
+/** A pressure.json from an earlier boot says nothing about now: it goes. */
+async function dropStalePressure(file: string): Promise<void> {
+  try {
+    const bootedAt = Date.now() - os.uptime() * 1000;
+    if ((await fs.promises.stat(file)).mtimeMs < bootedAt) await fs.promises.rm(file, { force: true });
+  } catch {
+    // Nothing there (or not removable): the next sample writes a new one.
+  }
+}
+
+/** The daemon's governor: always measures; the edge actions are on unless sandbox.pressureResponse is off. */
 export class Governor {
   private core: GovernorCore | null = null;
 
   describe(): string {
-    const profile = session.loadProfile === 'gentle' ? 'gentle' : 'normal';
-    const first = DIAL_STEPS[profile][0];
     return session.pressureResponse === false
-      ? 'off (sandbox.pressureResponse)'
-      : profile +
-          ' profile: slows builds down from ' +
-          first.availablePercent +
-          '% free RAM or ' +
-          first.commitPercent +
-          '% commit, in steps; holds new compilers when memory grows faster than ' +
-          BURST_GATE[profile].growthMb +
-          ' MB in ' +
-          BURST_GATE[profile].windowMs / 1000 +
-          ' s';
+      ? 'observing only (sandbox.pressureResponse)'
+      : 'on: builds run at full speed; at the very edge of memory the paging file grows, then the biggest growing build waits';
   }
 
   async start(): Promise<void> {
-    if (session.pressureResponse === false) return;
-    const profile: LoadProfile = session.loadProfile === 'gentle' ? 'gentle' : 'normal';
+    const observe = session.pressureResponse === false;
+    await dropStalePressure(run.pressureFile);
     const proc = new MemGovProcess(
-      memgovArgs(profile),
+      memgovArgs(observe),
       (s) => this.core?.onSample(s),
       (e) => this.core?.onGate(e),
     );
@@ -205,25 +229,27 @@ export class Governor {
       if (file === run.noticeFile) warn('governor: could not write the terminal notice: ' + errMsg(e));
       else warn('governor: could not write its status: ' + errMsg(e));
     });
+    // A fixed sandbox.pageFileMb never grows; only "auto" does.
+    const growable = !observe && session.pageFileMb === 'auto';
     this.core = new GovernorCore({
       port: proc,
-      profile,
-      maxCompilers: maxCompilers(os.cpus().length, profile),
+      observe,
       now: () => Date.now(),
       logLine: (line) => memoryLog.append(line),
       warn,
       notify: (text) => void writer.write(run.noticeFile, text),
       saveStatus: (status) => void writer.writeJson(run.pressureFile, status),
+      ...(growable ? { diskFreeMb, growPageFile } : {}),
     });
     await proc.start();
   }
 
-  /** The host's watchdog: this PC is low (or nearly out of memory) for a while. */
+  /** The host's watchdog: this PC is busy (or nearly out of memory) for a while. */
   hostPressure(seconds: number, reason: string, level: 'slow' | 'severe' = 'slow', diskQueue?: number): void {
     this.core?.hostPressure(seconds, reason, level, diskQueue);
   }
 
-  /** The newest numbers, for the heartbeat (null when the governor is off or has not sampled yet). */
+  /** The newest numbers, for the heartbeat (null before the first sample). */
   snapshot(): GovernorSnapshot | null {
     return this.core?.snapshot ?? null;
   }

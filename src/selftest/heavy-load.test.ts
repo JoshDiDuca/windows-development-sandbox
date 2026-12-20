@@ -12,22 +12,19 @@ import { hostToolsSources } from '../host/native.js';
 import { SYSTEM } from '../shared/system.js';
 import { GuestRequestSchema, PressureStatusSchema } from '../shared/channel/index.js';
 import {
-  BURST_GATE,
-  compilersAllowed,
-  DIAL_CALM_SAMPLES,
-  DIAL_STEPS,
+  BACKSTOP_HEADROOM_PERCENT,
+  BACKSTOP_MIN_HEADROOM_MB,
+  EDGE,
+  edgeLevel,
+  pageFileGrowth,
   HOST_THRESHOLDS,
   buildJobs,
   cargoJobs,
   linkSlotsFor,
   usableCpus,
   effectiveCpuLimit,
-  gentleCpuLimit,
-  maxCompilers,
   chooseTargetDir,
   cargoLinkerVar,
-  COMMIT_LEVELS,
-  commitLevel,
   pickGrowing,
   backstopLimitMb,
   memoryProtectionWarning,
@@ -76,7 +73,6 @@ import {
   isLinker,
   isNeverTouched,
   linkerSlots,
-  ROTATE_MS,
   type Action,
   type MemSample,
   type ProcSample,
@@ -201,11 +197,10 @@ export const heavyLoadSuite: Suite = {
     const gentle = await f.launch({}, { args: ['--version'], config: vgpuConfig });
     const gs = JSON.parse(fs.readFileSync(gentle.sessionPath, 'utf8')) as Record<string, unknown>;
     t.check(
-      gs.loadProfile === 'gentle' && gs.cpuLimitPercent === 65,
-      'vGPU on: the gentle profile and a CPU cap 15 points lower (80 -> 65)',
+      gs.loadProfile === 'gentle' && gs.cpuLimitPercent === 80,
+      'vGPU on: the CPU cap is the setting (80), not 15 points lower',
       JSON.stringify([gs.loadProfile, gs.cpuLimitPercent]),
     );
-    t.check(gentleCpuLimit(60) === 50 && gentleCpuLimit('none') === 85, 'the gentle cap never goes below 50 %');
     t.check(
       effectiveCpuLimit('none', 'normal') === null && effectiveCpuLimit(80, 'normal') === 80,
       'normal profile: unchanged',
@@ -256,7 +251,7 @@ export const heavyLoadSuite: Suite = {
       'agents, shells, ptyhost, git and system programs are never touched',
     );
 
-    t.section('the governor: the dial turns up in steps, down slowly');
+    t.section('the governor: builds run at full speed, only the very edge changes anything');
     const procs = [
       proc(1, 'rustc.exe', 2800),
       proc(2, 'rustc.exe', 2000),
@@ -270,202 +265,170 @@ export const heavyLoadSuite: Suite = {
         .map((a) => ('pid' in a ? a.pid : 0))
         .sort()
         .join();
-    const calm = decide(INITIAL_STATE, sample(50, 50, procs), 1000, 'normal');
-    t.check(calm.state.step === 0 && calm.level === 'ok' && calm.actions.length === 0, '50 % free: nothing happens');
+    const calm = decide(INITIAL_STATE, sample(50, 50, procs), 1000);
     t.check(
-      decide(INITIAL_STATE, sample(16, 79, procs), 1000, 'normal').state.step === 0,
-      '16 % free and 79 % commit are fine (step 1 starts at 15 % and 80 %)',
+      calm.state.level === 'ok' && calm.level === 'ok' && calm.actions.length === 0,
+      '50 % free: nothing happens',
     );
-    const one = decide(INITIAL_STATE, sample(14, 50, procs), 1000, 'normal');
+    // The guarantee: 60 compilers and 85 % commit (15 % free) is a normal heavy build: nothing happens.
+    const sixty = Array.from({ length: 60 }, (_, i) => proc(100 + i, i % 5 === 0 ? 'link.exe' : 'cl.exe', 300));
+    const heavy = decide(INITIAL_STATE, sample(5, 85, [...sixty, proc(3, 'claude.exe', 900)]), 1000);
     t.check(
-      one.state.step === 1 &&
-        of(one, 'priority').every((a) => a.kind === 'priority' && a.to === 'below') &&
-        pids(of(one, 'priority')) === '1,2,4' &&
-        pids(of(one, 'memory')) === '1,2,4' &&
-        of(one, 'hold').length === 0 &&
-        of(one, 'cpu').length === 0,
-      'step 1: build programs get lower CPU and memory priority, nothing waits, the agent is untouched',
+      heavy.level === 'ok' && heavy.actions.length === 0,
+      'normal heavy load (60 compilers, 85 % commit, little free RAM): no hold, no priority change, no CPU cap',
+      JSON.stringify(heavy.actions.slice(0, 2)),
     );
-    const two = decide(INITIAL_STATE, sample(9, 50, procs), 1000, 'normal');
+    // Edge rule levels (free commit): f = 100 - commit.
+    t.check(edgeLevel(50, 'ok', 0) === 'ok', 'edge: 50 % free is ok');
     t.check(
-      two.state.step === 2 &&
-        of(two, 'priority').every((a) => a.kind === 'priority' && a.to === 'idle') &&
-        pids(of(two, 'throttle')) === '1,2,4' &&
-        of(two, 'cpu').some((a) => a.kind === 'cpu' && a.percent === 60) &&
-        of(two, 'hold').length === 1,
-      'step 2: idle priority, compilers share 60 % of the CPU, 2 of 3 compilers go on',
-    );
-    const three = decide(INITIAL_STATE, sample(5, 50, procs), 1000, 'normal');
-    t.check(
-      three.state.step === 3 &&
-        three.level === 'suspending' &&
-        of(three, 'cpu').some((a) => a.kind === 'cpu' && a.percent === 35) &&
-        of(three, 'hold').length === 2 &&
-        pids(of(three, 'trim')) === pids(of(three, 'hold')),
-      'step 3: 35 % CPU, one compiler goes on, the waiting ones are trimmed to the paging file',
+      edgeLevel(7, 'ok', 2) === 'ok' && edgeLevel(7, 'ok', 3) === 'hint',
+      'edge: 7 % free is the hint only after 3 samples in a row',
     );
     t.check(
-      decide(INITIAL_STATE, sample(50, 98, procs), 1000, 'normal').state.step === 4,
-      'commit above 97 % is step 4',
-    );
-    // A build that grabs 2 GB in two seconds while most memory is free is normal: no false alarm (it paused compilers).
-    const burst = decide({ ...INITIAL_STATE, lastCommitMb: 4000, lastAt: 1000 }, sample(50, 60, procs), 3000, 'normal');
-    t.check(
-      burst.state.step === 0,
-      'a burst of commit while most memory is free does not turn the dial',
-      'step ' + burst.state.step,
-    );
-    const growing = decide(
-      { ...INITIAL_STATE, lastCommitMb: 8400, lastAt: 1000, growth: 200 },
-      sample(50, 88, procs),
-      3000,
-      'normal',
+      edgeLevel(11, 'hint', 0) === 'hint' && edgeLevel(13, 'hint', 0) === 'ok',
+      'edge: the hint ends above 12 % free',
     );
     t.check(
-      growing.state.step === 4,
-      'commit near its limit that keeps growing (about 6 s left) turns the dial up before it gets there',
-      'step ' + growing.state.step,
+      edgeLevel(2.9, 'ok', 0) === 'hold' && edgeLevel(5, 'hold', 0) === 'hold' && edgeLevel(6, 'hold', 0) === 'hint',
+      'edge: the hold starts under 3 %, stays under 6 %, then falls back to the hint',
     );
-    const everything = [one, two, three, growing].flatMap((d) => d.actions);
+    t.check(
+      EDGE.growBelow === 12 &&
+        EDGE.growStepMb === 4096 &&
+        EDGE.growEveryMs === 20000 &&
+        EDGE.keepDiskFreeMb === 10240 &&
+        EDGE.hintBelow === 8 &&
+        EDGE.hintClearAbove === 12 &&
+        EDGE.hintSamples === 3 &&
+        EDGE.holdBelow === 3 &&
+        EDGE.holdUntil === 6 &&
+        EDGE.releaseMs === 2000,
+      'the edge numbers are the plan: grow < 12 %, hint < 8 % (3 samples), hold < 3 % until 6 %',
+    );
+    // The hint: 3 samples under 8 % free commit.
+    let hs = INITIAL_STATE;
+    const hintLevels: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const d = decide(hs, sample(50, 93, procs), i * 2000);
+      hs = d.state;
+      hintLevels.push(d.level);
+    }
+    t.check(hintLevels.join() === 'ok,ok,hint,hint', 'the hint comes on the third low sample: ' + hintLevels.join());
+    const hinted = decide({ ...INITIAL_STATE, lowSamples: 2 }, sample(50, 93, procs), 1000);
+    t.check(
+      hinted.level === 'hint' &&
+        of(hinted, 'priority').every((a) => a.kind === 'priority' && a.to === 'below') &&
+        pids(of(hinted, 'priority')) === '1,2,4' &&
+        pids(of(hinted, 'memory')) === '1,2,4' &&
+        of(hinted, 'hold').length === 0,
+      'the hint: build programs get below-normal CPU and low memory priority; nothing waits, the agent is untouched',
+    );
+    // The hold: exactly one, the biggest growing build program.
+    const growingProcs = [
+      proc(1, 'rustc.exe', 2800),
+      proc(2, 'rustc.exe', 3900),
+      proc(3, 'claude.exe', 9000),
+      proc(4, 'link.exe', 500),
+    ];
+    const before = decide(INITIAL_STATE, sample(50, 50, [proc(1, 'rustc.exe', 2000), proc(2, 'rustc.exe', 3000)]), 0);
+    const holdNow = decide({ ...before.state, level: 'hint', lowSamples: 5 }, sample(50, 98, growingProcs), 2000);
+    t.check(
+      holdNow.level === 'hold' && of(holdNow, 'hold').length === 1 && pids(of(holdNow, 'hold')) === '2',
+      'at 2 % free commit exactly one program is held: the biggest growing one (not the agent)',
+      JSON.stringify(of(holdNow, 'hold')),
+    );
+    const holdAgain = decide(holdNow.state, sample(50, 97.5, growingProcs), 4000);
+    t.check(of(holdAgain, 'hold').length === 0 && holdAgain.state.holdPid === 2, 'the same one stays held, no second');
+    const everything = [hinted, holdNow, holdAgain].flatMap((d) => d.actions);
     t.check(
       everything.every((a) => !('pid' in a) || a.pid !== 3),
-      'the agent is never slowed, held or trimmed at any step',
+      'the agent is never slowed or held',
     );
-
-    // Hysteresis: step 2 holds while memory is between its entry (10 %) and its exit (15 %).
-    let h = decide(INITIAL_STATE, sample(9, 50, procs), 0, 'normal').state;
-    h = decide(h, sample(12, 50, procs), 2000, 'normal').state;
-    t.check(h.step === 2, 'between the entry and the exit of a step it stays (no flapping)');
-    const steps: number[] = [];
-    for (let i = 0; i < 2 * DIAL_CALM_SAMPLES; i++) {
-      h = decide(h, sample(40, 40, procs), 4000 + i * 2000, 'normal').state;
-      steps.push(h.step);
-    }
-    t.check(
-      steps.join() === '2,2,1,1,1,0',
-      'it turns down one step after ' + DIAL_CALM_SAMPLES + ' calm samples: ' + steps.join(),
-    );
+    // The way back.
     const back = decide(
-      { ...INITIAL_STATE, step: 1, calm: DIAL_CALM_SAMPLES - 1, lowered: { 1: 'below' }, memLow: [1], cpuRate: 100 },
-      sample(40, 40, [proc(1, 'rustc.exe', 2800, 'below')]),
+      { ...INITIAL_STATE, level: 'hint', lowered: { 1: 'below' }, memLow: [1], ioLowered: { 1: 'low' } },
+      sample(40, 60, [proc(1, 'rustc.exe', 2800, 'below')]),
       9000,
-      'normal',
     );
     t.check(
-      back.state.step === 0 &&
+      back.level === 'ok' &&
         of(back, 'priority').some((a) => a.kind === 'priority' && a.to === 'normal') &&
         of(back, 'memory').some((a) => a.kind === 'memory' && !a.low),
-      'at step 0 the compilers get their normal CPU and memory priority back',
+      'when memory is back the builds get their normal priorities back',
     );
-    const uncapped = decide(
-      { ...INITIAL_STATE, step: 2, calm: DIAL_CALM_SAMPLES - 1, cpuRate: 60 },
-      sample(40, 40, procs),
-      9000,
-      'normal',
-    );
+    const hostAsked = decide({ ...INITIAL_STATE, hostUntil: 5000, hostLevel: 'hold' }, sample(60, 40, procs), 1000);
     t.check(
-      uncapped.state.step === 1 && of(uncapped, 'cpu').some((a) => a.kind === 'cpu' && a.percent === 100),
-      'the CPU cap is lifted when the dial goes below step 2',
+      hostAsked.level === 'hold' && hostAsked.state.level === 'ok',
+      'the PC nearly out of memory asks for the hold while it lasts; commit itself stays ok',
     );
-    const hostAsked = decide({ ...INITIAL_STATE, hostUntil: 5000, hostStep: 2 }, sample(60, 40, procs), 1000, 'normal');
-    t.check(hostAsked.state.step >= 2, 'the PC asking for it turns the dial to at least step 2 while it lasts');
-    const turnA = of(decide(INITIAL_STATE, sample(5, 50, procs), 0, 'normal'), 'hold');
-    const turnB = of(decide(INITIAL_STATE, sample(5, 50, procs), ROTATE_MS, 'normal'), 'hold');
-    t.check(pids(turnA) !== pids(turnB), 'who waits changes over time, so no compiler waits for ever');
+    const hostDisk = decide({ ...INITIAL_STATE, hostUntil: 5000, hostLevel: 'hint' }, sample(60, 40, procs), 1000);
     t.check(
-      compilersAllowed(2, 10) === 6 && compilersAllowed(3, 10) === 4 && compilersAllowed(4, 10) === 1,
-      'how many compilers go on at steps 2, 3 and 4',
+      hostDisk.level === 'hint' && of(hostDisk, 'hold').length === 0 && of(hostDisk, 'priority').length === 3,
+      'busy PC disks ask for the priority hint only',
     );
 
-    t.section('the gentle profile (vGPU on)');
+    t.section('the paging file grows like a system-managed one');
+    const grow = (over: Partial<Parameters<typeof pageFileGrowth>[0]> = {}): number | null =>
+      pageFileGrowth({
+        freeCommitPercent: 11,
+        pageFileMb: 8192,
+        ramMb: 51200,
+        diskFreeMb: 30 * GB,
+        lastGrowAt: 0,
+        now: 100000,
+        ...over,
+      });
+    t.check(grow() === 12288, 'at 11 % free commit 8192 MB grows to 12288 MB');
+    t.check(grow({ freeCommitPercent: 13 }) === null, 'at 13 % free commit it does not grow');
     t.check(
-      DIAL_STEPS.gentle[0].availablePercent > DIAL_STEPS.normal[0].availablePercent &&
-        DIAL_STEPS.gentle[0].commitPercent < DIAL_STEPS.normal[0].commitPercent,
-      'every step starts earlier',
-    );
-    const idle = [proc(3, 'claude.exe', 900), proc(5, 'modern_mohaa.exe', 4400), proc(6, 'cargo.exe', 50)];
-    const g = decide(INITIAL_STATE, sample(50, 50, idle), 0, 'gentle');
-    t.check(
-      g.state.step === 0,
-      'with vGPU on and no heavy compiler running the dial stays at 0 (a game alone is fine)',
-    );
-    const building = decide(INITIAL_STATE, sample(50, 50, [...procs, proc(5, 'modern_mohaa.exe', 4400)]), 0, 'gentle');
-    t.check(
-      building.state.step === 2 &&
-        of(building, 'priority').length === 3 &&
-        of(building, 'priority').every((a) => a.kind === 'priority' && a.to === 'idle' && a.pid !== 3 && a.pid !== 5),
-      'vGPU on: while rustc or link runs the builds are at step 2 at least; the agent and the GPU game are never touched',
+      grow({ diskFreeMb: 13 * GB }) === null && grow({ diskFreeMb: 14.5 * GB }) === 12288,
+      'it does not grow when C: would drop under 10 GB free',
     );
     t.check(
-      decide(INITIAL_STATE, sample(50, 50, procs), 0, 'normal').state.step === 0,
-      'without vGPU the same build leaves the dial at 0',
+      grow({ pageFileMb: 50000, ramMb: 51200 }) === 51200 && grow({ pageFileMb: 51200, ramMb: 51200 }) === null,
+      'it never grows past the RAM size',
     );
-    t.check(
-      decide(INITIAL_STATE, sample(19, 50, procs), 0, 'gentle').state.step === 2,
-      '19 % free is step 1, lifted to 2 by the build',
-    );
-    const done = decide(building.state, sample(50, 50, idle), 1000, 'gentle').state;
-    t.check(done.step === 2, 'when the build ends the dial turns down slowly, like any other');
-
-    t.section('the compiler cap (vGPU on)');
-    t.check(
-      maxCompilers(16, 'gentle') === 4 &&
-        maxCompilers(64, 'gentle') === 4 &&
-        maxCompilers(4, 'gentle') === 2 &&
-        maxCompilers(16, 'normal') === null,
-      'at most 4 (and at least 2: cores / 4) with vGPU, none otherwise',
-    );
-    const many = [
-      proc(10, 'rustc.exe', 800),
-      proc(11, 'rustc.exe', 900),
-      proc(12, 'clippy-driver.exe', 700),
-      proc(13, 'link.exe', 100),
-      proc(3, 'claude.exe', 500),
-      proc(14, 'node.exe', 400),
-    ];
-    // With vGPU on a build runs at step 2 at least, so the cap holds even with memory to spare.
-    const free = decide(INITIAL_STATE, sample(60, 40, many), 0, 'gentle', 2);
-    t.check(
-      free.state.step === 2 && of(free, 'hold').length === 2,
-      'vGPU on: even with memory to spare compilers beyond the cap wait their turn',
-    );
-    t.check(
-      of(decide(INITIAL_STATE, sample(60, 40, many), 0, 'normal', null), 'hold').length === 0,
-      'without vGPU, with memory to spare, nothing waits',
-    );
-    const capped = decide(INITIAL_STATE, sample(14, 40, many), 0, 'gentle', 2);
-    const holds = of(capped, 'hold').map((a) => ('pid' in a ? a.pid : 0));
-    t.check(
-      capped.state.step === 2 && holds.length === 2,
-      'under memory pressure (step 2), compilers beyond the cap wait their turn',
-      holds.join(','),
-    );
-    t.check(!holds.includes(3) && !holds.includes(14), 'agents (claude, and codex or gemini as node) are never held');
-    t.check(
-      of(decide(INITIAL_STATE, sample(60, 40, many.slice(0, 2)), 0, 'gentle', 2), 'hold').length === 0,
-      'under the cap nothing waits',
-    );
+    t.check(grow({ lastGrowAt: 90000 }) === null && grow({ lastGrowAt: 80000 }) === 12288, 'at most once per 20 s');
+    {
+      const grown: number[] = [];
+      let gclock = 0;
+      const gcore = new GovernorCore({
+        port: { setPriority: () => undefined, setMemoryPriority: () => undefined, setIoPriority: () => undefined },
+        now: () => gclock,
+        logLine: () => undefined,
+        saveStatus: () => undefined,
+        warn: () => undefined,
+        diskFreeMb: () => Promise.resolve(30 * GB),
+        growPageFile: (mb) => {
+          grown.push(mb);
+          return Promise.resolve(mb);
+        },
+      });
+      const lowCommit: MemSample = {
+        ramTotalMb: 20000,
+        ramAvailMb: 5000,
+        commitLimitMb: 28192,
+        commitAvailMb: 2800,
+        procs: [],
+      };
+      gclock = 100000;
+      gcore.onSample(lowCommit);
+      await new Promise((r) => setTimeout(r, 20));
+      gclock = 105000;
+      gcore.onSample(lowCommit);
+      await new Promise((r) => setTimeout(r, 20));
+      t.check(grown.join() === '12288', 'the governor asks for one growth, then waits 20 s', grown.join());
+    }
 
     t.section('I/O priority and linkers');
     const ioOf = (d: { actions: readonly Action[] }): string[] =>
       d.actions.flatMap((a) => (a.kind === 'io' ? [a.pid + ' ' + a.to] : []));
-    const below = decide(INITIAL_STATE, sample(14, 50, procs), 0, 'normal');
     t.check(
-      below.state.step === 1 && ioOf(below).join() === '1 low,2 low,4 low',
-      'compilers and linkers at below-normal priority get low I/O (the agent does not)',
-      ioOf(below).join(),
+      ioOf(hinted).join() === '1 low,2 low,4 low',
+      'at the hint compilers and linkers get low I/O (the agent does not)',
+      ioOf(hinted).join(),
     );
-    const hard = decide(INITIAL_STATE, sample(5, 60, procs), 0, 'normal');
-    t.check(
-      hard.state.step >= 3 && ioOf(hard).join() === '1 verylow,2 verylow,4 verylow',
-      'from step 3 (a disk-severe PC asks for 4) their I/O is very low',
-      ioOf(hard).join(),
-    );
-    const calmState = { ...hard.state, step: 0, calm: 0 };
-    t.check(
-      ioOf(decide(calmState, sample(90, 10, procs), 2000, 'normal')).join() === '1 normal,2 normal,4 normal',
-      'released compilers get normal I/O again',
-    );
+    t.check(ioOf(back).join() === '1 normal', 'released compilers get normal I/O again', ioOf(back).join());
     t.check(
       linkerSlots(32768, 16) === 4 &&
         linkerSlots(8192, 16) === 1 &&
@@ -479,18 +442,6 @@ export const heavyLoadSuite: Suite = {
         !isLinker('claude.exe'),
       'ld, ld.lld, lld-link and link are linkers',
     );
-    const links = [
-      proc(20, 'ld.exe', 1600),
-      proc(21, 'ld.exe', 1700),
-      proc(22, 'ld.lld.exe', 1500),
-      proc(3, 'claude.exe', 900),
-    ];
-    t.check(
-      of(decide(INITIAL_STATE, sample(40, 40, links), 0, 'normal', null), 'hold').length === 0,
-      'at step 0 several links may run',
-    );
-    const linkHolds = of(decide(INITIAL_STATE, sample(8, 40, links), 0, 'normal', null), 'hold');
-    t.check(linkHolds.length === 2, 'at step 2 the linkers run one at a time', String(linkHolds.length));
 
     t.section('where Rust builds, the heartbeat and how the last sandbox ended');
     t.check(
@@ -645,19 +596,14 @@ export const heavyLoadSuite: Suite = {
     const calls: string[] = [];
     const port: GovernorPort = {
       setPriority: (pid, to) => calls.push('prio ' + pid + ' ' + to),
-      hold: (pid, ms) => calls.push('hold ' + pid + ' ' + ms),
       setMemoryPriority: (pid, low) => calls.push('mem ' + pid + ' ' + (low ? 'low' : 'normal')),
       setIoPriority: (pid, to) => calls.push('io ' + pid + ' ' + to),
-      throttle: (pid) => calls.push('throttle ' + pid),
-      setCpuRate: (percent) => calls.push('cpu ' + percent),
-      trim: (pid) => calls.push('trim ' + pid),
     };
     const logs: string[] = [];
     const statuses: unknown[] = [];
     let clock = 0;
     const core = new GovernorCore({
       port,
-      profile: 'normal',
       now: () => clock,
       logLine: (l) => logs.push(l),
       saveStatus: (s) => statuses.push(s),
@@ -665,45 +611,70 @@ export const heavyLoadSuite: Suite = {
     });
     for (let i = 0; i < 4; i++) {
       clock = i * 2000;
-      core.onSample(sample(5, 60, procs));
+      core.onSample(sample(50, 93, procs));
     }
     t.check(
-      calls.includes('prio 1 idle') &&
+      calls.includes('prio 1 below') &&
         calls.includes('mem 1 low') &&
-        calls.includes('cpu 35') &&
-        calls.some((c) => c.startsWith('hold ')) &&
-        calls.some((c) => c.startsWith('trim ')) &&
+        calls.includes('io 1 low') &&
         !calls.some((c) => / 3( |$)/.test(c)),
-      'priority, memory priority, CPU cap, turns and trimming go through the port; the agent untouched',
+      'priority, memory priority and I/O priority go through the port at the hint; the agent untouched',
       calls.join('; '),
     );
     t.check(
-      logs.some((l) => l.includes('step 3')) && logs.some((l) => l.includes('waits its turn')),
+      logs.some((l) => l.includes('hint')),
       'what it did goes to the memory log',
     );
     const lastStatus = statuses[statuses.length - 1];
     t.check(
-      statuses.length > 0 && PressureStatusSchema.safeParse(lastStatus).success,
-      'its status file matches the schema the host reads',
+      statuses.length === 4 && PressureStatusSchema.safeParse(lastStatus).success,
+      'every sample writes its status, and it matches the schema the host reads',
       JSON.stringify(lastStatus),
     );
     core.hostPressure(60, 'test');
-    t.check(core.current.hostStep === 2, 'the PC being low asks for step 2');
+    t.check(core.current.hostLevel === 'hint', 'the PC being busy asks for the hint');
     core.hostPressure(60, 'test', 'severe');
-    t.check(core.current.hostStep === 4, 'the PC nearly out of memory asks for step 4 at once');
+    t.check(core.current.hostLevel === 'hold', 'the PC nearly out of memory asks for the hold at once');
     core.hostPressure(60, 'test');
-    t.check(core.current.hostStep === 4, 'a later "low" does not lower a severe request while it lasts');
-    t.check(
-      decide({ ...INITIAL_STATE, hostUntil: clock + 60000, hostStep: 4 }, sample(60, 40, procs), clock, 'normal').state
-        .step === 4,
-      'with plenty of memory in the sandbox, a severe PC still turns the dial to 4',
-    );
+    t.check(core.current.hostLevel === 'hold', 'a later "busy" does not lower a severe request while it lasts');
     t.check(core.current.hostUntil === clock + 60000, 'a host request is remembered for its seconds');
+    {
+      const observeCalls: string[] = [];
+      const observed: unknown[] = [];
+      const watcher = new GovernorCore({
+        port: {
+          setPriority: (pid) => observeCalls.push('prio ' + pid),
+          setMemoryPriority: (pid) => observeCalls.push('mem ' + pid),
+          setIoPriority: (pid) => observeCalls.push('io ' + pid),
+        },
+        observe: true,
+        now: () => 0,
+        logLine: () => undefined,
+        saveStatus: (s) => observed.push(s),
+        warn: () => undefined,
+        growPageFile: () => {
+          observeCalls.push('grow');
+          return Promise.resolve(1);
+        },
+        diskFreeMb: () => Promise.resolve(99999),
+      });
+      watcher.hostPressure(60, 'x', 'severe');
+      watcher.onSample({ ...sample(2, 99, procs), gateHeld: 0 });
+      await new Promise((r) => setTimeout(r, 20));
+      t.check(
+        observeCalls.length === 0 &&
+          observed.length === 1 &&
+          watcher.snapshot?.commitPercent === 99 &&
+          watcher.snapshot.top.length > 0,
+        'observing only: it measures and writes the status, but changes no priority and grows nothing',
+        observeCalls.join(),
+      );
+    }
 
-    t.section('the memory gate (rate of growth)');
+    t.section('the edge rule in memgov (events, names, numbers)');
     t.check(
       ['cl', 'link', 'rustc', 'clang-cl', 'lld-link', 'shadercompileworker'].every((n) => GATE_NAMES.includes(n)),
-      'the gate may freeze compilers, linkers and Unreal shader workers',
+      'the edge rule may freeze compilers, linkers and Unreal shader workers',
       GATE_NAMES.join(','),
     );
     t.check(
@@ -731,46 +702,18 @@ export const heavyLoadSuite: Suite = {
       'agents, shells, build coordinators, the editor and the tools themselves are never frozen',
     );
     t.check(
-      JSON.stringify(memgovArgs('normal')) ===
-        JSON.stringify([
-          'serve',
-          '--interval',
-          '2',
-          '--gate',
-          '4096:3000:1500:30000',
-          '--gate-names',
-          GATE_NAMES.join(','),
-        ]) && memgovArgs('gentle').includes('3072:3000:2000:30000'),
-      'memgov starts with the gate for the profile',
-      memgovArgs('gentle').join(' '),
-    );
-    t.check(
-      (['normal', 'gentle'] as const).every((p) => {
-        const g = BURST_GATE[p];
-        return g.growthMb >= 1024 && g.maxHoldMs <= 30000 && g.releaseMs < g.maxHoldMs && g.windowMs >= 1000;
-      }) && BURST_GATE.gentle.growthMb <= BURST_GATE.normal.growthMb,
-      'the gate is sane: a real burst size, every hold ends within 30 s, vGPU is not looser',
+      JSON.stringify(memgovArgs(false)) ===
+        JSON.stringify(['serve', '--interval', '2', '--gate-names', GATE_NAMES.join(',')]) &&
+        JSON.stringify(memgovArgs(true)) === JSON.stringify(['serve', '--interval', '2', '--observe']),
+      'memgov starts with the program names, or with --observe and no gate',
+      memgovArgs(true).join(' '),
     );
     const gateExamples: unknown[] = [
-      { event: 'gate', at: 1, kind: 'ready', mode: 'notify', growthMb: 4096, windowMs: 3000 },
-      { event: 'gate', at: 1, kind: 'off', reason: 'bad --gate' },
-      { event: 'gate', at: 1, kind: 'trip', grewMb: 4210, ms: 1800, jobMb: 23456, held: [{ pid: 101, name: 'cl' }] },
-      { event: 'gate', at: 1, kind: 'hold', pid: 101, name: 'cl' },
-      { event: 'gate', at: 1, kind: 'release', pid: 101, name: 'cl', heldMs: 1500, forced: false },
+      { event: 'gate', at: 1, kind: 'ready', mode: 'edge' },
+      { event: 'gate', at: 1, kind: 'off', reason: 'cannot open the job' },
+      { event: 'gate', at: 1, kind: 'release', pid: 101, name: 'cl', heldMs: 1500 },
     ];
     t.section('the level rule and the live backstop');
-    t.check(
-      commitLevel(50, 'ok') === 'ok' &&
-        commitLevel(9.9, 'ok') === 'hold' &&
-        commitLevel(12, 'hold') === 'hold' &&
-        commitLevel(12, 'ok') === 'ok' &&
-        commitLevel(14, 'hold') === 'ok' &&
-        commitLevel(3.9, 'ok') === 'refuse' &&
-        commitLevel(5, 'refuse') === 'refuse' &&
-        commitLevel(6, 'refuse') === 'hold' &&
-        commitLevel(8, 'hold') === 'hold',
-      'under 10% free commit builds are held until 14%; under 4% they are refused until 6%; no flapping in between',
-    );
     t.check(
       pickGrowing([
         { pid: 1, privateMb: 9000, grewMb: 0 },
@@ -782,27 +725,32 @@ export const heavyLoadSuite: Suite = {
         pickGrowing([]) === null,
       'the program held is the biggest one that is still growing, however old; none growing, none held',
     );
-    const limitOf = (usedMb: number, jobMb: number, level?: 'refuse'): number =>
-      backstopLimitMb({ commitLimitMb: 40000, commitUsedMb: usedMb, jobMb, ...(level ? { level } : {}) });
+    const limitOf = (usedMb: number, jobMb: number): number =>
+      backstopLimitMb({ commitLimitMb: 40000, commitUsedMb: usedMb, jobMb });
     t.check(
-      limitOf(10000, 6000) === 40000 - 4000 - 1536 &&
-        limitOf(36000, 6000) === 40000 - 30000 - 1536 &&
+      limitOf(10000, 6000) === 40000 - 4000 - 1024 &&
+        limitOf(36000, 6000) === 40000 - 30000 - 1024 &&
         limitOf(39000, 6000) === 6000 &&
-        limitOf(10000, 6000, 'refuse') === 6000 &&
-        backstopLimitMb({ commitLimitMb: 100000, commitUsedMb: 0, jobMb: 0 }) === 100000 - 3000,
-      'the limit is the commit limit minus what the rest of the sandbox uses minus headroom, and never below the job itself',
+        backstopLimitMb({ commitLimitMb: 100000, commitUsedMb: 0, jobMb: 0 }) === 100000 - 2000,
+      'the limit is the commit limit minus what the rest of the sandbox uses minus max(1 GB, 2 %), and never below the job itself',
     );
     {
       const cs = fs.readFileSync(path.join(t.packageRoot, 'sandbox', 'csharp', 'MemGov.cs'), 'utf8');
       const num = (name: string): number => Number(new RegExp('\\b' + name + ' = (\\d+)').exec(cs)?.[1] ?? -1);
       t.check(
-        num('LevelHoldBelow') === COMMIT_LEVELS.holdBelow &&
-          num('LevelHoldUntil') === COMMIT_LEVELS.holdUntil &&
-          num('LevelRefuseBelow') === COMMIT_LEVELS.refuseBelow &&
-          num('LevelRefuseUntil') === COMMIT_LEVELS.refuseUntil &&
-          num('BackstopMinHeadroomMb') === 1536 &&
-          num('BackstopHeadroomPercent') === 3,
-        'memgov.exe uses the same level and headroom numbers as shared/memory/policy.ts',
+        num('LevelHoldBelow') === EDGE.holdBelow &&
+          num('LevelHoldUntil') === EDGE.holdUntil &&
+          num('ReleaseMs') === EDGE.releaseMs &&
+          num('BackstopMinHeadroomMb') === BACKSTOP_MIN_HEADROOM_MB &&
+          num('BackstopHeadroomPercent') === BACKSTOP_HEADROOM_PERCENT,
+        'memgov.exe uses the same edge and headroom numbers as shared/memory/policy.ts',
+      );
+      const pf = fs.readFileSync(path.join(t.packageRoot, 'sandbox', 'csharp', 'SandboxTools', 'PageFile.cs'), 'utf8');
+      t.check(
+        Number(/GrowKeepFreeMb = (\d+)/.exec(pf)?.[1]) === EDGE.keepDiskFreeMb &&
+          Number(/StartMaxMb = (\d+)/.exec(pf)?.[1]) === 8192 &&
+          Number(/StartKeepFreeMb = (\d+)/.exec(pf)?.[1]) === 12288,
+        'PageFile.cs keeps the same disk numbers as shared/memory/policy.ts (start 8 GB with 12 GB free, grow keeps 10 GB)',
       );
     }
     const levelEvent = {
@@ -810,18 +758,16 @@ export const heavyLoadSuite: Suite = {
       at: 1,
       kind: 'level',
       level: 'hold',
-      freePercent: 8,
+      freePercent: 2,
       jobMb: 9000,
       held: 'rustc',
     };
     t.check(
       GateEventSchema.safeParse(levelEvent).success &&
         GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'limit', limitMb: 30000, jobMb: 9000 }).success &&
-        !GateEventSchema.safeParse({ ...levelEvent, level: 'panic' }).success &&
-        levelNotice(GateEventSchema.parse(levelEvent))?.includes('rustc is paused') === true &&
+        !GateEventSchema.safeParse({ ...levelEvent, level: 'refuse' }).success &&
+        levelNotice(GateEventSchema.parse(levelEvent))?.includes('rustc waits') === true &&
         levelNotice(GateEventSchema.parse({ ...levelEvent, held: undefined })) === null &&
-        levelNotice(GateEventSchema.parse({ ...levelEvent, level: 'refuse' }))?.includes('cannot start or grow') ===
-          true &&
         levelNotice(GateEventSchema.parse({ ...levelEvent, level: 'ok' }))?.includes('recovered') === true &&
         gateLine(GateEventSchema.parse(levelEvent)).includes('holding rustc'),
       'the level events are checked, logged, and tell the terminal in one line what is happening',
@@ -829,60 +775,36 @@ export const heavyLoadSuite: Suite = {
     t.check(
       memoryProtectionWarning(true) === null &&
         memoryProtectionWarning(false) === MEMORY_PROTECTION_OFF &&
-        MEMORY_PROTECTION_OFF === 'Memory protection is off (sandbox.pressureResponse)',
+        MEMORY_PROTECTION_OFF.includes('memory is still measured'),
       'memory protection that is off is said plainly',
     );
-    const heldOf = (n: number): unknown[] => Array.from({ length: n }, (_, i) => ({ pid: i, name: 'cl' }));
     t.check(
       gateExamples.every((e) => GateEventSchema.safeParse(e).success) &&
-        !GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'hold', pid: 1, name: 'x'.repeat(129) }).success &&
-        !GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'trip', grewMb: 1, ms: 1, jobMb: 1, held: heldOf(65) })
+        !GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'release', pid: 1, name: 'x'.repeat(129), heldMs: 1 })
           .success &&
+        !GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'trip' }).success &&
         !GateEventSchema.safeParse({ event: 'gate', at: 1, kind: 'boom' }).success &&
-        !GateEventSchema.safeParse({ at: 1, kind: 'hold', pid: 1, name: 'cl' }).success,
-      'gate events from memgov are checked: one of each kind passes; a long name, 65 held, a bad kind or no event fail',
+        !GateEventSchema.safeParse({ at: 1, kind: 'ready', mode: 'edge' }).success,
+      'edge events from memgov are checked: one of each kind passes; a long name, the old trip, a bad kind or no event fail',
     );
     {
       const gateLogs: string[] = [];
       const gateCore = new GovernorCore({
         port,
-        profile: 'normal',
         now: () => 0,
         logLine: (l) => gateLogs.push(l),
         saveStatus: () => undefined,
         warn: (line) => gateLogs.push(line),
       });
-      gateCore.onGate({
-        event: 'gate',
-        at: 1,
-        kind: 'trip',
-        grewMb: 4210,
-        ms: 1800,
-        jobMb: 23456,
-        held: [{ pid: 101, name: 'cl' }],
-      });
-      gateCore.onGate({
-        event: 'gate',
-        at: 2,
-        kind: 'release',
-        pid: 101,
-        name: 'cl',
-        heldMs: 30000,
-        forced: true,
-      });
+      gateCore.onGate({ event: 'gate', at: 2, kind: 'release', pid: 101, name: 'cl', heldMs: 3000 });
       t.check(
-        gateLogs.some((l) =>
-          l.includes("governor: gate: the agents' programs grew 4210 MB in 1.8 s (now 23456 MB); holding 1: cl (101)"),
-        ) &&
-          gateLogs.some((l) => l.endsWith('(the longest it may wait)')) &&
-          gateCore.current.step === 0,
-        'gate events go to the memory log and leave the dial alone',
+        gateLogs.some((l) => l.includes('edge: cl (101) goes on after 3.0 s')) && gateCore.current.level === 'ok',
+        'edge events go to the memory log and leave the level alone',
         gateLogs.join('\n'),
       );
       const heldStatuses: unknown[] = [];
       const heldCore = new GovernorCore({
         port,
-        profile: 'normal',
         now: () => 0,
         logLine: () => undefined,
         saveStatus: (s) => heldStatuses.push(s),
@@ -928,22 +850,18 @@ export const heavyLoadSuite: Suite = {
     const lowState = watchdogStep(WATCHDOG_START, input(pc({ availableMb: 3000 }), 100000)).state;
     const severeNow = watchdogStep(lowState, input(pc({ availableMb: 1200 }), 105000));
     t.check(severeNow.severe && severeNow.send, 'getting severe is sent at once (not after the usual 30 seconds)');
-    t.check(lowReason(pc({ availableMb: 3000 }), 8192, HOST_THRESHOLDS.normal, 1) !== '', 'under 4 GB of RAM: low');
+    t.check(lowReason(pc({ availableMb: 3000 }), 8192, HOST_THRESHOLDS, 1) !== '', 'under 4 GB of RAM: low');
     t.check(
-      lowReason(pc({ availableMb: 5000 }), 8192, HOST_THRESHOLDS.normal, 1) === '',
+      lowReason(pc({ availableMb: 5000 }), 8192, HOST_THRESHOLDS, 1) === '',
       '5 GB free on a 32 GB PC is fine (limit max(4 GB, 12 % = 3.9 GB))',
     );
     t.check(
-      lowReason(pc({ totalMb: 65536, availableMb: 7000 }), 8192, HOST_THRESHOLDS.normal, 1) !== '',
+      lowReason(pc({ totalMb: 65536, availableMb: 7000 }), 8192, HOST_THRESHOLDS, 1) !== '',
       '12 % of 64 GB = 7.7 GB: 7 GB is low',
     );
     t.check(
-      lowReason(pc({ commitAvailableMb: 6000 }), 8192, HOST_THRESHOLDS.normal, 1) !== '',
+      lowReason(pc({ commitAvailableMb: 6000 }), 8192, HOST_THRESHOLDS, 1) !== '',
       'commit under 15 % of the limit: low',
-    );
-    t.check(
-      lowReason(pc({ availableMb: 5000 }), 8192, HOST_THRESHOLDS.gentle, 1) !== '',
-      'the gentle profile acts at 6 GB',
     );
     const first = watchdogStep(WATCHDOG_START, input(pc({ availableMb: 2000 }), 100000));
     t.check(first.send && first.changed && first.state.low, 'low: asks the sandbox at once');
@@ -960,13 +878,12 @@ export const heavyLoadSuite: Suite = {
     t.check(!w.low, 'recovered after 3 good samples');
     let cpu = WATCHDOG_START;
     let sent = false;
-    for (let i = 0; i < 7; i++) {
-      const s = watchdogStep(cpu, input(pc(), i * 10000, 97));
+    for (let i = 0; i < 20; i++) {
+      const s = watchdogStep(cpu, input(pc(), i * 10000, 99));
       cpu = s.state;
       sent = sent || s.send;
     }
-    t.check(sent && cpu.low, 'CPU above 95 % for 60 s: asks the sandbox to slow down');
-    t.check(!watchdogStep(WATCHDOG_START, input(pc(), 0, 97)).state.low, 'a short CPU peak is nothing');
+    t.check(!sent && !cpu.low, 'a busy CPU (99 % for 200 s) is a normal build: never a reason to ask');
     let disk = WATCHDOG_START;
     let diskSent = false;
     for (let i = 0; i < 5; i++) {
@@ -978,23 +895,25 @@ export const heavyLoadSuite: Suite = {
     t.check(!watchdogStep(WATCHDOG_START, input(pc({ diskQueue: 40 }), 0)).state.low, 'a short disk peak is nothing');
     t.check(!disk.severe, 'a queue of 40 (1.25 times the limit) for 40 s is low but not yet severe');
     let double = WATCHDOG_START;
+    let doubleSent = false;
     let doubleSevere = false;
     for (let i = 0; i < 4; i++) {
       const st = watchdogStep(double, input(pc({ diskQueue: 70 }), i * 10000));
       double = st.state;
-      doubleSevere = doubleSevere || (st.severe && st.send);
+      doubleSent = doubleSent || st.send;
+      doubleSevere = doubleSevere || st.severe;
     }
-    t.check(doubleSevere, 'a queue of twice the limit for 40 s is severe and sent at once');
+    t.check(doubleSent && !doubleSevere, 'a queue of twice the limit for 40 s asks for the hint only, never the hold');
     let long = WATCHDOG_START;
     let longReason = '';
     for (let i = 0; i < 13; i++) {
       const st = watchdogStep(long, input(pc({ diskQueue: 40 }), i * 10000));
       long = st.state;
-      if (st.severe) longReason = st.reason;
+      if (st.reason) longReason = st.reason;
     }
     t.check(
       longReason.includes('overloaded'),
-      'the limit itself for three times as long is severe: "disks are overloaded"',
+      'the limit itself for three times as long: "disks are overloaded"',
       longReason,
     );
     t.check(

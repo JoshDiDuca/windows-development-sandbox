@@ -26,11 +26,13 @@ static class Program
                 case "page-file":
                     PageFileCommand(options);
                     break;
+                case "page-file-grow":
+                    return PageFileGrowCommand(args.Length > 1 ? args[1] : "");
                 case "memory-log":
                     MemoryLog.Run(Option(options, "dir", MemoryLog.DefaultFolder), options.ContainsKey("once"));
                     break;
                 default:
-                    Log("SandboxTools: unknown command '" + command + "' (cpu-cap, page-file, memory-log).");
+                    Log("SandboxTools: unknown command '" + command + "' (cpu-cap, page-file, page-file-grow, memory-log).");
                     break;
             }
         }
@@ -69,7 +71,39 @@ static class Program
         }
     }
 
-    /// <summary>sandbox.pageFileMb: the paging file at full size now, keeping max(26 GB, 65%) of the disk free.</summary>
+    /// <summary>
+    /// page-file-grow &lt;mb&gt;: the governor asks for a larger paging file (only when free commit runs low). Grows to mb or
+    /// less (capped at guest RAM; C: keeps 10 GB free), never smaller. Prints the new size; exit 0, or 1 with the reason.
+    /// </summary>
+    static int PageFileGrowCommand(string requested)
+    {
+        try
+        {
+            int wantedMb;
+            if (!int.TryParse(requested, NumberStyles.Integer, CultureInfo.InvariantCulture, out wantedMb) || wantedMb < 1)
+            {
+                Console.Out.WriteLine("not a size in MB");
+                return 1;
+            }
+            DriveInfo drive = new DriveInfo("C");
+            int sizeMb = SandboxPageFile.GrowSizeMb(wantedMb, SandboxPageFile.TotalMemoryMb(), drive.AvailableFreeSpace, SandboxPageFile.ExistingBytes());
+            if (sizeMb == 0)
+            {
+                Console.Out.WriteLine("no room to grow (C: keeps 10 GB free, the file never passes the RAM size)");
+                return 1;
+            }
+            SandboxPageFile.Set(sizeMb);
+            Console.Out.WriteLine(sizeMb.ToString(CultureInfo.InvariantCulture));
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Out.WriteLine(e.Message);
+            return 1;
+        }
+    }
+
+    /// <summary>sandbox.pageFileMb: the paging file's first size now (auto: up to 8 GB, C: keeps 12 GB free); the governor grows it later.</summary>
     static void PageFileCommand(Dictionary<string, string> options)
     {
         try
@@ -83,16 +117,15 @@ static class Program
             {
                 long totalMb = SandboxPageFile.TotalMemoryMb();
                 DriveInfo drive = new DriveInfo("C");
-                long keepMb = SandboxPageFile.KeepFreeMb(drive.TotalSize);
-                int autoMb = SandboxPageFile.AutoSizeMb(totalMb, drive.AvailableFreeSpace, drive.TotalSize, SandboxPageFile.ExistingBytes());
+                int autoMb = SandboxPageFile.AutoSizeMb(totalMb, drive.AvailableFreeSpace, SandboxPageFile.ExistingBytes());
                 string disk = "C: is " + (drive.TotalSize / 1048576L) + " MB, " + (drive.AvailableFreeSpace / 1048576L) + " MB free, " + (SandboxPageFile.ExistingBytes() / 1048576L) + " MB of it the current paging file counted as free";
                 if (autoMb < 1024)
                 {
-                    Log("Auto paging file left Windows' default: less than 1 GB available after keeping " + keepMb + " MB free on C: (" + disk + ").");
+                    Log("Auto paging file left Windows' default: less than 1 GB available after keeping 12 GB free on C: (" + disk + ").");
                     return;
                 }
                 SandboxPageFile.Set(autoMb);
-                Log("Paging file set to " + autoMb + " MB, fixed (sandbox.pageFileMb auto; capped at guest RAM and disk space; " + disk + "; at least " + keepMb + " MB stays free).");
+                Log("Paging file set to " + autoMb + " MB (sandbox.pageFileMb auto: at most 8 GB at first, capped at guest RAM and disk space; " + disk + "; 12 GB of C: stays free). The governor grows it when free commit runs low.");
                 return;
             }
             int sizeMb;
@@ -103,7 +136,7 @@ static class Program
             }
             sizeMb = SandboxPageFile.FitToDisk(sizeMb);
             SandboxPageFile.Set(sizeMb);
-            Log("Paging file set to " + sizeMb + " MB, fixed (sandbox.pageFileMb).");
+            Log("Paging file set to " + sizeMb + " MB, fixed (sandbox.pageFileMb: a number never grows).");
         }
         catch (Exception e)
         {

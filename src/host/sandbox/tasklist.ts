@@ -38,12 +38,22 @@ const REAL_RUNNERS: TasklistRunners = {
     }),
 };
 
+/** A launch asks "is it running?" five times within a second or two: those share one list. */
+const REUSE_MS = 1000;
+
 let runners: TasklistRunners = REAL_RUNNERS;
 let cache: (() => string | undefined) | null = null;
+let last: { text: string; at: number } | null = null;
 
 /** Replaces how tasklist runs (tests count the calls); no argument puts the real one back. */
 export function useTasklistRunners(replacement: TasklistRunners = REAL_RUNNERS): void {
   runners = replacement;
+  forgetTasklist();
+}
+
+/** Drops the list kept for reuse, so the next question runs tasklist (after a sandbox was started). */
+export function forgetTasklist(): void {
+  last = null;
 }
 
 /** While set, a synchronous read returns this copy (undefined: none yet, run tasklist). Null removes it. */
@@ -89,7 +99,13 @@ export function keepTasklistFresh(freshMs = 2000, staleMs = 15000): () => void {
 
 /** The process list now: the cached copy when the menu keeps one, else a run of tasklist the caller waits for. */
 export function readTasklist(): string {
-  return cache?.() ?? runners.sync();
+  const cached = cache?.();
+  if (cached !== undefined) return cached;
+  if (last && last.text !== '' && Date.now() - last.at < REUSE_MS) return last.text;
+  const text = runners.sync();
+  // Only a real list is kept: an empty one means the read failed and the next question should try again.
+  last = text === '' ? null : { text, at: Date.now() };
+  return text;
 }
 
 /** The process list from a run of tasklist that does not block the program (the menu's background refresh). */

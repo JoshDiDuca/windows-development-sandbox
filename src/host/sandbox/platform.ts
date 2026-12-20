@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { SYSTEM } from '../../shared/system.js';
-import { readTasklist } from './tasklist.js';
+import { forgetTasklist, readTasklist, readTasklistAsync } from './tasklist.js';
 import { refuseInSelfTest } from '../test-guard.js';
 import { fail, fileExists, isWin, sleep } from '../../core/util/index.js';
 import { launchBlocked } from '../sharing/rules.js';
@@ -60,6 +60,13 @@ export function sandboxState(): SandboxState {
   if (!isWin) return 'stopped';
   if (insideSandbox()) return 'running';
   return sandboxStateOf(readTasklist());
+}
+
+/** sandboxState without waiting on a child process (the background watcher's loop). */
+export async function sandboxStateAsync(): Promise<SandboxState> {
+  if (!isWin) return 'stopped';
+  if (insideSandbox()) return 'running';
+  return sandboxStateOf(await readTasklistAsync());
 }
 
 /** For display and gentle choices: only a clear "running" counts (unknown reads as not running). */
@@ -120,13 +127,16 @@ export function startSandbox(wsbPath: string): void {
     windowsVerbatimArguments: true,
     timeout: HELPER_TIMEOUT_MS,
   });
+  forgetTasklist();
   if (result.error) throw result.error;
 }
 
 /** After startSandbox: waits up to 20 seconds for the Windows Sandbox program to show up, or fails naming the .wsb. */
 export async function confirmSandboxStarted(wsbPath: string, waitMs: number = START_WAIT_MS): Promise<void> {
   const deadline = Date.now() + waitMs;
-  while (!isSandboxRunning()) {
+  for (;;) {
+    forgetTasklist();
+    if (isSandboxRunning()) return;
     if (Date.now() >= deadline)
       fail(
         'Windows Sandbox did not start within ' + Math.round(waitMs / 1000) + ' seconds.',

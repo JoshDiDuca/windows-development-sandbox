@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- claude-mem: a save cut off partway is recovered on the PC; agent prompts never stay in command history; importing settings asks before loosening folder mappings or network rules.
 - **claude-mem saves are safer.** A session end saves at once; a failed restore or a much smaller database never
   replaces your stored one; a save cut off mid-replace is recovered at the next boot; restoring a backup keeps the vector
   store; SQLite backups finish under steady writes; the idle shutdown waits at most 2 minutes for the saves.

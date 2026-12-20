@@ -126,7 +126,13 @@ export class ListScreen<T> implements Screen<ListResult<T>> {
         );
       body.push(Theme.dim(' ' + Theme.glyph.line.repeat(size.width - 3)), ...bottomDetails.map((l) => ' ' + l));
     }
-    return { path: this.o.path, status: this.o.status, body, keys: this.keys(), notice: this.notice };
+    return {
+      path: this.o.path,
+      status: this.o.status,
+      body,
+      keys: this.keys(),
+      notice: this.notice ?? this.o.stickyNotice,
+    };
   }
 
   /** The rows above the list: the tabs, the intro, the search box (with a blank row after them). */

@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process';
 import { errMsg } from '../../core/util/index.js';
 import { SYSTEM } from '../../shared/system.js';
 import type { Context } from '../commands/context.js';
-import { Theme, type App } from '../tui/index.js';
+import { ExitRequested, Text, Theme, type App } from '../tui/index.js';
 import { askPath } from './settings/ask-path.js';
 import { ValueEditor } from './settings/value-editor.js';
 import type { ShellExit } from './shell.js';
@@ -176,6 +176,19 @@ export class MenuOperations {
     return answers;
   }
 
+  /**
+   * The failure as one notice line. When message and fix do not fit on it, the whole text is shown in a dialog first
+   * (the notice is cut to one row, and the fix is the part that says what to do).
+   */
+  private async notice(message: string, fix: string | undefined, where: Where): Promise<string> {
+    const plain = message + (fix ? '  ' + fix : '');
+    if (Text.width(plain) <= this.app.terminal.width - 3) {
+      return Theme.error(Theme.glyph.cross + ' ' + message) + (fix ? Theme.muted('  ' + fix) : '');
+    }
+    await this.app.message({ path: [...where], title: message, lines: fix ? ['Fix: ' + fix] : [], tone: 'error' });
+    return Theme.error(Theme.glyph.cross + ' ' + message);
+  }
+
   /** A failure that names a fix: a dialog with the fix as a button; its result replaces the failure notice. */
   private async offerFix(problem: WireError, where: Where, busy: ShowBusy): Promise<string | undefined> {
     const fix = problem.action;
@@ -210,12 +223,12 @@ export class MenuOperations {
       const text = def.text?.(output)?.replace(/\n+/g, ' ');
       return text ? Theme.ok(Theme.glyph.ok + ' ' + text) : undefined;
     } catch (e) {
+      // Ctrl+C inside a question leaves the menu, as it does anywhere else.
+      if (e instanceof ExitRequested || (e instanceof Error && e.name === 'ExitPromptError')) throw e;
       if (e instanceof Cancelled) return undefined;
       const problem = toWireError(e);
-      if (problem.kind === 'bug') return Theme.error(Theme.glyph.cross + ' ' + errMsg(e));
-      const notice =
-        Theme.error(Theme.glyph.cross + ' ' + problem.message) + (problem.fix ? Theme.muted('  ' + problem.fix) : '');
-      return (await this.offerFix(problem, where, busy)) ?? notice;
+      if (problem.kind === 'bug') return this.notice(errMsg(e), undefined, where);
+      return (await this.offerFix(problem, where, busy)) ?? this.notice(problem.message, problem.fix, where);
     }
   }
 }

@@ -9,9 +9,9 @@ import { Frame } from './frame.js';
 import type { NavState } from './nav.js';
 import { ListScreen } from './list/list-screen.js';
 import { type ListOptions, type ListResult } from './list/list-types.js';
-import { Terminal } from './terminal.js';
+import { ExitRequested, Terminal } from './terminal.js';
 import { Theme } from './theme.js';
-import type { Screen } from './screen.js';
+import type { Screen, Step } from './screen.js';
 
 /** Changes that arrive together (a resize, fresh facts) are drawn once, this long after the first. */
 const REDRAW_DELAY_MS = 16;
@@ -83,7 +83,15 @@ export class App {
           draw();
           drawnAt = Date.now();
         }
-        const step = await screen.handle(await this.terminal.key());
+        let step: Step<T>;
+        try {
+          step = await screen.handle(await this.terminal.key());
+        } catch (e) {
+          const ctrlC = e instanceof ExitRequested || (e instanceof Error && e.name === 'ExitPromptError');
+          if (!ctrlC || !screen.interrupt) throw e;
+          // A Ctrl+C inside interrupt() itself is outside this try: the second Ctrl+C leaves.
+          step = await screen.interrupt();
+        }
         this.onKey();
         if (step) return step.done;
       }
@@ -101,6 +109,7 @@ export class App {
 
   /** Yes or no over the current screen; Esc is no. */
   ask(title: string, lines: readonly string[], yes = 'Yes', danger = false): Promise<boolean> {
+    if (danger) this.terminal.drainKeys();
     return this.dialog<boolean>({
       title,
       lines,
@@ -124,6 +133,7 @@ export class App {
     return this.show(new PathPickerScreen(o));
   }
   confirm(o: ConfirmOptions): Promise<boolean> {
+    if (o.danger) this.terminal.drainKeys();
     return this.show(new ConfirmScreen(o));
   }
   message(o: ConstructorParameters<typeof MessageScreen>[0]): Promise<void> {

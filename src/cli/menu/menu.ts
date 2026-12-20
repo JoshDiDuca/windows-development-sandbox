@@ -171,7 +171,7 @@ export class Menu {
   /** Runs an argv like typing it, on the normal screen; the menu comes back afterwards (at once after an attach). */
   private async execute(argv: string[]): Promise<void> {
     const code = await this.app.suspend(async () => {
-      process.stdout.write('\x1b[2J\x1b[3J\x1b[H' + Theme.muted('$ ' + commandLine(argv)) + '\n\n');
+      process.stdout.write('\n' + Theme.muted('$ ' + commandLine(argv)) + '\n\n');
       return this.runArgv(argv);
     });
     if (returnsAtOnce(argv, code)) return;
@@ -184,7 +184,7 @@ export class Menu {
   /** Shows the end of a log on the normal screen. */
   private async view(file: string): Promise<void> {
     await this.app.suspend(async () => {
-      process.stdout.write('\x1b[2J\x1b[3J\x1b[H' + Theme.muted('== ' + file + ' ==') + '\n\n');
+      process.stdout.write('\n' + Theme.muted('== ' + file + ' ==') + '\n\n');
       try {
         const chunk = new LogsService(this.ctx).read(file, 0);
         process.stdout.write(chunk ? chunk.text.split('\n').slice(-120).join('\n') : '(empty)');
@@ -215,16 +215,32 @@ export class Menu {
 /** Waits for one key on the normal screen, so a command's output stays until you have read it. Ctrl+C leaves. */
 function pressAnyKey(message: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    process.stdout.write('\n' + message);
     const { stdin } = process;
-    stdin.setRawMode(true);
-    stdin.resume();
-    stdin.once('data', (key: Buffer) => {
+    if (!stdin.isTTY) {
+      process.stdout.write('\n');
+      resolve();
+      return;
+    }
+    process.stdout.write('\n' + message);
+    const finish = (): void => {
+      stdin.off('data', onData);
+      stdin.off('end', onEnd);
       stdin.setRawMode(false);
       stdin.pause();
       process.stdout.write('\n');
+    };
+    const onData = (key: Buffer): void => {
+      finish();
       if (key[0] === 3) reject(new ExitRequested());
       else resolve();
-    });
+    };
+    const onEnd = (): void => {
+      finish();
+      resolve();
+    };
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on('data', onData);
+    stdin.on('end', onEnd);
   });
 }

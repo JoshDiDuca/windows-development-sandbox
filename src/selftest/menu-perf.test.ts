@@ -39,6 +39,7 @@ const KEYS = { down: '\x1b[B', up: '\x1b[A', left: '\x1b[D', right: '\x1b[C', ta
 class FakeTty {
   readonly stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: (): void => undefined });
   readonly stdout = Object.assign(new EventEmitter(), {
+    isTTY: true,
     columns: 100,
     rows: 30,
     write: (chunk: string): boolean => {

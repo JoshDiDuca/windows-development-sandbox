@@ -45,6 +45,8 @@ export abstract class ListPage<T> implements Page {
   private lastFocus: T | undefined;
   /** A search to start the next list with (restored from the last run); used once. */
   private pendingQuery: string | undefined;
+  /** Why the page could not load (shown until a load works): an empty page must not look like "nothing here". */
+  private loadError: string | undefined;
   /** The data has arrived at least once (until then the list is "Loading…"). */
   private loaded = false;
   /** Counts loads, so that a slow one that was overtaken does not replace newer data. */
@@ -120,6 +122,7 @@ export abstract class ListPage<T> implements Page {
     const list = new ListScreen<T>({
       ...(this.loaded ? this.options() : loadingOptions<T>()),
       startQuery,
+      stickyNotice: this.loadError,
       ...extra,
       categoryNav: 'external',
       escapeLabel: 'sections',
@@ -182,8 +185,11 @@ export abstract class ListPage<T> implements Page {
       // The first screen is drawn before the menu's facts (the process list) are known; loads wait for them.
       await this.app.ready;
       await this.load();
+      this.loadError = undefined;
     } catch (e) {
-      this.say(Theme.error(Theme.glyph.cross + ' ' + errMsg(e)));
+      this.loadError = Theme.error(
+        Theme.glyph.cross + ' Could not load this page: ' + errMsg(e) + ' (open it again to retry)',
+      );
     }
   }
 
@@ -256,6 +262,8 @@ export abstract class ListPage<T> implements Page {
     }
     const here = result.kind === 'pick' || result.kind === 'action' ? result.value : undefined;
     this.lastFocus = outcome.focus ?? here ?? this.lastFocus;
+    // The search stays: a filtered list comes back filtered.
+    if (this.list) this.pendingQuery ??= this.list.searchText || undefined;
     this.rebuild(outcome.focus ?? here, outcome.notice);
     return;
   }

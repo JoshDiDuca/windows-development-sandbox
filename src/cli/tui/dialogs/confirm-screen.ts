@@ -18,7 +18,7 @@ export interface ConfirmOptions {
 export class ConfirmScreen implements Screen<boolean> {
   private yes: boolean;
   constructor(private readonly o: ConfirmOptions) {
-    this.yes = o.initial ?? true;
+    this.yes = o.initial ?? !o.danger;
   }
 
   render(size: Size): FrameParts {

@@ -10,9 +10,9 @@ export const DEFAULTS: Config = {
   sandbox: {
     engine: 'windows-sandbox',
     memoryMb: 'auto',
-    maxMemoryMb: 65536,
-    maxMemoryPercent: 80,
-    cpuLimit: 80,
+    maxMemoryMb: 131072,
+    maxMemoryPercent: 90,
+    cpuLimit: 'none',
     pageFileMb: 'auto',
     reserveHostMb: 8192,
     agentMemoryHeadroomMb: 'auto',

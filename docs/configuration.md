@@ -521,23 +521,27 @@ only.
 
 | Setting                         | Default  |                                                                                                                                                                                    |
 | ------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox.cpuLimit`              | `80`     | the most of your PC's CPU the sandbox may use, in percent (`"none"` = all of it)                                                                                                   |
+| `sandbox.cpuLimit`              | `"none"` | the most of your PC's CPU the sandbox may use, in percent; `"none"` = every processor, like your PC (a number keeps the rest free for you)                                                                                                   |
 | `sandbox.memoryMb`              | `"auto"` | the sandbox's RAM. `"auto"` uses total RAM and the total commit limit for stable sizing, then applies the resident-memory safety cap; momentary free RAM does not change the size. |
-| `sandbox.reserveHostMb`         | `8192`   | RAM kept for your PC                                                                                                                                                               |
-| `sandbox.maxMemoryPercent`      | `80`     | the most of your RAM the sandbox may get                                                                                                                                           |
-| `sandbox.maxMemoryMb`           | `65536`  | the most RAM the sandbox may get, in MB (64 GB); resident and total commit limits still apply                                                                                       |
+| `sandbox.reserveHostMb`         | `8192`   | RAM kept for your PC (at least this, and never less than 12.5 % of your RAM; 4 GB more with vGPU)                                                                                                                                                               |
+| `sandbox.maxMemoryPercent`      | `90`     | the most of your RAM the sandbox may get                                                                                                                                           |
+| `sandbox.maxMemoryMb`           | `131072` | the most RAM the sandbox may get, in MB (128 GB); resident and total commit limits still apply                                                                                       |
 | `sandbox.pageFileMb`            | `"auto"` | a fixed paging file sized up to the sandbox's assigned RAM, capped by C: space (free plus the current paging file) while keeping the larger of 26 GB and 65% of C: free (Rust's local build folder needs 25 GB free); a number sets a fixed size, `0` leaves Windows' own (~1 GB)           |
 | `sandbox.pressureResponse`      | `true`   | slow the heaviest builds down when memory runs low (the governor), and hold new compilers for a moment when memory grows very fast (the memory gate)                                                                                                                  |
 | `sandbox.agentMemoryHeadroomMb` | `"auto"` | the last-resort backstop: how far below the sandbox's commit limit the agents' programs are stopped from taking more (`"auto"` = the larger of 1536 MB and 3 %; `"none"` = off)    |
 | `sandbox.vGpu`                  | `false`  | the GPU, on or off                                                                                                                                                                 |
 
-- **CPU.** Windows Sandbox has no CPU setting, so the sandbox caps itself with a Windows job object. Everything this
-  tool starts inside inherits the cap (agents, installs, builds, its terminal tabs). Programs started from the sandbox's
-  own Start menu are not covered.
-- **RAM** is fixed when the sandbox starts.
-- **GPU.** Windows Sandbox can only turn it on or off. With vGPU on, the sandbox runs gentler by itself (a lower CPU cap,
-  earlier memory steps). Browsers in the sandbox (Edge, Chrome) never use the GPU, because a browser next to a game on
-  the vGPU has crashed the whole sandbox; they draw in software, and WebGL still works.
+- **CPU.** By default the sandbox uses every processor, like your PC: builds are not throttled and no build job counts
+  are set. With a number in `sandbox.cpuLimit`, the sandbox caps itself with a Windows job object and everything this
+  tool starts inside inherits the cap (agents, installs, builds, its terminal tabs). Programs started from the
+  sandbox's own Start menu are not covered.
+- **RAM** is fixed when the sandbox starts. `"auto"` gives the sandbox your RAM minus the larger of `reserveHostMb`
+  and 12.5 % of your RAM (and 4 GB more with vGPU), limited by `maxMemoryPercent`, `maxMemoryMb` and the commit limit.
+  Example, a 64 GB PC with the defaults: 64 - 8 = 56 GB (52 GB with vGPU). Memory beyond RAM goes to the sandbox's
+  paging file.
+- **GPU.** Windows Sandbox can only turn it on or off. vGPU does not lower the CPU or memory the sandbox gets.
+  Browsers in the sandbox (Edge, Chrome) never use the GPU, because a browser next to a game on the vGPU has crashed
+  the whole sandbox; they draw in software, and WebGL still works.
 
 How the sandbox behaves under heavy load: [troubleshooting](troubleshooting.md#the-sandbox-closes-under-heavy-load).
 

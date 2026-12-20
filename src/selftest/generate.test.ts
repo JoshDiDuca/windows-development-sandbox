@@ -108,10 +108,10 @@ export const generateSuite: Suite = {
         nodeSpec: '22.3.0',
         gitAccess: 'full',
         plainNodeVersion: true,
-        cpuLimitPercent: 80,
+        cpuLimitPercent: null,
         pageFileMb: 'auto',
       },
-      'session.json carries the id, paths, agent arguments, host tools, versions, git access, the CPU cap and auto pagefile policy',
+      'session.json carries the id, paths, agent arguments, host tools, versions, git access, no CPU cap by default and the auto pagefile policy',
     );
     t.check(
       !LocalOverridesSchema.safeParse({ sandbox: { cpuLimit: 'none' } }).success,
@@ -144,8 +144,17 @@ export const generateSuite: Suite = {
         resolveMemoryMb(auto, 1000 * MB, pcRam),
         resolveMemoryMb({ ...auto, maxMemoryPercent: 50 }, 60000 * MB, pcRam),
       ],
-      [49152, 49152, 32768],
+      [57344, 57344, 32768],
       "memory 'auto' is stable across free-memory changes and respects maxMemoryPercent",
+    );
+    t.equal(
+      [
+        resolveMemoryMb({ ...auto, vGpu: true }, 40000 * MB, pcRam),
+        resolveMemoryMb(auto, 40000 * MB, 32 * 1024 * MB),
+        resolveMemoryMb(auto, 40000 * MB, 256 * 1024 * MB),
+      ],
+      [53248, 24576, 131072],
+      'memory auto keeps max(reserveHostMb, 12.5 %) for the PC (+4 GB with vGPU): 64 GB -> 56, 52 with vGPU; 32 GB -> 24; capped at 128 GB',
     );
     await t.throws(
       () => resolveMemoryMb(auto, 40000 * MB, pcRam, 10000, 60 * 1024),

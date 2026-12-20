@@ -144,13 +144,13 @@
               "maximum": 9007199254740991
             }
           ],
-          "description": "Sandbox RAM in MB (>= 2048), or \"auto\": based on this PC's total RAM and commit limit, not momentary free RAM. It leaves the larger of reserveHostMb and 25% of RAM free for this PC (plus 4 GB with vGPU), and respects maxMemoryMb and maxMemoryPercent."
+          "description": "Sandbox RAM in MB (>= 2048), or \"auto\": based on this PC's total RAM and commit limit, not momentary free RAM. It leaves the larger of reserveHostMb and 12.5% of RAM free for this PC (plus 4 GB with vGPU), and respects maxMemoryMb and maxMemoryPercent."
         },
         "maxMemoryMb": {
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
-          "description": "Upper limit for memoryMb \"auto\" (default 64 GB; resident and commit limits still apply)."
+          "description": "Upper limit for memoryMb \"auto\" (default 128 GB; resident and commit limits still apply)."
         },
         "maxMemoryPercent": {
           "type": "integer",
@@ -170,7 +170,7 @@
               "maximum": 100
             }
           ],
-          "description": "Most of this PC's CPU the sandbox may use, in percent (5-100), e.g. 50 keeps half free for you; \"none\" = no cap (Windows Sandbox would take every processor). Covers everything this tool starts in the sandbox (agents, installs, builds, its terminal)."
+          "description": "\"none\" (default): every processor, like this PC; a number (5-100) keeps the rest of the CPU free for you, e.g. 50 keeps half. Covers everything this tool starts in the sandbox (agents, installs, builds, its terminal)."
         },
         "pageFileMb": {
           "anyOf": [

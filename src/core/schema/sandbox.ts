@@ -43,13 +43,13 @@ export const SandboxSchema = z.strictObject({
   memoryMb: z
     .union([z.literal('auto'), z.number().int().min(2048)])
     .describe(
-      'Sandbox RAM in MB (>= 2048), or "auto": based on this PC\'s total RAM and commit limit, not momentary free RAM. It leaves the larger of reserveHostMb and 25% of RAM free for this PC (plus 4 GB with vGPU), and respects maxMemoryMb and maxMemoryPercent.',
+      'Sandbox RAM in MB (>= 2048), or "auto": based on this PC\'s total RAM and commit limit, not momentary free RAM. It leaves the larger of reserveHostMb and 12.5% of RAM free for this PC (plus 4 GB with vGPU), and respects maxMemoryMb and maxMemoryPercent.',
     ),
   maxMemoryMb: z
     .number()
     .int()
     .positive()
-    .describe('Upper limit for memoryMb "auto" (default 64 GB; resident and commit limits still apply).'),
+    .describe('Upper limit for memoryMb "auto" (default 128 GB; resident and commit limits still apply).'),
   maxMemoryPercent: z
     .number()
     .int()
@@ -59,7 +59,7 @@ export const SandboxSchema = z.strictObject({
   cpuLimit: z
     .union([z.literal('none'), z.number().int().min(5).max(100)])
     .describe(
-      'Most of this PC\'s CPU the sandbox may use, in percent (5-100), e.g. 50 keeps half free for you; "none" = no cap (Windows Sandbox would take every processor). Covers everything this tool starts in the sandbox (agents, installs, builds, its terminal).',
+      '"none" (default): every processor, like this PC; a number (5-100) keeps the rest of the CPU free for you, e.g. 50 keeps half. Covers everything this tool starts in the sandbox (agents, installs, builds, its terminal).',
     ),
   pageFileMb: z
     .union([z.literal('auto'), z.number().int().min(0).max(262144)])

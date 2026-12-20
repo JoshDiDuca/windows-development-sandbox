@@ -191,6 +191,7 @@ export const cliSuite: Suite = {
         historyArgv(['claude', '--yes', 'deploy sk-1'], ['deploy sk-1']),
         historyArgv(['claude', '--yes', 'sk-1', '--', '--x', 'sk-2'], ['sk-1', '--x', 'sk-2']),
         historyArgv(['launch', '--harness', 'claude', 'sk-1', '--yes', '--', 'sk-2'], ['sk-1', 'sk-2']),
+        historyArgv(['claude', '--name', 'deploy', 'deploy'], ['deploy']),
         historyArgv(['claude', 'a', 'b', '--yes'], ['a', 'b']),
       ],
       [
@@ -201,6 +202,7 @@ export const cliSuite: Suite = {
         ['claude', '--yes'],
         ['claude', '--yes'],
         ['launch', '--harness', 'claude', '--yes'],
+        ['claude', '--name', 'deploy'],
         ['claude', '--yes'],
       ],
       'history never keeps exec, sign-in commands or what goes to an agent',

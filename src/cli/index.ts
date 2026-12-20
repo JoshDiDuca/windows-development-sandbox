@@ -165,10 +165,14 @@ export function run(argv: string[], preset?: Preset): void {
     (code) => {
       // A background error does not stop a command, but it must not end as a success either (an agent session and
       // the long-running commands keep their own code).
-      const first = withoutConfig(argv).find((a) => !a.startsWith('-'));
-      const longLived =
-        Boolean(preset?.harness) || KEEPS_RUNNING.has(first ?? 'menu') || isConfiguredAgent(first, argv);
-      process.exitCode = code === 0 && sawUnexpected() && !longLived ? 1 : code;
+      // Only a background error asks (the config is read again to see whether `first` is an agent).
+      const failedQuietly = (): boolean => {
+        const first = withoutConfig(argv).find((a) => !a.startsWith('-'));
+        const longLived =
+          Boolean(preset?.harness) || KEEPS_RUNNING.has(first ?? 'menu') || isConfiguredAgent(first, argv);
+        return !longLived;
+      };
+      process.exitCode = code === 0 && sawUnexpected() && failedQuietly() ? 1 : code;
     },
     (e: unknown) => {
       process.exitCode = report(e);

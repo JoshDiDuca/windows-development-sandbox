@@ -20,14 +20,19 @@ export function historyArgv(argv: readonly string[], passthrough: readonly strin
   // where they stand instead of cutting the tail.
   const cut = argv.indexOf('--');
   const head = cut < 0 ? [...argv] : argv.slice(0, cut);
-  let next = 0;
-  return head.filter((token, i) => {
-    if (i > 0 && next < passthrough.length && token === passthrough[next]) {
-      next++;
-      return false;
+  // Operands follow their options far more often than options follow operands, so match them from the end:
+  // `claude --name deploy deploy` drops the prompt and keeps the option's value.
+  const afterCut = cut < 0 ? 0 : argv.length - cut - 1;
+  const operands = passthrough.slice(0, Math.max(0, passthrough.length - afterCut));
+  const drop = new Set<number>();
+  let k = operands.length - 1;
+  for (let i = head.length - 1; i > 0 && k >= 0; i--) {
+    if (head[i] === operands[k]) {
+      drop.add(i);
+      k--;
     }
-    return true;
-  });
+  }
+  return head.filter((_token, i) => !drop.has(i));
 }
 
 export function readHistory(): History {

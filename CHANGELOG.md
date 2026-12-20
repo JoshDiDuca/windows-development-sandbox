@@ -8,6 +8,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **No Ctrl key stops an agent by accident.** In the sandbox window and `sandbox attach`, Ctrl+C,
+  Ctrl+D, Ctrl+Z and Ctrl+\ are never sent to the agent (that cancelled its turn and its subagents); a hint points at Esc (the web terminal only
+  holds Ctrl+C back). A held key or a burst is one press, a focus report no longer ends "copied", and a Ctrl+C inside other typed text is taken out of it. Esc still
+  interrupts Claude; the other Ctrl keys (Ctrl+R, Ctrl+O, Ctrl+A/E/W ...) pass through. Claude's Ctrl+X Ctrl+K ("stop all
+  subagents") is unbound in its keybindings.json (merged, your own choice stays).
+- **Ctrl+C copies and Ctrl+V pastes in the sandbox window** (Windows Terminal bindings added to new and existing
+  installs; a key you bound or unbound yourself stays).
+
 - **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off
   under the key bar, and the key bar keeps full labels and scrolls sideways. Tapping a key no longer raises the phone
   keyboard or resizes the session. Smaller text, Larger text, Detach and End session sit behind a "..." menu on narrow

@@ -29,6 +29,13 @@ const SETTINGS = {
   // Copied the moment the mouse is released, so an agent's redraw cannot clear the selection first.
   copyOnSelect: true,
   copyFormatting: 'none',
+  // Windows Terminal adds these two only to a settings.json it creates itself: without them Ctrl+C never copies and
+  // Ctrl+V never pastes (both went to the agent). Ctrl+C copies only when text is selected; otherwise it reaches the
+  // agent (the viewer's Ctrl+C guard holds it back).
+  keybindings: [
+    { id: 'Terminal.CopyToClipboard', keys: 'ctrl+c' },
+    { id: 'Terminal.PasteFromClipboard', keys: 'ctrl+v' },
+  ],
   // New tabs pick up the PATH and variables the runner writes machine-wide after the window opened.
   compatibility: { reloadEnvironmentVariables: true },
   warning: { confirmCloseAllTabs: false, largePaste: false, multiLinePaste: false },
@@ -50,6 +57,8 @@ const TerminalSettingsSchema = z.looseObject({
       z.looseObject({ list: z.array(z.looseObject({ guid: z.string().optional() })).optional() }),
     ])
     .optional(),
+  keybindings: z.array(z.looseObject({ keys: z.union([z.string(), z.array(z.string())]).optional() })).optional(),
+  actions: z.array(z.looseObject({ keys: z.union([z.string(), z.array(z.string())]).optional() })).optional(),
 });
 
 /**
@@ -94,11 +103,36 @@ export function withCopyOnSelect(
   return { ...settings, copyOnSelect: true };
 }
 
+const CLIPBOARD_KEYS = [
+  { id: 'Terminal.CopyToClipboard', keys: 'ctrl+c' },
+  { id: 'Terminal.PasteFromClipboard', keys: 'ctrl+v' },
+] as const;
+
+/** The Ctrl+C / Ctrl+V bindings settings.json lacks (a key already bound or unbound by the user is not missing). */
+function missingClipboardKeys(
+  settings: z.output<typeof TerminalSettingsSchema>,
+): readonly (typeof CLIPBOARD_KEYS)[number][] {
+  const bound = new Set<string>();
+  for (const entry of [...(settings.keybindings ?? []), ...(settings.actions ?? [])])
+    for (const k of [entry.keys ?? []].flat()) bound.add(k.toLowerCase().replace(/\s+/g, ''));
+  return CLIPBOARD_KEYS.filter((b) => !bound.has(b.keys));
+}
+
+/** settings.json with Ctrl+C = copy and Ctrl+V = paste when nothing binds them; null when nothing is missing. Pure. */
+export function withClipboardKeys(
+  settings: z.output<typeof TerminalSettingsSchema>,
+): z.output<typeof TerminalSettingsSchema> | null {
+  const missing = missingClipboardKeys(settings);
+  if (missing.length === 0) return null;
+  return { ...settings, keybindings: [...(settings.keybindings ?? []), ...missing] };
+}
+
 /**
  * Shows the PowerShell 7 profile once pwsh is installed in this data folder (and `allowed`, i.e. toolchains.pwsh is
  * not off), hides it otherwise. settings.json is written by the sandbox too: read with a size cap, through no links,
  * shape-checked, only rewritten when the profile changes or a default switch is missing (reload the environment,
- * copy on select; a value the user set stays); a file that does not parse is left alone.
+ * copy on select, Ctrl+C = copy and Ctrl+V = paste; a value or key the user set stays);
+ * a file that does not parse is left alone.
  */
 export function syncPwshProfile(dataPath: string, allowed: boolean): void {
   const file = path.join(terminalDir(dataPath), 'settings', 'settings.json');
@@ -118,17 +152,27 @@ export function syncPwshProfile(dataPath: string, allowed: boolean): void {
   const withProfile = withPwshProfile(parsed, visible);
   if (withProfile) {
     const reloaded = withReloadEnvironment(withProfile) ?? withProfile;
-    writeJson(file, withCopyOnSelect(reloaded) ?? reloaded);
+    const copying = withCopyOnSelect(reloaded) ?? reloaded;
+    writeJson(file, withClipboardKeys(copying) ?? copying);
     return;
   }
   // Only default switches are missing: set those values in the text, so comments and the layout stay.
   const missing: [string[], boolean][] = [];
   if (withReloadEnvironment(parsed)) missing.push([['compatibility', 'reloadEnvironmentVariables'], true]);
   if (withCopyOnSelect(parsed)) missing.push([['copyOnSelect'], true]);
-  if (missing.length === 0) return;
+  const keys = missingClipboardKeys(parsed);
+  if (missing.length === 0 && keys.length === 0) return;
+  const formattingOptions = { insertSpaces: true, tabSize: 4 };
   let edited = text;
-  for (const [at, value] of missing)
-    edited = applyEdits(edited, modify(edited, at, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } }));
+  for (const [at, value] of missing) edited = applyEdits(edited, modify(edited, at, value, { formattingOptions }));
+  if (keys.length && parsed.keybindings === undefined)
+    edited = applyEdits(edited, modify(edited, ['keybindings'], keys, { formattingOptions }));
+  else
+    for (const key of keys)
+      edited = applyEdits(
+        edited,
+        modify(edited, ['keybindings', -1], key, { formattingOptions, isArrayInsertion: true }),
+      );
   writeFileAtomic(file, edited);
 }
 

@@ -1909,7 +1909,7 @@
         },
         "confirmCtrlC": {
           "type": "boolean",
-          "description": "In an attached terminal and the sandbox window, a single Ctrl+C is held back (the title says so) and only a second one within 1.5 seconds reaches the agent: a Ctrl+C meant as \"copy\" no longer stops it. Esc still stops an agent."
+          "description": "In an attached terminal and the sandbox window, a single Ctrl+C (also Ctrl+D, Ctrl+Z, Ctrl+\\) is held back (the title says so) ; none is sent to the agent, so no Ctrl key cancels its work or its subagents (a hint points at Esc). Turn off to send a lone Ctrl+C again. Esc still stops an agent."
         }
       },
       "additionalProperties": false

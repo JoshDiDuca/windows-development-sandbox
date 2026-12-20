@@ -75,9 +75,13 @@ export const personalizationSuite: Suite = {
       untouched.startsWith('// edited') &&
         /"guid": "\{x\}",\s*\}/.test(untouched) &&
         /"reloadEnvironmentVariables":\s*true/.test(untouched) &&
-        /"copyOnSelect":\s*true/.test(untouched),
+        /"copyOnSelect":\s*true/.test(untouched) &&
+        /"ctrl\+c"/.test(untouched) &&
+        /"ctrl\+v"/.test(untouched),
       'until pwsh is installed only the default switches are added (comments and trailing commas survive)',
     );
+    syncPwshProfile(data, true);
+    t.check(fs.readFileSync(settings, 'utf8') === untouched, 'a second sync changes nothing');
     t.write(path.join(data, 'tools', 'pwsh', 'pwsh.exe'), 'MZ');
     syncPwshProfile(data, true);
     const added = read();

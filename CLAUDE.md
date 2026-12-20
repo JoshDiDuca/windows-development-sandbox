@@ -32,7 +32,7 @@ User docs: README.md and docs/. Contributor summary: CONTRIBUTING.md. Releases: 
   (`NEVER_LOOSER` in `core/local-config/overrides.ts`). Never add storage, executables, secrets or host folders to
   `LocalOverrides`. Machine-wide protections are never loosened (`core/local-config/policy.ts`).
 - **No side-effect imports across the boundary.** Host code and tests may import only these guest files:
-  `git/decision`, `setup/git-rules`, `setup/save-schedule`, `boot/project-env`, `boot/guide-lines`, `audit/parse`, `sessions/cmdline`, `agents/claude-users`, `toolchains/catalogue`,
+  `git/decision`, `setup/git-rules`, `setup/claude-keybindings`, `setup/save-schedule`, `boot/project-env`, `boot/guide-lines`, `audit/parse`, `sessions/cmdline`, `agents/claude-users`, `toolchains/catalogue`,
   `toolchains/tools/vscode-profile`, `governor/decide`, `governor/core`, `daemon/live-folders`, `accounts/*` (not
   `daemon/accounts`), `toolchains/persisted`, `toolchains/native/vs-request`, `toolchains/native/vs-persist`, `boot/runner`, `boot/graph`, `toolchains/split`, `toolchains/step-scheduler`, `boot/progress-view`, `boot/stalls`, `runtime/log-line` (`runtime/session.ts`
   reads session.json and `runtime/log.ts` creates the logs folder on import; inside a sandbox that file exists, so a bad

@@ -88,7 +88,7 @@ export const AGENTS_WEB_APPS: readonly AppEntry[] = [
     name: 'Perplexity (desktop app)',
     category: 'agents',
     about:
-      "Perplexity's desktop app, with Perplexity Computer, from the Microsoft Store. The package comes from this PC (winget with your own Microsoft Store access) and is kept on the data disk; the sandbox installs it on every boot. With accounts.perplexityapp.share on, your sign-in made in a sandbox is kept for the next ones (it cannot be copied from this PC). It acts on what it reads: use it only on what you would let it act on.",
+      "Perplexity's desktop app, with Perplexity Computer, from the Microsoft Store. Your PC downloads the signed package from Microsoft's public Store servers (no sign-in needed) and keeps it on the data disk; the sandbox installs it on every boot. With accounts.perplexityapp.share on, your sign-in made in a sandbox is kept for the next ones (it cannot be copied from this PC). It acts on what it reads: use it only on what you would let it act on.",
     size: '300 MB',
     source: {
       store: {

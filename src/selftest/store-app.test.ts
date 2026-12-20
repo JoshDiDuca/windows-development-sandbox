@@ -211,7 +211,7 @@ export const storeAppSuite: Suite = {
         outcome.notes[0].includes('NOT installed in this sandbox') &&
         outcome.notes[0].includes('no Store access') &&
         outcome.notes[0].startsWith('perplexity-desktop:') &&
-        outcome.notes[0].includes('winget download --id 9P9XG917PWCJ'),
+        outcome.notes[0].includes('fe3.delivery.mp.microsoft.com'),
       'with nothing kept the launch goes on, with a note that says what to fix',
     );
     const good = await prepareStorePackages([app], {

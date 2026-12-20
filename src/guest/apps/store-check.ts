@@ -26,7 +26,7 @@ export interface CheckedPackage {
 
 /** Why a Store app has no package here, and what to do (the PC's launch notes say what went wrong there). */
 export const MISSING_PACKAGE =
-  'this PC did not hand over its package (it could not fetch it: see the launch notes). Fix: on this PC run "winget download --id <product id> --source msstore", then launch again';
+  'this PC did not hand over its package (it could not download it from the Microsoft Store: see the launch notes). It tries again at the next launch';
 
 /** The package in `dir` when its manifest is valid and every file is there as hashed; throws otherwise. */
 export async function checkedPackage(dir: string): Promise<CheckedPackage> {

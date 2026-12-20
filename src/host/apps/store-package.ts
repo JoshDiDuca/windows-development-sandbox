@@ -1,6 +1,7 @@
-// Microsoft Store apps for the sandbox (the Perplexity desktop app): this PC fetches the package files with its own
-// Store tooling (native\scripts\get-store-package.ps1: winget download --source msstore, with your own Windows access;
-// no account token is ever held here), keeps them in <storage>\store-packages\<product id>, and copies them into the
+// Microsoft Store apps for the sandbox (the Perplexity desktop app): this PC fetches the package files from the
+// Store service (native\scripts\get-store-package.ps1: the public delivery service the Store app uses; no account, no
+// winget, every file checked against the digest the service lists), keeps them in
+// <storage>\store-packages\<product id>, and copies them into the
 // data folder (tools\apps\<id>.package) where the sandbox installs them with Add-AppxPackage. The package keeps the
 // publisher's signature: nothing is repacked. The files are hashed here, never trusted from the script's word.
 import crypto from 'node:crypto';
@@ -249,9 +250,8 @@ export async function prepareStorePackages(
         (app.name ?? app.id) +
           ': NOT installed in this sandbox. ' +
           errMsg(e).replace(/\.$/, '') +
-          '. Fix: sign in to the Microsoft Store on this PC and check that winget works (winget download --id ' +
-          app.productId +
-          ' --source msstore --architecture x64 --download-directory <an empty folder>), then launch again.',
+          '. Fix: check that this PC can reach the Microsoft Store servers (displaycatalog.mp.microsoft.com, ' +
+          'fe3.delivery.mp.microsoft.com; no sign-in is needed), then launch again.',
       );
     }
   }

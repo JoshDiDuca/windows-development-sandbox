@@ -8,6 +8,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Perplexity desktop app installs again.** Your PC now downloads its package straight from Microsoft's public Store
+  servers (no Microsoft sign-in, no winget) instead of `winget download --source msstore`, which needs a signed-in
+  account and failed, with a warning, on every boot. The app installs and starts in the sandbox.
 - **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off
   under the key bar, and the key bar keeps full labels and scrolls sideways. Tapping a key no longer raises the phone
   keyboard or resizes the session. Smaller text, Larger text, Detach and End session sit behind a "..." menu on narrow

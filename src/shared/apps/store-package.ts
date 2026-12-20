@@ -42,7 +42,7 @@ export function storePackageRole(fileName: string, packageName: string): 'main' 
 }
 
 /**
- * Whether a dependency package suits this sandbox (64-bit Windows): winget may also fetch the 32-bit and ARM builds
+ * Whether a dependency package suits this sandbox (64-bit Windows): the Store may also list the 32-bit and ARM builds
  * of a framework, and Add-AppxPackage is only handed the builds that can run here.
  */
 export function storePackageFitsX64(fileName: string): boolean {
@@ -50,7 +50,7 @@ export function storePackageFitsX64(fileName: string): boolean {
 }
 
 /**
- * Which fetched file is the app and which are its frameworks. The app is named after its package; when winget names
+ * Which fetched file is the app and which are its frameworks. The app is named after its package; when the Store names
  * it otherwise, the one file that did not come from the Dependencies folder is the app. Throws when that is unclear.
  */
 export function assignStoreRoles(
@@ -65,8 +65,8 @@ export function assignStoreRoles(
   if (mains.length !== 1)
     throw new Error(
       mains.length === 0
-        ? 'winget gave only frameworks, not the app itself (' + names.join(', ') + ')'
-        : 'winget gave more than one app package and it is not clear which to install (' + mains.join(', ') + ')',
+        ? 'the Store gave only frameworks, not the app itself (' + names.join(', ') + ')'
+        : 'the Store gave more than one app package and it is not clear which to install (' + mains.join(', ') + ')',
     );
   return names.map((name) => ({ name, role: name === mains[0] ? 'main' : 'dependency' }));
 }

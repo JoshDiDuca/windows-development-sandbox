@@ -101,7 +101,8 @@ export const guestBootSuite: Suite = {
         manifest.split('\n').length < 16 &&
         fs.readFileSync(path.join(claudeState, 'CLAUDE.md'), 'utf8') === 'my rules' &&
         fs.existsSync(path.join(data1, 'SANDBOX.md')) &&
-        !fs.existsSync(f.at('managed', 'managed-settings.json')),
+        // Attribution is off by default, so the file exists but holds no deny rules.
+        !fs.readFileSync(f.at('managed', 'managed-settings.json'), 'utf8').includes('"deny"'),
       "MCP servers come along; the short managed manifest names the workspace; the user's own CLAUDE.md is untouched; git access full has no deny rules",
     );
 

@@ -19,6 +19,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Ctrl+C copies and Ctrl+V pastes in the sandbox window** (Windows Terminal bindings added to new and existing
   installs; a key you bound or unbound yourself stays).
 
+- **Clipboard bridge: faster and no lost copies.** Copies between this PC and the sandbox now take well under 100 ms
+  each way (the helpers react to clipboard changes instead of checking every 150 ms). A copy in the sandbox is no
+  longer lost when the PC has not taken the last one yet, a PC text sent while the helper restarts is kept, the
+  sandbox clipboard turning into an image or file no longer blocks the next paste of the same text, and a late answer
+  can no longer be mixed up with the next request. While the sandbox window is in front, a new copy on your PC goes in
+  at once. The watcher log counts copies, refusals and failures.
 - **Web terminal on phones.** A finger drag scrolls the scrollback, the last row (the prompt) is no longer cut off
   under the key bar, and the key bar keeps full labels and scrolls sideways. Tapping a key no longer raises the phone
   keyboard or resizes the session. Smaller text, Larger text, Detach and End session sit behind a "..." menu on narrow

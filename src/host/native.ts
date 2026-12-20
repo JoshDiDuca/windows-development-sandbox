@@ -41,6 +41,7 @@ export function hostToolsSources(packageRoot: string = PACKAGE_ROOT): string[] {
         .sort()
         .map((f) => path.join(dir, f)),
       path.join(packageRoot, 'sandbox', 'csharp', 'ClipboardText.cs'),
+      path.join(packageRoot, 'sandbox', 'csharp', 'ClipboardEvents.cs'),
     ];
   } catch {
     return [];

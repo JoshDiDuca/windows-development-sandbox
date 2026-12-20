@@ -27,7 +27,7 @@ const SOURCES = {
   memgov: ['MemGov.cs'],
   bindmount: ['BindMount.cs'],
   jobrun: ['JobRun.cs'],
-  clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs'],
+  clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs', 'ClipboardEvents.cs'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type Helper = keyof typeof SOURCES;

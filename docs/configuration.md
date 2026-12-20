@@ -503,7 +503,9 @@ Design: [design/engines.md](design/engines.md).
 
 - `"text"` (default): text only, through this tool, and Protected Client stays on. A copy in the sandbox reaches your PC
   only while the sandbox window is in front (or within 2 seconds after you leave it). The text on your PC's clipboard
-  goes into the sandbox when you switch to its window, also when it first opens. Copies are text only, at most 1 MB.
+  goes into the sandbox when you switch to its window, also when it first opens, and while that window is in front every
+  new copy on your PC goes in at once. A copy reaches the other side in well under a second. Copies are text only, at
+  most 1 MB.
 - `"shared"`: Windows Sandbox's own clipboard, for text, images and files, all the time. Protected Client blocks it, so
   that sandbox starts with Protected Client off, and the launch says so in one line.
 

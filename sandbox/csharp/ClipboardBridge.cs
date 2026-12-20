@@ -1,29 +1,33 @@
-// The clipboard bridge's guest helper: ClipboardBridge serve --max-bytes N. Reads commands on stdin (set <base64 UTF-8>, get) and reports on stdout (ready, changed <base64>, changed-other, set-ok, set-failed, got <base64>, got-none, got-too-big, get-failed). Also `ClipboardBridge watch --parent PID`: prints "changed" per change the bridge did not make, until PID ends (the terminal viewer's Ctrl+C guard; SbxClipboardWatch.Run). Compiled with ClipboardText.cs and ClipboardWatch.cs. Exit 0 when stdin closes, 2 on a usage error. C# 5.
+// The clipboard bridge's guest helper: ClipboardBridge serve --max-bytes N. Protocol v2, one line each way. stdin: "get ID", "set ID BASE64" (BASE64 = UTF-8 text; ID = 1-10 decimal digits, a line with a bad id or an unknown verb is ignored). stdout: "ready", "got ID BASE64", "none ID", "too-big ID", "ok ID", "fail ID", and when the clipboard changes by someone else's copy "changed BASE64" (text) or "changed-other" (no text, too big). Event-driven: a clipboard listener window, no polling. Also `ClipboardBridge watch --parent PID`: prints "changed" per change the bridge did not make, until PID ends (the terminal viewer's Ctrl+C guard; SbxClipboardWatch.Run). Compiled with ClipboardText.cs, ClipboardEvents.cs and ClipboardWatch.cs. Exit 0 when stdin closes, 2 on a usage error. C# 5.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text;
 using System.Threading;
 
 public static class SbxClipboardBridge
 {
-    private const int PollMs = 150;
     private const int MaxBytesLimit = 4194304;
     private const int ReadAttempts = 5;
+    private const int RetryMs = 100;
     private const int ExitUsage = 2;
-    private const string SetPrefix = "set ";
+    private const int ExitFailure = 3;
 
     private static readonly object QueueLock = new object();
     private static readonly Queue<string> Commands = new Queue<string>();
     private static bool stdinClosed;
+    private static SbxMessageWindow window;
+    private static int maxBytes;
+    private static int retries;
 
+    /// <summary>Only the window's thread prints.</summary>
     private static void Say(string line)
     {
         Console.Out.WriteLine(line);
         Console.Out.Flush();
     }
 
+    /// <summary>The stdin thread only queues lines and wakes the window.</summary>
     private static void ReadStdin()
     {
         string line;
@@ -33,118 +37,82 @@ public static class SbxClipboardBridge
             {
                 Commands.Enqueue(line);
             }
+            window.Wake();
         }
         lock (QueueLock)
         {
             stdinClosed = true;
         }
+        window.Wake();
     }
 
-    private static string Encode(string text)
+    private static void Drain()
     {
-        return Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+        for (;;)
+        {
+            string line = null;
+            lock (QueueLock)
+            {
+                if (Commands.Count > 0)
+                {
+                    line = Commands.Dequeue();
+                }
+            }
+            if (line == null)
+            {
+                break;
+            }
+            string answer = SbxClipboardText.Answer(line, maxBytes);
+            if (answer != null)
+            {
+                Say(answer);
+            }
+        }
+        bool done;
+        lock (QueueLock)
+        {
+            done = stdinClosed && Commands.Count == 0;
+        }
+        if (done)
+        {
+            window.Stop();
+        }
     }
 
-    /// <summary>The text of a base64 UTF-8 argument, or null when it is not valid.</summary>
-    private static string Decode(string base64)
-    {
-        try
-        {
-            byte[] bytes = Convert.FromBase64String(base64);
-            return new UTF8Encoding(false, true).GetString(bytes);
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static void Get(int maxBytes)
+    /// <summary>A clipboard change: report someone's copy (the bridge's own writes carry the marker and are not reported).</summary>
+    private static void Report()
     {
         try
         {
             bool tooBig;
-            string text = SbxClipboardText.Read(maxBytes, out tooBig);
-            if (tooBig)
+            bool marked;
+            string text = SbxClipboardText.ReadChange(maxBytes, out tooBig, out marked);
+            retries = 0;
+            if (marked)
             {
-                Say("got-too-big");
+                return;
             }
-            else if (text == null)
+            Say(text == null ? "changed-other" : "changed " + SbxClipboardText.Encode(text));
+        }
+        catch (Win32Exception)
+        {
+            retries++;
+            if (retries < ReadAttempts)
             {
-                Say("got-none");
+                window.StartTimer(RetryMs);
             }
             else
             {
-                Say("got " + Encode(text));
-            }
-        }
-        catch (Win32Exception)
-        {
-            Say("get-failed");
-        }
-    }
-
-    private static void Set(string argument, int maxBytes)
-    {
-        string text = Decode(argument);
-        if (text == null || text.IndexOf((char)0) >= 0 || Encoding.UTF8.GetByteCount(text) > maxBytes)
-        {
-            Say("set-failed");
-            return;
-        }
-        try
-        {
-            SbxClipboardText.Write(text);
-            Say("set-ok");
-        }
-        catch (Win32Exception)
-        {
-            Say("set-failed");
-        }
-    }
-
-    private static void Command(string line, int maxBytes)
-    {
-        if (line == "get")
-        {
-            Get(maxBytes);
-        }
-        else if (line.StartsWith(SetPrefix, StringComparison.Ordinal))
-        {
-            Set(line.Substring(SetPrefix.Length).Trim(), maxBytes);
-        }
-    }
-
-    /// <summary>
-    /// Looks at a clipboard change. Returns true when it is settled (reported or skipped), false to look again on the
-    /// next round (the clipboard was locked).
-    /// </summary>
-    private static bool Change(int maxBytes, bool lastTry)
-    {
-        if (SbxClipboardText.HasMarker())
-        {
-            return true;
-        }
-        try
-        {
-            bool tooBig;
-            string text = SbxClipboardText.Read(maxBytes, out tooBig);
-            Say(text == null ? "changed-other" : "changed " + Encode(text));
-            return true;
-        }
-        catch (Win32Exception)
-        {
-            if (lastTry)
-            {
+                retries = 0;
                 Say("changed-other");
-                return true;
             }
-            return false;
         }
+    }
+
+    private static void Retry()
+    {
+        window.StopTimer();
+        Report();
     }
 
     public static int Main(string[] args)
@@ -155,7 +123,6 @@ public static class SbxClipboardBridge
         {
             return SbxClipboardWatch.Run(parentPid);
         }
-        int maxBytes;
         if (args.Length != 3 || args[0] != "serve" || args[1] != "--max-bytes"
             || !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out maxBytes)
             || maxBytes < 1 || maxBytes > MaxBytesLimit)
@@ -163,51 +130,26 @@ public static class SbxClipboardBridge
             Console.Error.WriteLine("Usage: ClipboardBridge serve --max-bytes N | watch --parent PID");
             return ExitUsage;
         }
-        Thread reader = new Thread(ReadStdin);
-        reader.IsBackground = true;
-        reader.Start();
-        uint last = SbxClipboardText.Sequence();
-        int tries = 0;
-        Say("ready");
-        for (;;)
+        try
         {
-            for (;;)
+            using (SbxMessageWindow made = new SbxMessageWindow())
             {
-                string line = null;
-                lock (QueueLock)
-                {
-                    if (Commands.Count > 0)
-                    {
-                        line = Commands.Dequeue();
-                    }
-                }
-                if (line == null)
-                {
-                    break;
-                }
-                Command(line, maxBytes);
-                last = SbxClipboardText.Sequence();
+                window = made;
+                made.ClipboardChanged = Report;
+                made.Woken = Drain;
+                made.Tick = Retry;
+                made.ListenToClipboard();
+                Thread reader = new Thread(ReadStdin);
+                reader.IsBackground = true;
+                reader.Start();
+                Say("ready");
+                made.Run(IntPtr.Zero);
             }
-            bool done;
-            lock (QueueLock)
-            {
-                done = stdinClosed && Commands.Count == 0;
-            }
-            if (done)
-            {
-                return 0;
-            }
-            uint now = SbxClipboardText.Sequence();
-            if (now != last)
-            {
-                tries++;
-                if (Change(maxBytes, tries >= ReadAttempts))
-                {
-                    last = now;
-                    tries = 0;
-                }
-            }
-            Thread.Sleep(PollMs);
         }
+        catch (Win32Exception)
+        {
+            return ExitFailure;
+        }
+        return 0;
     }
 }

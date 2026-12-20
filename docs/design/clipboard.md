@@ -1,5 +1,10 @@
 # Clipboard modes: design and work plan
 
+> **2026-12 fix** ([clipboard-fix-2026-12.md](clipboard-fix-2026-12.md)): the helpers are event-driven (a clipboard listener
+> window and a foreground hook, no 150 ms polling), their protocol has request ids (v2), the bridge files are claimed by
+> rename (no copy is deleted unread) and a non-text clipboard in the sandbox is reported as an `other` file. While the
+> sandbox window is in front, a new copy on the PC goes in at once. Where this page disagrees, the fix plan is right.
+
 ## Summary
 - **Cause.** `sandbox.clipboard = true` writes `<ClipboardRedirection>Enable</ClipboardRedirection>`, and `<ProtectedClient>Enable</ProtectedClient>` comes from the default. Protected Client filters the RDP clipboard, so copying never works. Nothing in the code says these two settings conflict.
 - **Fix.** `sandbox.clipboard` becomes a mode: `"text"` (default), `"shared"` or `"off"`.

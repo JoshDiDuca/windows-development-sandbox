@@ -1,6 +1,7 @@
 // What the sandbox did in its last seconds and how it ended, for the status page and the crash report. The sandbox's
 // daemon writes run\heartbeat.json every 10 seconds; when the sandbox vanishes, the last one is the best evidence.
 // The guest wrote it, so it is read through the schema, never through a link, and printed through safeText.
+import os from 'node:os';
 import { assertNoLinks, safeText } from '../../core/util/index.js';
 import { RunDir, type Heartbeat, HeartbeatSchema } from '../../shared/channel/index.js';
 import { readValid } from '../../shared/io/index.js';
@@ -13,6 +14,8 @@ export interface LastEnd {
   /** "ended unexpectedly 21:31: this PC's disks were overloaded (queue 40)". */
   readonly text: string;
   readonly at: string;
+  /** False for a window closed on this PC, a restart or sleep: nothing went wrong. */
+  readonly crashed: boolean;
 }
 
 /** The sandbox's last heartbeat, or null (none written, damaged, or reached through a link). */
@@ -89,21 +92,67 @@ export function vanishedCause(
   };
 }
 
+/** Ends that are this PC's doing or the owner's, not a crash. */
+const NOT_A_CRASH: readonly StopCause['kind'][] = ['closed', 'restart', 'updates', 'sleep'];
+/** Ends that are a crash for sure (the others, "vanished" and "hung", are unexplained). */
+const CRASHES: readonly StopCause['kind'][] = ['crash', 'memory', 'sandboxCrash', 'gpu', 'hyperv'];
+
+const two = (n: number): string => String(n).padStart(2, '0');
+
+/** "12-18 03:16" in this PC's time zone; the raw text when it is not a date. */
+function stamp(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime())
+    ? iso
+    : two(at.getMonth() + 1) + '-' + two(at.getDate()) + ' ' + two(at.getHours()) + ':' + two(at.getMinutes());
+}
+
+/** "50 h" or "12 min", or '' when either time is not a date (pure). */
+export function lasted(startIso: string, endIso: string): string {
+  const ms = Date.parse(endIso) - Date.parse(startIso);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const min = Math.round(ms / 60000);
+  return min < 60 ? min + ' min' : Math.round(min / 60) + ' h';
+}
+
 /**
- * How the last sandbox ended (pure): null when it was closed normally, or is still running. `heartbeat` only counts
- * when it was written during that run.
+ * How the last sandbox ended (pure): null when it is still running or never ran. Every ending gets a reason, e.g.
+ * "ended 12-18 03:16 after 50 h, closed on this PC (not a crash)". `heartbeat` only counts when it was written during
+ * that run; `pcBootAt` is when this PC booted (a record with no end, from before it, means this PC restarted).
  */
-export function lastEndOf(life: Life | null, heartbeat: Heartbeat | null, running: boolean): LastEnd | null {
+export function lastEndOf(
+  life: Life | null,
+  heartbeat: Heartbeat | null,
+  running: boolean,
+  pcBootAt: string | null = null,
+): LastEnd | null {
   if (!life || running) return null;
-  if (life.ended && !life.ended.cause) return null;
   const hb = heartbeat && Date.parse(heartbeat.at) >= Date.parse(life.started) - 60000 ? heartbeat : null;
   const at = life.ended?.at ?? life.lastSeen;
-  const why = life.ended?.cause ? safeText(life.ended.cause.text) : guessReason(hb);
-  return { at, text: 'ended unexpectedly ' + clock(at) + ': ' + why };
+  const head = 'ended ' + stamp(at) + (lasted(life.started, at) ? ' after ' + lasted(life.started, at) : '') + ', ';
+  const ended = life.ended;
+  if (ended && !ended.cause)
+    return { at, crashed: false, text: head + safeText(ended.closed ?? 'closed on this PC (not a crash)') };
+  if (ended?.cause) {
+    const kind = ended.cause.kind;
+    const text = safeText(ended.cause.text);
+    const where = ended.dump
+      ? ' (dump kept: ' + safeText(ended.dump) + ')'
+      : ended.report
+        ? ' (report: ' + safeText(ended.report) + ')'
+        : '';
+    if (NOT_A_CRASH.includes(kind)) return { at, crashed: false, text: head + text + ' (not a crash)' };
+    return { at, crashed: true, text: head + (CRASHES.includes(kind) ? 'crashed: ' : '') + text + where };
+  }
+  const boot = pcBootAt ? Date.parse(pcBootAt) : NaN;
+  if (Number.isFinite(boot) && boot > Date.parse(life.lastSeen))
+    return { at, crashed: false, text: head + 'this PC restarted while the sandbox ran (not a crash by the sandbox)' };
+  return { at, crashed: true, text: head + guessReason(hb) };
 }
 
 /** The status page's "Last sandbox" fact for this data folder. */
 export function readLastEnd(lifeRead: () => Life | null, dataPath: string, running: boolean): LastEnd | null {
   const life = lifeRead();
-  return lastEndOf(life, life && !running ? readHeartbeat(dataPath) : null, running);
+  const bootAt = new Date(Date.now() - os.uptime() * 1000).toISOString();
+  return lastEndOf(life, life && !running ? readHeartbeat(dataPath) : null, running, bootAt);
 }

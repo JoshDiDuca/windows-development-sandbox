@@ -37,9 +37,17 @@ import {
   probeHost,
   hideSandboxWindow,
   realContainedDeps,
+  readVmDumps,
 } from '../../../host/sandbox/index.js';
 import { KnownProjects, ProjectRegistry } from '../../../host/projects/index.js';
-import { LifeRecord, pageFileRisk, readHostMemory, SessionLedger, takePageFileHint } from '../../../host/life/index.js';
+import {
+  LifeRecord,
+  pageFileRisk,
+  readHostMemory,
+  SessionLedger,
+  takePageFileHint,
+  vmDumpsNote,
+} from '../../../host/life/index.js';
 import { memoryProtectionWarning } from '../../../shared/memory/index.js';
 import { isWithin } from '../../../shared/paths/index.js';
 import { watcherRunning } from '../../../sync/index.js';
@@ -317,8 +325,11 @@ class Launcher {
     if (generated.memoryNote) console.log(c.yellow(generated.memoryNote));
     const protection = memoryProtectionWarning(generated.bootConfig.sandbox.pressureResponse);
     if (protection) console.log(c.yellow(protection + ': low memory will not slow sandbox builds down.'));
-    if (generated.bootConfig.sandbox.vGpu)
+    if (generated.bootConfig.sandbox.vGpu) {
       console.log(c.yellow(vgpuWarning(vgpuSource(ctx.loaded.config.sandbox.vGpu))));
+      const dumpsNote = vmDumpsNote(true, readVmDumps()?.on ?? null);
+      if (dumpsNote) console.log(c.yellow(dumpsNote));
+    }
     const risk = hostMemory ? pageFileRisk(hostMemory, generated.memoryMb) : null;
     if (risk && takePageFileHint(ctx.storageRoot)) console.log(c.yellow(risk.text));
     const windowsHint = generateOnly ? null : windowsReleaseHint(ctx.storageRoot, readWindowsVersion());

@@ -16,7 +16,7 @@ import { c, working } from '../../output/index.js';
 import { type Context } from '../context.js';
 import { firstStartNotice, pendingDownloads } from './first-start.js';
 import { offerVmDumps } from './vm-dump-offer.js';
-import { LifeRecord, UPDATE_RESTART_WARNING, updateRestartPending } from '../../../host/life/index.js';
+import { LifeRecord, readLastEnd, UPDATE_RESTART_WARNING, updateRestartPending } from '../../../host/life/index.js';
 
 /** Nothing has been installed into this data set yet: the first start downloads every toolchain once. */
 export function firstBoot(dataPath: string): boolean {
@@ -147,7 +147,10 @@ export async function prepare(ctx: Context, run: ResolvedRun): Promise<Prepared>
     );
   const life = new LifeRecord(storageRoot, dataPath);
   const lastCause = life.read()?.ended?.cause ?? null;
-  const stopped = life.lastStopWarning(watcherRunning(dataPath));
+  const watcherAlive = watcherRunning(dataPath);
+  const lastEnd = readLastEnd(() => life.read(), dataPath, watcherAlive);
+  if (lastEnd) console.log('Last sandbox: ' + lastEnd.text);
+  const stopped = life.lastStopWarning(watcherAlive);
   if (stopped) console.warn(c.yellow(stopped));
   await offerVmDumps(ctx, lastCause);
   if (updateRestartPending()) console.warn(c.yellow(UPDATE_RESTART_WARNING));

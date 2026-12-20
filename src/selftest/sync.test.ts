@@ -5,7 +5,17 @@ import path from 'node:path';
 import { syncClaudeMem } from '../sync/index.js';
 import { readSyncState, syncStatePath, type SyncState } from '../sync/index.js';
 import { HistoryOut, syncHistoryIn, syncHistoryOut, translatePaths } from '../sync/index.js';
-import { crashReportText, explainStop, LifeRecord, type StopEvent } from '../host/life/index.js';
+import {
+  crashReportText,
+  explainEnd,
+  explainStop,
+  lastEndOf,
+  LifeRecord,
+  vmDumpsNote,
+  type Life,
+  type StopEvent,
+} from '../host/life/index.js';
+import { fitToCap, parseEventTail } from '../guest/audit/parse.js';
 import type { Suite } from './support/suite.js';
 
 /** Every file under a folder (relative path -> text), for comparing two results. */
@@ -320,6 +330,108 @@ export const syncSuite: Suite = {
       ],
       'stop causes: Windows Update, another restart, sleep (first event counts), a sandbox crash with its stop code; other sources and switching user are ignored',
     );
+    t.section('every ending gets a reason');
+    const endAt = '2026-12-18T03:16:00.000Z';
+    const facts = (events: StopEvent[], heartbeatAgeS: number | null, pcBootAt: string | null = null) => ({
+      events,
+      heartbeatAgeS,
+      pcBootAt,
+      lastBeatAt: '2026-12-18T03:15:30.000Z',
+      endAt,
+    });
+    t.equal(
+      [
+        explainEnd(facts([], 5))?.kind,
+        explainEnd(facts([], 90))?.kind,
+        explainEnd(facts([], 45)),
+        explainEnd(facts([], null)),
+        explainEnd(facts([], 90, '2026-12-18T03:20:00.000Z'))?.text,
+        explainEnd(facts([ev(1000, 'Application Error', endAt, 'Faulting application name: vmwp.exe')], 5))?.kind,
+        explainEnd(facts([ev(18590, 'Microsoft-Windows-Hyper-V-Worker', endAt, crashMessage)], 5))?.kind,
+        explainEnd(facts([ev(1074, 'User32', endAt, 'C:\\Windows\\System32\\winlogon.exe (HOST)')], 5))?.kind,
+        explainEnd(facts([ev(6006, 'EventLog', endAt)], 5))?.kind,
+        explainEnd(facts([ev(109, 'Microsoft-Windows-Kernel-Power', endAt)], 5))?.kind,
+        explainEnd({ ...facts([], 90), orderly: true })?.kind,
+      ],
+      [
+        'closed',
+        'hung',
+        null,
+        null,
+        'this PC restarted while the sandbox ran',
+        'hyperv',
+        'sandboxCrash',
+        'restart',
+        'restart',
+        'restart',
+        'closed',
+      ],
+      'ending reasons: fresh beat = closed, stale beat = hung, in between or none = unexplained, PC booted after the last beat = restart, VM crash events win, an ordered stop is closed',
+    );
+    const lifeOf = (ended?: Life['ended']): Life => ({
+      started: '2026-12-16T01:16:00.000Z',
+      lastSeen: '2026-12-18T03:15:30.000Z',
+      keepAwake: false,
+      ...(ended ? { ended } : {}),
+    });
+    const lastText = (l: Life, boot: string | null = null): string => lastEndOf(l, null, false, boot)?.text ?? '';
+    t.check(
+      lastText(lifeOf({ at: endAt, cause: null, closed: 'closed on this PC (not a crash)' })).includes(
+        'after 50 h, closed on this PC (not a crash)',
+      ) &&
+        lastEndOf(lifeOf({ at: endAt, cause: null }), null, false)?.crashed === false &&
+        lastText(
+          lifeOf({
+            at: endAt,
+            cause: { kind: 'hyperv', at: endAt, text: 'a program that runs the sandbox VM (vmwp.exe) crashed' },
+            dump: 'C:\\dumps\\vmwp.exe.1.dmp',
+          }),
+        ).includes(
+          'crashed: a program that runs the sandbox VM (vmwp.exe) crashed (dump kept: C:\\dumps\\vmwp.exe.1.dmp)',
+        ) &&
+        lastEndOf(
+          lifeOf({ at: endAt, cause: { kind: 'restart', at: endAt, text: 'this PC was restarted' } }),
+          null,
+          false,
+        )?.crashed === false &&
+        lastText(lifeOf(), '2026-12-18T03:20:00.000Z').includes('this PC restarted while the sandbox ran') &&
+        lastEndOf(lifeOf(), null, false)?.crashed === true &&
+        lastEndOf(lifeOf(), null, true) === null,
+      'status line: closed on this PC, a crash with its dump, a restart, a record with no end before a PC boot; running says nothing',
+      lastText(lifeOf({ at: endAt, cause: null })),
+    );
+    t.check(
+      vmDumpsNote(true, false) !== null &&
+        vmDumpsNote(true, true) === null &&
+        vmDumpsNote(false, false) === null &&
+        vmDumpsNote(true, null) === null,
+      'the VM-dump note shows only with vGPU on and the dumps off',
+    );
+    const xml = (id: number, rec: number, data: string[] = []): string =>
+      "<Event xmlns='x'><System><Provider Name='Application Error'/><EventID>" +
+      id +
+      "</EventID><TimeCreated SystemTime='2026-12-18T03:16:00.000Z'/><EventRecordID>" +
+      rec +
+      '</EventRecordID></System><EventData>' +
+      data.map((d) => '<Data>' + d + '</Data>').join('') +
+      '</EventData></Event>';
+    const tail = parseEventTail(
+      xml(1000, 12, ['cl.exe', '1', '2', 'x.dll', '3', '4', 'c0000005']) + xml(1000, 9) + xml(41, 14) + 'junk',
+      'Application',
+      10,
+    );
+    t.check(
+      tail.records.map((r) => r.recordId).join() === '12,14' &&
+        tail.newest === 14 &&
+        tail.records[0]!.detail === 'program cl.exe crashed in x.dll code c0000005' &&
+        parseEventTail('', 'System', 77).newest === 77,
+      'event tail: only records newer than the last id, oldest first, with the crashing program and code',
+    );
+    t.check(
+      fitToCap(0, ['aaaa', 'bbbb', 'cccc'], 10).length === 2 && fitToCap(10, ['a'], 10).length === 0,
+      'event tail: the log file stops at its cap',
+    );
+
     const report = crashReportText(
       {
         kind: 'sandboxCrash',

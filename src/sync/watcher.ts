@@ -17,8 +17,9 @@ import { readMarkedProjects, saveDataSize, watchAndMark } from '../host/guard/in
 import { sizeWithin } from '../core/disk.js';
 import {
   autoRestartAllowed,
-  causeSince,
+  explainEnd,
   readHeartbeat,
+  readStopEvents,
   vanishedCause,
   appendHostMemory,
   cpuPercentBetween,
@@ -31,7 +32,7 @@ import {
   WATCHDOG_START,
   watchdogStep,
   type WatchdogState,
-  saveCrashReport,
+  saveCrashReportFull,
   SessionLedger,
   type StopCause,
 } from '../host/life/index.js';
@@ -463,24 +464,49 @@ export class Watcher {
   private recordEnd(): void {
     try {
       const last = this.life.read();
-      // Windows' own log first; when it says nothing, a sandbox that was busy and left no word of leaving "vanished".
-      const logged = last ? causeSince(last.lastSeen, this.storageRoot) : null;
+      const endedAt = new Date();
+      const heartbeat = readHeartbeat(this.dataPath);
+      // Only a heartbeat written during this run says anything about how it ended.
+      const mine = last && heartbeat && Date.parse(heartbeat.at) >= Date.parse(last.started) - 60000 ? heartbeat : null;
+      const heartbeatAgeS = mine ? Math.max(0, Math.round((endedAt.getTime() - Date.parse(mine.at)) / 1000)) : null;
+      const orderly = this.ledger.read()?.closedOnPurpose === true || mine?.phase === 'ending';
+      // Windows' own log first, then how long ago the sandbox last answered; a sandbox that was busy and left no word
+      // of leaving (a heartbeat 30-60 s old) "vanished".
+      const explained = last
+        ? explainEnd({
+            events: readStopEvents(new Date(Date.parse(last.lastSeen) - 2 * 60 * 1000), this.storageRoot),
+            heartbeatAgeS,
+            pcBootAt: null, // this watcher kept running: this PC did not restart
+            lastBeatAt: last.lastSeen,
+            endAt: endedAt.toISOString(),
+            orderly,
+          })
+        : null;
       const cause =
-        logged ??
-        (last
-          ? vanishedCause(
-              readHeartbeat(this.dataPath),
-              last.started,
-              this.ledger.read()?.closedOnPurpose === true,
-              Date.now(),
-            )
-          : null);
-      const report = last && cause ? saveCrashReport(this.storageRoot, this.dataPath, last.lastSeen, cause) : null;
-      this.life.end(cause, new Date(), report);
+        explained && explained.kind !== 'closed'
+          ? explained
+          : explained
+            ? null
+            : last
+              ? vanishedCause(mine, last.started, orderly, endedAt.getTime())
+              : null;
+      const saved = last && cause ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause) : null;
+      const closed =
+        explained?.kind === 'closed'
+          ? orderly
+            ? 'stopped in order (not a crash)'
+            : 'closed on this PC (not a crash)'
+          : null;
+      this.life.end(cause, endedAt, saved?.file ?? null, {
+        ...(heartbeatAgeS !== null ? { heartbeatAgeS } : {}),
+        ...(closed ? { closed } : {}),
+        ...(saved?.dump ? { dump: saved.dump } : {}),
+      });
       this.cause = cause;
       // Ended with nothing wrong (its window closed, or it shut itself down idle): on purpose.
       if (!cause) this.ledger.markClosedOnPurpose();
-      if (cause) this.note('sandbox ended: ' + cause.text + (report ? '; crash report: ' + report : ''));
+      if (cause) this.note('sandbox ended: ' + cause.text + (saved ? '; crash report: ' + saved.file : ''));
+      else if (closed) this.note('sandbox ended: ' + closed);
     } catch (e) {
       this.note('could not record how the sandbox ended: ' + errMsg(e));
     }

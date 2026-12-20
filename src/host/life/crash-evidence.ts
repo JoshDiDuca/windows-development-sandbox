@@ -187,3 +187,12 @@ export function recordVmDumpsAnswer(storageRoot: string, yes: boolean): void {
     // Cannot record it: it may be asked again next time, which is harmless.
   }
 }
+
+/**
+ * The note at launch (once per launch, never a prompt) when vGPU is on but crash dumps of the VM are off: without a
+ * dump a vGPU crash stays unexplained. Null when vGPU is off, the dumps are on, or their state is unknown (pure).
+ */
+export function vmDumpsNote(vgpu: boolean, dumpsOn: boolean | null): string | null {
+  if (!vgpu || dumpsOn !== false) return null;
+  return 'Crash dumps of the sandbox VM are off: run `sandbox vm-dumps on` once (Windows asks for permission) so a vGPU crash names its cause.';
+}

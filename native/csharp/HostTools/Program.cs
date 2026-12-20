@@ -211,7 +211,7 @@ static class Program
         string time = "TimeCreated[@SystemTime>='" + sinceUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture) + "']";
         string[][] queries =
         {
-            new[] { "System", "*[System[(EventID=1074 or EventID=6008 or EventID=41 or EventID=42 or EventID=2004) and " + time + "]]" },
+            new[] { "System", "*[System[(EventID=1074 or EventID=6006 or EventID=6008 or EventID=41 or EventID=42 or EventID=109 or EventID=2004) and " + time + "]]" },
             new[] { "System", "*[System[Provider[@Name='Microsoft-Windows-WER-SystemErrorReporting'] and EventID=1001 and " + time + "]]" },
             new[] { "Microsoft-Windows-Hyper-V-Worker-Admin", "*[System[(EventID=18590 or EventID=40001) and " + time + "]]" },
             // Hardware errors Windows reported (WHEA: CPU, memory, bus, disk).
@@ -291,7 +291,7 @@ static class Program
             // Kernel-Power 41 carries the stop code of a blue screen (0 when there was none: a freeze or power loss).
             return record.Properties.Count > 0 ? "BugcheckCode " + Convert.ToString(record.Properties[0].Value, CultureInfo.InvariantCulture) : "";
         }
-        if (record.Id == 42 || record.Id == 6008)
+        if (record.Id == 42 || record.Id == 6008 || record.Id == 6006 || record.Id == 109)
         {
             return "";
         }

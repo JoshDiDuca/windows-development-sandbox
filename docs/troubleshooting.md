@@ -139,7 +139,18 @@ A fix that touches the folders of a running sandbox waits until it is closed.
 ## The sandbox was gone in the morning
 
 The next launch says why, from Windows' own logs. A crash report (what Windows logged, blue screens, the last memory
-samples) is kept in `<storage>\logs\crashes`; `sandbox logs --crash` prints the last one.
+samples) is kept in `<storage>\logs\crashes`; `sandbox logs --crash` prints the last one. A copy of the newest 10 goes to
+`<data>\logs\crashes` (`C:\AgentData\logs\crashes` inside the sandbox), so the next sandbox and its agents can read why
+the last one ended.
+
+Every ending gets one line in `sandbox status` and at the next launch ("Last sandbox: ended 12-18 03:16 after 50 h,
+closed on this PC (not a crash)"). The reason is one of: **closed on this PC** (its window or process ended while it
+still answered: you closed it or ended the process), **this PC restarted** (shutdown events, or this PC booted after the
+sandbox's last sign of life), **stopped answering** (no heartbeat for over a minute before it ended: how a stall of the
+shared folders looks), a **crash** with its evidence (blue screen, Hyper-V, `vmwp.exe` with its dump, memory), or
+"ended suddenly while it was working" when nothing was logged. Inside the sandbox, `C:\AgentData\logs\events-<boot>.log`
+(2 MB at most, kept after the wipe) collects new crash, hang, memory and disk events, and notes new Unreal crash reports
+in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch note suggests `sandbox vm-dumps on`.
 
 - **Your conversations are kept.** `sandbox resume` starts the sandbox again and reopens its sessions, each in its own
   conversation (or `/resume` in Claude). `resume.sessions` can do it at the next launch, and

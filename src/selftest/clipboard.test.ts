@@ -800,7 +800,7 @@ export const clipboardSuite: Suite = {
       fs.writeFileSync(h.run.clipboardToSandboxFile, JSON.stringify(wrap('y')), 'utf8');
       await h.bridge.take();
       t.equal(h.helper.writes, [], 'toSandbox false does not set the clipboard');
-      t.check(!fs.existsSync(h.run.clipboardToSandboxFile), 'and drops the file');
+      t.check(fs.existsSync(h.run.clipboardToSandboxFile), 'and leaves the file alone');
       h.bridge.stop();
     }
     {
@@ -844,10 +844,7 @@ export const clipboardSuite: Suite = {
     {
       // Found against the real helpers: a "set" holding a NUL was put on the clipboard (the TS side never sends one).
       // Running it would write the clipboard, so the sources are checked for the refusal.
-      const sources = [
-        path.join(t.packageRoot, 'sandbox', 'csharp', 'ClipboardBridge.cs'),
-        path.join(t.packageRoot, 'native', 'csharp', 'HostTools', 'HostClipboard.cs'),
-      ];
+      const sources = [path.join(t.packageRoot, 'sandbox', 'csharp', 'ClipboardText.cs')];
       for (const file of sources) {
         t.check(
           /text\.IndexOf\(\(char\)0\) >= 0/.test(fs.readFileSync(file, 'utf8')),

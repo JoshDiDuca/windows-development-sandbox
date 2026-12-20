@@ -74,9 +74,9 @@ export class GuestClipboardBridge {
   async take(): Promise<boolean> {
     // Without a helper the file stays where it is (the PC's text is not thrown away while the helper restarts).
     const helper = this.helper;
-    if (!helper) return false;
+    if (!helper || !this.o.toSandbox) return false;
     const taken = await takeClipboardFileAsync(this.o.run.clipboardToSandboxFile);
-    if (!taken || taken.kind !== 'text' || !this.o.toSandbox) return false;
+    if (!taken || taken.kind !== 'text') return false;
     const ok = await helper.write(taken.text);
     if (!ok) {
       this.setFailures++;

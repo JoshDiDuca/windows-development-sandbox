@@ -18,6 +18,8 @@ const ID_LIMIT = 4_000_000_000;
 let helperExe: string | null = null;
 /** True while the helper is being compiled. */
 let building = false;
+/** True once a build failed: a null open() is then a real failure, not a wait. */
+let buildFailed = false;
 
 /** Compiles the helper in the background and remembers where it is. */
 function buildHelper(): Promise<string | null> {
@@ -28,10 +30,12 @@ function buildHelper(): Promise<string | null> {
   return ensureCompiledAsync('clipboardbridge').then(
     (exe) => {
       done();
+      buildFailed = false;
       return (helperExe = exe);
     },
     (e: unknown) => {
       done();
+      buildFailed = true;
       warn('Clipboard: the helper could not be built: ' + errMsg(e).slice(0, 300));
       return null;
     },
@@ -40,7 +44,7 @@ function buildHelper(): Promise<string | null> {
 
 function openHelper(): GuestClipboardHelper | null {
   if (!helperExe) {
-    void buildHelper();
+    if (!building) void buildHelper();
     return null;
   }
   try {
@@ -141,7 +145,7 @@ export async function startClipboardBridge(): Promise<void> {
     toPc: settings.toPc,
     toSandbox: settings.toSandbox,
     open: openHelper,
-    building: () => building,
+    building: () => building && !buildFailed,
     log: warn,
   }).start();
 }

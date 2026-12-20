@@ -41,9 +41,11 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
   compile SandboxTools and HostTools. They never sleep for a fixed time: they poll until the condition holds, with long
   deadlines, and print the viewer's screen and the daemon log when a check fails. Keep it that way: a flaky test is a
   bug in the test or the product. Under heavy load they can still flake, so run once more before calling a failure real.
-- The `layout` suite checks the compiled imports: guest code reaches only the portable core, nothing imports an entry
-  point, there are no import cycles, and the pure guest files that host code and tests may load never pull in the guest
-  runtime's side effects. It also checks that the commands in `dist/bin` are bundled.
+- The `layout` suite checks the compiled imports: guest code reaches only the portable core (`PORTABLE_CORE`), host,
+  cli, core, sync and shared import no guest file, no test loads the guest runtime (`guest/runtime/session.js` and
+  `log.js` read session.json and create the log folder on import), the pure guest files tests rely on (`PURE_GUEST`)
+  stay that way, nothing imports an entry point, and there are no import cycles. It also checks that the commands in
+  `dist/bin` are bundled. A new guest file that host-side tests import goes in `PURE_GUEST`.
 - The `menu-perf` suite keeps the menu quick: no key or draw runs a program, the first screen does not wait for the
   process list, a key is drawn at once, Esc is not held back, and an idle menu writes nothing.
 - Slowest suites: `host-sim` (every command as its own Node process, two at a time), then the live ones.
@@ -58,6 +60,78 @@ or tick: the process list is fetched in the background, and only when it may hav
 
 CI builds on Node 22 and on the official Node 22.0.0 zip (so dependencies must not need anything newer), and runs the
 self-test as information only. Releases and `npm run publish:npm` run no tests.
+
+## Code layout
+
+Feature folders, each with an `index.ts` barrel (re-exports only). Other folders import the barrel; inside a folder,
+import siblings directly, never your own barrel. Guest code imports files directly, except the `guest/toolchains`,
+`guest/databases` and `guest/apps` barrels.
+
+| Folder | What lives there |
+| --- | --- |
+| `src/app/` | The shared core (no printing, terminal or DOM). `kernel/` (pure: `define.ts` operations, queries and views, `view.ts` the Page model, `fields.ts` zod to Fields, `io.ts` questions, `errors.ts`, `rpc.ts`), `features/<area>/` (`*.def.ts` pure definitions and view builders, `*.run.ts` the work over services and `io`), `features/defs.ts` (pure registry, the web's `NAV`), `registry.ts` (implementations, `createRpcHost`), `context.ts` (`implement`). See [shared-core.md](design/shared-core.md). |
+| `src/cli/` | The only code that prints. `manifest.ts` defines every hand-written command, argument and option once (zod) and adds the shared core's commands from their CLI hints; `args.ts` builds commander from it; `index.ts` dispatches through `operations/` or `commands/registry.ts` (`HANDLERS`). `output/` (colours, progress, tables), `tui/` (screen toolkit), `menu/` (`render-view.ts` and `io-menu.ts` draw and run the shared core's views), `services/` (data for commands and menu, no printing), `commands/` by feature. `commands/projects/here.ts` is the one way to find the project a folder is in (`locateHere`, `joinHere`). |
+| `src/core/` | Pure or host-side basics: `schema/` (zod by area: `XxxSchema` constants, `Xxx` types; `schemas/*.json` are generated), `config/` (`DEFAULTS`, loader), `local-config/` (`.sandbox-config.json`: overrides, trust, policy), `run/` (`resolveRun`), `detect/` (project detection), `util/` (`fail`, fs, paths, jsonc, process). |
+| `src/shared/` | Host and guest: `channel/` (message schemas, `RunDir`, the one-shot secrets file), `io/` (`JsonFile`, atomic writes, `safeRemove`), `download/` (`Downloader`, checksums, GitHub page fallback), `pty/`, `paths/` (guest paths, project ids), `concurrency/` (the net, heavy and installer pools), `network/`, `apps/`, `web/`, `scripts.ts`, `system.ts` (`SYSTEM.*`). |
+| `src/host/` | On the PC: `launch/` (`generateSandbox`, .wsb, mappings), `channel/` (`SandboxChannel`), `projects/`, `guard/` (`RepoGuard`), `profile/`, `sandbox/`, `life/` (stop events, `SessionLedger`), `install/` and `update/`, `secrets/` (`SecretStore`, the one-shot secrets files), `vpn/`, `sharing/`, `migrate/`, `storage/`, `tools/`, `native.ts`. |
+| `src/sync/` | History and claude-mem sync, the background `Watcher`. |
+| `src/guest/` | In the sandbox, bundled by esbuild from `entries/` into `dist/runtime/*.js`: `boot/` (the boot task graph), `daemon/` (sessions, provisioning, idle shutdown), `sessions/` (ptyhost, viewer), `agents/`, `toolchains/` (steps from `plan.ts`), `databases/` (`sbx-db`), `apps/`, `setup/`, `git/`, `network/`, `audit/`, `vpn/`. |
+| `sandbox/` | Copied into every launch folder: `boot/` (`logon.cmd` -> `trust.cmd` -> `bootstrap.ps1` -> `runtime\main.js`), `scripts/` (verb-noun `.ps1`), `csharp/` (csc helpers such as `PtyHost.cs` and `GitShim.cs`, and Add-Type files). |
+| `native/` | Shipped, runs on the PC: `csharp/HostTools/` (built on first use into `<storage>\bin`), other `csharp/` helpers, `scripts/` (PowerShell fallbacks and helpers). |
+| `web/` | The web UI (React, Mantine, TanStack Query, xterm.js), bundled into `dist/web` by `scripts/bundle-web.mjs`: `src/rpc/`, `src/render/` (Page and Fields as Mantine), `src/shell/`, `src/pages/`. Imports only `src/shared/web`, `src/app/kernel` and `src/app/features/defs`. See [web-ui-standard.md](design/web-ui-standard.md). |
+| `scripts/` | `install.ps1` (the `irm \| iex` installer, PowerShell 5.1, keeps its inline C#), bundling, schemas, publishing. |
+| `src/selftest/` | `npm test`: one suite per area (`<area>.test.ts`), helpers in `support/`. Live tests need Windows (csc and ConPTY). |
+
+## Coding standard
+
+- Classes for state with behaviour or a lifecycle (a store file, a channel, a scheduler, a screen); pure helpers stay
+  module functions. Composition; inheritance only for abstract bases with template methods. Constructor parameters
+  `private readonly`; no `public` keyword; alternate constructors are static factories.
+- Exported module functions are `function` declarations with explicit return types; arrows for callbacks.
+- `interface` for object shapes, `type` for unions, `readonly` on data and inputs, constant tables `as const` /
+  `satisfies`. No `enum` or `namespace`.
+- zod for every shape read from disk (`JsonFile` or `readValid`). No lodash in guest, shared, web or pure shared-core
+  code (`kernel/`, `*.def.ts`).
+- Errors the user can act on: `fail(message, fix)`. An empty `catch` says why in a comment. Messages are short, plain
+  English, no jargon.
+- Prettier, 120 columns. Comments: a short file header, one-line `/** */` where a name is not enough, no banners.
+  `node:` prefix for built-ins, `import type` for types.
+- C# 5: Allman braces, P/Invoke in a nested `NativeMethods` class with `SetLastError`, failures as `Win32Exception`,
+  named constants, handles closed in `finally`; no interpolation, `?.`, `nameof` or expression bodies.
+- PowerShell: `#Requires -Version 5.1`, `param()`, approved verbs, CRLF.
+
+## Recipes
+
+- **Boot actions are tasks** in `src/guest/boot/graph.ts` (id, stage, `after`, critical or soft, which shared boot
+  state it writes and reads), run in parallel by `boot/runner.ts` ([parallel-boot.md](design/parallel-boot.md)).
+  Take the pools from `shared/concurrency` (net 3, heavy 2, installer 1) at the leaf, one at a time: a nested pool
+  throws. Boot code that waits uses async calls (`execAsync`, `runScriptAsync`): a sync call stalls every task.
+- **New setting or command:** `core/schema/` or `cli/manifest.ts` first (flags, menu and JSON Schema follow), then
+  `DEFAULTS` and `config.example.json`, then the docs.
+- **New toolchain:** a module under `guest/toolchains/languages/`, a step in `toolchains/plan.ts`, schema, `DEFAULTS`
+  and `config.example.json`, markers in `toolchains/catalogue.ts` and `core/detect` for `auto`, docs. Long work uses
+  `execAsync` and async downloads so parallel steps keep going. Read the project through `projectWorkspace()`; with
+  `duringSession()`, never change machine-wide state that running sessions use.
+- **Several projects in one sandbox:** the launch folder is the primary workspace. A project's guest path never
+  depends on which project started the sandbox (git worktrees store absolute paths): inside a root it is
+  `C:\Projects\<root>\<name>`, otherwise `C:\Workspace\<name>`, decided in `shared/paths/projects.ts`. Take the project
+  from `ProjectSpec` or the registry, never assume one workspace.
+- **Databases on demand:** `sbx-db` (`guest/entries/db.ts`, `guest/databases/sbx-db.ts`) reads `session.json`:
+  `databases` are this project's plans, `databaseCatalog` what it may start later. `--database <name>` adds plans at
+  launch.
+
+## Traps handled in code
+
+Keep these the way they are:
+
+- Postgres starts through `pg_ctl` (postgres.exe refuses to run as admin). Volta shims are copies of `volta-shim.exe`.
+  pnpm runs hoisted (mapped folders refuse links) and Bun's cache is on local disk. Downloads fall back to the GitHub
+  page when the API rate limit hits. nvm's TEMP is on the data disk (it unpacks to TEMP and moves, which fails onto a
+  mapped folder). `.gitattributes` fixes line endings.
+- Under an all-users install, `Set-Acl` on a storage folder re-propagates over the whole subtree (minutes): change only
+  what differs and write a folder's own DACL without walking it (`native/csharp/FolderSecurity.cs`).
+- In `ci.yml` and `release.yml` a `pwsh` step ends with the exit code of its last native command: end with `exit 0`
+  after commands that may fail on purpose (`git rev-parse`, `npm view` ...).
 
 ## Working on it with an agent
 

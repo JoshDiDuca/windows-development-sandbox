@@ -249,7 +249,9 @@ a GitHub Release with:
 - `install.ps1`
 
 CI also publishes to GitHub Packages and to [npm](https://www.npmjs.com/package/windows-development-sandbox).
-`npm run release:patch` bumps, tags and pushes in one go.
+`npm run release:patch` bumps, tags and pushes in one go. Besides `package.json` and `package-lock.json` it also sets
+the three `AssemblyInfo.cs` files and turns the `## Unreleased` heading in `CHANGELOG.md` into `## <version> (<date>)`
+(`scripts/sync-version.mjs`, run by npm's `version` step).
 
 ### npm
 

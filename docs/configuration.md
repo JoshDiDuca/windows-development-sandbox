@@ -226,7 +226,7 @@ the point), and so can anything it runs.
 **Claude environment.** Agents > Claude > Environment… (menu and web) lists the variables of Claude Code worth
 setting, in groups (subagents, models, limits, behaviour, privacy, network, providers) with plain labels. Numbers are
 checked, flags are on or off, and an empty value removes the variable. "Subagents at once"
-(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`; empty means Claude's own limit: at least 20, set by Anthropic for your plan) is also on the Agents page. Secrets are never shown
+(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`; 10 unless you set it: the sandbox default, because Claude's own limit is at least 20, set by Anthropic for your plan, and hits rate limits; type `default` for Claude's own limit) is also on the Agents page. Secrets are never shown
 again once saved; an API key must be one from the Claude Console (any prefix, no spaces, 20 characters or more). "Your own variables" holds
 any other name. On the command line: `sandbox config set harnesses.claude.environment.NAME value`.
 

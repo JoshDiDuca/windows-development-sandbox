@@ -43,7 +43,12 @@ const group = (g: EnvGroup, kind: 'flag' | 'number' | 'text', rows: readonly Row
  * no maximum.
  */
 export const MAX_SUBAGENTS_VAR = 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS';
-export const MAX_SUBAGENTS_DEFAULT = 'at least 20, set by Anthropic for your plan';
+export const MAX_SUBAGENTS_DEFAULT =
+  "10 (sandbox default; Claude's own limit is at least 20 and set by Anthropic for your plan)";
+/** The sandbox's own value while you set none. */
+export const MAX_SUBAGENTS_SANDBOX = '10';
+/** The value that means "Claude's own limit": the sandbox then sets nothing. */
+export const OWN_LIMIT = 'default';
 
 export const CLAUDE_ENV: readonly EnvVarSpec[] = [
   ...group('Subagents', 'number', [
@@ -316,6 +321,7 @@ export function envValue(
   const value = raw === null ? '' : raw.trim();
   if (value === '') return { save: null };
   if (!spec) return { save: value };
+  if (spec.name === MAX_SUBAGENTS_VAR && value.toLowerCase() === OWN_LIMIT) return { save: OWN_LIMIT };
   if (spec.kind === 'flag') {
     const word = value.toLowerCase();
     if (['1', 'true', 'on', 'yes'].includes(word)) return { save: '1' };

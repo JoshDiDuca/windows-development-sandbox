@@ -309,3 +309,10 @@ export function defaultOpenCodeSnapshotsOff(text: string): string {
     modify(text, ['snapshots'], false, { formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' } }),
   );
 }
+
+/** The environment an agent starts with: the variable that says "Claude's own limit" is left out, not passed. Pure. */
+export function agentEnvironment(environment: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(environment).filter(([k, v]) => !(k === 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS' && v === 'default')),
+  );
+}

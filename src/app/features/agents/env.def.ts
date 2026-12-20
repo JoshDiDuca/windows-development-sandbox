@@ -2,7 +2,7 @@
 // names grouped with plain words, flags that switch on and off, numbers that are checked. Any agent also has "your own
 // variables". The values are the agent's `environment` in your settings; secrets are never sent to a screen. Pure.
 import { z } from 'zod';
-import { ENV_GROUPS, ENV_NAME, MAX_SUBAGENTS_DEFAULT, MAX_SUBAGENTS_VAR } from './claude-env.def.js';
+import { ENV_GROUPS, ENV_NAME, MAX_SUBAGENTS_DEFAULT, MAX_SUBAGENTS_VAR, OWN_LIMIT } from './claude-env.def.js';
 import {
   action,
   defineOperation,
@@ -222,8 +222,16 @@ export const agentEnvView = defineView({
 
 /** The "Subagents at once" row of the Agents page: its value in words. Pure. */
 export function subagentsText(n: number | null): string {
-  return n === null ? "Claude's own limit (" + MAX_SUBAGENTS_DEFAULT + ')' : String(n);
+  if (n === 0) return "Claude's own limit (at least 20, set by Anthropic for your plan)";
+  return n === null ? MAX_SUBAGENTS_DEFAULT : String(n);
 }
 
 /** Which catalogue row says how many subagents run at once. */
 export const SUBAGENTS_VAR = MAX_SUBAGENTS_VAR;
+
+/** The Agents page value of the variable: its number, 0 for "Claude's own limit", null while you set none. */
+export function subagentsValue(raw: string | undefined): number | null {
+  if (raw === OWN_LIMIT) return 0;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}

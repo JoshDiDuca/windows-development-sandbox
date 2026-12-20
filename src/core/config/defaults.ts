@@ -208,7 +208,7 @@ export const DEFAULTS: Config = {
       npmPackage: '@anthropic-ai/claude-code@latest',
       npmBin: 'claude',
       arguments: [],
-      environment: { DISABLE_AUTOUPDATER: '1' },
+      environment: { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '10' },
       home: { env: { CLAUDE_CONFIG_DIR: 'claude' }, loginFiles: ['.credentials.json'], hostDir: '~/.claude' },
       resumeArguments: ['--continue'],
       resumeOneArguments: ['--resume', '{id}'],

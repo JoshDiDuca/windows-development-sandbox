@@ -414,7 +414,8 @@
       "npmBin": "claude",
       "arguments": [],
       "environment": {
-        "DISABLE_AUTOUPDATER": "1"
+        "DISABLE_AUTOUPDATER": "1",
+        "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "10"
       },
       "home": {
         "env": {

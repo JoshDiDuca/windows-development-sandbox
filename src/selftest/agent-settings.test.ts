@@ -10,6 +10,7 @@ import { agentArguments, agentShims, codexArguments, codexConfigOwned, shimText 
 import { ANTHROPIC_KEY_PATTERN, anthropicKeyProblem } from '../shared/accounts/index.js';
 import { CLAUDE_ENV, ENV_GROUPS } from '../app/features/agents/claude-env.def.js';
 import type { AppContext } from '../app/context.js';
+import { agentEnvironment } from '../guest/agents/agent-files.js';
 import type { Suite } from './support/suite.js';
 
 const CODEX = DEFAULTS.codex;
@@ -229,7 +230,20 @@ export const agentSettingsSuite: Suite = {
     await t.throws(() => set('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', '0'), 'Use a number', 'zero is refused');
     await set('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', null);
     row = (await read()).rows.find((r) => r.name === 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS');
-    t.check(row?.set === false, 'an empty value removes it');
+    t.check(row?.set === true && row.value === '10', 'an empty value removes yours: the sandbox default 10 shows');
+    await set('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', 'default');
+    row = (await read()).rows.find((r) => r.name === 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS');
+    t.check(row?.value === 'default', "default is saved: Claude's own limit");
+    t.equal(
+      [
+        agentEnvironment({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: 'default', A: '1' }),
+        agentEnvironment({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '10' }),
+        agentEnvironment({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4' }),
+      ],
+      [{ A: '1' }, { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '10' }, { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4' }],
+      "the guest passes your number or the sandbox 10, and nothing for Claude's own limit",
+    );
+    await set('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', null);
     await t.throws(
       () => set('ANTHROPIC_API_KEY', 'sk-ant-usr1-x'),
       'API key',

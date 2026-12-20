@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **The last sandbox's ending is explained:** closed on this PC, PC restarted, hung, or crashed (with the dump or report kept), and crash evidence survives the wipe.
 - **Build outputs stay off the share.** Rust `targetDir: "auto"` is always the sandbox disk; MSBuild `obj\` goes to `C:\nvm\msbuild`; the daemon deletes the oldest local build folders when C: has under 8 GB free; the guest no longer trims the PC's own Unreal cache (`"pc"` mode).
 - **Cargo uses every processor:** no `jobs` default, `linkSlots: "auto"` gates nothing with lld, and an old `[build] jobs` / `incremental = false` is removed from config.toml once (backup `config.toml.before-parity`).
 

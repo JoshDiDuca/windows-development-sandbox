@@ -19,6 +19,15 @@ const LOG_NAME = /^(guest|daemon|bootstrap)-.*\.log$/;
 const FIRST_READ_BYTES = 64 * 1024;
 const MAX_CHUNK_BYTES = 4 * 1024 * 1024;
 
+/**
+ * Where reading a log of `size` bytes starts: the end of it for a first read (`from` 0), the start when the log is
+ * shorter than `from` (it was cut or replaced since the last read), else `from`.
+ */
+export function readStart(size: number, from: number, firstBytes: number = FIRST_READ_BYTES): number {
+  if (from === 0) return Math.max(0, size - firstBytes);
+  return from > size ? 0 : from;
+}
+
 export class LogsService {
   constructor(private readonly ctx: Pick<Context, 'dataPath'>) {}
 
@@ -76,12 +85,15 @@ export class LogsService {
    */
   read(file: string, from: number): { text: string; next: number } | null {
     const size = fs.statSync(file).size;
-    const start = from === 0 ? Math.max(0, size - FIRST_READ_BYTES) : from;
+    const start = readStart(size, from);
     if (size <= start) return null;
-    const fd = fs.openSync(file, 'r');
     const buffer = Buffer.alloc(Math.min(size - start, MAX_CHUNK_BYTES));
-    fs.readSync(fd, buffer, 0, buffer.length, start);
-    fs.closeSync(fd);
+    const fd = fs.openSync(file, 'r');
+    try {
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+    } finally {
+      fs.closeSync(fd);
+    }
     return { text: safeText(buffer.toString('utf8')), next: start + buffer.length };
   }
 }

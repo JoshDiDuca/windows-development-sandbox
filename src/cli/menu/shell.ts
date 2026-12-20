@@ -3,7 +3,7 @@
 // the list or in the navigation: Left or Esc in the list goes to the navigation, Right or Enter comes back. A page that
 // needs the terminal (attach, a log, a start) ends the shell with what to run; the menu comes back afterwards.
 import type { App, Category, FrameParts, Key, KeyHint, NavState, Screen, Size, Step } from '../tui/index.js';
-import { Theme } from '../tui/index.js';
+import { ExitRequested, Theme } from '../tui/index.js';
 import type { Draft, DraftResult } from './settings/draft.js';
 
 /** Why the shell closed. */
@@ -195,6 +195,12 @@ export class Shell implements Screen<ShellExit> {
       Theme.muted(where) +
       (extra ? ' ' + extra : '')
     );
+  }
+
+  /** Ctrl+C: with unsaved changes it asks first (a second Ctrl+C in that dialog leaves); otherwise it leaves. */
+  interrupt(): Promise<Step<ShellExit>> {
+    if (this.draft.count() === 0) throw new ExitRequested();
+    return this.leave();
   }
 
   async handle(key: Key): Promise<Step<ShellExit>> {

@@ -121,10 +121,11 @@ export class TextScreen implements Screen<string | undefined> {
       set([], 0);
       return;
     }
-    if (key.text) {
+    const typed = key.pasted ?? key.text;
+    if (typed) {
       const accept = this.o.accept;
       // Line breaks and the bracketed-paste markers a terminal wraps around pasted text are not part of the text.
-      const add = [...key.text.replace(/\x1b?\[20[01]~/g, '').replace(/[\r\n]/g, '')].filter(
+      const add = [...typed.replace(/\x1b?\[20[01]~/g, '').replace(/[\r\n]/g, '')].filter(
         (c) => !accept || accept.test(c),
       );
       if (!add.length) return;

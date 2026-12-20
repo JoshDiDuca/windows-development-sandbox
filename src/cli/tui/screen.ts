@@ -11,4 +11,9 @@ export type Step<T> = { done: T } | undefined | void;
 export interface Screen<T> {
   render(size: Size): FrameParts;
   handle(key: Key): Step<T> | Promise<Step<T>>;
+  /**
+   * Ctrl+C while this screen is shown: undefined keeps it open, `{ done }` ends it, a throw leaves (the default when
+   * absent).
+   */
+  interrupt?(): Step<T> | Promise<Step<T>>;
 }

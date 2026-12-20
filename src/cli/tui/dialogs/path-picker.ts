@@ -319,8 +319,8 @@ export class PathPickerScreen implements Screen<string | undefined> {
     } else if (key.name === 'delete')
       this.edit(this.input.slice(0, this.cursor) + this.input.slice(this.cursor + 1), this.cursor);
     else if (key.ctrl && key.name === 'u') this.edit('', 0);
-    else if (key.text) {
-      const add = key.text.replace(/[\r\n]/g, '').replace(/\//g, '\\');
+    else if (key.pasted ?? key.text) {
+      const add = (key.pasted ?? key.text).replace(/[\r\n]/g, '').replace(/\//g, '\\');
       this.edit(this.input.slice(0, this.cursor) + add + this.input.slice(this.cursor), this.cursor + add.length);
     }
     return;

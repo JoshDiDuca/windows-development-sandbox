@@ -1,6 +1,7 @@
 // The menu's pure parts: the navigation on the left and the key bar at every width, the shell's keys, the dialog
 // box, the Draft of unsaved changes, and the sections' lists. With MENU_SCREENS_OUT set it also writes every screen as
 // text there, for review.
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { CATEGORIES, ConfigFile, SETTINGS_ELSEWHERE } from '../app/features/settings/index.js';
 import { sessionsPage, type SessionRow } from '../app/features/sessions/index.js';
@@ -13,6 +14,7 @@ import { APP_GROUPS, appRows, REQUEST_APP, requestAppUrl } from '../app/features
 import { appsCategories, appsItems, stageTicks } from '../cli/menu/pages/apps-page.js';
 import { readMenuView, saveMenuView } from '../cli/menu/memory.js';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { argPathKind, optionLabel, optionPathKind, plainDescription } from '../cli/menu/command-fields.js';
 import { CommandForm } from '../cli/menu/command-form.js';
 import { COMMANDS, commandSpec } from '../cli/manifest.js';
@@ -39,15 +41,21 @@ import { DEFAULTS } from '../core/config/index.js';
 import { HarnessSchema } from '../core/schema/index.js';
 import { profileLinkPairs } from '../shared/paths/index.js';
 import { AccountsService, parseDatabaseList } from '../cli/services/index.js';
+import { LogsService, readStart } from '../cli/services/logs-service.js';
 import {
   App,
+  ConfirmScreen,
   dialogBox,
+  ExitRequested,
+  MessageScreen,
   Frame,
   KeyBar,
   ListScreen,
   overlayBox,
   SideNav,
+  Terminal,
   Text,
+  TextScreen,
   type Category,
   type FrameParts,
   type Key,
@@ -1138,6 +1146,133 @@ export const menuSuite: Suite = {
         serviceRows.some((l) => l.includes('Perplexity API')) &&
         !serviceRows.some((l) => l.includes('Perplexity API key')),
       'the service pages read short at 80 and 120 columns: short names, a few facts, no cut words, no command hints',
+    );
+    t.section('terminal, paste, interrupt, notices and logs');
+    const plain = (name: string, text = ''): Key => ({ name, text, ctrl: false, meta: false, shift: false });
+    const fakeTerminal = (columns = 80, rows = 24): { terminal: Terminal; stdin: PassThrough; written: string[] } => {
+      const stdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        setRawMode: () => stdin,
+      }) as unknown as PassThrough & NodeJS.ReadStream;
+      const written: string[] = [];
+      const stdout = Object.assign(new EventEmitter(), {
+        isTTY: true,
+        columns,
+        rows,
+        write: (chunk: string): boolean => written.push(chunk) > 0,
+      }) as unknown as NodeJS.WriteStream;
+      return { terminal: new Terminal(stdin, stdout), stdin, written };
+    };
+    const hups = process.listenerCount('SIGHUP');
+    const rig = fakeTerminal();
+    rig.terminal.start();
+    const during = process.listenerCount('SIGHUP');
+    const startCodes = rig.written.join('');
+    rig.terminal.stop();
+    t.check(
+      during === hups + 1 &&
+        process.listenerCount('SIGHUP') === hups &&
+        startCodes.includes('\x1b[?2004h') &&
+        rig.written.join('').includes('\x1b[?2004l\x1b[?1049l'),
+      'terminal: start listens for the closing signals and turns paste on; stop removes them and gives the screen back',
+    );
+    const pasteRig = fakeTerminal();
+    pasteRig.terminal.start();
+    for (const [str, k] of [
+      ['', { name: 'paste-start' }],
+      ['a', { name: 'a' }],
+      ['\r', { name: 'return' }],
+      ['b', { name: 'b' }],
+      ['', { name: 'paste-end' }],
+    ] as const) {
+      pasteRig.stdin.emit('keypress', str, k);
+    }
+    const pastedKey = await pasteRig.terminal.key();
+    pasteRig.terminal.stop();
+    t.check(
+      pastedKey.pasted === 'a\nb' && pastedKey.text === '' && pastedKey.name === 'paste',
+      'terminal: a bracketed paste arrives as one key with the whole text and no shortcut text',
+    );
+    const field = new TextScreen({ path: ['T'], label: 'Name' });
+    const pastedStep = field.handle({ ...pastedKey });
+    t.equal(
+      [pastedStep, field.handle(plain('return'))],
+      [undefined, { done: 'ab' }],
+      'text field: a paste is inserted (line breaks dropped) and never submits',
+    );
+    const small = fakeTerminal(30, 10);
+    small.terminal.render(['Settings', 'row']);
+    t.check(
+      small.written.length === 1 &&
+        small.written[0].includes('Window too small') &&
+        !small.written[0].includes('Settings'),
+      'terminal: a window under 40 x 12 shows one "too small" line instead of the menu',
+    );
+    const lineFeed = fakeTerminal();
+    lineFeed.terminal.start();
+    lineFeed.stdin.emit('keypress', '\n', { name: 'enter' });
+    t.equal((await lineFeed.terminal.key()).name, 'return', 'terminal: a line feed counts as Enter');
+    lineFeed.stdin.emit('keypress', 'x', { name: 'x' });
+    lineFeed.terminal.drainKeys();
+    t.check(!lineFeed.terminal.hasKeys, 'terminal: keys typed ahead can be dropped');
+    lineFeed.terminal.stop();
+    const danger = new ConfirmScreen({ path: [], question: 'q', danger: true });
+    t.equal(
+      [danger.handle(plain('return')), new ConfirmScreen({ path: [], question: 'q' }).handle(plain('return'))],
+      [{ done: false }, { done: true }],
+      'confirm: a dangerous question starts on No; a plain one on Yes',
+    );
+    const interruptible = fakeTerminal();
+    const kept = new App(interruptible.terminal);
+    const interruptedScreen = {
+      render: () => ({ path: [], body: [], keys: [] }),
+      handle: () => undefined,
+      interrupt: () => ({ done: 'kept' }),
+    };
+    const shown = kept.show(interruptedScreen);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    interruptible.stdin.emit('keypress', '\x03', { name: 'c', ctrl: true });
+    t.equal(await shown, 'kept', 'app: Ctrl+C on a screen with interrupt() ends it with that answer');
+    const plainRig = fakeTerminal();
+    const shownPlain = new App(plainRig.terminal).show({
+      render: () => ({ path: [], body: [], keys: [] }),
+      handle: () => undefined,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    plainRig.stdin.emit('keypress', '\x03', { name: 'c', ctrl: true });
+    t.check(
+      (await shownPlain.then(
+        () => undefined,
+        (e: unknown) => e,
+      )) instanceof ExitRequested,
+      'app: Ctrl+C on a screen without interrupt() leaves the menu',
+    );
+    const wrapped = new MessageScreen({ path: [], title: 'T', lines: ['word '.repeat(60).trim()] }).render({
+      width: 60,
+      height: 20,
+    });
+    t.check(wrapped.body.length > 4, 'message: a long plain line wraps instead of being cut');
+    const sticky = new ListScreen<string>({ path: ['T'], items: [{ value: 'a', label: 'A' }], stickyNotice: 'x' });
+    const before = sticky.render({ width: 80, height: 20 }).notice;
+    sticky.handle(plain('down'));
+    t.equal(
+      [before, sticky.render({ width: 80, height: 20 }).notice],
+      ['x', 'x'],
+      'list: a sticky notice shows until something replaces it, also after a key',
+    );
+    t.equal(
+      [readStart(100, 200), readStart(100, 0, 40), readStart(100, 30), readStart(10, 0)],
+      [0, 60, 30, 0],
+      'logs: reading starts at the end on a first read, from the offset, and from 0 when the log was cut',
+    );
+    const logFolder = path.join(t.temp, 'logs-read');
+    fs.mkdirSync(logFolder, { recursive: true });
+    const logFile = path.join(logFolder, 'guest-x.log');
+    fs.writeFileSync(logFile, 'x'.repeat(100));
+    const chunk = new LogsService({ dataPath: logFolder }).read(logFile, 200);
+    t.check(
+      chunk?.text.length === 100 && chunk.next === 100,
+      'logs: a log shorter than the offset is read from its start',
     );
     const out = process.env.MENU_SCREENS_OUT;
     if (out) fs.writeFileSync(out, screens, 'utf8');

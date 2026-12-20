@@ -69,6 +69,8 @@ export interface ListOptions<T> {
   /** Extra keys; a function picks them by the open category. */
   actions?: ListAction<T>[] | ((category: string | undefined) => ListAction<T>[]);
   notice?: string;
+  /** Shown whenever no other notice is: a problem that lasts, like a page that could not load. */
+  stickyNotice?: string;
   empty?: string;
   tabs?: { items: Tab[]; active: number };
   /** What Esc does, for the footer ("back", "quit"). */

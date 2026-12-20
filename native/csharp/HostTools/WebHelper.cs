@@ -1,28 +1,16 @@
-// Windows sign-in for the web UI (docs/design/remote-access.md). C# 5.
-//   web-helper --pipe NAME --server-pid N   long-running, for the owner's web server: serves the pipe NAME (one client
-//       at a time) and asks Windows who connected (the client's token: user SID, integrity, AppContainer), writing
-//       "door\t<n>\t<sid>\t<integrity>\t<appcontainer 0|1>\t<DOMAIN\user>" to stdout and writing the server's answer
-//       ("answer\t<n>\t<text>" on stdin) back down the pipe. Requests on stdin, one per line, tab-separated:
+// Which Windows account is at the other end of a loopback connection, for the web UI (docs/design/remote-access.md). C# 5.
+//   web-helper --server-pid N   long-running, for the owner's web server. Requests on stdin, one per line, tab-separated:
 //         peer <id> <local address> <local port> <remote address> <remote port>
 //             the Windows user of the process at the other end of that loopback TCP connection (our server's end is
 //             local): "peer\t<id>\tok\t<sid>\t<DOMAIN\user>" or "peer\t<id>\tnone\t<reason>"
-//         lookup <id> <name>   "lookup\t<id>\tok\t<sid>\t<DOMAIN\user>" or "lookup\t<id>\tnone"
 //       Ends when stdin closes.
-//   door-client --owner USER   for another user's sandbox remote: USER (a name or a SID) is the owner; connects to
-//       agent-sandbox-web-<their SID>, checks that the pipe's server runs in a session of that SID (so nobody else can
-//       squat the name), sends "hello", prints the answer line. Exit 3: the pipe is not the owner's; 4: no such pipe;
-//       5: no such user.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
-using System.IO.Pipes;
 using System.Net;
 using System.Runtime.InteropServices;
-using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
-using System.Threading;
 
 namespace AgentSandbox
 {
@@ -34,19 +22,9 @@ namespace AgentSandbox
         private const int StateEstablished = 5;
         private const int WtsUserName = 5;
         private const int WtsDomainName = 7;
-        private const int TokenIntegrityLevel = 25;
-        private const int TokenIsAppContainer = 29;
-        private const int AnswerTimeoutMs = 10000;
         private const int MaxLine = 512;
-        public const int NotOwner = 3;
-        public const int NoPipe = 4;
-        public const int NoUser = 5;
-        public const string PipePrefix = "agent-sandbox-web-";
 
         private static readonly object StdoutLock = new object();
-        private static readonly object AnswerLock = new object();
-        private static string pendingAnswer;
-        private static int pendingNumber;
 
         private static class NativeMethods
         {
@@ -61,18 +39,6 @@ namespace AgentSandbox
 
             [DllImport("wtsapi32.dll")]
             public static extern void WTSFreeMemory(IntPtr memory);
-
-            [DllImport("advapi32.dll", SetLastError = true)]
-            public static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int returned);
-
-            [DllImport("advapi32.dll", SetLastError = true)]
-            public static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
-
-            [DllImport("advapi32.dll", SetLastError = true)]
-            public static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
-
-            [DllImport("kernel32.dll", SetLastError = true)]
-            public static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);
         }
 
         private static void Emit(string line)
@@ -97,16 +63,9 @@ namespace AgentSandbox
             return b.ToString();
         }
 
-        /// <summary>Serves the pipe and answers requests until stdin closes.</summary>
-        public static int Serve(string pipeName, int serverPid)
+        /// <summary>Answers peer requests until stdin closes.</summary>
+        public static int Serve(int serverPid)
         {
-            // An empty name: no Windows sign-in, only the peer checks and lookups.
-            if (pipeName.Length > 0)
-            {
-                Thread door = new Thread(delegate () { DoorLoop(pipeName); });
-                door.IsBackground = true;
-                door.Start();
-            }
             string line;
             while ((line = Console.In.ReadLine()) != null)
             {
@@ -121,25 +80,6 @@ namespace AgentSandbox
                     {
                         Emit(Peer(f[1], f[2], f[3], f[4], f[5], serverPid));
                     }
-                    else if (f[0] == "lookup" && f.Length == 3)
-                    {
-                        Emit(Lookup(f[1], f[2]));
-                    }
-                    else if (f[0] == "answer" && f.Length == 3)
-                    {
-                        int n;
-                        if (int.TryParse(f[1], out n))
-                        {
-                            lock (AnswerLock)
-                            {
-                                if (n == pendingNumber)
-                                {
-                                    pendingAnswer = f[2];
-                                    Monitor.PulseAll(AnswerLock);
-                                }
-                            }
-                        }
-                    }
                 }
                 catch (Exception e)
                 {
@@ -147,138 +87,6 @@ namespace AgentSandbox
                 }
             }
             return 0;
-        }
-
-        private static PipeSecurity Security()
-        {
-            PipeSecurity security = new PipeSecurity();
-            SecurityIdentifier me = WindowsIdentity.GetCurrent().User;
-            security.AddAccessRule(new PipeAccessRule(me, PipeAccessRights.FullControl, AccessControlType.Allow));
-            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
-            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
-            return security;
-        }
-
-        private static void DoorLoop(string pipeName)
-        {
-            int number = 0;
-            while (true)
-            {
-                NamedPipeServerStream pipe;
-                try
-                {
-                    // One instance: if someone else made this name first, this fails and sign-in stays off.
-                    pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None, 1024, 1024, Security());
-                }
-                catch (Exception e)
-                {
-                    Emit("door-failed\t" + Clean(e.Message));
-                    return;
-                }
-                try
-                {
-                    pipe.WaitForConnection();
-                    number++;
-                    string sid = "";
-                    string user = "";
-                    int integrity = 0;
-                    bool container = true;
-                    pipe.RunAsClient(delegate ()
-                    {
-                        using (WindowsIdentity client = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
-                        {
-                            sid = client.User == null ? "" : client.User.Value;
-                            user = client.Name;
-                            integrity = Integrity(client.Token);
-                            container = IsAppContainer(client.Token);
-                        }
-                    });
-                    StreamReader reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, true);
-                    string hello = ReadBounded(reader);
-                    string answer = "refused\tNo answer.";
-                    if (hello == "hello")
-                    {
-                        lock (AnswerLock)
-                        {
-                            pendingNumber = number;
-                            pendingAnswer = null;
-                            Emit("door\t" + number + "\t" + sid + "\t" + integrity + "\t" + (container ? "1" : "0") + "\t" + Clean(user));
-                            Monitor.Wait(AnswerLock, AnswerTimeoutMs);
-                            if (pendingAnswer != null)
-                            {
-                                answer = pendingAnswer;
-                            }
-                            pendingNumber = 0;
-                        }
-                    }
-                    byte[] bytes = Encoding.UTF8.GetBytes(Clean(answer.Replace('\t', ' ')) + "\n");
-                    pipe.Write(bytes, 0, bytes.Length);
-                    pipe.Flush();
-                    pipe.WaitForPipeDrain();
-                }
-                catch (Exception)
-                {
-                    // A client that went away or sent nonsense: next one.
-                }
-                finally
-                {
-                    pipe.Dispose();
-                }
-            }
-        }
-
-        private static string ReadBounded(StreamReader reader)
-        {
-            StringBuilder b = new StringBuilder();
-            int c;
-            while (b.Length < MaxLine && (c = reader.Read()) >= 0 && c != '\n')
-            {
-                if (c != '\r')
-                {
-                    b.Append((char)c);
-                }
-            }
-            return b.ToString();
-        }
-
-        private static int Integrity(IntPtr token)
-        {
-            int size;
-            NativeMethods.GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out size);
-            if (size <= 0)
-            {
-                return 0;
-            }
-            IntPtr info = Marshal.AllocHGlobal(size);
-            try
-            {
-                if (!NativeMethods.GetTokenInformation(token, TokenIntegrityLevel, info, size, out size))
-                {
-                    return 0;
-                }
-                IntPtr sid = Marshal.ReadIntPtr(info);
-                int count = Marshal.ReadByte(NativeMethods.GetSidSubAuthorityCount(sid));
-                return count == 0 ? 0 : Marshal.ReadInt32(NativeMethods.GetSidSubAuthority(sid, (uint)(count - 1)));
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(info);
-            }
-        }
-
-        private static bool IsAppContainer(IntPtr token)
-        {
-            IntPtr info = Marshal.AllocHGlobal(4);
-            try
-            {
-                int returned;
-                // A token that cannot be asked counts as an AppContainer: refused.
-                return !NativeMethods.GetTokenInformation(token, TokenIsAppContainer, info, 4, out returned) || Marshal.ReadInt32(info) != 0;
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(info);
-            }
         }
 
         private struct Row
@@ -439,60 +247,6 @@ namespace AgentSandbox
             catch (IdentityNotMappedException)
             {
                 return null;
-            }
-        }
-
-        private static string Lookup(string id, string name)
-        {
-            string sid = SidOf(name);
-            if (sid == null)
-            {
-                return "lookup\t" + id + "\tnone";
-            }
-            string full = ((NTAccount)new SecurityIdentifier(sid).Translate(typeof(NTAccount))).Value;
-            return "lookup\t" + id + "\tok\t" + sid + "\t" + Clean(full);
-        }
-
-        /// <summary>The other user's side: the pipe must be served from a session of the owner; prints the answer.</summary>
-        public static int Client(string owner)
-        {
-            string ownerSid = owner.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) ? owner : SidOf(owner);
-            if (ownerSid == null)
-            {
-                return NoUser;
-            }
-            string pipeName = PipePrefix + ownerSid;
-            using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.Identification))
-            {
-                try
-                {
-                    pipe.Connect(3000);
-                }
-                catch (TimeoutException)
-                {
-                    return NoPipe;
-                }
-                catch (IOException)
-                {
-                    return NoPipe;
-                }
-                uint serverPid;
-                uint session;
-                if (!NativeMethods.GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out serverPid) || !NativeMethods.ProcessIdToSessionId(serverPid, out session))
-                {
-                    return NotOwner;
-                }
-                string account = SessionUser(session);
-                if (account == null || !string.Equals(SidOf(account), ownerSid, StringComparison.OrdinalIgnoreCase))
-                {
-                    return NotOwner;
-                }
-                byte[] hello = Encoding.UTF8.GetBytes("hello\n");
-                pipe.Write(hello, 0, hello.Length);
-                pipe.Flush();
-                StreamReader reader = new StreamReader(pipe, Encoding.UTF8);
-                Console.Out.Write(Clean(ReadBounded(reader)));
-                return 0;
             }
         }
     }

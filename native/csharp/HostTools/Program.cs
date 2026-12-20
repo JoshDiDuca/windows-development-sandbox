@@ -7,8 +7,7 @@
 //   show-window --handles a,b   shows those windows (else any sandbox window); prints how many
 //   user-path --add|--remove D  D first on, or off, your PATH; exit 3 when PATH would be too long
 //   user-path --has D  exit 0 when D is on your stored PATH, 1 when not
-//   web-helper --pipe P --server-pid N   Windows sign-in for the web UI (WebHelper.cs), until stdin closes
-//   door-client --owner USER   another user's side of that sign-in: prints the answer
+//   web-helper --server-pid N   which Windows account is at the other end of a loopback connection (WebHelper.cs), until stdin closes
 //   clipboard-bridge --max-bytes N   the sandbox window in front (fg 1/0) and this PC's clipboard text, until stdin closes
 //   minidump <file>            the exception, faulting module and stack modules of a crash dump, as JSON (MiniDump.cs)
 //   process-start --pid N      when process N started, as UTC ticks (ProcessStart.cs); empty when it is gone
@@ -118,18 +117,11 @@ static class Program
                 }
             case "web-helper":
                 int serverPid;
-                string pipeName;
-                if (!options.TryGetValue("pipe", out pipeName) || !options.TryGetValue("server-pid", out value) || !int.TryParse(value, out serverPid))
+                if (!options.TryGetValue("server-pid", out value) || !int.TryParse(value, out serverPid))
                 {
                     return Usage();
                 }
-                return AgentSandbox.WebHelper.Serve(pipeName, serverPid);
-            case "door-client":
-                if (!options.TryGetValue("owner", out value))
-                {
-                    return Usage();
-                }
-                return AgentSandbox.WebHelper.Client(value);
+                return AgentSandbox.WebHelper.Serve(serverPid);
             case "clipboard-bridge":
                 int maxBytes;
                 if (!options.TryGetValue("max-bytes", out value) || !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out maxBytes) || maxBytes < 1 || maxBytes > MaxClipboardBytes)
@@ -171,7 +163,7 @@ static class Program
 
     static int Usage()
     {
-        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --pipe P --server-pid N | door-client --owner USER | clipboard-bridge --max-bytes N | minidump <file> | process-start --pid N | protect | unprotect");
+        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-bridge --max-bytes N | minidump <file> | process-start --pid N | protect | unprotect");
         return 2;
     }
 

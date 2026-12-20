@@ -1,10 +1,9 @@
-// Who is at the other end of a web UI request when other Windows users and devices may come in
+// Who is at the other end of a web UI request when web users and devices may come in
 // (docs/design/remote-access.md). The web server asks the gate for the caller of every request and socket; the gate
-// serves the routes of remote sign-in (/api/pair on the LAN listener, /api/login/once on loopback), answers knocks on
-// the Windows sign-in pipe, runs the LAN listener, and closes sockets whose access ended. Each listener accepts a fixed
-// set of credentials: loopback the owner's token cookie and Windows sign-ins (both bound to the Windows user of the
-// connection when the helper runs), the LAN listener only device credentials.
-import crypto from 'node:crypto';
+// serves the routes of remote sign-in (/api/pair on the LAN listener, /api/login/user and /api/logout on loopback),
+// runs the LAN listener, and closes sockets whose access ended. Each listener accepts a fixed set of credentials:
+// loopback the owner's token cookie and web users' cookies (both bound to the Windows account of the connection when
+// the helper runs), the LAN listener only device credentials.
 import type http from 'node:http';
 import https from 'node:https';
 import type net from 'node:net';
@@ -13,6 +12,7 @@ import type { WebSocket } from 'ws';
 import { callerLabel, type Caller } from '../../app/kernel/index.js';
 import type { WebRemote } from '../../core/schema/web.js';
 import { safeText } from '../../core/util/index.js';
+import { normalizeUserName, PASSWORD_MAX_LENGTH } from '../../shared/web/index.js';
 import { cookieValue } from '../web/index.js';
 import type { AccessStore } from './access-store.js';
 import { networkProblem, type NetworkProfile } from './firewall.js';
@@ -26,21 +26,25 @@ import {
   type Interfaces,
   type LanAddress,
 } from './lan.js';
+import { dummyHash, verifyPassword } from './password.js';
+import { SignInLimits } from './sign-in-limits.js';
 import type { TlsStore } from './tls-store.js';
-import { knockProblem, type Knock, type WindowsAccount, type WindowsHelper } from './windows-helper.js';
+import type { UserStore } from './users-store.js';
+import type { WindowsAccount, WindowsHelper } from './windows-helper.js';
 
-export const WINDOWS_COOKIE = 'sbxwin';
+export const USER_COOKIE = 'sbxuser';
+/** The Set-Cookie that ends a web user's cookie in the browser. */
+export const USER_COOKIE_GONE = USER_COOKIE + '=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0';
 /** `__Host-`: the browser keeps it only with Secure, Path=/ and no Domain. */
 export const DEVICE_COOKIE = '__Host-sbxdev';
-/** A Windows user's one-time link is good for this long. */
-export const ONCE_LIFETIME_MS = 60_000;
 /** Wrong device codes per address per minute. */
 export const MAX_WRONG_PER_ADDRESS = 5;
 const MINUTE_MS = 60_000;
 const RECHECK_MS = 30_000;
 const DAY_S = 86_400;
 const MAX_DEVICE_NAME = 40;
-const MAX_ONCE = 32;
+/** Password hashes computed at once (each takes 32 MiB and tens of milliseconds). */
+const MAX_HASHING = 2;
 
 /** One line of the audit log about a remote action. */
 export interface RemoteAuditEntry {
@@ -81,11 +85,15 @@ export interface LanState {
 
 export interface GateOptions {
   readonly store: AccessStore;
+  /** The web users (users.json), read again when the file changes. */
+  readonly users: UserStore;
+  /** Password limits; tests pass one with their own clock. */
+  readonly limits?: SignInLimits;
   /** The remote settings as they are now (read again by the caller when the file changes). */
   readonly settings: () => WebRemote;
-  /** The owner's SID ('' when unknown: Windows sign-in stays off). */
+  /** The owner's SID ('' when unknown: the owner's cookie is not bound). */
   readonly ownerSid: string;
-  /** null: no helper here (no csc): no Windows sign-in, the owner's cookie unbound as before. */
+  /** null: no helper here (no csc): cookies are not bound to a Windows account. */
   readonly helper: WindowsHelper | null;
   readonly audit: (entry: RemoteAuditEntry) => void;
   readonly tls?: TlsStore;
@@ -93,8 +101,6 @@ export interface GateOptions {
   readonly profile?: (address: string) => Promise<NetworkProfile>;
   readonly interfaces?: () => Interfaces;
   readonly now?: () => number;
-  /** The loopback port (for the one-time link a Windows user gets). */
-  readonly port: () => number;
 }
 
 interface Tracked {
@@ -119,6 +125,11 @@ export function credentialCookie(name: string, value: string, days: number, secu
   );
 }
 
+/** A typed name as the audit log may show it. */
+function shownName(typed: string): string {
+  return typed.replace(/[^a-z0-9._-]/g, '?').slice(0, 32) || '(no name)';
+}
+
 /** A device name as shown on the PC: no escape sequences or control characters, trimmed, at most 40 characters. */
 export function deviceName(value: unknown): string {
   const text =
@@ -134,10 +145,8 @@ export function deviceName(value: unknown): string {
 
 export class RemoteGate {
   private readonly peers = new WeakMap<net.Socket, Promise<WindowsAccount | null>>();
-  private readonly once = new Map<string, { account: WindowsAccount; expires: number }>();
   private readonly wrong = new Map<string, number[]>();
   private readonly tracked = new Set<Tracked>();
-  private roles: { key: string; bySid: Promise<Map<string, WebRemote['users'][number]['role']>> } | undefined;
   private lan: { server: https.Server; bound: LanAddress; port: number; fingerprint: string; notAfter: string } | null =
     null;
   private lanProblem: string | null = null;
@@ -145,10 +154,19 @@ export class RemoteGate {
   private lanListener: (state: LanState) => void = () => undefined;
   private timer: NodeJS.Timeout | undefined;
   private readonly now: () => number;
+  private readonly limits: SignInLimits;
+  private hashing = 0;
 
   constructor(private readonly o: GateOptions) {
     this.now = o.now ?? Date.now;
-    o.helper?.onKnock((k) => this.knock(k));
+    this.limits = o.limits ?? new SignInLimits(this.now);
+    // Made now, not on the first unknown name: that one try would take twice as long and say the name does not exist.
+    void dummyHash().catch(() => undefined);
+  }
+
+  /** The web UI should not end for idleness: a phone or a web user may come back, and nobody else may take its port. */
+  keepsServer(): boolean {
+    return this.lanState().running || this.o.users.list().length > 0;
   }
 
   /** The account at the other end of this loopback connection (asked once per TCP connection). */
@@ -170,26 +188,6 @@ export class RemoteGate {
 
   private sameSid(a: string, b: string): boolean {
     return a.toUpperCase() === b.toUpperCase();
-  }
-
-  /** The role of a Windows user, by SID (names in the settings are turned into SIDs by Windows). */
-  private async roleOf(sid: string): Promise<'view' | 'control' | null> {
-    const settings = this.o.settings();
-    if (!settings.windowsSignIn || !this.o.helper) return null;
-    const key = JSON.stringify(settings.users);
-    if (this.roles?.key !== key) {
-      const helper = this.o.helper;
-      const bySid = (async () => {
-        const map = new Map<string, 'view' | 'control'>();
-        for (const u of settings.users) {
-          const account = await helper.lookup(u.name);
-          if (account && !map.has(account.sid.toUpperCase())) map.set(account.sid.toUpperCase(), u.role);
-        }
-        return map;
-      })();
-      this.roles = { key, bySid };
-    }
-    return (await this.roles.bySid).get(sid.toUpperCase()) ?? null;
   }
 
   /** The LAN listener got this socket (TLS); everything else is loopback. */
@@ -217,12 +215,25 @@ export class RemoteGate {
       const account = await this.peer(socket);
       return account && this.sameSid(account.sid, this.o.ownerSid) ? { kind: 'owner' } : null;
     }
-    const grant = this.o.store.windowsGrant(cookieValue(req.headers.cookie, WINDOWS_COOKIE));
-    if (!grant) return null;
-    const account = await this.peer(socket);
-    if (!account || !this.sameSid(account.sid, grant.sid)) return null;
-    const role = await this.roleOf(grant.sid);
-    return role ? { kind: 'windows', user: grant.user, role } : null;
+    return this.userCaller(req);
+  }
+
+  /** A web user's cookie: a live session of a user who still exists, issued after their last new password. */
+  private async userCaller(req: http.IncomingMessage): Promise<Caller | null> {
+    const session = this.o.store.session(cookieValue(req.headers.cookie, USER_COOKIE));
+    if (!session) return null;
+    const user = this.o.users.byId(session.user);
+    if (!user) return null;
+    // A sign-in belongs to the password it was made with (older ones: made after the password was set).
+    if (session.passwordSetAt === undefined) {
+      if (Date.parse(session.createdAt) < Date.parse(user.passwordSetAt)) return null;
+    } else if (session.passwordSetAt !== user.passwordSetAt) return null;
+    // Bound to the Windows account that signed in (a cookie taken through another port is useless elsewhere).
+    if (session.sid !== undefined) {
+      const account = await this.peer(req.socket);
+      if (!account || !this.sameSid(account.sid, session.sid)) return null;
+    }
+    return { kind: 'user', id: user.id, name: user.name, role: user.role };
   }
 
   private lanHost(): string | null {
@@ -239,6 +250,13 @@ export class RemoteGate {
     return this.lanHostAllowed(host) && origin === 'https://' + host;
   }
 
+  /** The connection is the owner's own Windows account (when the helper can tell): its token tries are not counted. */
+  async ownerConnection(socket: net.Socket): Promise<boolean> {
+    if (!this.o.helper || !this.o.ownerSid || this.isLan(socket)) return false;
+    const account = await this.peer(socket);
+    return account !== null && this.sameSid(account.sid, this.o.ownerSid);
+  }
+
   /** Serves the remote sign-in routes; false when the path is not one of them. */
   async route(req: http.IncomingMessage, pathname: string, io: RouteIO): Promise<boolean> {
     const lan = this.isLan(req.socket);
@@ -248,9 +266,14 @@ export class RemoteGate {
         await this.pair(req, io);
         return true;
       }
-      if (pathname === '/api/login/once' && req.method === 'POST') {
+      if (pathname === '/api/login/user' && req.method === 'POST') {
         if (lan) throw new Refused(404, 'Not found.');
-        await this.loginOnce(req, io);
+        await this.loginUser(req, io);
+        return true;
+      }
+      if (pathname === '/api/logout' && req.method === 'POST') {
+        if (lan) throw new Refused(404, 'Not found.');
+        this.logout(req, io);
         return true;
       }
       // The LAN listener has no token login and no stop.
@@ -306,50 +329,71 @@ export class RemoteGate {
     );
   }
 
-  private async loginOnce(req: http.IncomingMessage, io: RouteIO): Promise<void> {
+  private async loginUser(req: http.IncomingMessage, io: RouteIO): Promise<void> {
     io.requireSameSite();
-    const body = (await io.body()) as { token?: unknown } | null;
-    const token = typeof body?.token === 'string' && /^[0-9a-f]{64}$/.test(body.token) ? body.token : '';
-    const key = crypto.createHash('sha256').update(token).digest('hex');
-    const entry = this.once.get(key);
-    this.once.delete(key);
-    if (!entry || entry.expires < this.now()) throw new Refused(401, 'That sign-in link has run out. Run it again.');
-    // The link must be used by the same Windows user it was made for.
-    const account = await this.peer(req.socket);
-    if (!account || !this.sameSid(account.sid, entry.account.sid)) {
-      this.o.audit({ who: 'Windows user ' + entry.account.user, what: 'sign in', outcome: 'refused' });
-      throw new Refused(403, 'That sign-in link is for another Windows user.');
+    const body = (await io.body()) as { name?: unknown; password?: unknown } | null;
+    const typed = typeof body?.name === 'string' ? normalizeUserName(body.name.slice(0, 64)) : '';
+    const password =
+      typeof body?.password === 'string' && body.password.length <= PASSWORD_MAX_LENGTH ? body.password : '';
+    if (!typed || !password) throw new Refused(400, 'Type your name and your password.');
+    const who = 'web user ' + shownName(typed);
+    // The tries are counted per name and Windows account: another account on this PC cannot lock a web user out.
+    let sid: string | undefined;
+    if (this.o.helper) {
+      const account = await this.peer(req.socket);
+      if (!account) {
+        this.o.audit({ who, what: 'sign in (could not check the connection)', outcome: 'refused' });
+        throw new Refused(403, 'Could not check this connection. Try again.');
+      }
+      sid = account.sid;
     }
-    const role = await this.roleOf(entry.account.sid);
-    if (!role) throw new Refused(403, 'You may not use this web UI.');
+    const user = this.o.users.find(typed);
+    const blocked = this.limits.blocked(typed, user ? Date.parse(user.passwordSetAt) : 0, sid);
+    if (blocked) {
+      this.o.audit({ who, what: 'sign in (' + blocked.reason + ')', outcome: 'refused' });
+      throw new Refused(429, blocked.text);
+    }
+    if (this.hashing >= MAX_HASHING) throw new Refused(429, 'The web UI is busy signing someone in. Try again.');
+    this.hashing++;
+    let right: boolean;
+    try {
+      // Unknown names are checked against a dummy hash: the answer and its time do not say which names exist.
+      right = await verifyPassword(password, user ? user.password : await dummyHash());
+    } finally {
+      this.hashing--;
+    }
+    if (!user || !right) {
+      this.limits.failed(typed, sid);
+      this.o.audit({ who, what: 'sign in (wrong name or password)', outcome: 'refused' });
+      throw new Refused(401, 'Wrong name or password.');
+    }
+    // The owner may have set a new password or removed the user while this one was being checked.
+    const now = this.o.users.byId(user.id);
+    if (!now || now.passwordSetAt !== user.passwordSetAt || now.password.hash !== user.password.hash) {
+      this.o.audit({ who, what: 'sign in (the password changed)', outcome: 'refused' });
+      throw new Refused(401, 'Wrong name or password.');
+    }
+    this.limits.succeeded(typed, sid);
     const days = this.o.settings().rememberDays;
-    const credential = this.o.store.issueWindows(entry.account.sid, entry.account.user, days);
-    this.o.audit({ who: 'Windows user ' + entry.account.user, what: 'sign in', outcome: 'ok' });
-    io.json(200, { ok: true, role }, { 'Set-Cookie': credentialCookie(WINDOWS_COOKIE, credential, days, false) });
+    const credential = this.o.store.issueSession(user.id, days, sid, user.passwordSetAt);
+    this.o.audit({ who, what: 'sign in', outcome: 'ok' });
+    io.json(
+      200,
+      { ok: true, id: user.id, name: user.name, role: user.role },
+      { 'Set-Cookie': credentialCookie(USER_COOKIE, credential, days, false) },
+    );
   }
 
-  /** A knock on the pipe: a one-time link for a Windows user on the list, else the reason. */
-  async knock(k: Knock): Promise<string> {
-    const who = 'Windows user ' + k.user;
-    const refuse = (reason: string): string => {
-      this.o.audit({ who, what: 'sign in (' + reason + ')', outcome: 'refused' });
-      return 'refused ' + reason;
-    };
-    if (!this.o.ownerSid) return refuse('the owner is unknown');
-    const problem = knockProblem(k, this.o.ownerSid);
-    if (problem) return refuse(problem);
-    if (!this.o.settings().windowsSignIn) return refuse('Windows sign-in is off');
-    const role = await this.roleOf(k.sid);
-    if (!role) return refuse('not on the list');
-    const t = this.now();
-    for (const [key, e] of this.once) if (e.expires < t) this.once.delete(key);
-    if (this.once.size >= MAX_ONCE) return refuse('too many sign-ins at once');
-    const token = crypto.randomBytes(32).toString('hex');
-    this.once.set(crypto.createHash('sha256').update(token).digest('hex'), {
-      account: { sid: k.sid, user: k.user },
-      expires: t + ONCE_LIFETIME_MS,
-    });
-    return 'ok ' + token + ' ' + this.o.port() + ' ' + role;
+  /** Ends the session this browser's cookie names (if any) and the cookie. */
+  private logout(req: http.IncomingMessage, io: RouteIO): void {
+    io.requireSameSite();
+    const session = this.o.store.session(cookieValue(req.headers.cookie, USER_COOKIE));
+    if (session) {
+      this.o.store.revoke(session.id);
+      const user = this.o.users.byId(session.user);
+      this.o.audit({ who: 'web user ' + (user ? user.name : '(removed)'), what: 'sign out', outcome: 'ok' });
+    }
+    io.json(200, { ok: true }, { 'Set-Cookie': USER_COOKIE_GONE });
   }
 
   /** Watches a socket: closed when its caller no longer gets in. Returns the caller as it is now, for each use. */

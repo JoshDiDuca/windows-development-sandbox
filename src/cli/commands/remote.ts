@@ -1,51 +1,46 @@
-// `sandbox remote [user] [--browser]`: another Windows user's program, used from here (docs/design/remote-access.md).
-// Windows sign-in through the owner's pipe gives a one-time token; the menu then runs over the owner's web UI (every
-// action checked against the role the owner gave, and written to their audit log), or --browser opens it signed in.
+// `sandbox remote [name] [--browser]`: the menu over the web UI of this PC (its owner's program), signed in as a web
+// user with a name and password (docs/web-ui.md#other-people-on-this-pc). Every action is checked against that user's
+// role and written to the owner's audit log; --browser opens the sign-in page instead.
 import { allows, type Caller } from '../../app/kernel/index.js';
+import { askName, askSecret } from '../../core/prompt.js';
 import { fail, safeText } from '../../core/util/index.js';
-import { knockOnDoor } from '../../host/remote/index.js';
-import { currentUserName, runningOwner } from '../../host/sharing/index.js';
+import { currentUserSid, runningOwner } from '../../host/sharing/index.js';
 import { openBrowser } from '../../host/web/index.js';
 import { RemoteMenu } from '../menu/remote-menu.js';
 import { remoteClient } from '../services/remote-client.js';
+import { listenerAccount, listenerProblem, webTarget } from '../services/web-listener.js';
 import { App } from '../tui/index.js';
 import { requireOnPc, type Context } from './context.js';
 
-/** Whose program: the user named, else the owner of the running sandbox when it is someone else's. */
-function ownerOf(ctx: Context): { name: string; id: string } {
-  const named = ctx.options.positionals[0];
-  if (named) return { name: named, id: named };
-  const owner = runningOwner();
-  if (owner.kind === 'other') return { name: owner.user, id: owner.record.sid };
-  return fail(
-    'Whose web UI? No sandbox of another user is running.',
-    'Name them: sandbox remote <their Windows user name>',
-  );
-}
+const NO_TERMINAL = 'Run it in a terminal.';
 
 export async function remote(ctx: Context): Promise<number> {
   requireOnPc('remote');
-  const owner = ownerOf(ctx);
-  const answer = await knockOnDoor(ctx.storageRoot, owner.id);
-  if (!answer.ok)
-    return fail(
-      safeText(answer.reason),
-      'Ask ' +
-        safeText(owner.name) +
-        ' to turn on web.remote.windowsSignIn, add you to web.remote.users and start the web UI.',
-    );
+  // The owner's web UI: its port is the owner's setting (their sandbox's record has it), not this user's.
+  const owner = runningOwner();
+  const { port, ownerSid } = webTarget(owner, ctx.loaded.config.web.port, currentUserSid);
   if (ctx.options.raw.browser === true) {
-    openBrowser('http://127.0.0.1:' + answer.port + '/#w=' + answer.token);
-    console.log(
-      'Opened ' + safeText(owner.name) + "'s web UI in your browser (" + answer.role + '). It runs as them, not you.',
-    );
+    const address = 'http://127.0.0.1:' + port + '/';
+    openBrowser(address);
+    console.log('Opened ' + address + ' in your browser. Sign in with the name and password its owner gave you.');
     return 0;
   }
-  const client = await remoteClient(answer.port, answer.token);
-  const caller: Caller = { kind: 'windows', user: currentUserName(), role: answer.role };
+  const name = ctx.options.positionals[0] ?? (await askName('Your web user name', NO_TERMINAL));
+  const password = name ? await askSecret('Password for ' + safeText(name), NO_TERMINAL) : '';
+  if (!name || !password) return fail('Type your name and password.');
+  const problem = listenerProblem(await listenerAccount(ctx.storageRoot, port), ownerSid);
+  if (problem)
+    return fail(
+      problem + ' Your password was not sent.',
+      'Ask its owner to run sandbox web start (and start their sandbox), then try again.',
+    );
+  console.log('Signing in to http://127.0.0.1:' + port + '/');
+  const { client, id, name: who, role } = await remoteClient(port, { name, password });
+  const caller: Caller = { kind: 'user', id, name: who, role };
+  const ownerName = owner.kind === 'other' ? owner.user : 'the owner';
   const app = new App();
   try {
-    await new RemoteMenu(app, ctx, client, owner.name, caller).start();
+    await new RemoteMenu(app, ctx, client, ownerName, caller).start();
   } finally {
     app.close();
     client.close();

@@ -32,6 +32,7 @@ import { renderScreens } from './menu-screens.js';
 import {
   sampleAccess,
   sampleAccounts,
+  sampleWebUsers,
   sampleAgents,
   sampleAuditLog,
   sampleContained,
@@ -245,17 +246,20 @@ async function samplePages(dir: string): Promise<{ name: string; page: Page }[]>
     'web lan problem',
     webPage({ running: true, port: 47800, address: 'http://127.0.0.1:47800/', lanProblem: 'No network.' }),
   );
-  add('access', accessPage(sampleAccess() as Parameters<typeof accessPage>[0]));
+  add('access', accessPage(sampleAccess() as Parameters<typeof accessPage>[0], sampleWebUsers()));
   add(
     'access off',
-    accessPage({
-      ...(sampleAccess() as Parameters<typeof accessPage>[0]),
-      lan: { enabled: false, running: false, address: null, fingerprint: null, problem: null, network: null },
-      devices: [],
-      windows: [],
-      users: [],
-      pending: null,
-    }),
+    accessPage(
+      {
+        ...(sampleAccess() as Parameters<typeof accessPage>[0]),
+        lan: { enabled: false, running: false, address: null, fingerprint: null, problem: null, network: null },
+        devices: [],
+        windows: [],
+        users: [],
+        pending: null,
+      },
+      { users: [], address: 'http://127.0.0.1:47800/' },
+    ),
   );
   for (const login of ['none', 'saved', 'unreadable'] as const)
     add('vpn ' + login, vpnPage(vpn(login, login === 'saved')));

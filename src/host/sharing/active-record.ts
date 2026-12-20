@@ -17,6 +17,8 @@ export const ActiveSandboxSchema = z.strictObject({
   windowsSession: z.number().int().nonnegative(),
   dataPath: TEXT,
   shared: z.boolean(),
+  /** The port of the owner's web UI (web users sign in there; missing: an older version wrote the record). */
+  webPort: z.number().int().min(1).max(65535).optional(),
   startedAt: z.string().max(64),
   version: z.string().max(64),
   projects: z.array(z.strictObject({ id: z.string().max(256), hostPath: TEXT, guestPath: TEXT })).max(64),

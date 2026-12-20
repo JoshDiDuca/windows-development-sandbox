@@ -58,13 +58,16 @@ export class WebAuth {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Trades the token for a new cookie value; wrong tokens are counted, and too many lock this for a minute. */
-  login(candidate: unknown): LoginResult {
+  /**
+   * Trades the token for a new cookie value; wrong tokens are counted (not those of the owner's own account:
+   * `counted` false), and too many lock this for a minute.
+   */
+  login(candidate: unknown, counted: boolean = true): LoginResult {
     const t = this.now();
     this.failures = this.failures.filter((at) => t - at < FAILURE_WINDOW_MS);
-    if (this.failures.length >= MAX_FAILURES) return { ok: false, status: 429 };
+    if (counted && this.failures.length >= MAX_FAILURES) return { ok: false, status: 429 };
     if (typeof candidate !== 'string' || candidate.length > 256 || !sameSecret(candidate, this.token)) {
-      this.failures.push(t);
+      if (counted) this.failures.push(t);
       return { ok: false, status: 401 };
     }
     this.expire(t);

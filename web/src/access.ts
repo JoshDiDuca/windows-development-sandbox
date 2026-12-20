@@ -1,13 +1,20 @@
-// What this browser may do (docs/design/remote-access.md): the owner everything; another Windows user or a paired device
-// the role the owner gave them. Set once from /api/me after signing in; pages hide what the role cannot run (the server
+// What this browser may do (docs/design/remote-access.md): the owner everything; a web user or a paired device the
+// role the owner gave them. Set once from /api/me after signing in; pages hide what the role cannot run (the server
 // refuses it either way).
 import { mayOpenView, NAV, navFor, operationById, viewById, type NavSection } from '../../src/app/features/defs';
 import { accessNeeded, allows, type Access, type Action, type Caller } from '../../src/app/kernel/index';
 
 let caller: Caller = { kind: 'owner' };
 
-export function setAccess(access: Access): void {
-  caller = access === 'owner' ? { kind: 'owner' } : { kind: 'device', id: '', name: '', role: access };
+export function setAccess(me: { readonly kind: string; readonly name?: string; readonly access: Access }): void {
+  if (me.access === 'owner') caller = { kind: 'owner' };
+  else if (me.kind === 'user') caller = { kind: 'user', id: '', name: me.name ?? '', role: me.access };
+  else caller = { kind: 'device', id: '', name: '', role: me.access };
+}
+
+/** A web user (signed in with a name and password): the sidebar offers Sign out. */
+export function isUser(): boolean {
+  return caller.kind === 'user';
 }
 
 export function isOwner(): boolean {
@@ -17,6 +24,8 @@ export function isOwner(): boolean {
 /** Who this browser is signed in as, in a few words for the sidebar. */
 export function accessLabel(): string {
   if (caller.kind === 'owner') return 'Signed in as owner';
+  if (caller.kind === 'user')
+    return 'Signed in as ' + caller.name + (caller.role === 'control' ? ' · full control' : ' · view only');
   return caller.kind === 'device' && caller.role === 'control' ? 'Signed in · full control' : 'Signed in · view only';
 }
 

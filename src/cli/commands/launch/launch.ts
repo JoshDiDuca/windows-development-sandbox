@@ -442,6 +442,7 @@ class Launcher {
       user: currentUserName(),
       sid: currentUserSid(),
       windowsSession: sessionOf(rows) ?? 0,
+      webPort: this.ctx.loaded.config.web.port,
       dataPath: this.ctx.dataPath,
       shared,
       version: packageVersion(),

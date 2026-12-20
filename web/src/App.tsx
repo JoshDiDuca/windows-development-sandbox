@@ -1,6 +1,6 @@
-// Signs in from the #k= fragment (the owner's link) or #w= (another Windows user's one-time link from sandbox remote
-// --browser), then removes it from the address bar, and shows the page the address names inside the shell: a view, or a
-// session's terminal. Not signed in: the sign-in page (on your network: the device code).
+// Signs in from the #k= fragment (the owner's link), then removes it from the address bar, and shows the page the
+// address names inside the shell: a view, or a session's terminal. Not signed in: the sign-in page (on this PC: a web
+// user's name and password; on your network: the device code).
 import { Center, Loader } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { setAccess } from './access';
@@ -19,28 +19,20 @@ export function tokenFromFragment(hash: string): string | null {
   return match ? match[1] : null;
 }
 
-/** A Windows user's one-time token from #w=<token>, or null. */
-export function onceFromFragment(hash: string): string | null {
-  const match = /^#w=([0-9a-f]{64})$/.exec(hash);
-  return match ? match[1] : null;
-}
-
 async function signIn(): Promise<Auth> {
   const token = tokenFromFragment(location.hash);
-  const once = onceFromFragment(location.hash);
-  if (token || once) {
+  if (token) {
     // The fragment never goes to the server, and must not stay in the address bar or the history.
     history.replaceState(null, '', location.pathname + location.search);
-    // Try the cookie even if a one-time token failed: bookmarked links can be stale while the session is still valid.
+    // Try the cookie even if the token failed: bookmarked links can be stale while the session is still valid.
     try {
-      if (token) await api.login(token);
-      else if (once) await api.loginOnce(once);
+      await api.login(token);
     } catch {
       /* checked below */
     }
   }
   try {
-    setAccess((await api.me()).access);
+    setAccess(await api.me());
     return 'in';
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return 'out';

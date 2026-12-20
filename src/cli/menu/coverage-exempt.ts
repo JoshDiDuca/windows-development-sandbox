@@ -37,7 +37,10 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   host: { place: 'Agents > On this PC' },
   menu: { exempt: 'it is the menu' },
   web: { place: 'Maintenance > Web UI' },
-  remote: { exempt: "it opens this menu on another Windows user's web UI: the menu cannot start itself inside itself" },
+  remote: {
+    exempt:
+      'it opens this menu over the web UI of this PC, signed in as a web user: the menu cannot start itself inside itself',
+  },
   _watch: { exempt: 'internal: the background history sync' },
   _web: { exempt: 'internal: the web server process' },
   show: { place: 'Sandbox > Status' },

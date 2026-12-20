@@ -1,10 +1,12 @@
-// Remote access to the web UI: other Windows users of this PC and devices on the local network
+// Remote access to the web UI: web users of this PC and devices on the local network
 // (docs/design/remote-access.md).
 export {
   AccessStore,
   CODE_LIFETIME_MS,
   CODE_MAX_WRONG,
   EMPTY_ACCESS,
+  MAX_SESSIONS,
+  MAX_SESSIONS_PER_USER,
   newCode,
   normalizeCode,
   parseCredential,
@@ -14,9 +16,9 @@ export {
   type Device,
   type PendingCode,
   type RedeemResult,
+  type UserSession,
   type WindowsGrant,
 } from './access-store.js';
-export { knockOnDoor, parseDoorAnswer, type DoorAnswer } from './door-client.js';
 export { CERT_DAYS, fingerprintOf, makeCertificate, type MadeCertificate } from './cert.js';
 export {
   addRuleRequest,
@@ -38,9 +40,9 @@ export {
   DEVICE_COOKIE,
   deviceName,
   MAX_WRONG_PER_ADDRESS,
-  ONCE_LIFETIME_MS,
   RemoteGate,
-  WINDOWS_COOKIE,
+  USER_COOKIE,
+  USER_COOKIE_GONE,
   type GateOptions,
   type LanState,
   type RemoteAuditEntry,
@@ -59,12 +61,26 @@ export {
 } from './lan.js';
 export { TlsStore, type TlsMaterial } from './tls-store.js';
 export {
-  doorPipeName,
+  dummyHash,
+  hashPassword,
+  PasswordHashSchema,
+  SCRYPT_COST,
+  verifyPassword,
+  type PasswordHash,
+} from './password.js';
+export {
+  MAX_SIGN_INS_PER_ACCOUNT_MINUTE,
+  MAX_SIGN_INS_PER_MINUTE,
+  MAX_WRONG_PER_NAME,
+  SignInLimits,
+  WRONG_WINDOW_MS,
+  type Blocked,
+} from './sign-in-limits.js';
+export { UserStore, WebUserSchema, type UserStoreOptions, type WebUser } from './users-store.js';
+export {
   HostToolsHelper,
-  knockProblem,
   parseHelperLine,
   type Connection,
-  type Knock,
   type WindowsAccount,
   type WindowsHelper,
 } from './windows-helper.js';

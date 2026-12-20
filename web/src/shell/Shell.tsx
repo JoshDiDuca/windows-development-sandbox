@@ -21,11 +21,12 @@ import {
 } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { palette } from './spotlight';
-import { IconBox, IconMoon, IconSearch, IconSun } from '@tabler/icons-react';
+import { IconBox, IconLogout, IconMoon, IconSearch, IconSun } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { queryById, type NavSection, type SessionsList } from '../../../src/app/features/defs';
 import { navigate, viewPath } from '../router';
-import { accessLabel, visibleNav } from '../access';
+import { accessLabel, isUser, visibleNav } from '../access';
+import { api } from '../api';
 import { AREA_ICONS } from '../render/icons';
 import { useQueryData, useRpc } from '../rpc/hooks';
 import type { RpcConnectionState } from '../rpc/client';
@@ -199,6 +200,18 @@ export function Shell({ active, bare = false, children }: ShellProps) {
             <Text size="xs" c="dimmed" truncate>
               {accessLabel()}
             </Text>
+            {isUser() && (
+              <Tooltip label="Sign out">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  aria-label="Sign out"
+                  onClick={() => void api.logout().finally(() => window.location.reload())}
+                >
+                  <IconLogout size={14} />
+                </ActionIcon>
+              </Tooltip>
+            )}
           </Group>
           <ColorSchemeToggle />
         </Group>

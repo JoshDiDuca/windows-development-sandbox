@@ -1,6 +1,6 @@
 // The web UI's HTTP server: the app's files, a small JSON API for sessions, the terminal WebSocket and the RPC
-// WebSocket of the shared core. Loopback only; nothing works without the token's cookie, and Host / Origin / CSRF
-// checks keep other sites out (docs/web-ui.md).
+// WebSocket of the shared core. Loopback only; nothing works without a sign-in (the owner's token, a web user's
+// password, a paired device), and Host / Origin / CSRF checks keep other sites out (docs/web-ui.md).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -65,14 +65,15 @@ export interface WebServerOptions {
   /** ...or after this long when no sandbox runs either (default IDLE_NO_SANDBOX_MS; tests make it short). */
   readonly idleNoSandboxMs?: number;
   /**
-   * True: never end for idleness (default: while the gate's LAN listener runs, so a phone can come back hours later).
-   * With no gate or LAN off, the idle limits above apply.
+   * True: never end for idleness (default: while the gate's LAN listener runs or a web user exists, so a phone or a
+   * web user can come back later and nobody else takes the port). With no gate, or none of those, the idle limits above
+   * apply.
    */
   readonly keepAlive?: () => boolean;
   /** Heartbeat period (tests make it short). */
   readonly heartbeatMs?: number;
   /**
-   * Other Windows users and paired devices (docs/design/remote-access.md); none: the owner's token only, as before.
+   * Web users and paired devices (docs/design/remote-access.md); none: the owner's token only, as before.
    * The gate also serves the LAN listener and closes sockets whose access ended.
    */
   readonly gate?: RemoteGate;
@@ -215,7 +216,7 @@ export class WebServer {
   private keepAlive(): boolean {
     const { keepAlive, gate } = this.options;
     if (keepAlive) return keepAlive();
-    return gate ? gate.lanState().running : false;
+    return gate ? gate.keepsServer() : false;
   }
 
   private checkEveryMs(): number {
@@ -362,14 +363,21 @@ export class WebServer {
     if (pathname === '/api/login' && method === 'POST') {
       this.requireSameSite(req);
       const body = await this.body(req);
-      const result = this.auth.login((body as { token?: unknown } | null)?.token);
+      // Wrong tokens from the owner's own Windows account are not counted: others cannot lock the owner out.
+      const counted = !(this.options.gate && (await this.options.gate.ownerConnection(req.socket)));
+      const result = this.auth.login((body as { token?: unknown } | null)?.token, counted);
       if (!result.ok) throw new HttpFailure(result.status, result.status === 429 ? 'Too many tries.' : 'Wrong token.');
       return this.json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader(result.cookie) });
     }
     const { caller } = await this.callerOf(req);
     if (!caller) throw new HttpFailure(401, 'Not signed in.');
     if (pathname === '/api/me' && method === 'GET')
-      return this.json(res, 200, { kind: caller.kind, who: callerLabel(caller), access: callerAccess(caller) });
+      return this.json(res, 200, {
+        kind: caller.kind,
+        who: callerLabel(caller),
+        access: callerAccess(caller),
+        ...(caller.kind === 'user' ? { name: caller.name } : {}),
+      });
     if (pathname === '/api/info' && method === 'GET') return this.json(res, 200, await backend.info());
     if (pathname === '/api/sessions' && method === 'GET') return this.json(res, 200, await backend.sessions());
     if (pathname === '/api/stop' && method === 'POST') {

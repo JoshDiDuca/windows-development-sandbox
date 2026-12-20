@@ -4,8 +4,9 @@
 import { notifications } from '@mantine/notifications';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Stack, Text } from '@mantine/core';
-import { operationById } from '../../../src/app/features/defs';
+import { Button, Code, Stack, Text } from '@mantine/core';
+import { modals } from '@mantine/modals';
+import { operationById, queryById } from '../../../src/app/features/defs';
 import { Cancelled, type ErrorAction, type OperationAction, type QueryDef } from '../../../src/app/kernel/index';
 import { askInModal } from '../render/QuestionModal';
 import type { RpcClient } from './client';
@@ -20,6 +21,64 @@ export function useRpc(): RpcClient {
   const client = useContext(RpcContext);
   if (!client) throw new Error('useRpc needs an RpcProvider');
   return client;
+}
+
+/** The one-time code of a new device, big, with the whole address and fingerprint and the time left. */
+function CodeDialog({ output, modalId }: { readonly output: unknown; readonly modalId: string }) {
+  const shown = output as {
+    code?: string;
+    expiresAt?: string;
+    address?: string | null;
+    fingerprint?: string | null;
+    role?: string;
+  };
+  const status = useQueryData(queryById('access.status')!, {});
+  const pending = (status.data as { pending?: unknown } | undefined)?.pending ?? null;
+  const [seenPending, setSeenPending] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  // The code is used (the owner's status no longer waits for one): the dialog has done its job.
+  useEffect(() => {
+    if (pending) setSeenPending(true);
+    else if (seenPending) modals.close(modalId);
+  }, [pending, seenPending, modalId]);
+  const left = Math.max(0, Math.round((Date.parse(shown.expiresAt ?? '') - now) / 1000));
+  const clock = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+  return (
+    <Stack gap="sm" align="center">
+      <Text size="sm" c="dimmed" ta="center">
+        Type this code on the {shown.role ?? 'new'} device.
+      </Text>
+      <Text
+        ff="monospace"
+        fw={700}
+        ta="center"
+        style={{ fontSize: 40, letterSpacing: 2, lineHeight: 1.1 }}
+        aria-label={'Code ' + (shown.code ?? '')}
+      >
+        {shown.code}
+      </Text>
+      <Text size="sm" role="timer">
+        {left > 0 ? 'Runs out in ' + clock : 'The code has run out. Make a new one.'}
+      </Text>
+      {shown.address && (
+        <Text size="sm" ta="center" style={{ overflowWrap: 'anywhere' }}>
+          On the device open <Code>{shown.address}</Code>
+        </Text>
+      )}
+      {shown.fingerprint && (
+        <Text size="xs" c="dimmed" ta="center" style={{ overflowWrap: 'anywhere' }}>
+          Its certificate should be <Code>{shown.fingerprint}</Code>
+        </Text>
+      )}
+      <Button variant="default" onClick={() => modals.close(modalId)}>
+        Close
+      </Button>
+    </Stack>
+  );
 }
 
 /** A query never asks: a question from one is answered no. */
@@ -143,6 +202,19 @@ export function useRunAction(): (
           controller.signal,
         );
         const text = def?.text?.(output) ?? 'Done.';
+        if (def?.resultView === 'dialog') {
+          // A result to read out or type elsewhere: a dialog of its own, not a note in the corner.
+          notifications.hide(id);
+          shown = false;
+          const modalId = 'result-' + id;
+          modals.open({
+            modalId,
+            title: action.label,
+            centered: true,
+            children: <CodeDialog output={output} modalId={modalId} />,
+          });
+          return { ok: true, text, output };
+        }
         const result = {
           id,
           title: options.inline ? undefined : action.label,

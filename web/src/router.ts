@@ -1,6 +1,7 @@
 // The app's pages: a view (/v/<view>, / is the first one) or a session's terminal (/s/<id>). A few lines of
 // history-API routing are enough.
 import { useEffect, useState } from 'react';
+import { VIEW_ID_PATTERN } from '../../src/app/features/defs';
 
 export type Route =
   | { readonly page: 'view'; readonly view: string; readonly params: Readonly<Record<string, string>> }
@@ -9,10 +10,12 @@ export type Route =
 /** The view the app opens on. */
 export const HOME_VIEW = 'sessions';
 
+const VIEW_PATH = new RegExp('^/v/(' + VIEW_ID_PATTERN + ')/?$');
+
 export function parseRoute(path: string, search = ''): Route {
   const terminal = /^\/s\/([A-Za-z0-9_-]{1,64})\/?$/.exec(path);
   if (terminal) return { page: 'terminal', id: terminal[1] };
-  const view = /^\/v\/([a-z][a-z0-9-]{0,40})\/?$/.exec(path);
+  const view = VIEW_PATH.exec(path);
   const params = Object.fromEntries(new URLSearchParams(search));
   return { page: 'view', view: view ? view[1] : HOME_VIEW, params };
 }

@@ -9,6 +9,7 @@ import {
   defineQuery,
   defineView,
   FieldSchema,
+  link,
   type Field,
   type Item,
   type Page,
@@ -189,7 +190,12 @@ export const requestApp = defineOperation({
   input: z.object({}),
   output: z.object({ url: z.string().describe('The request page') }),
   text: (o) => 'Opened the request form in your browser: ' + o.url,
-  surfaces: { except: { cli: 'a request is filed on GitHub; the address is in docs' } },
+  surfaces: {
+    except: {
+      cli: 'a request is filed on GitHub; the address is in docs',
+      web: "the page links to the form, opened in the device's own browser (this opens the PC's)",
+    },
+  },
 });
 
 /** One line under an app: a short label ('' for a warning on its own) and its text. */
@@ -351,7 +357,7 @@ export function appsPage(o: AppsList): Page {
                 ),
               ]
             : []),
-          action(requestApp, {}, { key: 'r', verb: 'request an app' }),
+          link({ kind: 'url', href: requestAppUrl() }, 'Request an app…', { key: 'r', verb: 'request an app' }),
         ]
       : [],
   };
@@ -360,7 +366,7 @@ export function appsPage(o: AppsList): Page {
 export const appsView = defineView({
   id: 'apps',
   title: 'Apps',
-  summary: 'Tick the apps every sandbox should have. Each downloads once and is kept.',
+  summary: 'The apps every sandbox gets. Each downloads once and is kept.',
   queries: { apps: listApps },
   operations: [toggleApp, setCustomApps, requestApp, setSetting],
   tabs: {

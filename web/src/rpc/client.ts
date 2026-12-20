@@ -73,7 +73,28 @@ export class RpcClient {
     }
     if (this.socket?.readyState === WebSocket.OPEN)
       for (const [id, s] of this.subscriptions) this.send({ t: 'subscribe', id, query: s.query, input: s.input });
-    else if (this.subscriptions.size) this.connect();
+    else if (this.subscriptions.size) this.retryNow();
+  }
+
+  /**
+   * Try again now, from the start: the phone woke up, the network came back, or the person asked. The time it was
+   * asleep or offline never counts towards giving up.
+   */
+  retryNow(): void {
+    if (this.terminated) return;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.attempt = 0;
+    this.reconnectSince = 0;
+    if (this.socket) return;
+    this.listeners.forEach((l) => l('reconnecting'));
+    try {
+      this.connect();
+    } catch {
+      /* terminated is surfaced to the shell */
+    }
   }
 
   /** The page is back (from the browser's cache): connects again, with its live queries. */
@@ -147,7 +168,8 @@ export class RpcClient {
         return;
       }
       // Retry with jitter, but stop polling after five minutes so abandoned pages go quiet.
-      if (!this.reconnectSince) this.reconnectSince = Date.now();
+      // Time the page was hidden or the phone offline does not count: a phone that slept comes back to a full try.
+      if (!this.reconnectSince || document.hidden || !navigator.onLine) this.reconnectSince = Date.now();
       if (Date.now() - this.reconnectSince >= GIVE_UP_MS) {
         this.listeners.forEach((l) => l('offline'));
         return;

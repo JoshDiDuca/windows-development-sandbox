@@ -6,7 +6,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { agentNameProblem, agentsPage, agentsView } from '../app/features/agents/index.js';
-import { DEFINITIONS, NAV, navSections, navViews, QUERIES, VIEWS, viewById } from '../app/features/defs.js';
+import {
+  DEFINITIONS,
+  mayOpenView,
+  NAV,
+  navFor,
+  navSections,
+  navViews,
+  QUERIES,
+  VIEW_ID_PATTERN,
+  VIEWS,
+  viewById,
+} from '../app/features/defs.js';
 import {
   accountsPage,
   agentPage,
@@ -887,7 +898,13 @@ export const appSuite: Suite = {
     const userPage = appsPage(hand);
     const projectPage = appsPage({ ...hand, scope: 'project' });
     const actionsOf = (page: Parameters<typeof pageActions>[0]): string[] =>
-      pageActions(page).flatMap((a) => (a.kind === 'operation' ? [a.op] : []));
+      pageActions(page).flatMap((a) =>
+        a.kind === 'operation'
+          ? [a.op]
+          : a.target.kind === 'url' && a.label.startsWith('Request')
+            ? ['apps.request']
+            : [],
+      );
     t.check(
       userPage.sections.some((s) => s.id === 'tools') &&
         actionsOf(userPage).includes('apps.setCustom') &&
@@ -1685,6 +1702,34 @@ export const appSuite: Suite = {
         definitionFor('web', ['allow-device'])?.id === 'access.allowDevice' &&
         definitionFor('web', ['revoke', '0123456789abcdef'])?.id === 'access.revoke',
       'the web actions (and the remote access ones) are actions of the web command; sandbox web alone is not one',
+    );
+
+    // A device sees only the pages it can read (the same definitions decide on every surface).
+    const viewer = { kind: 'device', id: '', name: '', role: 'view' } as const;
+    const controller = { kind: 'device', id: '', name: '', role: 'control' } as const;
+    const viewerPages = navSections(navFor(NAV, viewer))
+      .map((n) => n.view)
+      .filter(Boolean);
+    t.check(
+      mayOpenView(viewById('sessions')!, viewer) &&
+        mayOpenView(viewById('sandbox')!, viewer) &&
+        !mayOpenView(viewById('settings')!, viewer) &&
+        !mayOpenView(viewById('access')!, controller) &&
+        mayOpenView(viewById('access')!, OWNER),
+      "a view-only device may open Sessions and Sandbox, not Settings; Remote access is the owner's",
+    );
+    t.check(
+      viewerPages.includes('sessions') &&
+        !viewerPages.includes('settings') &&
+        !viewerPages.includes('agents') &&
+        navSections(navFor(NAV, OWNER)).length === navSections(NAV).length,
+      'the navigation for a device drops the owner-only pages; the owner keeps every entry',
+      viewerPages.join(),
+    );
+    t.check(
+      navViews(NAV).every((id) => new RegExp('^' + VIEW_ID_PATTERN + '$').test(id)) &&
+        new RegExp('^' + VIEW_ID_PATTERN + '$').test('agentEnv'),
+      'every page id fits the address pattern (agentEnv has a capital letter)',
     );
   },
 };

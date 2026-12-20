@@ -4,6 +4,7 @@ import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
 import '@mantine/spotlight/styles.css';
 import { MantineProvider } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import { ModalsProvider } from '@mantine/modals';
 import { Notifications } from '@mantine/notifications';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -36,11 +37,18 @@ class AppErrorBoundary extends Component<PropsWithChildren, { error?: Error }> {
   }
 }
 
+/** Notes sit at the top on a phone: at the bottom they cover the terminal's key bar and its last lines. */
+function ResponsiveNotifications() {
+  const narrow = useMediaQuery('(max-width: 48em)') ?? false;
+  return <Notifications position={narrow ? 'top-center' : 'bottom-right'} limit={4} />;
+}
+
 const queries = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 const rpc = new RpcClient();
 // A hidden tab reads nothing but keeps its idle connection (the server stays while a page is open); a closed one closes
 // it at once (the server frees it), and one the browser brings back from its cache connects again.
 document.addEventListener('visibilitychange', () => rpc.setHidden(document.hidden));
+window.addEventListener('online', () => rpc.retryNow());
 window.addEventListener('pagehide', () => rpc.release());
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) rpc.resume();
@@ -53,7 +61,7 @@ if (root)
       <QueryClientProvider client={queries}>
         <RpcProvider client={rpc}>
           <ModalsProvider>
-            <Notifications position="bottom-right" limit={4} />
+            <ResponsiveNotifications />
             <AppErrorBoundary>
               <App />
             </AppErrorBoundary>

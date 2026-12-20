@@ -100,6 +100,8 @@ export interface OperationDef<
   readonly danger?: boolean;
   /** Its result must stay on screen until dismissed (a one-time code to type elsewhere): the web keeps it open. */
   readonly keepResult?: boolean;
+  /** How the web shows the result: 'dialog' opens it in a dialog of its own (a code to read out), not a corner note. */
+  readonly resultView?: 'dialog';
   /**
    * Where every surface goes once it succeeded: a new session's terminal is attached on the command line and in the
    * menu, and opened in the web UI.

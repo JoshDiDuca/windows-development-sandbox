@@ -323,7 +323,7 @@
               "type": "integer",
               "minimum": 16,
               "maximum": 2048,
-              "description": "Size of the build disk in GB. The file on this PC grows up to this as it fills. Changing it needs \"sandbox build-disk reset\"."
+              "description": "Size of the build disk in GB. The file on this PC grows up to this as it fills. A new size needs the build disk to be reset first."
             },
             "minFreeGb": {
               "type": "integer",

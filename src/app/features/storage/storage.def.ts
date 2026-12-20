@@ -263,6 +263,7 @@ const BuildDiskGuestSchema = z.object({
   sizeGb: z.number().describe('Size of the disk inside the sandbox in GB'),
   usedGb: z.number().describe('Used inside it in GB'),
   bound: z.number().describe('Folders kept on it'),
+  paused: z.boolean().optional().describe("This PC's drive is nearly full and the sandbox stopped growing the disk"),
 });
 
 export const BuildDiskStatusSchema = z.object({
@@ -274,10 +275,24 @@ export const BuildDiskStatusSchema = z.object({
   folder: z.string().describe('The folder on this PC that holds the image'),
   image: z.string().describe('The image file'),
   imageBytes: z.number().nullable().describe('Its size on this PC; null when there is none'),
+  freeGb: z.number().nullable().describe("Free space on this PC's drive in GB; null when unknown"),
   running: z.boolean().describe('A sandbox is running (only then the sandbox status below is current)'),
   guest: BuildDiskGuestSchema.nullable().describe('What the sandbox reports; null when none runs or it said nothing'),
 });
 export type BuildDiskStatus = z.output<typeof BuildDiskStatusSchema>;
+
+/** Something the owner should act on (null: nothing): a nearly full PC drive, or a file near its limit. */
+export function buildDiskWarning(
+  o: Pick<BuildDiskStatus, 'maxGb' | 'minFreeGb' | 'imageBytes' | 'freeGb' | 'guest'>,
+): string | null {
+  const fix = ' Free space, or run: sandbox build-disk reset';
+  if (o.guest?.paused) return "This PC's drive is nearly full, so the sandbox stopped copying." + fix;
+  if (o.freeGb !== null && o.freeGb < o.minFreeGb + 10)
+    return "This PC's drive has only " + Math.floor(o.freeGb) + ' GB free, and the build disk file only grows.' + fix;
+  if (o.imageBytes !== null && o.imageBytes > 0.8 * o.maxGb * 1024 ** 3)
+    return 'The build disk file is over 80% of its ' + o.maxGb + ' GB limit.' + fix;
+  return null;
+}
 
 /** The one line of the disk's state: "ready, 12 GB of 128 GB used, 9 folders", "on, starts with the next sandbox". */
 export function buildDiskLine(o: Pick<BuildDiskStatus, 'enabled' | 'maxGb' | 'imageBytes' | 'guest'>): string {
@@ -306,6 +321,7 @@ export const buildDiskStatus = defineQuery({
   text: (o) =>
     [
       'Build disk: ' + buildDiskLine(o),
+      ...(buildDiskWarning(o) ? ['  WARNING:  ' + buildDiskWarning(o)] : []),
       '  setting:  storage.buildDisk.enabled = ' +
         o.enabled +
         ' (limit ' +
@@ -349,7 +365,8 @@ export function buildDiskPage(o: BuildDiskStatus): Page {
         label: 'State',
         value: line,
         valueKind: 'sentence',
-        tone: o.guest?.state === 'failed' ? 'warn' : o.guest?.state === 'ready' ? 'ok' : 'muted',
+        tone: o.guest?.state === 'failed' || buildDiskWarning(o) ? 'warn' : o.guest?.state === 'ready' ? 'ok' : 'muted',
+        ...(buildDiskWarning(o) ? { description: buildDiskWarning(o) ?? '' } : {}),
       },
       {
         id: 'setting',

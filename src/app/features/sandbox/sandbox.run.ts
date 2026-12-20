@@ -19,9 +19,8 @@ import { requireOnPc, requireRunning } from '../../../cli/commands/context.js';
 import { hereDir } from '../../../cli/commands/projects/here.js';
 import { lookAtSandbox, useSharedSandbox, type SandboxView } from '../../../cli/commands/shared-use.js';
 import { SandboxService } from '../../../cli/services/index.js';
-import { buildDiskImageBytes } from '../../../host/storage/index.js';
-import { RunDir } from '../../../shared/channel/index.js';
-import { buildDiskLine } from '../storage/storage.def.js';
+import { buildDiskImageBytes, buildDiskPaths, currentBuildDiskStatus, freeGbAt } from '../../../host/storage/index.js';
+import { buildDiskLine, buildDiskWarning } from '../storage/storage.def.js';
 import { implement, typedConfirm } from '../../context.js';
 import { cancelled } from '../../kernel/index.js';
 import {
@@ -40,11 +39,18 @@ function buildDiskRow(view: SandboxView, running: boolean): SandboxStatus['build
   const b = config.storage.buildDisk;
   const imageBytes = buildDiskImageBytes(view.ctx.storageRoot);
   if (!b.enabled && imageBytes === null) return undefined;
-  const said = running ? new RunDir(view.ctx.dataPath).readBuildDiskStatus() : null;
+  const said = currentBuildDiskStatus(view.ctx.dataPath, running);
   const guest = said ? { ...said, message: safeText(said.message) } : null;
+  const warning = buildDiskWarning({
+    maxGb: b.maxGb,
+    minFreeGb: b.minFreeGb,
+    imageBytes,
+    freeGb: b.enabled ? freeGbAt(buildDiskPaths(view.ctx.storageRoot).folder) : null,
+    guest,
+  });
   return {
-    text: buildDiskLine({ enabled: b.enabled, maxGb: b.maxGb, imageBytes, guest }),
-    warn: guest?.state === 'failed',
+    text: buildDiskLine({ enabled: b.enabled, maxGb: b.maxGb, imageBytes, guest }) + (warning ? '. ' + warning : ''),
+    warn: guest?.state === 'failed' || warning !== null,
   };
 }
 

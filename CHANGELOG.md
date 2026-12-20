@@ -9,6 +9,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ## Unreleased
 
 - **Build disk, PC side (off by default):** `storage.buildDisk` (`enabled`, `maxGb`, `minFreeGb`, `folders`, `copyBinaries`) maps one folder for a disk image the sandbox makes and mounts; this PC never opens it. `sandbox build-disk` shows it, `sandbox build-disk reset` deletes it; `sandbox status` has a Build disk row. A project file cannot turn it on.
+- **Build disk, reviewed:** a new image is sized to leave `minFreeGb` free; the launch and `sandbox status` warn when the PC drive is nearly full or the file is over 80 % of its limit; `sandbox build-disk` and `status` only show the current sandbox's word (the launch clears the last one); `storage move` leaves the image out; reset no longer needs the contained-storage check.
 
 ## 1.38.1 (2026-12-21)
 

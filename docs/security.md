@@ -285,8 +285,10 @@ treated as hostile.
   least `minFreeGb` free. If any fails, the sandbox starts without the disk and says why. The file is **never deleted**
   by a failed check, an image in use, or a second sandbox: the PC deletes only on `sandbox build-disk reset`, and the
   sandbox only on proven damage.
-- **Limit, stated plainly:** like the project and data folders, this one is writable by the sandbox, so a hostile
-  sandbox could fill this PC's drive through it. The feature adds no new capability, only one more such folder.
+- **Honest growth is capped:** a new file is sized to leave `minFreeGb` free, the sandbox pauses copying when the drive
+  falls under it, and the PC warns at launch and in the status. **Limit, stated plainly:** like the project and data
+  folders, this one is writable by the sandbox, so a hostile sandbox could still fill this PC's drive through it. The
+  feature adds no new capability, only one more such folder.
 - **A project cannot turn it on** or choose its size, folders or location.
 - The image holds no secret and the status file the sandbox writes about it is checked and shown as plain text.
 

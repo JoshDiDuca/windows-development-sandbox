@@ -254,6 +254,7 @@ export class StorageMove {
     let copiedBytes = measured.bytes;
     let skippedLinks = 0;
     let renamed = false;
+    let leftBuildDisk = false;
     try {
       this.prepare(target);
       if (est.sameVolume) {
@@ -264,6 +265,7 @@ export class StorageMove {
         copiedFiles = done.files;
         copiedBytes = done.bytes;
         skippedLinks = done.links;
+        leftBuildDisk = done.buildDisk;
       }
       this.pin(target);
     } catch (e) {
@@ -273,6 +275,7 @@ export class StorageMove {
       throw e;
     }
     let removedOld = false;
+    if (leftBuildDisk) notes.push('The build disk was not copied: the next sandbox makes a new one in the new place.');
     if (est.sameVolume) removedOld = this.removeEmpty(source, notes);
     else if (options.keepOld) notes.push('The old folder is kept: ' + source);
     else if (skippedLinks)
@@ -336,8 +339,8 @@ export class StorageMove {
     source: string,
     target: string,
     onProgress?: (p: MoveProgress) => void,
-  ): Promise<{ bytes: number; files: number; links: number }> {
-    const done = { bytes: 0, files: 0, links: 0 };
+  ): Promise<{ bytes: number; files: number; links: number; buildDisk: boolean }> {
+    const done = { bytes: 0, files: 0, links: 0, buildDisk: false };
     let lastReport = 0;
     const report = (force = false): void => {
       if (!onProgress || (!force && Date.now() - lastReport < 200)) return;
@@ -351,6 +354,11 @@ export class StorageMove {
         const b = path.join(to, entry.name);
         if (entry.isSymbolicLink()) {
           done.links++;
+          continue;
+        }
+        // The build disk image (up to 128 GB) is not worth copying: the sandbox makes a new one in the new place.
+        if (from === source && entry.isDirectory() && entry.name === 'build-disk') {
+          done.buildDisk = true;
           continue;
         }
         if (entry.isDirectory()) {

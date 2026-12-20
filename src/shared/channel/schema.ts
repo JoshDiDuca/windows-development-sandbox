@@ -248,6 +248,10 @@ export const BuildDiskStatusSchema = z.object({
   usedGb: z.number().min(0).max(1e6),
   /** How many folders are redirected onto the disk. */
   bound: z.number().int().min(0).max(100000),
+  /** The launch that wrote this: another launch's word is never shown. */
+  launchId: Text(64).optional(),
+  /** This PC's drive is nearly full: the sandbox stopped growing the disk. */
+  paused: z.boolean().optional(),
 });
 
 export type BuildDiskStatus = z.output<typeof BuildDiskStatusSchema>;

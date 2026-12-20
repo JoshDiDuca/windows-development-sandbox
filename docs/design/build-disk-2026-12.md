@@ -169,7 +169,7 @@ For each project of the sandbox (every `ProjectSpec`, at boot and when one joins
   that ships only binaries keeps them).
 - Anything else: nothing, unless the owner lists relative folder names in `storage.buildDisk.folders` (for example
   `node_modules`, `obj`, `build`). Each is bound in every project where it exists in the project root.
-- The engine's build-tool cache, `<UE_ROOT>\Engine\Saved\UnrealBuildTool`, when an Unreal engine is set up
+- **DEFERRED (lead's decision, not built):** the engine's build-tool cache, `<UE_ROOT>\Engine\Saved\UnrealBuildTool`, when an Unreal engine is set up
   (untested with the bind: acceptance check in package B; drop it if UnrealBuildTool misbehaves).
 - **Never a folder with files tracked by git:** `git ls-files -- <folder>` (real git, 20 s limit, first line only)
   must print nothing, otherwise the folder stays on the share and a note says so. Edits to tracked files must reach
@@ -395,7 +395,7 @@ Acceptance (in a new sandbox, setting on, the zombie project or the probe projec
 - That same `UnrealEditor-Cmd` run after a normal build: the project DLL loads from the bound `Binaries`.
 - While the sandbox runs, on the PC: copying `build.disk` works, deleting it is refused. Open the file in a hex viewer
   on the PC during a boot: the boot still gets the disk or boots without it; the file is never deleted.
-- With the engine's `Engine\Saved\UnrealBuildTool` bound: build twice; the second is "up to date".
+- (Deferred with the engine cache bind.) With the engine's `Engine\Saved\UnrealBuildTool` bound: build twice; the second is "up to date".
 
 Pitfalls: fmifs takes the volume name without the trailing backslash. `mountvol`/`SetVolumeMountPoint` need an empty
 folder. Unbind before detach. Never delete through `C:\AgentBuildDisk` anything but `build.disk`. `diskpart`,

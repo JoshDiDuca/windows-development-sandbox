@@ -106,7 +106,7 @@ it. The same folder works for an install for just you and one for everyone, so s
 
 ### Build disk
 
-`storage.buildDisk` keeps build outputs (Unreal `Intermediate`, `Binaries`, `DerivedDataCache`, and the build-tool cache) in a
+`storage.buildDisk` keeps build outputs (Unreal `Intermediate`, `Binaries`, `DerivedDataCache`) in a
 disk image that the **sandbox** makes and mounts as a local drive (`C:\BuildDisk`), instead of writing thousands of
 small files through the shared project folder. Paths do not change: the same folders show the disk's files. Small-file
 work is 5 to 50 times faster; a real Unreal build is about 10 % faster (compiling is CPU-bound). Off by default, and
@@ -124,6 +124,11 @@ yours only: a project's `.sandbox-config.json` cannot turn it on.
   attach it by hand in Disk Management. Keep the storage root out of OneDrive and similar sync tools: it is one large,
   constantly changing file. The default storage root is on the Windows drive: check there is room, move the storage
   root first (Maintenance > Storage), or lower `maxGb`.
+- **It cannot fill your drive unnoticed.** A new file is sized to leave `minFreeGb` free at that moment. The file
+  only grows, so while a sandbox runs it watches your drive: below `minFreeGb` + 10 GB you get a notice, and below
+  `minFreeGb` copying to the disk and back pauses (the status says why). `sandbox status` and `sandbox build-disk` warn
+  when the file is over 80 % of `maxGb`. The file never shrinks by itself: the way back to a small file is
+  `sandbox build-disk reset` (the PC never opens the image, so it cannot compact it).
 - **Changes on this PC:** the project's `Intermediate` and `Binaries` there stop changing while the sandbox builds (see
   `copyBinaries`). Source, Content, Config and `.git` always stay in the project folder. A folder with files tracked by
   git is never moved to the disk.

@@ -7,7 +7,16 @@ import { DEFAULTS } from '../core/config/index.js';
 import { BuildDiskSchema, buildDiskFolderProblem } from '../core/schema/build-disk.js';
 import type { Config } from '../core/types.js';
 import { generateSandbox } from '../host/launch/index.js';
-import { buildDiskPaths, maxImageBytes, prepareBuildDisk, resetBuildDisk } from '../host/storage/index.js';
+import {
+  buildDiskPaths,
+  clearBuildDiskStatus,
+  currentBuildDiskStatus,
+  maxImageBytes,
+  prepareBuildDisk,
+  resetBuildDisk,
+} from '../host/storage/index.js';
+import { buildDiskWarning } from '../app/features/storage/storage.def.js';
+import { RunDir } from '../shared/channel/index.js';
 import { BUILD_DISK_IMAGES_GUEST } from '../shared/paths/index.js';
 import { SYSTEM } from '../shared/system.js';
 import type { Suite } from './support/suite.js';
@@ -100,6 +109,45 @@ export const buildDiskSuite: Suite = {
       prepareBuildDisk(ON, low.root, { freeBytes: () => ON.minFreeGb * GIB }).mapping !== null,
       'exactly minFreeGb free is enough',
     );
+
+    const nearly = prepareBuildDisk(ON, low.root, { freeBytes: () => (ON.minFreeGb + 5) * GIB });
+    t.check(
+      nearly.mapping !== null && (nearly.note ?? '').includes('only grows'),
+      'a drive near its limit still maps but the launch says so',
+    );
+    t.equal(prepareBuildDisk(ON, low.root, roomy).note, null, 'plenty of room: no note');
+    const warnLine = buildDiskWarning({ maxGb: 100, minFreeGb: 30, imageBytes: 85 * GIB, freeGb: 400, guest: null });
+    t.check(
+      warnLine !== null &&
+        buildDiskWarning({ maxGb: 100, minFreeGb: 30, imageBytes: 10 * GIB, freeGb: 35, guest: null }) !== null &&
+        buildDiskWarning({ maxGb: 100, minFreeGb: 30, imageBytes: 10 * GIB, freeGb: 400, guest: null }) === null,
+      'the status warns for a file over 80% of its limit and for a nearly full PC drive',
+    );
+
+    t.section("only this launch's word");
+    const dataDir = t.dir('status-data');
+    const runDir = new RunDir(dataDir);
+    fs.mkdirSync(runDir.root, { recursive: true });
+    const said = { state: 'ready', message: 'x', sizeGb: 1, usedGb: 1, bound: 2 };
+    fs.writeFileSync(runDir.buildDiskFile, JSON.stringify({ ...said, launchId: 'old-launch' }));
+    fs.writeFileSync(
+      runDir.sandboxFile,
+      JSON.stringify({
+        phase: 'ready',
+        launchId: 'new-launch',
+        message: '',
+        updatedAt: '1',
+        workspaceHost: 'x',
+        guestWorkspace: 'x',
+        headless: false,
+      }),
+    );
+    t.equal(currentBuildDiskStatus(dataDir, true), null, "an earlier launch's word is not shown");
+    t.equal(currentBuildDiskStatus(dataDir, false), null, 'nothing runs: nothing is shown');
+    fs.writeFileSync(runDir.buildDiskFile, JSON.stringify({ ...said, launchId: 'new-launch' }));
+    t.check(currentBuildDiskStatus(dataDir, true)?.bound === 2, "this launch's word is shown");
+    clearBuildDiskStatus(dataDir);
+    t.check(!fs.existsSync(runDir.buildDiskFile), 'the launch clears the last word');
 
     const inUse = fresh('in-use');
     fs.mkdirSync(inUse.folder);

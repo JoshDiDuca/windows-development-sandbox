@@ -37,7 +37,7 @@ export const BuildDiskSchema = z.strictObject({
     .min(16)
     .max(2048)
     .describe(
-      'Size of the build disk in GB. The file on this PC grows up to this as it fills. Changing it needs "sandbox build-disk reset".',
+      'Size of the build disk in GB. The file on this PC grows up to this as it fills. A new size needs the build disk to be reset first.',
     ),
   minFreeGb: z
     .number()

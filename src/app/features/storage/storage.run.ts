@@ -14,6 +14,8 @@ import { isSandboxRunning, sandboxRunningOrFail, realContainedDeps } from '../..
 import {
   buildDiskImageBytes,
   buildDiskPaths,
+  currentBuildDiskStatus,
+  freeGbAt,
   resetBuildDisk,
   assertTargetsFree,
   containedAvailability,
@@ -37,7 +39,6 @@ import {
   type MoveResult,
   type TransferPlan,
 } from '../../../host/storage/index.js';
-import { RunDir } from '../../../shared/channel/index.js';
 import { implement } from '../../context.js';
 import { cancelled, type OperationIO } from '../../kernel/index.js';
 import {
@@ -441,8 +442,8 @@ export const buildDiskStatusRun = implement(buildDiskStatus, async (ctx) => {
   const b = ctx.loaded.config.storage.buildDisk;
   const { folder, image } = buildDiskPaths(ctx.storageRoot);
   const running = isSandboxRunning();
-  // The sandbox writes this file: only a running sandbox's word counts, and only after the schema accepts it.
-  const said = running ? new RunDir(ctx.dataPath).readBuildDiskStatus() : null;
+  // The sandbox writes this file: only the running launch's word counts, and only after the schema accepts it.
+  const said = currentBuildDiskStatus(ctx.dataPath, running);
   return {
     enabled: b.enabled,
     maxGb: b.maxGb,
@@ -452,6 +453,7 @@ export const buildDiskStatusRun = implement(buildDiskStatus, async (ctx) => {
     folder,
     image,
     imageBytes: buildDiskImageBytes(ctx.storageRoot),
+    freeGb: freeGbAt(folder),
     running,
     guest: said ? { ...said, message: safeText(said.message) } : null,
   };
@@ -459,7 +461,6 @@ export const buildDiskStatusRun = implement(buildDiskStatus, async (ctx) => {
 
 export const buildDiskResetRun = implement(buildDiskReset, async (ctx, _input, io) => {
   requireOnPc('build-disk');
-  requireNoSandbox();
   const bytes = buildDiskImageBytes(ctx.storageRoot);
   const { folder } = buildDiskPaths(ctx.storageRoot);
   if (!fs.existsSync(folder) || fs.readdirSync(folder).length === 0)

@@ -17,7 +17,7 @@ const GIB = 1024 ** 3;
 export interface BuildDiskPlan {
   /** The folder to map (read-write), or null: the sandbox starts without a build disk. */
   readonly mapping: ResolvedMapping | null;
-  /** One short line for the launch notes (why there is no mapping, or null). */
+  /** One short line for the launch notes (why there is no mapping, or a warning with one; null: nothing to say). */
   readonly note: string | null;
 }
 
@@ -65,6 +65,12 @@ function folderProblem(config: BuildDiskConfig, storageRoot: string, probes: Bui
   }
 }
 
+/** Free GB on the drive that holds the folder; null when it cannot be read. */
+export function freeGbAt(dir: string): number | null {
+  const bytes = freeBytesAt(dir);
+  return bytes === null ? null : bytes / GIB;
+}
+
 /** The build disk for one launch: the mapping when every check passes, else no mapping and one note. */
 export function prepareBuildDisk(
   config: BuildDiskConfig,
@@ -74,9 +80,16 @@ export function prepareBuildDisk(
   if (!config.enabled) return { mapping: null, note: null };
   const problem = folderProblem(config, storageRoot, probes);
   if (problem) return { mapping: null, note: 'Build disk is off for this launch: ' + problem + '.' };
+  // It maps, but the file only grows: a nearly full drive is said at every launch (the sandbox watches it too).
+  const free = probes.freeBytes(buildDiskPaths(storageRoot).folder);
+  const low = free !== null && free < (config.minFreeGb + 10) * GIB;
   return {
     mapping: { host: buildDiskPaths(storageRoot).folder, guest: BUILD_DISK_IMAGES_GUEST, readOnly: false },
-    note: null,
+    note: low
+      ? "Build disk: this PC's drive has " +
+        Math.floor(free / GIB) +
+        ' GB free and the build disk file only grows. Free space, or run: sandbox build-disk reset'
+      : null,
   };
 }
 

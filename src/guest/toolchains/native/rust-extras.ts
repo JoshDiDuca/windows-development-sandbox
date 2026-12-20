@@ -8,25 +8,13 @@ import { execOutputAsync } from '../../runtime/process.js';
 import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { wanted } from '../detect.js';
-import { cargoJobs, cargoLinkerVar, chooseTargetDir } from '../../../shared/memory/index.js';
+import { cargoLinkerVar } from '../../../shared/memory/index.js';
 import { linkerSlots } from '../../governor/decide.js';
-import { warn } from '../../runtime/log.js';
-import { freeBytes } from '../persisted.js';
+import { errMsg } from '../../../core/util/errors.js';
+import { log, warn } from '../../runtime/log.js';
+import { stripBuildCaps } from './cargo-config.js';
 
-/**
- * "auto" (the default): build on the sandbox's own disk when C: has 25 GB free, else keep the target next to the
- * project, which writes every object file through the mapped workspace to this PC's disk. Other values stay as set.
- */
-export function resolveTargetDir(
-  rust: Toolchains['rust'],
-  free: number = freeBytes((process.env.SystemDrive ?? 'C:') + '\\'),
-  note: (text: string) => void = warn,
-): Toolchains['rust'] {
-  if (rust.targetDir !== 'auto') return rust;
-  const chosen = chooseTargetDir(rust.targetDir, free);
-  if (chosen.warning) note(chosen.warning);
-  return { ...rust, targetDir: chosen.targetDir };
-}
+export { resolveTargetDir, stripBuildCaps } from './cargo-config.js';
 
 /** The sandbox-disk folder with one build folder per checkout when targetDir is "local" (the cargo shim reads it). */
 const localTargets = (): string => path.join(localDir, 'cargo-target');
@@ -72,7 +60,14 @@ export async function linkGate(env: ToolEnv, rust: Toolchains['rust'], host: str
   if (!host.endsWith('-pc-windows-gnu') || !exists(gcc)) return;
   const gate = path.join(mkdirp(tool('shims')), 'linkgate.exe');
   fs.copyFileSync(await ensureCompiledAsync('linkgate'), gate);
-  const slots = rust.linkSlots === 'auto' ? linkerSlots(os.totalmem() / 1024 ** 2, os.cpus().length) : rust.linkSlots;
+  // lld links use little memory: "auto" gates nothing (a slot per processor; the shim allows at most 32).
+  const cpus = Math.min(32, Math.max(1, os.cpus().length));
+  const slots =
+    rust.linkSlots !== 'auto'
+      ? rust.linkSlots
+      : rust.linker === 'lld'
+        ? cpus
+        : linkerSlots(os.totalmem() / 1024 ** 2, os.cpus().length);
   env.vars.AGENT_LINK_SLOTS = String(slots);
   env.vars.AGENT_REAL_LINKER = gcc;
   env.vars.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = gate;
@@ -86,9 +81,7 @@ export async function linkGate(env: ToolEnv, rust: Toolchains['rust'], host: str
   env.summary.push(
     'rust linking: ' +
       (env.vars.AGENT_LLD_DIR ? 'lld' : 'GNU ld') +
-      ', at most ' +
-      env.vars.AGENT_LINK_SLOTS +
-      ' at once',
+      (rust.linkSlots === 'auto' && rust.linker === 'lld' ? '' : ', at most ' + env.vars.AGENT_LINK_SLOTS + ' at once'),
   );
 }
 
@@ -114,28 +107,48 @@ export async function lldLink(env: ToolEnv, rust: Toolchains['rust'], host: stri
   env.summary.push('rust linking: lld (link.exe writes empty files into mapped folders)');
 }
 
+/** Once per config.toml: writes the backup (never over an existing one), then the text without the caps. */
+function removeCargoCaps(file: string, env: ToolEnv): void {
+  const stripped = stripBuildCaps(fs.readFileSync(file, 'utf8'));
+  if (stripped === null) return;
+  const backup = file + '.before-parity';
+  if (!exists(backup)) fs.copyFileSync(file, backup);
+  // A mapped folder refuses rename-over: write beside it, remove the old file, then rename.
+  const next = file + '.new';
+  fs.writeFileSync(next, stripped);
+  fs.rmSync(file, { force: true });
+  fs.renameSync(next, file);
+  log('cargo config.toml: removed jobs / incremental = false (backup config.toml.before-parity)');
+  env.summary.push('cargo: jobs / incremental caps removed from config.toml (backup config.toml.before-parity)');
+}
+
 /**
- * Cargo defaults that fit Windows, written only when there is no $CARGO_HOME\config.toml yet: fewer parallel jobs
- * (parallel rustc ran out of paging file) and, for the GNU host, only line tables as debug info (full debug info made
- * test executables bigger than the 2 GB Windows allows).
+ * Cargo defaults that fit Windows: with no $CARGO_HOME\config.toml yet, the GNU host gets only line tables as debug
+ * info (full debug info made test executables bigger than the 2 GB Windows allows); no `jobs` (cargo uses every
+ * processor). An existing config.toml loses an old `jobs` / `incremental = false` cap once (removeCargoCaps).
  */
-export function cargoDefaults(host: string): void {
+export function cargoDefaults(env: ToolEnv, host: string): void {
   const file = tool('rust', 'cargo', 'config.toml');
-  if (exists(file) || !exists(path.dirname(file))) return;
-  // Several agents often build at once: up to 4 jobs each (8 each crashed Windows inside the sandbox on 13 Oct 2026),
-  // and about 4 GB of memory per job. The daemon lowers it further per session (CARGO_BUILD_JOBS) when several build.
-  const jobs = cargoJobs(os.cpus().length, os.totalmem() / 1024 ** 3, 1);
-  const gnu = host.endsWith('-gnu');
+  if (!exists(path.dirname(file))) return;
+  if (exists(file)) {
+    try {
+      removeCargoCaps(file, env);
+    } catch (e) {
+      warn('cargo config.toml: the jobs / incremental caps could not be removed: ' + errMsg(e));
+    }
+    return;
+  }
+  if (!host.endsWith('-gnu')) return;
   fs.writeFileSync(
     file,
     [
       '# Written by windows-development-sandbox once; edit freely, it is never overwritten.',
-      '[build]',
-      'jobs = ' + jobs,
+      '[profile.dev]',
+      'debug = "line-tables-only"',
       '',
-      ...(gnu
-        ? ['[profile.dev]', 'debug = "line-tables-only"', '', '[profile.test]', 'debug = "line-tables-only"', '']
-        : []),
+      '[profile.test]',
+      'debug = "line-tables-only"',
+      '',
     ].join('\n'),
   );
 }

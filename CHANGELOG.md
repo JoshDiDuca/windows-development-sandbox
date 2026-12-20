@@ -6,6 +6,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **Build outputs stay off the share.** Rust `targetDir: "auto"` is always the sandbox disk; MSBuild `obj\` goes to `C:\nvm\msbuild`; the daemon deletes the oldest local build folders when C: has under 8 GB free; the guest no longer trims the PC's own Unreal cache (`"pc"` mode).
+- **Cargo uses every processor:** no `jobs` default, `linkSlots: "auto"` gates nothing with lld, and an old `[build] jobs` / `incremental = false` is removed from config.toml once (backup `config.toml.before-parity`).
+
 ## 1.36.0 (2026-12-20)
 
 - **Builds use every processor and more of your RAM.** `sandbox.cpuLimit` defaults to `"none"` (was 80; vGPU no longer lowers it), cargo and cmake job counts are no longer set (every core), `sandbox.maxMemoryPercent` 80 -> 90 and `sandbox.maxMemoryMb` 64 -> 128 GB, and your PC keeps the larger of `reserveHostMb` and 12.5 % of its RAM (was 25 %). Settings you wrote yourself stay as you set them. `scripts/bench/parity-bench.ps1` measures parallel builds ([docs/benchmark.md](docs/benchmark.md)).

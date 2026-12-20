@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { GuestRequest } from '../../core/types.js';
 import { saveClaudeMem } from '../setup/claude-mem.js';
 import { saveLocalState } from '../agents/local-state.js';
+import { buildTrim } from './build-trim.js';
 import { execCommand } from './exec.js';
 import { sessions } from './sessions.js';
 import { governor } from '../governor/index.js';
@@ -29,6 +30,7 @@ export class Daemon {
   /** Polls for requests for the rest of the sandbox's life; one failing iteration never stops it. */
   start(): void {
     this.watchLag();
+    buildTrim.start();
     void this.loop();
   }
 

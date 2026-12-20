@@ -1,0 +1,18 @@
+<Project>
+  <!-- Set as DirectoryBuildPropsPath by the sandbox: MSBuild's obj\ folder (thousands of small files) goes to the
+       sandbox's own disk instead of through the mapped project folder. bin\ stays in the project. Set
+       AGENT_MSBUILD_LOCAL_OBJ=0 to turn it off; a project that sets BaseIntermediateOutputPath itself keeps its value. -->
+  <!-- The project's own Directory.Build.props, as MSBuild would import it. -->
+  <PropertyGroup>
+    <_SbxRealProps>$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildProjectDirectory), 'Directory.Build.props'))</_SbxRealProps>
+  </PropertyGroup>
+  <Import Project="$(_SbxRealProps)\Directory.Build.props" Condition="'$(_SbxRealProps)' != ''" />
+  <PropertyGroup Condition="'$(BaseIntermediateOutputPath)' == '' and '$(AGENT_MSBUILD_LOCAL_OBJ)' != '0' and
+      ($(MSBuildProjectDirectory.StartsWith('C:\Projects\', StringComparison.OrdinalIgnoreCase)) or
+       $(MSBuildProjectDirectory.StartsWith('C:\Workspace\', StringComparison.OrdinalIgnoreCase)) or
+       $(MSBuildProjectDirectory.StartsWith('C:\PcInstalls\', StringComparison.OrdinalIgnoreCase)) or
+       $(MSBuildProjectDirectory.StartsWith('C:\Mirror\', StringComparison.OrdinalIgnoreCase)) or
+       $(MSBuildProjectDirectory.StartsWith('F:\', StringComparison.OrdinalIgnoreCase)))">
+    <BaseIntermediateOutputPath>C:\nvm\msbuild\$(MSBuildProjectName)-$([MSBuild]::StableStringHash($(MSBuildProjectDirectory)))\obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

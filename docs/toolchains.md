@@ -126,22 +126,40 @@ installed on your PC read-only into sandboxes ([configuration](configuration.md#
   otherwise.
 - **`rust.crates`:** cargo binaries to install. They are downloaded prebuilt (cargo-binstall) when the crate publishes a
   Windows build, else compiled once.
-- **`rust.targetDir`:** keeps the sandbox's builds apart from your PC's. `"auto"` (default) builds on the sandbox's
-  own disk when C: has 25 GB free at boot (fast, and it spares your PC's disk), else like `"separate"`, with a
-  warning that builds then write through the mapped workspace. `"separate"` builds into
-  `target\sandbox` of each checkout, so each agent's git worktree gets its own; `"shared"` uses cargo's normal `target`;
-  `"local"` uses the sandbox's own disk (fast, lost on close). A `CARGO_TARGET_DIR` you set always wins.
+- **`rust.targetDir`:** keeps the sandbox's builds apart from your PC's. `"auto"` (default) always builds on the
+  sandbox's own disk (`C:\nvm\cargo-target`, one folder per checkout: fast, and it spares the share and your PC's disk).
+  `"separate"` builds into `target\sandbox` of each checkout, so each agent's git worktree gets its own; `"shared"` uses
+  cargo's normal `target`; `"local"` is the same as `"auto"`. A `CARGO_TARGET_DIR` you set always wins.
 - **`rust.linker`, `rust.linkSlots`:** `"lld"` (default) links with Rust's own lld: on the GNU host it uses far less
   memory than GNU ld, and on the MSVC host it replaces `link.exe`, which writes executables into mapped folders (the
   workspace) as all zeros ([os error 1392](troubleshooting.md#a-program-a-build-just-made-will-not-run-the-file-or-directory-is-corrupted-and-unreadable-os-error-1392)).
   `"gnu"` keeps GNU ld / `link.exe`. `linkSlots` (GNU host) is how many programs may link at once in the whole sandbox
-  (`"auto"` = one per 6 GB of the sandbox's memory, 1 to 4).
-  When this PC is under load the memory governor also lets only one linker run at a time.
+  (`"auto"` = no limit with `linker: "lld"`, which links with little memory; with `"gnu"` one per 6 GB of the
+  sandbox's memory, 1 to 4).
 - sccache keeps its cache in `C:\AgentData\cache\sccache` unless the project sets `SCCACHE_DIR`.
 
-The first time, `C:\AgentData\tools\rust\cargo\config.toml` gets Windows-friendly defaults: a quarter of the CPUs as
-build jobs (2 to 8, within the sandbox's build budget) and, for the GNU host, `debug = "line-tables-only"` (full debug
-info made test programs bigger than the 2 GB Windows allows). It is never overwritten, so edit it freely.
+The first time, for the GNU host `C:\AgentData\tools\rust\cargo\config.toml` gets `debug = "line-tables-only"` (full debug
+info made test programs bigger than the 2 GB Windows allows); it is never overwritten, so edit it freely. Cargo uses
+every processor and builds incrementally, as on your PC. A config.toml that still has an old `[build] jobs = <n>` or
+`incremental = false` (an earlier sandbox or an agent put them there) loses those two lines once at boot: the
+original is kept as `config.toml.before-parity` and a note says so. Environment variables such as `CARGO_BUILD_JOBS`
+still override.
+
+### Build folders on the sandbox disk
+
+Build output is many small files, which are slow through the mapped folders and can stall the share. So Rust's target
+folders (`C:\nvm\cargo-target`) and MSBuild's `obj\` folders (`C:\nvm\msbuild\<project>-<hash>\obj`; `bin\` stays in
+the project) are on the sandbox's own disk. The .NET step sets `DirectoryBuildPropsPath` to
+`tools\msbuild\Sandbox.Directory.Build.props`, which imports the project's own `Directory.Build.props` first and moves obj only
+when the project does not set `BaseIntermediateOutputPath` itself and lives under `C:\Projects`, `C:\Workspace`,
+`C:\PcInstalls`, `C:\Mirror` or `F:\`. Set `AGENT_MSBUILD_LOCAL_OBJ=0` in a session to keep obj in the project, or set your
+own `DirectoryBuildPropsPath`. Unreal's `Intermediate` and `Binaries` cannot move (no setting; links are refused on mapped folders)
+and stay on the share.
+
+C: is small and cannot grow. Every 5 minutes the daemon checks it; when less than 8 GB is free it deletes whole build
+folders under `C:\nvm\cargo-target` and `C:\nvm\msbuild`, oldest first, until 12 GB is free. A folder with anything changed in
+the last 30 minutes is never deleted; the next build makes a deleted one again. Unreal's derived data cache in `"pc"` mode (the
+PC's own cache) is no longer trimmed by the sandbox: the PC's editor owns it.
 
 ### Graphics
 

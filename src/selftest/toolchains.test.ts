@@ -49,12 +49,78 @@ import { dartHints } from '../host/launch/hints/dart.js';
 import { engineHints } from '../host/launch/hints/engines.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
+import { resolveTargetDir, stripBuildCaps } from '../guest/toolchains/native/cargo-config.js';
+import { pickTrim, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
 import type { Suite } from './support/suite.js';
 
 export const toolchainsSuite: Suite = {
   name: 'toolchains',
   title: 'version pickers, release assets, PowerShell 7 and CLI tool decisions',
   run: async (t) => {
+    t.section('local build folders: cargo config caps, rust target, trimmer');
+    const ownerConfig = [
+      "# Windows Sandbox only (CARGO_HOME = C:\\AgentData\\tools\\rust\\cargo). The owner's PC never reads this file.",
+      '# Same values as scripts/moh/build-slot.py. Environment variables (CARGO_BUILD_JOBS, CARGO_PROFILE_*) still override.',
+      '',
+      '[build]',
+      '# 2 since 2026-10-13: the host blue-screened with 7 agents building at 4 jobs each.',
+      'jobs = 2',
+      'incremental = false',
+      '',
+      '[profile.dev]',
+      'debug = "line-tables-only"',
+      '',
+      '[profile.test]',
+      'debug = "line-tables-only"',
+      '',
+    ].join('\n');
+    const stripped = stripBuildCaps(ownerConfig) ?? '';
+    t.check(
+      stripped !== '' &&
+        !/^\s*(jobs|incremental)\s*=/m.test(stripped) &&
+        !stripped.includes('host blue-screened') &&
+        stripped.includes('[profile.dev]') &&
+        stripped.includes('[profile.test]') &&
+        stripped.split('line-tables-only').length === 3 &&
+        stripped.includes('Environment variables (CARGO_BUILD_JOBS'),
+      'stripBuildCaps removes jobs, incremental = false and the comment above, keeps the profiles',
+      stripped,
+    );
+    t.check(stripBuildCaps(stripped) === null, 'stripBuildCaps returns null on its own output');
+    t.check(
+      stripBuildCaps('[profile.dev]\njobs = 2\n[build]\ntarget = "x"\n') === null &&
+        stripBuildCaps(ownerConfig.replace(/\n/g, '\r\n'))?.includes('\r\n') === true,
+      'only [build] counts; CRLF files stay CRLF',
+    );
+    const rust = DEFAULTS.toolchains.rust;
+    t.check(
+      resolveTargetDir({ ...rust, targetDir: 'auto' }).targetDir === 'local' &&
+        resolveTargetDir({ ...rust, targetDir: 'separate' }).targetDir === 'separate',
+      'rust.targetDir auto is always local (no disk check), other values stay',
+    );
+    const now = 10_000_000_000;
+    const folder = (name: string, ageMin: number, gb: number): BuildFolder => ({
+      path: 'C:\\nvm\\cargo-target\\' + name,
+      newestMs: now - ageMin * 60_000,
+      bytes: gb * 1024 ** 3,
+    });
+    const entries = [
+      folder('new', 5, 20),
+      folder('b', 600, 3),
+      folder('a', 2000, 4),
+      folder('edge', TRIM_MIN_AGE_MS / 60_000, 9),
+    ];
+    t.equal(
+      pickTrim(entries, now, 6 * 1024 ** 3).map((e) => e.path.split('\\').pop()),
+      ['a', 'b'],
+      'pickTrim takes the oldest first until the bytes are covered, never one touched in the last 30 minutes',
+    );
+    t.equal(
+      pickTrim(entries, now, 100 * 1024 ** 3).map((e) => e.path.split('\\').pop()),
+      ['a', 'b', 'edge'],
+      'pickTrim returns everything old enough when that is not enough',
+    );
+
     t.section('version pickers');
     const releases = [
       { version: 'v23.1.0', lts: false as const },

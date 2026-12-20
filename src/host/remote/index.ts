@@ -6,6 +6,7 @@ export {
   CODE_MAX_WRONG,
   EMPTY_ACCESS,
   MAX_SESSIONS,
+  MAX_SESSIONS_PER_USER,
   newCode,
   normalizeCode,
   parseCredential,
@@ -68,6 +69,7 @@ export {
   type PasswordHash,
 } from './password.js';
 export {
+  MAX_SIGN_INS_PER_ACCOUNT_MINUTE,
   MAX_SIGN_INS_PER_MINUTE,
   MAX_WRONG_PER_NAME,
   SignInLimits,

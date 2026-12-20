@@ -108,7 +108,12 @@ Give someone a **web user**: a name and a password for your web UI, with a role.
   everywhere; `sandbox web user-signout <name>` signs them out and keeps the password; `sandbox web user-remove
   <name>` takes them off and signs them out.
 - Five wrong passwords for one name within 15 minutes lock that name for up to 15 minutes (a new password unlocks
-  it). Your own sign-in (`sandbox web open`) is never locked by this.
+  it). Tries are counted per name and Windows account, so another account on this PC cannot lock a web user out.
+  Your own sign-in (`sandbox web open`) is never locked by this.
+- The web UI keeps running while web users exist (no idle stop), so nobody else can take its port. `sandbox remote`
+  checks that the owner's own account answers on the port before it sends a password, and refuses otherwise (it also
+  refuses when no sandbox of the owner is running, as then the owner cannot be told).
+- Going back to an older version forgets paired devices (it does not know web users' sign-ins).
 - Web users sign in on this PC only, not from your network: a phone uses **Allow a new device**.
 
 How it is kept: the list is in your storage (`web\users.json`), sealed for your Windows account; each password is a

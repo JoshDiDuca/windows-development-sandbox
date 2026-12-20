@@ -4,12 +4,14 @@
 // device sign-in on the LAN listener (cookies, limits, what each listener accepts), the LAN address and peer rules, the
 // certificate, the firewall script's checks (dry run), the server identity check, and that a repo cannot turn any of
 // it on.
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { OPERATIONS, QUERIES } from '../app/features/defs.js';
 import { controlSettingAccess } from '../app/features/settings/index.js';
@@ -49,6 +51,8 @@ import {
   RemoteGate,
   removeRuleRequest,
   hashPassword,
+  MAX_SESSIONS_PER_USER,
+  MAX_SIGN_INS_PER_ACCOUNT_MINUTE,
   SignInLimits,
   spawnRunner,
   TlsStore,
@@ -62,6 +66,7 @@ import {
   type WindowsHelper,
 } from '../host/remote/index.js';
 import { SecretStore } from '../host/secrets/index.js';
+import { listenerProblem, webTarget } from '../cli/services/web-listener.js';
 import { WebControl, WebServer, WebStore, type WebBackend } from '../host/web/index.js';
 import { CSRF_HEADER, CSRF_VALUE, normalizeUserName, passwordProblem, userNameProblem } from '../shared/web/index.js';
 import type { Suite } from './support/suite.js';
@@ -72,6 +77,7 @@ const BOB_SID = 'S-1-5-21-1-2-3-1002';
 const MALLORY_SID = 'S-1-5-21-1-2-3-1003';
 const BOB: WindowsAccount = { sid: BOB_SID, user: 'PC\\bob' };
 const DAY = 86_400_000;
+const SET_AT = '2026-01-01T00:00:00.000Z';
 
 /** A Windows helper stand-in: whoever the test says is at the other end of the next connection. */
 class FakeHelper implements WindowsHelper {
@@ -307,7 +313,7 @@ export const remoteSuite: Suite = {
     t.check(d2.ok && store.revoke(d2.device.id) && store.device(cred2) === null, 'revoking a device ends it');
     const c3 = store.newDeviceCode('view');
     const d3 = store.redeem(c3.code, 'Laptop', '192.168.1.8', 30);
-    const sess = store.issueSession('0123456789abcdef', 30, undefined);
+    const sess = store.issueSession('0123456789abcdef', 30, undefined, SET_AT);
     store.newDeviceCode('view');
     store.revokeAll();
     t.check(
@@ -533,17 +539,271 @@ export const remoteSuite: Suite = {
     t.check(lim2.blocked('amy') === null, 'a right password clears the wrong ones');
     const lim3 = new SignInLimits(() => lclock);
     let allowed = 0;
-    for (let i = 0; i < 30; i++) if (lim3.blocked('n' + i) === null) allowed++;
+    for (let i = 0; i < 60; i++) if (lim3.blocked('n' + i) === null) allowed++;
     const thirtyFirst = lim3.blocked('n31');
     lclock += 60_001;
     t.check(
-      allowed === 30 &&
+      allowed === 60 &&
         (thirtyFirst?.text ?? '').includes('Too many sign-ins on this PC') &&
         lim3.blocked('n32') === null,
-      '30 sign-ins a minute for the whole server, then it waits',
+      '60 sign-ins a minute for the whole server, then it waits',
     );
 
-    t.section('web users: sign in on loopback, bound cookies, roles on every call');
+    // Another Windows account cannot lock a web user out: the tries are counted per name and account.
+    const lim4 = new SignInLimits(() => lclock);
+    for (let i = 0; i < 5; i++) {
+      lim4.blocked('bob', 0, MALLORY_SID);
+      lim4.failed('bob', MALLORY_SID);
+    }
+    t.check(
+      lim4.blocked('bob', 0, MALLORY_SID) !== null && lim4.blocked('bob', 0, BOB_SID) === null,
+      'five wrong passwords from one account lock only that account, not the web user',
+    );
+    const lim5 = new SignInLimits(() => lclock);
+    let fromOne = 0;
+    for (let i = 0; i < 12; i++) if (lim5.blocked('n' + i, 0, MALLORY_SID) === null) fromOne++;
+    t.check(
+      fromOne === MAX_SIGN_INS_PER_ACCOUNT_MINUTE && lim5.blocked('x', 0, BOB_SID) === null,
+      'one account has its own sign-ins a minute: it cannot use up the whole server',
+    );
+
+    t.section('web users: one user cannot push the others out, a lock keeps writers from undoing each other');
+    const capStore = new AccessStore(t.dir('web-cap'), SecretStore.memory());
+    const uA = 'a'.repeat(16);
+    const uB = 'b'.repeat(16);
+    const bSession = capStore.issueSession(uB, 30, undefined, SET_AT);
+    for (let i = 0; i < 25; i++) capStore.issueSession(uA, 30, undefined, SET_AT);
+    t.check(
+      capStore.liveSessionsOf(uA).length === MAX_SESSIONS_PER_USER && capStore.session(bSession) !== null,
+      'a user keeps their newest sign-ins only; another user keeps theirs',
+    );
+    const raceDir = t.dir('web-race');
+    const victim = new AccessStore(raceDir, SecretStore.memory());
+    const victimSession = victim.issueSession('c'.repeat(16), 30, undefined, SET_AT);
+    const victimId = victimSession.split('.')[0];
+    const script = path.join(t.dir('web-race-script'), 'writer.mjs');
+    const distFile = (rel: string): string => pathToFileURL(fileURLToPath(new URL(rel, import.meta.url))).href;
+    fs.writeFileSync(
+      script,
+      [
+        'const [access, secrets, dir, user, count, revoke] = process.argv.slice(2);',
+        'const { AccessStore } = await import(access);',
+        'const { SecretStore } = await import(secrets);',
+        'const box = SecretStore.memory();',
+        "// Every write takes a while: without the lock, two writers lose each other's changes.",
+        'const slow = Object.create(box);',
+        'slow.sealJson = (value) => {',
+        '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);',
+        '  return box.sealJson(value);',
+        '};',
+        'const store = new AccessStore(dir, slow);',
+        'if (revoke) store.revoke(revoke);',
+        "for (let i = 0; i < Number(count); i++) store.issueSession(user, 30, undefined, '" + SET_AT + "');",
+      ].join('\n'),
+    );
+    const runWriter = (user: string, revoke: string): Promise<number | null> =>
+      new Promise((resolve) => {
+        const child = spawn(
+          process.execPath,
+          [
+            script,
+            distFile('../host/remote/access-store.js'),
+            distFile('../host/secrets/index.js'),
+            raceDir,
+            user,
+            '6',
+            revoke,
+          ],
+          { stdio: 'ignore' },
+        );
+        child.on('exit', (code) => resolve(code));
+        child.on('error', () => resolve(null));
+      });
+    const exits = await Promise.all([runWriter('a'.repeat(16), ''), runWriter('b'.repeat(16), victimId)]);
+    const after = new AccessStore(raceDir, SecretStore.memory());
+    t.check(
+      exits[0] === 0 &&
+        exits[1] === 0 &&
+        after.session(victimSession) === null &&
+        after.liveSessionsOf('a'.repeat(16)).length === 6 &&
+        after.liveSessionsOf('b'.repeat(16)).length === 6 &&
+        !fs.existsSync(path.join(raceDir, 'access.lock')),
+      'two processes writing at once: a revoke is not undone and no sign-in is lost; the lock is gone afterwards',
+    );
+    const usersRaceDir = t.dir('users-race');
+    const usersScript = path.join(t.dir('users-race-script'), 'adder.mjs');
+    fs.writeFileSync(
+      usersScript,
+      [
+        'const [users, secrets, passwords, dir, prefix] = process.argv.slice(2);',
+        'const { UserStore } = await import(users);',
+        'const { SecretStore } = await import(secrets);',
+        'const { hashPassword } = await import(passwords);',
+        'const box = SecretStore.memory();',
+        'const slow = Object.create(box);',
+        'slow.sealJson = (value) => {',
+        '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);',
+        '  return box.sealJson(value);',
+        '};',
+        'const store = new UserStore(dir, slow);',
+        'const hash = await hashPassword("a password");',
+        'for (let i = 0; i < 4; i++) store.add(prefix + i, "view", hash);',
+      ].join('\n'),
+    );
+    const runAdder = (prefix: string): Promise<number | null> =>
+      new Promise((resolve) => {
+        const child = spawn(
+          process.execPath,
+          [
+            usersScript,
+            distFile('../host/remote/users-store.js'),
+            distFile('../host/secrets/index.js'),
+            distFile('../host/remote/password.js'),
+            usersRaceDir,
+            prefix,
+          ],
+          { stdio: 'ignore' },
+        );
+        child.on('exit', (code) => resolve(code));
+        child.on('error', () => resolve(null));
+      });
+    const addExits = await Promise.all([runAdder('amy'), runAdder('ben')]);
+    t.check(
+      addExits[0] === 0 && addExits[1] === 0 && new UserStore(usersRaceDir, SecretStore.memory()).list().length === 8,
+      'two `sandbox web user-add` at once: both users are in the table',
+    );
+    const staleDir = t.dir('web-stale-lock');
+    fs.writeFileSync(path.join(staleDir, 'access.lock'), JSON.stringify({ pid: 999999, at: Date.now() }));
+    const staleStore = new AccessStore(staleDir, SecretStore.memory());
+    staleStore.setNetwork('Home');
+    t.check(
+      staleStore.read().network === 'Home' && !fs.existsSync(path.join(staleDir, 'access.lock')),
+      'a lock left by a process that is gone is taken over',
+    );
+
+    t.section('web users: the web UI stays up while web users exist; a password change beats a sign-in in flight');
+    let rclock = Date.now();
+    const raceUsers = new UserStore(t.dir('users-inflight'), SecretStore.memory(), { now: () => rclock });
+    const raeOld = await hashPassword('rae-old-password');
+    raceUsers.add('rae', 'view', raeOld);
+    const raeNew = await hashPassword('rae-new-password');
+    let changeNow = false;
+    const racing = new Proxy(raceUsers, {
+      get(target, prop) {
+        if (prop === 'byId')
+          return (id: string) => {
+            if (changeNow) {
+              changeNow = false;
+              rclock += 5000;
+              target.setPassword('rae', raeNew);
+            }
+            return target.byId(id);
+          };
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const raceAccess = new AccessStore(t.dir('web-inflight'), SecretStore.memory(), { now: () => rclock });
+    const raceAudit: RemoteAuditEntry[] = [];
+    const raceGate = new RemoteGate({
+      store: raceAccess,
+      users: racing,
+      settings: () => remoteSettings(),
+      ownerSid: OWNER_SID,
+      helper: null,
+      audit: (e) => raceAudit.push(e),
+      now: () => rclock,
+    });
+    const loopbackReq = (): http.IncomingMessage =>
+      ({
+        method: 'POST',
+        headers: {},
+        socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' },
+      }) as unknown as http.IncomingMessage;
+    const raceOut: { last?: Answered } = {};
+    changeNow = true;
+    await raceGate.route(
+      loopbackReq(),
+      '/api/login/user',
+      routeIO({ name: 'rae', password: 'rae-old-password' }, raceOut),
+    );
+    t.check(
+      raceOut.last?.status === 401 &&
+        raceAccess.read().sessions.length === 0 &&
+        raceAudit.some((a) => a.what === 'sign in (the password changed)'),
+      'a sign-in that used the old password finishes after the owner set a new one: it gets no session',
+    );
+    rclock += 5000;
+    await raceGate.route(
+      loopbackReq(),
+      '/api/login/user',
+      routeIO({ name: 'rae', password: 'rae-new-password' }, raceOut),
+    );
+    const raeCookie = String((raceOut.last?.headers['Set-Cookie'] as string | undefined) ?? '').split(';')[0];
+    const raeSession = raceAccess.session(raeCookie.split('=')[1]);
+    const withCookie = (cookie: string): http.IncomingMessage =>
+      ({ ...loopbackReq(), headers: { cookie } }) as unknown as http.IncomingMessage;
+    t.check(
+      raceOut.last?.status === 200 &&
+        raeSession?.passwordSetAt === raceUsers.find('rae')?.passwordSetAt &&
+        (await raceGate.caller(withCookie(raeCookie), false))?.kind === 'user',
+      'the new password signs in, and the session is tied to it',
+    );
+    rclock += 5000;
+    raceUsers.setPassword('rae', raeOld);
+    t.check(
+      (await raceGate.caller(withCookie(raeCookie), false)) === null,
+      'a sign-in made before a new password stops working (even one written after the old sign-outs)',
+    );
+    t.check(
+      raceGate.keepsServer() &&
+        new RemoteGate({
+          store: raceAccess,
+          users: new UserStore(t.dir('users-none'), SecretStore.memory()),
+          settings: () => remoteSettings(),
+          ownerSid: OWNER_SID,
+          helper: null,
+          audit: () => undefined,
+        }).keepsServer() === false,
+      'the gate keeps the web UI running while a web user exists, and not when there is none and LAN is off',
+    );
+    raceUsers.remove('rae');
+    t.check(!raceGate.keepsServer(), '...and it lets it end again once the last web user is removed (LAN off)');
+
+    t.section("sandbox remote only sends a password to the owner's web UI");
+    const alice: WindowsAccount = { sid: OWNER_SID, user: 'PC\\alice' };
+    t.check(
+      listenerProblem(alice, OWNER_SID) === null &&
+        listenerProblem(alice, OWNER_SID.toLowerCase()) === null &&
+        listenerProblem({ sid: MALLORY_SID, user: 'PC\\mallory' }, OWNER_SID)?.includes('PC\\mallory') === true &&
+        listenerProblem(null, OWNER_SID) !== null &&
+        listenerProblem(alice, null) !== null,
+      "only the owner's account may hold the port; unknown owner or unknown account is refused",
+    );
+    const record = {
+      user: 'PC\\alice',
+      sid: OWNER_SID,
+      windowsSession: 2,
+      dataPath: 'C:\\data',
+      shared: true,
+      webPort: 47900,
+      startedAt: '2026-01-01T00:00:00Z',
+      version: '1',
+      projects: [],
+    };
+    const target = webTarget({ kind: 'other', user: 'PC\\alice', shared: true, record }, 47800, () => BOB_SID);
+    const ownTarget = webTarget({ kind: 'mine' }, 47800, () => BOB_SID);
+    const nobody = webTarget({ kind: 'none' }, 47800, () => BOB_SID);
+    t.check(
+      target.port === 47900 &&
+        target.ownerSid === OWNER_SID &&
+        ownTarget.port === 47800 &&
+        ownTarget.ownerSid === BOB_SID &&
+        nobody.ownerSid === null,
+      "the port and owner come from the owner's record, not from the caller's own settings",
+    );
+
+    t.section('devices on the LAN listener (routes on a fake TLS request)');
     const helper = new FakeHelper();
     let wclock = Date.now();
     const tick = (ms = 2000): void => {
@@ -594,7 +854,8 @@ export const remoteSuite: Suite = {
       const setCookie = (good.headers['set-cookie'] ?? [])[0] ?? '';
       t.check(
         good.status === 200 &&
-          JSON.stringify(JSON.parse(good.body)) === JSON.stringify({ ok: true, name: 'bob', role: 'view' }) &&
+          JSON.stringify(JSON.parse(good.body)) ===
+            JSON.stringify({ ok: true, id: users.find('bob')?.id, name: 'bob', role: 'view' }) &&
           /^sbxuser=[0-9a-f]{16}\.[0-9a-f]{64};/.test(setCookie),
         'Bob signs in with his name and password',
       );
@@ -868,7 +1129,7 @@ export const remoteSuite: Suite = {
     const lanUser = lanUsers.add('bob', 'view', await hashPassword('password-one'));
     await lanGate.route(lanRequest('192.168.1.50'), '/api/login/user', routeIO({ name: 'bob', password: 'x' }, out));
     t.check(out.last?.status === 404, 'the LAN listener has no password sign-in');
-    const userValue = lanStore.issueSession(lanUser.id, 30, undefined);
+    const userValue = lanStore.issueSession(lanUser.id, 30, undefined, lanUser.passwordSetAt);
     const userCookie = { cookie: 'sbxuser=' + userValue };
     const userOnLoop = {
       headers: userCookie,
@@ -1140,7 +1401,7 @@ export const remoteSuite: Suite = {
       ) && again.seen.questions.length === 0,
       'adding a name that is there asks nothing',
     );
-    const samSession = stores.access.issueSession(sam!.id, 30, undefined);
+    const samSession = stores.access.issueSession(sam!.id, 30, undefined, sam!.passwordSetAt);
     const pw = await setWebPasswordWork(stores, { name: 'sam' }, fakeIO(['password-new', 'password-new']).io);
     t.check(
       pw.message.startsWith('New password set for sam.') &&
@@ -1148,7 +1409,7 @@ export const remoteSuite: Suite = {
         stores.access.liveSessionsOf(sam!.id).length === 0,
       'a new password signs the user out everywhere',
     );
-    stores.access.issueSession(sam!.id, 30, undefined);
+    stores.access.issueSession(sam!.id, 30, undefined, sam!.passwordSetAt);
     const listed = webUsersOf(stores, address).users.find((u) => u.name === 'sam');
     const out1 = signOutWebUserWork(stores, { name: 'sam' });
     const out2 = signOutWebUserWork(stores, { name: 'sam' });
@@ -1166,7 +1427,7 @@ export const remoteSuite: Suite = {
         stores.users.find('sam') !== null,
       'declining removal keeps the user',
     );
-    stores.access.issueSession(sam!.id, 30, undefined);
+    stores.access.issueSession(sam!.id, 30, undefined, sam!.passwordSetAt);
     await removeWebUserWork(stores, { name: 'sam' }, fakeIO([true]).io);
     t.check(
       stores.users.find('sam') === null && stores.access.liveSessionsOf(sam!.id).length === 0,

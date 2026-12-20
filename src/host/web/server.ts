@@ -65,8 +65,9 @@ export interface WebServerOptions {
   /** ...or after this long when no sandbox runs either (default IDLE_NO_SANDBOX_MS; tests make it short). */
   readonly idleNoSandboxMs?: number;
   /**
-   * True: never end for idleness (default: while the gate's LAN listener runs, so a phone can come back hours later).
-   * With no gate or LAN off, the idle limits above apply.
+   * True: never end for idleness (default: while the gate's LAN listener runs or a web user exists, so a phone or a
+   * web user can come back later and nobody else takes the port). With no gate, or none of those, the idle limits above
+   * apply.
    */
   readonly keepAlive?: () => boolean;
   /** Heartbeat period (tests make it short). */
@@ -215,7 +216,7 @@ export class WebServer {
   private keepAlive(): boolean {
     const { keepAlive, gate } = this.options;
     if (keepAlive) return keepAlive();
-    return gate ? gate.lanState().running : false;
+    return gate ? gate.keepsServer() : false;
   }
 
   private checkEveryMs(): number {

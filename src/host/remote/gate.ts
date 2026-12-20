@@ -160,6 +160,13 @@ export class RemoteGate {
   constructor(private readonly o: GateOptions) {
     this.now = o.now ?? Date.now;
     this.limits = o.limits ?? new SignInLimits(this.now);
+    // Made now, not on the first unknown name: that one try would take twice as long and say the name does not exist.
+    void dummyHash().catch(() => undefined);
+  }
+
+  /** The web UI should not end for idleness: a phone or a web user may come back, and nobody else may take its port. */
+  keepsServer(): boolean {
+    return this.lanState().running || this.o.users.list().length > 0;
   }
 
   /** The account at the other end of this loopback connection (asked once per TCP connection). */
@@ -216,7 +223,11 @@ export class RemoteGate {
     const session = this.o.store.session(cookieValue(req.headers.cookie, USER_COOKIE));
     if (!session) return null;
     const user = this.o.users.byId(session.user);
-    if (!user || Date.parse(session.createdAt) < Date.parse(user.passwordSetAt)) return null;
+    if (!user) return null;
+    // A sign-in belongs to the password it was made with (older ones: made after the password was set).
+    if (session.passwordSetAt === undefined) {
+      if (Date.parse(session.createdAt) < Date.parse(user.passwordSetAt)) return null;
+    } else if (session.passwordSetAt !== user.passwordSetAt) return null;
     // Bound to the Windows account that signed in (a cookie taken through another port is useless elsewhere).
     if (session.sid !== undefined) {
       const account = await this.peer(req.socket);
@@ -326,8 +337,18 @@ export class RemoteGate {
       typeof body?.password === 'string' && body.password.length <= PASSWORD_MAX_LENGTH ? body.password : '';
     if (!typed || !password) throw new Refused(400, 'Type your name and your password.');
     const who = 'web user ' + shownName(typed);
+    // The tries are counted per name and Windows account: another account on this PC cannot lock a web user out.
+    let sid: string | undefined;
+    if (this.o.helper) {
+      const account = await this.peer(req.socket);
+      if (!account) {
+        this.o.audit({ who, what: 'sign in (could not check the connection)', outcome: 'refused' });
+        throw new Refused(403, 'Could not check this connection. Try again.');
+      }
+      sid = account.sid;
+    }
     const user = this.o.users.find(typed);
-    const blocked = this.limits.blocked(typed, user ? Date.parse(user.passwordSetAt) : 0);
+    const blocked = this.limits.blocked(typed, user ? Date.parse(user.passwordSetAt) : 0, sid);
     if (blocked) {
       this.o.audit({ who, what: 'sign in (' + blocked.reason + ')', outcome: 'refused' });
       throw new Refused(429, blocked.text);
@@ -342,26 +363,23 @@ export class RemoteGate {
       this.hashing--;
     }
     if (!user || !right) {
-      this.limits.failed(typed);
+      this.limits.failed(typed, sid);
       this.o.audit({ who, what: 'sign in (wrong name or password)', outcome: 'refused' });
       throw new Refused(401, 'Wrong name or password.');
     }
-    let sid: string | undefined;
-    if (this.o.helper) {
-      const account = await this.peer(req.socket);
-      if (!account) {
-        this.o.audit({ who, what: 'sign in (could not check the connection)', outcome: 'refused' });
-        throw new Refused(403, 'Could not check this connection. Try again.');
-      }
-      sid = account.sid;
+    // The owner may have set a new password or removed the user while this one was being checked.
+    const now = this.o.users.byId(user.id);
+    if (!now || now.passwordSetAt !== user.passwordSetAt || now.password.hash !== user.password.hash) {
+      this.o.audit({ who, what: 'sign in (the password changed)', outcome: 'refused' });
+      throw new Refused(401, 'Wrong name or password.');
     }
-    this.limits.succeeded(typed);
+    this.limits.succeeded(typed, sid);
     const days = this.o.settings().rememberDays;
-    const credential = this.o.store.issueSession(user.id, days, sid);
+    const credential = this.o.store.issueSession(user.id, days, sid, user.passwordSetAt);
     this.o.audit({ who, what: 'sign in', outcome: 'ok' });
     io.json(
       200,
-      { ok: true, name: user.name, role: user.role },
+      { ok: true, id: user.id, name: user.name, role: user.role },
       { 'Set-Cookie': credentialCookie(USER_COOKIE, credential, days, false) },
     );
   }

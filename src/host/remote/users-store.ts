@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { fail } from '../../core/util/index.js';
-import { JsonFile } from '../../shared/io/index.js';
+import { JsonFile, withFileLock } from '../../shared/io/index.js';
 import {
   MAX_WEB_USERS,
   normalizeUserName,
@@ -74,9 +74,9 @@ export class UserStore {
     }
   }
 
-  private read(): UsersData {
+  private read(fresh = false): UsersData {
     const stamp = this.stamp();
-    if (this.cache?.stamp === stamp) return this.cache.data;
+    if (!fresh && this.cache?.stamp === stamp) return this.cache.data;
     let data = EMPTY;
     try {
       const raw = this.file.read();
@@ -97,6 +97,21 @@ export class UserStore {
     this.options.protect?.(this.dir);
     this.file.write({ version: 1, sealed: this.secrets.sealJson(checked) });
     this.cache = { stamp: this.stamp(), data: checked };
+  }
+
+  /** Changes the table under a lock file (two `web user-*` at once must not undo each other): read again inside. */
+  private change<T>(work: (users: readonly WebUser[]) => { users: WebUser[]; result: T }): T {
+    fs.mkdirSync(this.dir, { recursive: true });
+    return withFileLock(
+      path.join(this.dir, 'users.lock'),
+      () => {
+        const { users, result } = work(this.read(true).users);
+        this.write({ users });
+        return result;
+      },
+      () => fail('The list of web users is busy.', 'Try again in a moment.'),
+      { waitMs: 10_000, staleMs: 30_000 },
+    );
   }
 
   list(): readonly WebUser[] {
@@ -121,37 +136,40 @@ export class UserStore {
     const wanted = normalizeUserName(name);
     const problem = userNameProblem(wanted);
     if (problem) fail(problem);
-    const users = this.read().users;
-    if (users.some((u) => u.name === wanted))
-      fail('There is already a web user called ' + wanted + '.', 'Pick another name, or give them a new password.');
-    if (users.length >= MAX_WEB_USERS) fail('There are already ' + MAX_WEB_USERS + ' web users.', 'Remove one first.');
-    const at = new Date(this.now()).toISOString();
-    const user: WebUser = {
-      id: this.random(8).toString('hex'),
-      name: wanted,
-      role,
-      password,
-      createdAt: at,
-      passwordSetAt: at,
-    };
-    this.write({ users: [...users, user] });
-    return user;
+    return this.change((users) => {
+      if (users.some((u) => u.name === wanted))
+        fail('There is already a web user called ' + wanted + '.', 'Pick another name, or give them a new password.');
+      if (users.length >= MAX_WEB_USERS)
+        fail('There are already ' + MAX_WEB_USERS + ' web users.', 'Remove one first.');
+      const at = new Date(this.now()).toISOString();
+      const user: WebUser = {
+        id: this.random(8).toString('hex'),
+        name: wanted,
+        role,
+        password,
+        createdAt: at,
+        passwordSetAt: at,
+      };
+      return { users: [...users, user], result: user };
+    });
   }
 
   setPassword(name: string, password: PasswordHash): WebUser {
     const wanted = normalizeUserName(name);
-    const user = this.find(wanted);
-    if (!user) return this.missing(wanted);
-    const next: WebUser = { ...user, password, passwordSetAt: new Date(this.now()).toISOString() };
-    this.write({ users: this.read().users.map((u) => (u.id === user.id ? next : u)) });
-    return next;
+    return this.change((users) => {
+      const user = users.find((u) => u.name === wanted);
+      if (!user) return this.missing(wanted);
+      const next: WebUser = { ...user, password, passwordSetAt: new Date(this.now()).toISOString() };
+      return { users: users.map((u) => (u.id === user.id ? next : u)), result: next };
+    });
   }
 
   remove(name: string): WebUser {
     const wanted = normalizeUserName(name);
-    const user = this.find(wanted);
-    if (!user) return this.missing(wanted);
-    this.write({ users: this.read().users.filter((u) => u.id !== user.id) });
-    return user;
+    return this.change((users) => {
+      const user = users.find((u) => u.name === wanted);
+      if (!user) return this.missing(wanted);
+      return { users: users.filter((u) => u.id !== user.id), result: user };
+    });
   }
 }

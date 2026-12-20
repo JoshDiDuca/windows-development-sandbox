@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { RemoteRole } from '../../core/schema/web.js';
-import { JsonFile } from '../../shared/io/index.js';
+import { fail } from '../../core/util/index.js';
+import { JsonFile, withFileLock } from '../../shared/io/index.js';
 import type { SecretStore } from '../secrets/index.js';
 
 const DAY_MS = 86_400_000;
@@ -20,6 +21,11 @@ export const CODE_MAX_WRONG = 10;
 export const MAX_DEVICES = 50;
 export const MAX_WINDOWS_GRANTS = 100;
 export const MAX_SESSIONS = 200;
+/** Most sign-ins one web user keeps (a user cannot push the others' out). */
+export const MAX_SESSIONS_PER_USER = 10;
+/** A lock of a crashed holder is taken over after this long. */
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_MS = 10_000;
 /** Crockford base32 without I, L, O, U: what a person reads off a screen and types on a phone. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CODE_LENGTH = 8;
@@ -60,6 +66,8 @@ export const UserSessionSchema = z.strictObject({
   createdAt: IsoSchema,
   expiresAt: IsoSchema,
   tokenHash: Hex64,
+  /** The user's passwordSetAt when this sign-in was made: a new password ends it. */
+  passwordSetAt: IsoSchema.optional(),
   sid: z
     .string()
     .regex(/^S-1-[0-9-]{1,180}$/)
@@ -186,9 +194,9 @@ export class AccessStore {
   }
 
   /** The list as it is now (read again only when the file changed). A damaged or foreign file counts as empty. */
-  read(): AccessData {
+  read(fresh = false): AccessData {
     const stamp = this.stamp();
-    if (this.cache?.stamp === stamp) return this.cache.data;
+    if (!fresh && this.cache?.stamp === stamp) return this.cache.data;
     let data = EMPTY_ACCESS;
     try {
       const raw = this.file.read();
@@ -212,9 +220,18 @@ export class AccessStore {
     return checked;
   }
 
-  /** Changes the list (expired credentials are dropped on the way). */
+  /**
+   * Changes the list (expired credentials are dropped on the way). The web server and the CLI both write this file, so
+   * a lock file keeps them from undoing each other: the list is read again inside the lock.
+   */
   update(change: (data: AccessData) => AccessData): AccessData {
-    return this.write(change(this.withoutExpired(this.read())));
+    fs.mkdirSync(this.dir, { recursive: true });
+    return withFileLock(
+      path.join(this.dir, 'access.lock'),
+      () => this.write(change(this.withoutExpired(this.read(true)))),
+      () => fail('The list of allowed devices and web users is busy.', 'Try again in a moment.'),
+      { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS },
+    );
   }
 
   private iso(ms: number): string {
@@ -313,8 +330,11 @@ export class AccessStore {
     }));
   }
 
-  /** A sign-in for a web user: the cookie value. `sid`: the Windows account that signed in (when the helper knew). */
-  issueSession(user: string, rememberDays: number, sid: string | undefined): string {
+  /**
+   * A sign-in for a web user: the cookie value. `passwordSetAt`: when the password it was made with was set.
+   * `sid`: the Windows account that signed in (when the helper knew).
+   */
+  issueSession(user: string, rememberDays: number, sid: string | undefined, passwordSetAt: string): string {
     const t = this.now();
     const token = this.newToken();
     const session: UserSession = {
@@ -323,9 +343,16 @@ export class AccessStore {
       createdAt: this.iso(t),
       expiresAt: this.iso(t + rememberDays * DAY_MS),
       tokenHash: secretHash(token),
+      passwordSetAt,
       ...(sid ? { sid } : {}),
     };
-    this.update((d) => ({ ...d, sessions: [...d.sessions, session].slice(-MAX_SESSIONS) }));
+    this.update((d) => {
+      // This user's oldest sign-ins go first, then (only if the table is full) the oldest of anyone.
+      const own = d.sessions.filter((x) => x.user === user);
+      const dropped = new Set(own.slice(0, Math.max(0, own.length + 1 - MAX_SESSIONS_PER_USER)).map((x) => x.id));
+      const kept = d.sessions.filter((x) => !dropped.has(x.id));
+      return { ...d, sessions: [...kept, session].slice(-MAX_SESSIONS) };
+    });
     return credentialValue(session.id, token);
   }
 

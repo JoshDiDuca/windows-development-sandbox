@@ -25,16 +25,24 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const MAX_ANSWER = 16 * 1024;
 
 type Role = 'view' | 'control';
+interface SignedIn {
+  readonly client: RemoteClient;
+  /** The user's id as the web UI gave it ('' when it did not). */
+  readonly id: string;
+  readonly name: string;
+  readonly role: Role;
+}
 interface Login {
   readonly name: string;
   readonly password: string;
 }
 
 /** What the sign-in route answered: the name and role of a good one, or the error text (nothing else is trusted). */
-function signInAnswer(text: string): { name?: string; role?: Role; error?: string } {
+function signInAnswer(text: string): { id?: string; name?: string; role?: Role; error?: string } {
   try {
-    const v = JSON.parse(text) as { name?: unknown; role?: unknown; error?: unknown } | null;
+    const v = JSON.parse(text) as { id?: unknown; name?: unknown; role?: unknown; error?: unknown } | null;
     return {
+      ...(typeof v?.id === 'string' && /^[0-9a-f]{16}$/.test(v.id) ? { id: v.id } : {}),
       ...(typeof v?.name === 'string' ? { name: safeText(v.name).slice(0, 64) } : {}),
       ...(v?.role === 'view' || v?.role === 'control' ? { role: v.role } : {}),
       ...(typeof v?.error === 'string' ? { error: safeText(v.error).slice(0, 200) } : {}),
@@ -85,9 +93,9 @@ export class RemoteClient {
   }
 
   /** Signs in with a name and password (the cookie it gets stays in memory), then opens the RPC socket. */
-  static async connect(port: number, login: Login): Promise<{ client: RemoteClient; name: string; role: Role }> {
+  static async connect(port: number, login: Login): Promise<SignedIn> {
     const origin = 'http://127.0.0.1:' + port;
-    const { cookie, name, role } = await new Promise<{ cookie: string; name: string; role: Role }>(
+    const { cookie, id, name, role } = await new Promise<{ cookie: string; id: string; name: string; role: Role }>(
       (resolve, reject) => {
         const body = JSON.stringify({ name: login.name, password: login.password });
         const req = http.request(
@@ -117,7 +125,7 @@ export class RemoteClient {
               if (res.statusCode !== 200 || !value)
                 return reject(new Error(answer.error ?? 'The web UI did not sign you in (' + res.statusCode + ').'));
               if (!answer.name || !answer.role) return reject(new Error('The web UI gave an answer that is not one.'));
-              resolve({ cookie: value, name: answer.name, role: answer.role });
+              resolve({ cookie: value, id: answer.id ?? '', name: answer.name, role: answer.role });
             });
           },
         );
@@ -135,7 +143,7 @@ export class RemoteClient {
       socket.once('error', reject);
       socket.once('unexpected-response', (_req, res) => reject(new Error('Refused (' + res.statusCode + ').')));
     });
-    return { client: new RemoteClient(socket), name, role };
+    return { client: new RemoteClient(socket), id, name, role };
   }
 
   private receive(m: ServerMessage): void {
@@ -182,10 +190,7 @@ export class RemoteClient {
 }
 
 /** Signs in and connects, or fails with the reason and what to do. */
-export async function remoteClient(
-  port: number,
-  login: Login,
-): Promise<{ client: RemoteClient; name: string; role: Role }> {
+export async function remoteClient(port: number, login: Login): Promise<SignedIn> {
   try {
     return await RemoteClient.connect(port, login);
   } catch (e) {

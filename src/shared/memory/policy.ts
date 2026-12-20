@@ -2,8 +2,6 @@
 // speed, like on a PC: memory that runs short goes to a paging file that grows. Only at the very edge of memory (the
 // EDGE rule below) are build programs lowered in priority or, last of all, the biggest growing one waits.
 
-export type LoadProfile = 'normal' | 'gentle';
-
 /** The PC watchdog: when this PC itself is low. */
 export interface HostThresholds {
   /** Low when available RAM is below max(this, availableShare of total RAM)... */
@@ -27,56 +25,10 @@ export const HOST_THRESHOLDS: HostThresholds = {
   diskSeconds: 40,
 };
 
-/** The CPU cap the sandbox runs with (percent; null = none). The profile is kept for callers; it changes nothing. */
-export function effectiveCpuLimit(cpuLimit: 'none' | number, _profile?: LoadProfile): number | null {
-  return cpuLimit === 'none' ? null : cpuLimit;
-}
-
-/**
- * The build budget of the whole sandbox: how many compile jobs fit together (about 3 GB each after 6 GB for Windows,
- * the agents and their tools), never more than the processors the sandbox may use.
- */
-export function buildJobs(cpus: number, memoryGb: number): number {
-  return Math.max(2, Math.min(cpus, Math.floor((memoryGb - 6) / 3)));
-}
-
-/** Links that may run at once in the whole sandbox ("auto"): one per 3 GB after 6 GB, 2 to 8. */
-export function linkSlotsFor(memoryGb: number): number {
-  return Math.max(2, Math.min(8, Math.floor((memoryGb - 6) / 3)));
-}
-
 /** The processors the sandbox's programs may use with a CPU cap of `percent` (affinity): at least 2. */
 export function usableCpus(cpus: number, percent: number | null): number {
   if (percent === null || percent >= 100) return cpus;
   return Math.max(2, Math.min(cpus, Math.floor((cpus * percent) / 100)));
-}
-
-/** Cargo jobs for one more agent session: what fits the memory and CPUs, shared with the sessions already building. */
-export function cargoJobs(cpus: number, memoryGb: number, sessions: number): number {
-  const byCpu = Math.max(2, Math.min(8, Math.floor(cpus / 4)));
-  const byMemory = Math.max(1, Math.floor(memoryGb / 4));
-  const jobs = Math.min(byCpu, byMemory);
-  return Math.max(1, Math.min(jobs, Math.floor(buildJobs(cpus, memoryGb) / Math.max(1, sessions))));
-}
-
-/** C: needs this much free at boot for rust.targetDir "auto" to build on the sandbox's own disk. */
-export const LOCAL_TARGET_MIN_BYTES = 25 * 1024 ** 3;
-
-/**
- * rust.targetDir: "auto" becomes "local" when C: has 25 GB free, else "separate" with a warning (every object file is
- * then written through the mapped workspace, which can overload this PC's disk). Other values stay as set.
- */
-export function chooseTargetDir(
-  targetDir: string,
-  freeBytes: number,
-): { readonly targetDir: string; readonly warning?: string } {
-  if (targetDir !== 'auto') return { targetDir };
-  if (freeBytes >= LOCAL_TARGET_MIN_BYTES) return { targetDir: 'local' };
-  return {
-    targetDir: 'separate',
-    warning:
-      "Rust builds write through the mapped workspace; this can overload your PC's disk (C: has less than 25 GB free for a local build folder)",
-  };
 }
 
 /**

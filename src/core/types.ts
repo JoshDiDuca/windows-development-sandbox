@@ -295,8 +295,6 @@ export interface GuestSession {
   agentBackstop?: 'auto' | 'none' | number;
   /** The codex settings: the flags every Codex start gets and what boot writes to its config.toml. */
   codex?: Config['codex'];
-  /** "gentle" when vGPU is on: the governor and the watchdog act earlier, compilers run below normal. */
-  loadProfile?: 'normal' | 'gentle';
   /** sandbox.pressureResponse: the daemon slows builds down when memory runs low. */
   pressureResponse?: boolean;
   /** Apps to install (catalogue ids and your own programs); missing in launch folders of older versions. */

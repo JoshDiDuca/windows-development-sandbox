@@ -6,7 +6,6 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { hostToolsSources } from '../host/native.js';
 import { startPortForwards } from '../host/network/index.js';
-import { LOCAL_TARGET_MIN_BYTES } from '../shared/memory/index.js';
 import { PROXY_PORT, relayPort } from '../shared/network/index.js';
 import { CSC } from './support/live.js';
 import type { Suite } from './support/suite.js';
@@ -161,11 +160,11 @@ export const liveNetworkSuite: Suite = {
       path.join(gen.launchPath, 'sandbox', 'csharp', 'SandboxTools', 'PageFile.cs'),
       'utf8',
     );
-    const keepMinimum = Number(/KeepFreeMinimumMb = (\d+);/.exec(pageSource)?.[1] ?? 0);
+    const startKeep = Number(/StartKeepFreeMb = (\d+);/.exec(pageSource)?.[1] ?? 0);
     t.check(
-      keepMinimum >= LOCAL_TARGET_MIN_BYTES / 1048576 + 1024,
-      'the pagefile keeps at least what the local Rust build folder needs free, plus 1 GB',
-      String(keepMinimum),
+      startKeep >= 12288,
+      'the pagefile starts with at least 12 GB of C: kept free for builds (it grows later, keeping 10 GB)',
+      String(startKeep),
     );
 
     t.section('SandboxTools and HostTools');
@@ -221,16 +220,18 @@ export const liveNetworkSuite: Suite = {
         '    static int Main()',
         '    {',
         '        const long Gb = 1073741824L;',
-        '        // 40 GB disk, 38 GB free, 42 GB RAM: keeps 26 GB, so 12 GB.',
-        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 38 * Gb, 40 * Gb, 0));',
-        '        // 200 GB disk keeps 65% (130 GB): 150 GB free leaves 20 GB, capped at RAM.',
-        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(65536, 150 * Gb, 200 * Gb, 0));',
+        '        // Start: up to 8 GB, with 12 GB of C: kept free.',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 38 * Gb, 0));',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(4096, 150 * Gb, 0));',
         '        // Too little room: no paging file change.',
-        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 12 * Gb, 40 * Gb, 0));',
-        '        // The 30 GB paging file already on a 40 GB disk with 7 GB free counts as free: 37 - 26 = 11 GB.',
-        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 7 * Gb, 40 * Gb, 30 * Gb));',
-        '        Console.WriteLine(SandboxPageFile.KeepFreeMb(40 * Gb));',
-        '        Console.WriteLine(SandboxPageFile.KeepFreeMb(200 * Gb));',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 12 * Gb, 0));',
+        '        // The 8 GB paging file already there counts as free: 10 + 8 - 12 = 6 GB.',
+        '        Console.WriteLine(SandboxPageFile.AutoSizeMb(43008, 10 * Gb, 8 * Gb));',
+        '        // Growing: C: keeps 10 GB free afterwards, never past the RAM size, never smaller.',
+        '        Console.WriteLine(SandboxPageFile.GrowSizeMb(12288, 43008, 30 * Gb, 8 * Gb));',
+        '        Console.WriteLine(SandboxPageFile.GrowSizeMb(12288, 43008, 4 * Gb, 8 * Gb));',
+        '        Console.WriteLine(SandboxPageFile.GrowSizeMb(50000, 43008, 100 * Gb, 8 * Gb));',
+        '        Console.WriteLine(SandboxPageFile.GrowSizeMb(8192, 43008, 100 * Gb, 8 * Gb));',
         '        return 0;',
         '    }',
         '}',
@@ -251,8 +252,8 @@ export const liveNetworkSuite: Suite = {
     const probed = spawnSync(probeExe, [], { encoding: 'utf8', timeout: 30000 });
     t.equal(
       probed.stdout.trim().split(/\r?\n/).join(','),
-      '12288,20480,0,11264,26624,133120',
-      'auto paging file keeps max(26 GB, 65% of C:) free, counting the current paging file as free',
+      '8192,4096,0,6144,12288,0,43008,0',
+      'the paging file starts at up to 8 GB keeping 12 GB free, and grows keeping 10 GB free, capped at the RAM size',
     );
     const hostTools = path.join(t.dir('host-tools'), 'HostTools.exe');
     const builtHost = spawnSync(

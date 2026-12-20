@@ -19,7 +19,6 @@ import { githubTokenAllowed } from '../github/index.js';
 import { folderAttachment } from '../storage/providers/index.js';
 import { assertTestWritable } from '../test-guard.js';
 import { writeLoadSettings } from '../life/watchdog.js';
-import { loadProfileOf } from './risk-notes.js';
 import { launchHasSandboxSource, stagePcLogs } from './pc-logs.js';
 import { planBootProjects } from './boot-projects.js';
 import { planDatabases } from './database-plan.js';
@@ -184,7 +183,6 @@ export function generateSandbox(
   const sessionPath = path.join(launchPath, 'session.json');
   writeJson(sessionPath, session);
   writeLoadSettings(storageRoot, dataPath, {
-    profile: loadProfileOf(config),
     reserveHostMb: config.sandbox.reserveHostMb,
     pressureResponse: config.sandbox.pressureResponse,
   });

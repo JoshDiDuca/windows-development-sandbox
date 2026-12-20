@@ -206,7 +206,7 @@ If the whole PC stops responding and restarts (not only the sandbox window closi
 1. **vGPU.** With `sandbox.vGpu` on, the sandbox uses your graphics card, and with some drivers heavy use freezes the
    whole PC. A hard freeze with Kernel-Power 41 and nothing in `C:\Windows\Minidump` is typical of a graphics driver
    hang. Turn it off (`sandbox config set sandbox.vGpu false`) unless a program needs the GPU; Mesa gives software
-   OpenGL. While vGPU is on, the sandbox runs gentler by itself, and the launch and `sandbox doctor` say so.
+   OpenGL. The launch and `sandbox doctor` warn while it is on.
 2. **`sandbox logs --crash`** prints the report of the last crash: when this PC was last seen working and when it
    restarted, the Windows events that matter and what they usually mean, any crash dump, and this PC's memory during
    the run (`<storage>\logs\host-memory-<data>.log`).
@@ -250,8 +250,8 @@ file), not only the sandbox's size. These protections are on by default and need
 
 | Protection              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Default                         |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Memory sizing           | `memoryMb: "auto"` gives the sandbox at most the free RAM and the PC's unused commit, minus `reserveHostMb`. Whatever you ask, it never gets more than your PC can keep in RAM for it: your RAM minus max(`reserveHostMb`, 25 %), plus 4 GB with vGPU. A larger fixed `memoryMb` is lowered, and the launch says so                                                                                                                                                                                                                                                                                                                                                                                                               | on                              |
-| Build budget            | Programs see only the CPUs and memory they may use: with a CPU cap they run on that share of the processors, and `NUMBER_OF_PROCESSORS` matches. Each session gets `CARGO_BUILD_JOBS` and `CMAKE_BUILD_PARALLEL_LEVEL` (if not set) from a budget of one job per 3 GB after 6 GB, at most 8 per session and shared with other sessions. `run\budget.json` (path in `SANDBOX_BUDGET_FILE`) holds the numbers                                                                                                                                                                                                                                                                                                                       | on                              |
+| Memory sizing | `memoryMb: "auto"` gives the sandbox at most the free RAM and the PC's unused commit, minus `reserveHostMb`. Whatever you ask, it never gets more than your PC can keep in RAM for it: your RAM minus max(`reserveHostMb`, 12.5 %), plus 4 GB with vGPU. A larger fixed `memoryMb` is lowered, and the launch says so | on |
+| Build budget | No caps: builds may use every processor (cargo, MSBuild and CMake use their own defaults; nothing sets `CARGO_BUILD_JOBS`). With a `sandbox.cpuLimit` number, programs run on that share of the processors and `NUMBER_OF_PROCESSORS` matches. `run\budget.json` (path in `SANDBOX_BUDGET_FILE`) holds the numbers | on |
 | Memory measuring | The sandbox's memory is measured every 2 seconds, always (also when `sandbox.pressureResponse` is off): `run\heartbeat.json`, `run\pressure.json` and `C:\AgentData\logs\memory-*.log` stay current, so a crash can be explained | always |
 | Paging file that grows | Builds run at full speed: nothing is slowed or paused while memory is only getting full. The paging file starts at up to 8 GB (`sandbox.pageFileMb: "auto"`, with 12 GB of C: kept free) and grows by 4 GB, at most every 20 s, when free commit falls under 12 %, while C: keeps 10 GB free and up to the sandbox's RAM size. Like a system-managed paging file, it uses the disk only when memory needs it. A fixed `pageFileMb` number never grows. Logged as `memory: paging file grown to N MB` | on (`sandbox.pressureResponse`) |
 | The very edge | Only when free commit is nearly gone: under 8 % for 3 samples, compilers, linkers and build tools get below-normal CPU and low memory and I/O priority (undone above 12 %); under 3 % (the paging file cannot grow any more) the biggest still-growing compiler or linker waits, one at a time, until free commit is back over 6 %, then they go on one at a time, 2 s apart. Nothing is killed and nothing waits longer than it must. Agents, shells, build tools such as UnrealBuildTool, MSBuild and cargo, and the editor are never held. A line appears in the agents' terminal when a build waits. It logs `edge:` and `governor:` lines and `run\pressure.json` | on (`sandbox.pressureResponse`) |
@@ -281,13 +281,11 @@ and `sandbox.vGpu` is on. The graphics driver's shared memory comes out of your 
 through a mapped folder can saturate your PC's disk. Windows then stops the VM. The sandbox now does the following by
 itself:
 
-- With vGPU on, builds run at step 2 or harder while any compiler or linker is running, and at most 4 heavy compilers
-  run at once. The game is never slowed.
-- Compilers and linkers get low disk priority (very low from step 3), and linkers run one at a time from step 2.
 - Your PC keeps 4 GB more RAM free with vGPU on.
-- A disk queue that stays high now asks for the hardest step (4), not only a mild slowdown.
-- Rust builds go to the sandbox's own disk when C: has 25 GB free (`toolchains.rust.targetDir: "auto"`), so they do
-  not write through your PC's disks.
+- Compilers and linkers get low disk priority at the very edge of memory, and a PC whose disks stay busy asks for that
+  too.
+- Rust builds always go to the sandbox's own disk (`C:\nvm\cargo-target`; the daemon deletes old build folders when
+  C: has under 8 GB free), so they do not write through your PC's disks.
 - Every 10 seconds the sandbox writes what it was doing; after a crash, `sandbox logs --crash` and `sandbox status`
   say what it was doing in its last seconds.
 

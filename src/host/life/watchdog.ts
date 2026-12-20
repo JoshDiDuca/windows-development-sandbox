@@ -7,7 +7,7 @@ import type os from 'node:os';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOST_THRESHOLDS, type HostThresholds, type LoadProfile } from '../../shared/memory/index.js';
+import { HOST_THRESHOLDS, type HostThresholds } from '../../shared/memory/index.js';
 import { hostMemoryLine, type HostMemory } from './host-memory.js';
 
 export interface WatchdogState {
@@ -44,8 +44,6 @@ export interface WatchdogInput {
   readonly intervalSeconds: number;
   readonly nowMs: number;
   readonly reserveHostMb: number;
-  /** No longer changes anything (one set of thresholds); kept for the launch's settings file. */
-  readonly profile?: LoadProfile;
 }
 
 export interface WatchdogStep {
@@ -169,14 +167,12 @@ export function appendHostMemory(file: string, memory: HostMemory, cpuPercent: n
   }
 }
 
-/** What the launch decided for the watchdog (host-only, in <storage>\run): the load profile and the PC's reserve. */
+/** What the launch decided for the watchdog (host-only, in <storage>\run): the PC's reserve. */
 export interface LoadSettings {
-  readonly profile: LoadProfile;
   readonly reserveHostMb: number;
   readonly pressureResponse: boolean;
 }
 const LoadSettingsSchema = z.object({
-  profile: z.enum(['normal', 'gentle']),
   reserveHostMb: z.number().int().nonnegative(),
   pressureResponse: z.boolean().default(true),
 });
@@ -191,12 +187,12 @@ export function writeLoadSettings(storageRoot: string, dataPath: string, setting
   fs.writeFileSync(file, JSON.stringify(settings));
 }
 
-/** The settings of the running launch; the defaults (normal profile, 8 GB reserve) when none were written. */
+/** The settings of the running launch; the defaults (8 GB reserve) when none were written. */
 export function readLoadSettings(storageRoot: string, dataPath: string): LoadSettings {
   try {
     return LoadSettingsSchema.parse(JSON.parse(fs.readFileSync(loadFile(storageRoot, dataPath), 'utf8')));
   } catch {
     // Not written (an older launch) or damaged: the defaults.
-    return { profile: 'normal', reserveHostMb: 8192, pressureResponse: true };
+    return { reserveHostMb: 8192, pressureResponse: true };
   }
 }

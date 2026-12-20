@@ -18,12 +18,7 @@ import {
   edgeLevel,
   pageFileGrowth,
   HOST_THRESHOLDS,
-  buildJobs,
-  cargoJobs,
-  linkSlotsFor,
   usableCpus,
-  effectiveCpuLimit,
-  chooseTargetDir,
   cargoLinkerVar,
   pickGrowing,
   backstopLimitMb,
@@ -40,7 +35,7 @@ import {
   residentNote,
   resolveMemoryMb,
 } from '../host/launch/index.js';
-import { vgpuWarning, GENTLE_NOTE } from '../host/launch/risk-notes.js';
+import { vgpuWarning } from '../host/launch/risk-notes.js';
 import { judgeSandbox, type SandboxFacts } from '../host/health/index.js';
 import { cleanUpLeftovers, cleanupQuestion, killArgs, type CleanupDeps } from '../host/sandbox/index.js';
 import { parseTasklist } from '../host/sharing/index.js';
@@ -158,8 +153,8 @@ export const heavyLoadSuite: Suite = {
     t.check(
       residentCapMb({ ...MB_SANDBOX, vGpu: false }, 32768) === 24576 &&
         residentCapMb({ ...MB_SANDBOX, vGpu: true }, 32768) === 20480 &&
-        residentCapMb({ ...MB_SANDBOX, vGpu: false }, 65536) === 49152,
-      'what this PC can keep in RAM for the sandbox: its RAM minus max(reserve, 25 %), 4 GB more with vGPU',
+        residentCapMb({ ...MB_SANDBOX, vGpu: false }, 65536) === 57344,
+      'what this PC can keep in RAM for the sandbox: its RAM minus max(reserve, 12.5 %), 4 GB more with vGPU',
     );
     t.check(
       cappedMemoryMb(32768, { ...MB_SANDBOX, vGpu: true }, 32768) === 20480 &&
@@ -185,44 +180,23 @@ export const heavyLoadSuite: Suite = {
     const gen = await f.launch({}, { args: ['--version'] });
     const session = JSON.parse(fs.readFileSync(gen.sessionPath, 'utf8')) as Record<string, unknown>;
     t.check(
-      session.agentBackstop === 'auto' &&
-        session.agentMemoryLimitMb === undefined &&
-        session.pressureResponse === true &&
-        session.loadProfile === 'normal',
-      'session.json carries the backstop setting (no limit from RAM any more), the governor switch and the profile',
+      session.agentBackstop === 'auto' && session.agentMemoryLimitMb === undefined && session.pressureResponse === true,
+      'session.json carries the backstop setting (no limit from RAM any more), and the governor switch',
       JSON.stringify(session.agentBackstop),
     );
     const vgpuConfig = f.makeConfig();
     vgpuConfig.sandbox.vGpu = true;
+    vgpuConfig.sandbox.cpuLimit = 80;
     const gentle = await f.launch({}, { args: ['--version'], config: vgpuConfig });
     const gs = JSON.parse(fs.readFileSync(gentle.sessionPath, 'utf8')) as Record<string, unknown>;
     t.check(
-      gs.loadProfile === 'gentle' && gs.cpuLimitPercent === 80,
+      gs.loadProfile === undefined && gs.cpuLimitPercent === 80,
       'vGPU on: the CPU cap is the setting (80), not 15 points lower',
       JSON.stringify([gs.loadProfile, gs.cpuLimitPercent]),
     );
-    t.check(
-      effectiveCpuLimit('none', 'normal') === null && effectiveCpuLimit(80, 'normal') === 80,
-      'normal profile: unchanged',
-    );
-    t.check(
-      vgpuWarning('your settings').includes('can freeze the whole PC') && GENTLE_NOTE.includes('gentler'),
-      'the vGPU texts',
-    );
+    t.check(vgpuWarning('your settings').includes('can freeze the whole PC'), 'the vGPU texts');
 
-    t.section('cargo jobs fit the memory and the sessions');
-    t.check(cargoJobs(16, 32, 1) === 4, '16 CPUs, 32 GB: 4 jobs');
-    t.check(cargoJobs(16, 8, 1) === 2 && cargoJobs(16, 3, 1) === 1, 'about 4 GB per job');
-    t.check(cargoJobs(16, 32, 3) === 2 && cargoJobs(16, 32, 8) === 1, 'fewer when several sessions build');
-    t.check(cargoJobs(32, 32, 1) === 8, '32 processors, 32 GB: 8 jobs for one session');
-    t.check(
-      buildJobs(32, 32) === 8 && buildJobs(32, 64) === 19 && buildJobs(4, 64) === 4 && buildJobs(16, 4) === 2,
-      'the build budget: 3 GB per job after 6 GB, never more than the processors, at least 2',
-    );
-    t.check(
-      linkSlotsFor(32) === 8 && linkSlotsFor(16) === 3 && linkSlotsFor(8) === 2 && linkSlotsFor(128) === 8,
-      'links at once ("auto"): one per 3 GB after 6 GB, 2 to 8',
-    );
+    t.section('the processors programs see');
     t.check(
       usableCpus(32, 80) === 25 && usableCpus(32, null) === 32 && usableCpus(4, 10) === 2 && usableCpus(8, 100) === 8,
       'the processors programs see follow the CPU cap (at least 2)',
@@ -444,13 +418,6 @@ export const heavyLoadSuite: Suite = {
     );
 
     t.section('where Rust builds, the heartbeat and how the last sandbox ended');
-    t.check(
-      chooseTargetDir('auto', 30 * 1024 ** 3).targetDir === 'local' &&
-        chooseTargetDir('auto', 10 * 1024 ** 3).targetDir === 'separate' &&
-        Boolean(chooseTargetDir('auto', 10 * 1024 ** 3).warning) &&
-        chooseTargetDir('shared', 1).targetDir === 'shared',
-      'targetDir "auto": local with 25 GB free on C:, else separate with a warning; other values stay',
-    );
     t.check(
       cargoLinkerVar('x86_64-pc-windows-msvc') === 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER' &&
         cargoLinkerVar('aarch64-pc-windows-msvc') === 'CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER',
@@ -827,18 +794,12 @@ export const heavyLoadSuite: Suite = {
     }
 
     t.section("the PC's watchdog");
-    const input = (
-      memory: HostMemory | null,
-      nowMs: number,
-      cpu: number | null = 10,
-      profile: 'normal' | 'gentle' = 'normal',
-    ) => ({
+    const input = (memory: HostMemory | null, nowMs: number, cpu: number | null = 10) => ({
       memory,
       cpuPercent: cpu,
       intervalSeconds: 10,
       nowMs,
       reserveHostMb: 8192,
-      profile,
     });
     t.check(watchdogStep(WATCHDOG_START, input(pc(), 0)).state.low === false, 'plenty of memory: quiet');
     t.check(

@@ -221,7 +221,6 @@ export class GovernorCore {
     const status: PressureStatus = {
       level: STATUS_LEVEL[level],
       step: STEP[level],
-      profile: 'normal',
       ramFreePercent: Math.max(0, Math.min(100, d.ramFreePercent)),
       commitPercent: Math.max(0, Math.min(100, d.commitPercent)),
       lowered: Object.keys(this.state.lowered).length,

@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { runScriptWithJson } from '../runtime/process.js';
+import { runScriptWithJsonAsync } from '../runtime/process.js';
 
 export interface Shortcut {
   readonly name: string;
@@ -10,7 +10,7 @@ export interface Shortcut {
 }
 
 /** Desktop and Start menu shortcuts, all in one PowerShell call (sandbox\scripts\new-shortcuts.ps1). */
-export function shortcuts(apps: readonly Shortcut[]): void {
+export async function shortcuts(apps: readonly Shortcut[]): Promise<void> {
   if (!apps.length) return;
   const desktop = path.join(os.homedir(), 'Desktop');
   const start = path.join(
@@ -30,5 +30,5 @@ export function shortcuts(apps: readonly Shortcut[]): void {
       ...(app.args ? { arguments: app.args } : {}),
     }));
   });
-  runScriptWithJson('new-shortcuts.ps1', 'ListFile', links);
+  await runScriptWithJsonAsync('new-shortcuts.ps1', 'ListFile', links);
 }

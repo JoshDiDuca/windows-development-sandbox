@@ -31,6 +31,6 @@ export async function ensureUnityHub(): Promise<string> {
     },
   );
   const exe = path.join(installed.dir, HUB_MARKER);
-  if (exists(exe)) shortcuts([{ name: 'Unity Hub', exe }]);
+  if (exists(exe)) await shortcuts([{ name: 'Unity Hub', exe }]);
   return exe;
 }

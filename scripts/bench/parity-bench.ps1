@@ -42,8 +42,8 @@ if ($Location -eq 'share' -or $Location -eq 'both') {
 
 function Write-TextFile {
     param([string]$Path, [string]$Text)
-    $dir = Split-Path -Parent $Path
-    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $parentDir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $parentDir)) { New-Item -ItemType Directory -Path $parentDir -Force | Out-Null }
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
 }
 
@@ -59,8 +59,8 @@ function Find-VcVars {
     if ($found) { return $found }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswhere) {
-        $root = & $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1
-        if ($root) { return Get-FirstExisting @((Join-Path $root 'VC\Auxiliary\Build\vcvars64.bat')) }
+        $vsRoot = & $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1
+        if ($vsRoot) { return Get-FirstExisting @((Join-Path $vsRoot 'VC\Auxiliary\Build\vcvars64.bat')) }
     }
     return $null
 }
@@ -89,16 +89,16 @@ function New-DotnetTemplate {
     Push-Location $Dir
     try { & $dotnet new classlib --name Bench --output . --no-restore | Out-Null } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw 'dotnet new classlib failed.' }
-    for ($i = 0; $i -lt 300; $i++) {
+    for ($n = 0; $n -lt 300; $n++) {
         $s = New-Object System.Text.StringBuilder
-        [void]$s.AppendLine('namespace Bench.G' + $i + ' {')
-        [void]$s.AppendLine('  public static class C' + $i + ' {')
+        [void]$s.AppendLine('namespace Bench.G' + $n + ' {')
+        [void]$s.AppendLine('  public static class C' + $n + ' {')
         for ($f = 0; $f -lt 30; $f++) {
-            [void]$s.AppendLine('    public static long F' + $f + '(long x) { long a = x * ' + ($i + 3) + '; for (int k = 0; k < 16; k++) { a = (a << 5) ^ (a >> 3) ^ (k + ' + ($f + 7) + '); } return a; }')
+            [void]$s.AppendLine('    public static long F' + $f + '(long x) { long a = x * ' + ($n + 3) + '; for (int k = 0; k < 16; k++) { a = (a << 5) ^ (a >> 3) ^ (k + ' + ($f + 7) + '); } return a; }')
         }
         [void]$s.AppendLine('  }')
         [void]$s.AppendLine('}')
-        Write-TextFile (Join-Path $Dir ('G' + $i + '.cs')) $s.ToString()
+        Write-TextFile (Join-Path $Dir ('G' + $n + '.cs')) $s.ToString()
     }
 }
 
@@ -108,16 +108,16 @@ function New-CppTemplate {
     [void]$list.AppendLine('cmake_minimum_required(VERSION 3.20)')
     [void]$list.AppendLine('project(bench CXX)')
     [void]$list.AppendLine('add_library(bench STATIC')
-    for ($i = 0; $i -lt 400; $i++) {
-        [void]$list.AppendLine('  src/u' + $i + '.cpp')
+    for ($n = 0; $n -lt 400; $n++) {
+        [void]$list.AppendLine('  src/u' + $n + '.cpp')
         $b = New-Object System.Text.StringBuilder
         [void]$b.AppendLine('#include <vector>')
         [void]$b.AppendLine('#include <string>')
         [void]$b.AppendLine('#include <algorithm>')
         for ($f = 0; $f -lt 20; $f++) {
-            [void]$b.AppendLine('long u' + $i + '_f' + $f + '(long x) { std::vector<long> v(64); for (long k = 0; k < 64; ++k) v[k] = x * ' + ($i + 3) + ' + k + ' + $f + '; std::sort(v.begin(), v.end()); return v[7]; }')
+            [void]$b.AppendLine('long u' + $n + '_f' + $f + '(long x) { std::vector<long> v(64); for (long k = 0; k < 64; ++k) v[k] = x * ' + ($n + 3) + ' + k + ' + $f + '; std::sort(v.begin(), v.end()); return v[7]; }')
         }
-        Write-TextFile (Join-Path $Dir ('src\u' + $i + '.cpp')) $b.ToString()
+        Write-TextFile (Join-Path $Dir ('src\u' + $n + '.cpp')) $b.ToString()
     }
     [void]$list.AppendLine(')')
     Write-TextFile (Join-Path $Dir 'CMakeLists.txt') $list.ToString()

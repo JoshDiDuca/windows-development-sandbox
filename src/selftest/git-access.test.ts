@@ -3,6 +3,7 @@
 import { gitDecision } from '../guest/git/decision.js';
 import { gitDenyRules } from '../guest/setup/git-rules.js';
 import { attributionEnvironment, stripAttribution } from '../guest/setup/attribution.js';
+import { msysRuntimeOk } from '../shared/git/index.js';
 import { claudeManagedSettings } from '../shared/apps/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -146,6 +147,15 @@ export const gitAccessSuite: Suite = {
         Object.keys(attributionEnvironment('aider', true)).length === 0 &&
         Object.keys(attributionEnvironment('claude', false)).length === 0,
       'aider gets its attribution variables only while attribution is off',
+    );
+    t.section('msys runtime');
+    t.check(
+      !msysRuntimeOk('3.4.9-be82.x86_64') && !msysRuntimeOk('3.5.7') && !msysRuntimeOk('') && !msysRuntimeOk('garbage'),
+      'an old or unreadable MSYS runtime is replaced',
+    );
+    t.check(
+      msysRuntimeOk('3.6.12-d25c02bd.x86_64') && msysRuntimeOk('3.6.0') && msysRuntimeOk('4.0.1'),
+      'MSYS 3.6 and newer is kept',
     );
   },
 };

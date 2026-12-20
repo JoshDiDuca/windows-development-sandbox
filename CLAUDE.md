@@ -77,8 +77,9 @@ docs/development.md. Designs: docs/design/.
 
 ## Gotchas
 - Mapped folders refuse rename-over, and SQLite WAL cannot map its shared memory there: keep databases on local disk.
-- Never `sed -i` here (it leaves `sedXXXXXX` files); use the Edit tool. Moving a folder from local disk onto the share,
-  and Git Bash `rm -rf`, can fail silently: check the result.
+- Git Bash's rm, mv, rmdir and sed -i work on mapped folders with MSYS runtime 3.6+ (`uname -r`; the boot replaces an
+  older Git). With an older one, use the Edit tool and PowerShell's Remove-Item/Move-Item. Moving a folder from local
+  disk onto the share works with Git Bash `mv` but PowerShell's Move-Item fails there (Access denied): use `mv`/robocopy.
 - Backslash escapes get eaten in shell heredocs, `node -e` and template literals: write TypeScript with Edit/Write.
 - SQL Server LocalDB and Docker cannot run in Windows Sandbox.
 - More traps already handled in code (postgres, Volta, ACLs, CI steps): docs/development.md#traps-handled-in-code.

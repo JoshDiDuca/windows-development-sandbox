@@ -12,6 +12,7 @@ import { isWin } from '../core/util/index.js';
 import { ConfigSchema } from '../core/schema/index.js';
 import { decodeText, encodeText, readBoundedFile } from '../shared/io/index.js';
 import { SYSTEM } from '../shared/system.js';
+import { newestRuntime, parseAdapters, pickAdapter } from '../shared/native-tools.js';
 import {
   chooseEngine,
   ddcVars,
@@ -123,6 +124,25 @@ export const enginesSuite: Suite = {
         );
       return dir;
     };
+
+    t.section('the Visual C++ runtime installer and the GPU adapter choice');
+    const ue = { path: 'UE\\vc_redist.x64.exe', version: '14.50.35719.0' };
+    const kept = { path: 'kept\\vc_redist.x64.exe', version: '14.44.35211.0' };
+    t.equal(newestRuntime('v14.44.35211.00', [kept, ue]), ue.path, 'a newer engine installer wins over 14.44');
+    t.equal(newestRuntime('v14.50.35719.00', [kept, ue]), null, 'an equal version is not installed again');
+    t.equal(newestRuntime(null, [kept, ue]), ue.path, 'nothing installed: the newest candidate, not the kept one');
+    t.equal(newestRuntime('14.44.35211.0', [{ path: 'x', version: 'garbage' }, kept]), null, 'unparsable is ignored');
+    const rtx = { name: 'NVIDIA GeForce RTX 4080 SUPER', ram: 0 };
+    const amd = { name: 'AMD Radeon(TM) Graphics', ram: 0 };
+    const remote = { name: 'Microsoft Remote Display Adapter', ram: 0 };
+    t.equal(pickAdapter([amd, rtx, remote]), rtx.name, 'the discrete NVIDIA beats the CPU iGPU, whatever the order');
+    t.equal(pickAdapter([remote, amd]), amd.name, 'only an iGPU: the iGPU');
+    t.equal(pickAdapter([remote, { name: 'Microsoft Basic Render Driver', ram: 0 }]), null, 'only Microsoft: no GPU');
+    t.equal(
+      parseAdapters('NVIDIA X\t\tPCI\\A\r\nAMD Radeon(TM) Graphics\t1024\tPCI\\B\r\n\r\n')[1]?.ram,
+      1024,
+      'the script output is parsed (an empty AdapterRAM is 0)',
+    );
 
     t.section('an engine folder');
     t.equal(

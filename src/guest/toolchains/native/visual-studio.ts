@@ -20,6 +20,7 @@ import { errMsg } from '../../../core/util/errors.js';
 import { SIGNERS, signedInstaller } from '../installers.js';
 import { assertLocalRoom, freeBytes } from '../persisted.js';
 import { tool, type ToolEnv } from '../tool-env.js';
+import { removeTelemetry } from './msvc/environment.js';
 import { vsExitText, type VsRequest } from './vs-request.js';
 import {
   MARKER_FILE,
@@ -263,8 +264,13 @@ export async function ensureVisualStudio(
   const bad = req.components.find((id) => !ID.test(id));
   if (bad) throw new Error('"' + bad + '" is not a Visual Studio component ID');
   removeLeftovers();
+  let marker: VsPersistMarker | null = null;
   const name = BOOTSTRAPPERS[req.product].name;
   const done = (vs: InstalledVs, how: string): InstalledVs => {
+    // Its telemetry helper lingers after builds and held Unreal's output pipe open; the saved copy is shared by every
+    // sandbox, so it goes from there too (a fresh install has just been saved: the copy still has it).
+    removeTelemetry(vs.path);
+    if (marker !== null) removeTelemetry(path.join(PERSIST_DIR, productFolder(marker.product)));
     env.append.push(INSTALLER_DIR);
     env.summary.push(
       'visual studio: ' + name + ' ' + vs.version + ' at ' + vs.path + ' (' + how + '; for ' + req.for.join(', ') + ')',
@@ -274,6 +280,7 @@ export async function ensureVisualStudio(
   const have = await installedVs();
   if (have) return done(have, 'installed');
   const saved = savedCopy(req);
+  marker = saved;
   if (saved) {
     try {
       return done(await restoreSaved(saved), 'kept on the data disk');
@@ -291,5 +298,6 @@ export async function ensureVisualStudio(
   await install(req, o.lowPriority === true);
   const vs = (await installedVs())!;
   await saveInstall(req, vs, o.lowPriority === true);
+  marker = readValid(VsPersistMarkerSchema, MARKER);
   return done(vs, 'installed, saved for later boots');
 }

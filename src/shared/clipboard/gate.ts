@@ -50,4 +50,18 @@ export class ClipboardGate {
     this.sandboxHas = hash;
     return 'send';
   }
+
+  /**
+   * This PC's clipboard changed by itself (not by the bridge): what it holds is unknown now. True: offer it now (the
+   * window is in front).
+   */
+  pcChanged(): boolean {
+    this.pcHas = null;
+    return this.front && this.sides.toSandbox;
+  }
+
+  /** The sandbox's clipboard is now something that is not text. */
+  sandboxOther(): void {
+    this.sandboxHas = null;
+  }
 }

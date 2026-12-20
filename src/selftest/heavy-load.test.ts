@@ -1291,11 +1291,16 @@ export const heavyLoadSuite: Suite = {
     };
     const sandboxCs = (n: string): string => path.join(t.packageRoot, 'sandbox', 'csharp', n);
     build('ptyhost', [sandboxCs('PtyHost.cs')]);
-    build('clipboardwatch', [sandboxCs('ClipboardText.cs'), sandboxCs('ClipboardWatch.cs')], 'library');
+    build(
+      'clipboardwatch',
+      [sandboxCs('ClipboardText.cs'), sandboxCs('ClipboardEvents.cs'), sandboxCs('ClipboardWatch.cs')],
+      'library',
+    );
     const clipboardBridge = build('clipboardbridge', [
       sandboxCs('ClipboardBridge.cs'),
       sandboxCs('ClipboardText.cs'),
       sandboxCs('ClipboardWatch.cs'),
+      sandboxCs('ClipboardEvents.cs'),
     ]);
     const memgov = build('memgov', [sandboxCs('MemGov.cs')]);
     const tools = build('HostTools', hostToolsSources(t.packageRoot));
@@ -1312,11 +1317,11 @@ export const heavyLoadSuite: Suite = {
       encoding: 'utf8',
       windowsHide: true,
       input: '',
-      timeout: 15000,
+      timeout: 5000,
     });
     t.check(
       /^fg [01]$/.test((hostBridge.stdout ?? '').split(/\r?\n/)[0] ?? '') && hostBridge.status === 0,
-      'HostTools clipboard-bridge prints the window state first and ends when its input closes',
+      'HostTools clipboard-bridge prints the window state first and leaves its message loop when its input closes (within 5 s)',
       hostBridge.stdout,
     );
     const hostBridgeUsage = spawnSync(tools, ['clipboard-bridge'], { encoding: 'utf8', windowsHide: true });

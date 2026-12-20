@@ -10,7 +10,7 @@ export function clearClipboardFiles(dataPath: string): void {
   try {
     assertNoLinks(dataPath, run.clipboardDir);
     for (const name of fs.readdirSync(run.clipboardDir)) {
-      if (name === 'to-pc.json' || name === 'to-sandbox.json' || name.endsWith('.tmp'))
+      if (name === 'to-pc.json' || name === 'to-sandbox.json' || name.endsWith('.tmp') || name.endsWith('.taking'))
         fs.rmSync(path.join(run.clipboardDir, name), { force: true });
     }
   } catch {

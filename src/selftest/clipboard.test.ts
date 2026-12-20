@@ -1,7 +1,10 @@
 // sandbox.clipboard and sandbox.clipboardDirection: modes, directions, the bridge and its files.
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { ChildProcess } from 'node:child_process';
 import {
   asDirection,
   clipboardLine,
@@ -23,6 +26,7 @@ import { launchSummary, type GeneratedSandbox } from '../cli/commands/launch/sum
 import { clipboardFinding } from '../cli/commands/repair/checks/sandbox.js';
 import {
   clearClipboardFiles,
+  createHostClipboardPort,
   HostClipboardBridge,
   readClipboardSettings,
   saveClipboardSettings,
@@ -37,6 +41,8 @@ import {
   ClipboardGate,
   clipboardFile,
   openClipboardFile,
+  OTHER_FILE,
+  putClipboardFileAsync,
   takeClipboardFile,
   textHash,
   toBase64Text,
@@ -271,7 +277,11 @@ export const clipboardSuite: Suite = {
     const wrap = (text: string): ClipboardFile => clipboardFile(text)!;
     for (const text of ['plain', 'line one\r\nline two\r\n', 'emoji \u{1F600} and é']) {
       const opened = openClipboardFile(wrap(text));
-      t.equal(opened, { text, hash: textHash(text) }, 'a file round-trips: ' + JSON.stringify(text.slice(0, 8)));
+      t.equal(
+        opened,
+        { kind: 'text', text, hash: textHash(text) },
+        'a file round-trips: ' + JSON.stringify(text.slice(0, 8)),
+      );
     }
     const big = 'a'.repeat(CLIPBOARD_MAX_BYTES + 1);
     const good = wrap('hello');
@@ -302,8 +312,17 @@ export const clipboardSuite: Suite = {
     const takeDir = dirOf('take');
     const takeFile = path.join(takeDir, 'to-pc.json');
     fs.writeFileSync(takeFile, JSON.stringify(good), 'utf8');
-    t.equal(takeClipboardFile(takeFile), { text: 'hello', hash: textHash('hello') }, 'a valid file is taken');
+    t.equal(
+      takeClipboardFile(takeFile),
+      { kind: 'text', text: 'hello', hash: textHash('hello') },
+      'a valid file is taken',
+    );
     t.check(!fs.existsSync(takeFile), 'a taken file is deleted');
+    t.equal(
+      fs.readdirSync(takeDir).filter((n) => n.endsWith('.taking')),
+      [],
+      'a taken file leaves no claim file behind',
+    );
     fs.writeFileSync(takeFile, '{ not json', 'utf8');
     t.equal(takeClipboardFile(takeFile), null, 'an invalid file gives null');
     t.check(!fs.existsSync(takeFile), 'an invalid file is deleted too');
@@ -311,6 +330,49 @@ export const clipboardSuite: Suite = {
     t.equal(takeClipboardFile(takeFile), null, 'a 2 MB file gives null');
     t.check(!fs.existsSync(takeFile), 'a 2 MB file is deleted');
     t.equal(takeClipboardFile(path.join(takeDir, 'missing.json')), null, 'a missing file gives null');
+    fs.writeFileSync(takeFile, JSON.stringify(OTHER_FILE), 'utf8');
+    t.equal(takeClipboardFile(takeFile), { kind: 'other' }, 'an "other" file says the clipboard is not text');
+    t.equal(openClipboardFile({ ...OTHER_FILE, text: 'x' }), null, 'an "other" file with content is refused');
+    {
+      // A newer file the writer puts down after the claim is not deleted with the claimed one.
+      fs.writeFileSync(takeFile, JSON.stringify(good), 'utf8');
+      const claimed = takeFile + '.mine.taking';
+      fs.renameSync(takeFile, claimed);
+      fs.writeFileSync(takeFile, JSON.stringify(wrap('newer')), 'utf8');
+      fs.rmSync(claimed, { force: true });
+      t.equal(
+        takeClipboardFile(takeFile),
+        { kind: 'text', text: 'newer', hash: textHash('newer') },
+        'a newer file survives',
+      );
+    }
+    {
+      // The guest writes on a folder where renaming over an existing file fails (EPERM): the older copy is replaced.
+      const target = path.join(takeDir, 'put.json');
+      const strict = (from: string, to: string): Promise<void> =>
+        fs.existsSync(to)
+          ? Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' }))
+          : fs.promises.rename(from, to);
+      fs.writeFileSync(target, JSON.stringify(wrap('old')), 'utf8');
+      t.equal(await putClipboardFileAsync(target, wrap('new'), strict), true, 'a put over an existing file succeeds');
+      t.equal(
+        openClipboardFile(JSON.parse(fs.readFileSync(target, 'utf8'))),
+        { kind: 'text', text: 'new', hash: textHash('new') },
+        'the target holds the newer copy',
+      );
+      t.equal(
+        fs.readdirSync(takeDir).filter((n) => n.endsWith('.tmp')),
+        [],
+        'no temp file stays after a put',
+      );
+      const never = (): Promise<void> => Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' }));
+      t.equal(await putClipboardFileAsync(target, wrap('x'), never), false, 'three failures give false');
+      t.equal(
+        fs.readdirSync(takeDir).filter((n) => n.endsWith('.tmp')),
+        [],
+        'and no temp file stays',
+      );
+    }
 
     t.section('gate');
     const sandboxCopy = (gate: ClipboardGate, nowMs: number, text: string): ToPcDecision =>
@@ -338,6 +400,22 @@ export const clipboardSuite: Suite = {
       'toSandbox false: off',
     );
     t.equal(new ClipboardGate({ toPc: true, toSandbox: true }).foreground(false, 0), false, 'first call: not in front');
+    {
+      const g3 = new ClipboardGate({ toPc: true, toSandbox: true });
+      t.equal(g3.pcChanged(), false, 'a PC copy while the window is not in front is not offered');
+      g3.foreground(true, 0);
+      t.equal(g3.pcChanged(), true, 'a PC copy while the window is in front is offered');
+      t.equal(g3.toPc(textHash('X'), 5), 'accept', 'sandbox copy X is accepted');
+      g3.pcChanged();
+      t.equal(g3.toPc(textHash('X'), 6), 'accept', 'after the PC changed by itself, X again is not an echo');
+      t.equal(g3.toSandbox(textHash('Y')), 'send', 'PC text Y is sent');
+      g3.sandboxOther();
+      t.equal(
+        g3.toSandbox(textHash('Y')),
+        'send',
+        'after the sandbox clipboard became something else, Y is sent again',
+      );
+    }
 
     t.section('host bridge');
     const secret = 'selftest-' + crypto.randomBytes(8).toString('hex');
@@ -345,10 +423,24 @@ export const clipboardSuite: Suite = {
       writes: string[] = [];
       clip: ClipboardRead = { kind: 'text', text: secret };
       stopped = false;
+      readOrder: (() => Promise<ClipboardRead>) | null = null;
+      private changed: () => void = () => undefined;
+      private exited: () => void = () => undefined;
       onForeground(): void {}
-      onExit(): void {}
+      onPcChanged(listener: () => void): void {
+        this.changed = listener;
+      }
+      onExit(listener: () => void): void {
+        this.exited = listener;
+      }
+      pcChange(): void {
+        this.changed();
+      }
+      exit(): void {
+        this.exited();
+      }
       read(): Promise<ClipboardRead> {
-        return Promise.resolve(this.clip);
+        return this.readOrder ? this.readOrder() : Promise.resolve(this.clip);
       }
       write(text: string): Promise<boolean> {
         this.writes.push(text);
@@ -368,21 +460,26 @@ export const clipboardSuite: Suite = {
       run: RunDir;
       dataPath: string;
       clock: { at: number };
+      opens: () => number;
     } => {
       const dataPath = dirOf('host-' + name);
       const port = new FakePort();
       const notes: string[] = [];
       const clock = { at: 100000 };
+      let opens = 0;
       const run = new RunDir(dataPath);
       const bridge = new HostClipboardBridge({
         dataPath,
         settings: { mode: 'text', bridge: true, toPc: true, toSandbox: true, ...settings },
-        open: () => port,
+        open: () => {
+          opens++;
+          return port;
+        },
         note: (m) => notes.push(m),
         now: () => clock.at,
       });
       fs.mkdirSync(run.clipboardDir, { recursive: true });
-      return { bridge, port, notes, run, dataPath, clock };
+      return { bridge, port, notes, run, dataPath, clock, opens: () => opens };
     };
     const fromSandbox = (run: RunDir, text: string): void =>
       fs.writeFileSync(run.clipboardToPcFile, JSON.stringify(clipboardFile(text)), 'utf8');
@@ -402,7 +499,7 @@ export const clipboardSuite: Suite = {
       h.bridge.stop();
       t.check(!h.notes.join('\n').includes(secret), 'no note holds any text');
       t.check(
-        h.notes.some((n) => /copied 1 to this PC, 1 into the sandbox, refused 1/.test(n)),
+        h.notes.some((n) => /copied 1 to this PC, 1 into the sandbox, refused 1, failed \d+$/.test(n)),
         'stop notes the totals',
       );
       t.check(h.port.stopped, 'stop ends the port');
@@ -411,7 +508,7 @@ export const clipboardSuite: Suite = {
       const h = bridgeOf('switch');
       t.equal(await h.bridge.foreground(true), 'send', 'the first switch sends');
       const sent = openClipboardFile(JSON.parse(fs.readFileSync(h.run.clipboardToSandboxFile, 'utf8')));
-      t.equal(sent?.text, secret, 'to-sandbox.json holds the PC text');
+      t.equal(sent?.kind === 'text' ? sent.text : null, secret, 'to-sandbox.json holds the PC text');
       h.clock.at += 14000;
       await h.bridge.poll();
       t.check(fs.existsSync(h.run.clipboardToSandboxFile), 'a file under 15 s old stays');
@@ -447,6 +544,79 @@ export const clipboardSuite: Suite = {
         'stop removes both files',
       );
     }
+    {
+      // B3: while the window is in front a new PC copy goes in at once; not in front, nothing.
+      const h = bridgeOf('pc-changed');
+      await h.bridge.poll();
+      h.port.pcChange();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      t.check(
+        !fs.existsSync(h.run.clipboardToSandboxFile),
+        'a PC copy while the window is not in front writes nothing',
+      );
+      await h.bridge.foreground(true);
+      fs.rmSync(h.run.clipboardToSandboxFile, { force: true });
+      h.port.clip = { kind: 'text', text: secret + '-new' };
+      h.port.pcChange();
+      for (let i = 0; i < 100 && !fs.existsSync(h.run.clipboardToSandboxFile); i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      const offered = fs.existsSync(h.run.clipboardToSandboxFile)
+        ? openClipboardFile(JSON.parse(fs.readFileSync(h.run.clipboardToSandboxFile, 'utf8')))
+        : null;
+      t.equal(
+        offered?.kind === 'text' ? offered.text : null,
+        secret + '-new',
+        'a PC copy while in front is offered at once',
+      );
+      h.bridge.stop();
+    }
+    {
+      // Offers run one at a time: the second read finishes first, yet the file ends up with the second text.
+      const h = bridgeOf('offers');
+      const answers = [
+        () => new Promise<ClipboardRead>((resolve) => setTimeout(() => resolve({ kind: 'text', text: 'first' }), 60)),
+        () => Promise.resolve<ClipboardRead>({ kind: 'text', text: 'second' }),
+      ];
+      let call = 0;
+      h.port.readOrder = () => answers[call++ % 2]!();
+      await h.bridge.poll();
+      const first = h.bridge.foreground(true);
+      const second = h.bridge.pcChanged();
+      await Promise.all([first, second]);
+      const left = openClipboardFile(JSON.parse(fs.readFileSync(h.run.clipboardToSandboxFile, 'utf8')));
+      t.equal(
+        left?.kind === 'text' ? left.text : null,
+        'second',
+        'two offers at once run one after the other: the newer text stays',
+      );
+      h.bridge.stop();
+    }
+    {
+      // F5: the sandbox clipboard became an image: the same PC text must go in at the next switch.
+      const h = bridgeOf('other');
+      t.equal(await h.bridge.foreground(true), 'send', 'the PC text is sent');
+      t.equal(await h.bridge.foreground(false), null, 'leaving offers nothing');
+      t.equal(await h.bridge.foreground(true), 'same', 'the next switch with the same text: same');
+      await h.bridge.foreground(false);
+      fs.writeFileSync(h.run.clipboardToPcFile, JSON.stringify(OTHER_FILE), 'utf8');
+      t.equal(await h.bridge.poll(), null, 'an "other" file is taken and decides nothing');
+      t.check(!fs.existsSync(h.run.clipboardToPcFile), 'and is deleted');
+      t.equal(await h.bridge.foreground(true), 'send', 'after it, the same PC text is sent again');
+      h.bridge.stop();
+    }
+    {
+      // The helper ended: it is opened again after 1 s, not 60 s.
+      const h = bridgeOf('reopen');
+      await h.bridge.poll();
+      t.equal(h.opens(), 1, 'the port is opened once');
+      h.port.exit();
+      await h.bridge.poll();
+      t.equal(h.opens(), 1, 'right after it ended it is not opened');
+      h.clock.at += 1100;
+      await h.bridge.poll();
+      t.equal(h.opens(), 2, 'a second later it is opened again');
+      h.bridge.stop();
+    }
     if (process.platform === 'win32') {
       const h = bridgeOf('link');
       const victim = dirOf('link-victim');
@@ -459,6 +629,46 @@ export const clipboardSuite: Suite = {
       t.equal(h.port.writes, [], 'and nothing was copied');
       clearClipboardFiles(h.dataPath);
       t.check(fs.existsSync(keep), 'clearing the folder does not follow the link either');
+    }
+
+    t.section('port protocol');
+    {
+      const fake = (): { child: ChildProcess; stdin: PassThrough; stdout: PassThrough; sent: () => string[] } => {
+        const child = new EventEmitter() as ChildProcess;
+        const stdin = new PassThrough();
+        const stdout = new PassThrough();
+        Object.assign(child, { stdin, stdout });
+        let seen = '';
+        stdin.on('data', (d: Buffer) => (seen += d.toString('utf8')));
+        return { child, stdin, stdout, sent: () => seen.split('\n').filter((l) => l !== '') };
+      };
+      const tick = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+      const f1 = fake();
+      const port = createHostClipboardPort(f1.child, 80);
+      const events: string[] = [];
+      port.onPcChanged(() => events.push('pc-changed'));
+      port.onForeground((front) => events.push(front ? 'fg 1' : 'fg 0'));
+      const late = port.read();
+      t.equal(await late, { kind: 'failed' }, 'a read with no answer times out as failed');
+      const write = port.write('abc');
+      await tick(10);
+      t.equal(f1.sent(), ['get 1', 'set 2 ' + toBase64Text('abc')], 'requests carry ids');
+      f1.stdout.write('got 1 ' + toBase64Text('late') + '\n');
+      await tick(10);
+      f1.stdout.write('ok 2\n');
+      t.equal(await write, true, 'a late answer to the earlier request does not resolve the next one');
+      const read = port.read();
+      await tick(10);
+      f1.stdout.write('got 3 ' + toBase64Text('now') + '\n');
+      t.equal(await read, { kind: 'text', text: 'now' }, 'the answer with the right id resolves it');
+      f1.stdout.write('pc-changed\nfg 1\n');
+      await tick(10);
+      t.equal(events, ['pc-changed', 'fg 1'], 'pc-changed and fg lines reach their listeners');
+      const failed = port.write('x');
+      await tick(10);
+      f1.stdout.write('fail 4\n');
+      t.equal(await failed, false, 'a fail answer is false');
+      port.stop();
     }
 
     t.section('guest bridge');
@@ -494,11 +704,8 @@ export const clipboardSuite: Suite = {
       g.helper.emit('from the sandbox');
       for (let i = 0; i < 100 && !fs.existsSync(g.run.clipboardToPcFile); i++)
         await new Promise((resolve) => setTimeout(resolve, 20));
-      t.equal(
-        openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8')))?.text,
-        'from the sandbox',
-        'a change writes to-pc.json',
-      );
+      const written = openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8')));
+      t.equal(written?.kind === 'text' ? written.text : null, 'from the sandbox', 'a change writes to-pc.json');
       g.bridge.stop();
     }
     {
@@ -507,9 +714,82 @@ export const clipboardSuite: Suite = {
       t.equal(await g.bridge.take(), true, 'a file from the PC is taken');
       t.equal(g.helper.writes, ['from the PC'], 'the helper set it');
       t.check(!fs.existsSync(g.run.clipboardToSandboxFile), 'and the file is deleted');
-      g.helper.emit('from the PC');
-      t.check(!fs.existsSync(g.run.clipboardToPcFile), 'its echo writes nothing');
       g.bridge.stop();
+    }
+    {
+      // Copying what the PC once sent, later, is a copy like any other (the helper's marker is the echo rule).
+      const g = guestOf('recopy');
+      fs.writeFileSync(g.run.clipboardToSandboxFile, JSON.stringify(wrap('X')), 'utf8');
+      await g.bridge.take();
+      g.helper.emit('Y');
+      g.helper.emit('X');
+      for (let i = 0; i < 100; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const now = fs.existsSync(g.run.clipboardToPcFile)
+          ? openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8')))
+          : null;
+        if (now?.kind === 'text' && now.text === 'X') break;
+      }
+      const left = openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8')));
+      t.equal(
+        left?.kind === 'text' ? left.text : null,
+        'X',
+        'a copy of what the PC sent earlier is sent; of two quick copies the newer stays',
+      );
+      g.helper.emit(null);
+      for (
+        let i = 0;
+        i < 100 && openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8')))?.kind !== 'other';
+        i++
+      )
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      t.equal(
+        openClipboardFile(JSON.parse(fs.readFileSync(g.run.clipboardToPcFile, 'utf8'))),
+        { kind: 'other' },
+        'a clipboard that is not text writes the "other" file',
+      );
+      g.bridge.stop();
+    }
+    {
+      // F7: with no helper (restarting) a file from the PC is not thrown away.
+      const run = new RunDir(dirOf('guest-nohelper'));
+      fs.mkdirSync(run.clipboardDir, { recursive: true });
+      const bridge = new GuestClipboardBridge({
+        run,
+        toPc: true,
+        toSandbox: true,
+        open: () => null,
+        log: () => undefined,
+      });
+      fs.writeFileSync(run.clipboardToSandboxFile, JSON.stringify(wrap('keep me')), 'utf8');
+      t.equal(await bridge.take(), false, 'with no helper nothing is set');
+      t.check(fs.existsSync(run.clipboardToSandboxFile), 'and the PC text stays in its file');
+      bridge.stop();
+    }
+    {
+      // A null open() while the helper is still being compiled is a wait, not a failure: it never uses up the retries.
+      const run = new RunDir(dirOf('guest-building'));
+      fs.mkdirSync(run.clipboardDir, { recursive: true });
+      const lines: string[] = [];
+      let opens = 0;
+      let building = true;
+      const bridge = new GuestClipboardBridge({
+        run,
+        toPc: true,
+        toSandbox: true,
+        open: () => (++opens < 12 ? null : new FakeHelper()),
+        building: () => building && opens < 12,
+        log: (line) => lines.push(line),
+        buildWaitMs: 5,
+      });
+      bridge.start();
+      for (let i = 0; i < 200 && opens < 12; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      building = false;
+      t.check(
+        opens >= 12 && !lines.some((l) => l.includes('did not start')),
+        'twelve waits for the build are not failures',
+      );
+      bridge.stop();
     }
     {
       const g = guestOf('one-way', { toPc: false, toSandbox: true });
@@ -518,7 +798,8 @@ export const clipboardSuite: Suite = {
       g.bridge.stop();
       const h = guestOf('one-way-2', { toPc: true, toSandbox: false });
       fs.writeFileSync(h.run.clipboardToSandboxFile, JSON.stringify(wrap('y')), 'utf8');
-      t.equal(await h.bridge.take(), false, 'toSandbox false does not set the clipboard');
+      await h.bridge.take();
+      t.equal(h.helper.writes, [], 'toSandbox false does not set the clipboard');
       t.check(!fs.existsSync(h.run.clipboardToSandboxFile), 'and drops the file');
       h.bridge.stop();
     }

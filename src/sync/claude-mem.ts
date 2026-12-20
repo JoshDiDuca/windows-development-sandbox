@@ -87,23 +87,49 @@ const parkHostDatabases = (hostDir: string): void => {
 };
 
 /**
- * A guest save cut off between its two renames leaves `claude-mem.db.previous` (the newest data) and no database:
- * put it back before anything else looks at the store.
+ * A guest save cut off between its two renames leaves `claude-mem.db.previous` (the older copy) and no database: put it
+ * back before anything else looks at the store. But a complete `.incoming` (its `.incoming.size` marker holds the
+ * finished size) is newer than `.previous`: that one goes in instead, as the guest would at its next boot (see
+ * clearSaveLeftovers in guest/setup/claude-mem.ts), and a half copy is dropped. Without this, the sync-in that
+ * follows would replace a store with no database by this PC's folder, and the newest save would be gone.
  */
 const recoverPrevious = (store: string): void => {
+  const isFile = (f: string): boolean => {
+    try {
+      return fs.lstatSync(f).isFile();
+    } catch {
+      return false; // not there
+    }
+  };
+  const stagedIsComplete = (live: string): boolean => {
+    const incoming = live + '.incoming';
+    if (!isFile(incoming) || !isFile(live + '.incoming.size')) return false;
+    try {
+      return Number(fs.readFileSync(live + '.incoming.size', 'utf8').trim()) === fs.statSync(incoming).size;
+    } catch {
+      return false; // unreadable marker: not complete
+    }
+  };
+  let newDatabase = false;
   for (const suffix of ['', '-wal']) {
     const live = path.join(store, 'claude-mem.db' + suffix);
     const previous = live + '.previous';
-    const isFile = (f: string): boolean => {
-      try {
-        return fs.lstatSync(f).isFile();
-      } catch {
-        return false; // not there
+    if (isFile(live)) continue;
+    if (stagedIsComplete(live)) {
+      if (suffix === '') {
+        // A log left by the old database must not be replayed into the new one.
+        fs.rmSync(live + '-wal', { force: true });
+        fs.rmSync(live + '-shm', { force: true });
+        newDatabase = true;
       }
-    };
-    if (!isFile(previous) || isFile(live)) continue;
-    fs.renameSync(previous, live);
+      fs.renameSync(live + '.incoming', live);
+      fs.rmSync(live + '.incoming.size', { force: true });
+      fs.rmSync(previous, { force: true });
+    } else if (isFile(previous) && !newDatabase) {
+      fs.renameSync(previous, live);
+    }
     fs.rmSync(live + '.incoming', { force: true });
+    fs.rmSync(live + '.incoming.size', { force: true });
   }
 };
 

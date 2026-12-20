@@ -15,7 +15,8 @@ const BACKUP_LIMIT_MS = 120000;
 /**
  * A consistent copy of a SQLite database that may be in use, with SQLite's online backup (node:sqlite). 'unavailable'
  * when this Node has no backup API (the caller then falls back). Throws when the backup fails or runs past `limitMs`
- * (the connection is closed once the backup has really stopped).
+ * (the connection is closed once the backup has really stopped). The backup writes to its own `<target>.<ms>.part`, so
+ * one that is still running after a timeout never blocks the next attempt; it is renamed to `target` when it is done.
  */
 export async function snapshotDatabase(
   source: string,
@@ -25,9 +26,9 @@ export async function snapshotDatabase(
   const sqlite = await import('node:sqlite').catch(() => null);
   if (!sqlite || typeof sqlite.backup !== 'function') return 'unavailable';
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await fs.promises.rm(target, { force: true });
+  const part = target + '.' + Date.now() + '.part';
   const db = new sqlite.DatabaseSync(source, { readOnly: true });
-  const backup = sqlite.backup(db, target, { rate: ALL_PAGES });
+  const backup = sqlite.backup(db, part, { rate: ALL_PAGES });
   // The connection may only be closed after the backup ended, also when this call gave up on it.
   const ended = backup.then(
     () => undefined,
@@ -49,9 +50,26 @@ export async function snapshotDatabase(
   });
   try {
     await Promise.race([backup, timeout]);
+  } catch (e) {
+    // The half file goes once the backup has really stopped.
+    void ended.then(() => fs.promises.rm(part, { force: true }).catch(() => undefined));
+    throw e;
   } finally {
     clearTimeout(timer);
   }
   await ended;
+  await fs.promises.rm(target, { force: true });
+  await fs.promises.rename(part, target);
+  await removeOldParts(target, part);
   return 'done';
+}
+
+/** Deletes the part files of earlier attempts (a stuck one may still be open: it stays until a later save). */
+async function removeOldParts(target: string, keep: string): Promise<void> {
+  const dir = path.dirname(target);
+  const prefix = path.basename(target) + '.';
+  const names = await fs.promises.readdir(dir).catch(() => [] as string[]);
+  for (const name of names)
+    if (name.startsWith(prefix) && name.endsWith('.part') && path.join(dir, name) !== keep)
+      await fs.promises.rm(path.join(dir, name), { force: true }).catch(() => undefined);
 }

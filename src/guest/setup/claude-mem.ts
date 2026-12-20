@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { session, stateDir } from '../runtime/session.js';
 import { dryRun, localDir } from '../runtime/paths.js';
-import { log, warn } from '../runtime/log.js';
+import { log, notice, warn } from '../runtime/log.js';
 import { robocopyAsync } from '../runtime/process.js';
 import { heavy } from '../runtime/pools.js';
+import { z } from 'zod';
 import { errMsg } from '../../core/util/errors.js';
 import { shouldSave, type SaveState } from './save-schedule.js';
 import { snapshotDatabase } from './sqlite-snapshot.js';
@@ -38,6 +39,7 @@ const SKIP_FILES = [
   '*.incoming*',
   '*.previous',
   '*.damaged-*',
+  '*.part',
 ];
 const DATABASE_FILE = /\.(db|sqlite3?)$/i;
 const DATABASE_OR_WAL = /\.(db|sqlite3?)(-wal)?$/i;
@@ -51,8 +53,30 @@ const MAX_SHRINK = 4;
 const STORE_DB = 'claude-mem.db';
 const INCOMING = '.incoming';
 const SIZE_MARK = '.incoming.size';
-/** Written to the sandbox's own disk when this boot's restore failed: the daemon is another process and reads it. */
-const restoreFailedFile = (): string => path.join(localDir, 'claude-mem-restore-failed.txt');
+/**
+ * Written to the sandbox's own disk (the daemon is another process and reads it) when this boot's restore finished,
+ * also when there was no store to restore. Saves wait for it, so a restore that failed or never ran blocks them. It
+ * holds which local database the restore left, so a later shrink of that same file (claude-mem's own cleanup) goes
+ * through.
+ */
+const restoredFile = (): string => path.join(localDir, 'claude-mem-restored.json');
+
+const RestoredSchema = z.object({ db: z.object({ birth: z.string(), ino: z.string() }).nullable() });
+type Restored = z.infer<typeof RestoredSchema>;
+
+/** Which file this is (birth time + file id): a database the worker made from scratch is a different one. */
+async function fileIdentity(file: string): Promise<Restored['db']> {
+  const st = await fs.promises.stat(file, { bigint: true }).catch(() => null);
+  return st ? { birth: st.birthtimeNs.toString(), ino: st.ino.toString() } : null;
+}
+
+async function readRestored(): Promise<Restored | null> {
+  try {
+    return RestoredSchema.parse(JSON.parse(await fs.promises.readFile(restoredFile(), 'utf8')));
+  } catch {
+    return null; // not written yet, or unreadable: the restore did not finish, so nothing may be saved
+  }
+}
 
 const existsAsync = (p: string): Promise<boolean> =>
   fs.promises.access(p).then(
@@ -92,14 +116,15 @@ async function looksLikeSqlite(file: string): Promise<boolean> {
 
 export async function restoreClaudeMem(): Promise<void> {
   if (!claudeMemEnabled()) return;
-  await fs.promises.rm(restoreFailedFile(), { force: true });
+  await fs.promises.rm(restoredFile(), { force: true });
   try {
     await restoreStore();
+    await fs.promises.mkdir(path.dirname(restoredFile()), { recursive: true });
+    const db: Restored = { db: await fileIdentity(path.join(claudeMemPaths.local, STORE_DB)) };
+    await fs.promises.writeFile(restoredFile(), JSON.stringify(db));
   } catch (e) {
     // A save over a store that could not be restored would replace the owner's data with a fresh database.
     warn('claude-mem: the restore failed, so nothing will be saved over the stored copy this session: ' + errMsg(e));
-    await fs.promises.mkdir(path.dirname(restoreFailedFile()), { recursive: true }).catch(() => undefined);
-    await fs.promises.writeFile(restoreFailedFile(), errMsg(e)).catch(() => undefined);
     throw e;
   }
 }
@@ -319,15 +344,18 @@ async function swap(to: string): Promise<void> {
  * The databases of `snap` into the store one by one. The slow copy to the share comes first; only then the store's
  * old -wal goes (a stale -wal beside a new database would be replayed into it), so a kill during the copy loses
  * nothing. A kill after that is recovered from the complete `.incoming` (see clearSaveLeftovers). A database copied
- * with its -wal (no backup API) may, after a kill between its two renames, come back without the -wal.
+ * with its -wal (no backup API) may, after a kill between its two renames, come back without the -wal (the old -wal
+ * is removed first, so it is never replayed into the new database).
  */
 async function storeDatabases(snap: string, store: string, withWal: ReadonlySet<string>): Promise<void> {
   for (const rel of (await listFiles(snap)).filter((f) => DATABASE_FILE.test(f))) {
     const target = path.join(store, rel);
     if (withWal.has(rel)) await stage(path.join(snap, rel + '-wal'), target + '-wal');
     await stage(path.join(snap, rel), target);
+    // The store's old -wal goes before the new database is swapped in, whether or not a new one follows: a kill
+    // between the swaps then leaves a database without a -wal, never the new database beside the old -wal.
     await fs.promises.rm(target + '-shm', { force: true });
-    if (!withWal.has(rel)) await fs.promises.rm(target + '-wal', { force: true });
+    await fs.promises.rm(target + '-wal', { force: true });
     await swap(target);
     if (withWal.has(rel)) await swap(target + '-wal');
   }
@@ -336,10 +364,15 @@ async function storeDatabases(snap: string, store: string, withWal: ReadonlySet<
 async function saveNow(force: boolean): Promise<void> {
   const { store, local } = claudeMemPaths;
   if (!claudeMemEnabled() || !(await existsAsync(local))) return;
-  if (await existsAsync(restoreFailedFile())) {
-    // The worker may have started a fresh database where the restore failed: it must not replace the stored one.
+  const restored = await readRestored();
+  if (!restored) {
+    // Failed, never ran, or not finished: the worker may have started a fresh database that must not replace the store.
     if (!saidRestoreFailed)
-      warn('claude-mem: not saved, because this boot could not restore the stored copy (' + store + ').');
+      notice(
+        'claude-mem: not saved, because this boot has not restored the stored copy (' +
+          store +
+          '). Your memory is kept as it was.',
+      );
     saidRestoreFailed = true;
     return;
   }
@@ -353,20 +386,21 @@ async function saveNow(force: boolean): Promise<void> {
   // A damaged copy (zero-filled after a crash, cut short) must never replace the store: that once destroyed the only
   // copy.
   if (!(await looksLikeSqlite(path.join(snap, 'claude-mem.db')))) {
-    warn(
+    notice(
       'claude-mem: the local database does not look valid, so it was not saved over the stored copy (' + local + ').',
     );
     return;
   }
   const stored = await fileSize(path.join(store, STORE_DB));
   const fresh = await fileSize(path.join(snap, STORE_DB));
-  if (stored > MAX_SHRINK * fresh) {
-    warn(
+  if (stored > MAX_SHRINK * fresh && !(await isRestoredDatabase(path.join(local, STORE_DB), restored))) {
+    // Only a database the worker made from scratch is refused: the restored one shrinking is claude-mem's own cleanup.
+    notice(
       'claude-mem: the local database (' +
         fresh +
         ' bytes) is far smaller than the stored one (' +
         stored +
-        ' bytes), so it was not saved over it. Older copies are in ' +
+        ' bytes) and is not the one restored this boot, so it was not saved over it. Older copies are in ' +
         store +
         '.backups.',
     );
@@ -378,6 +412,11 @@ async function saveNow(force: boolean): Promise<void> {
   await backUpDatabases(store);
   await storeDatabases(snap, store, withWal);
   state = { saved: fingerprint, seen: fingerprint, savedAt: Date.now() };
+}
+
+async function isRestoredDatabase(file: string, restored: Restored): Promise<boolean> {
+  const now = await fileIdentity(file);
+  return !!now && !!restored.db && now.birth === restored.db.birth && now.ino === restored.db.ino;
 }
 
 async function fileSize(file: string): Promise<number> {

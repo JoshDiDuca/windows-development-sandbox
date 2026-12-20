@@ -252,6 +252,19 @@ export const hostileInputSuite: Suite = {
       'and the newest database is then copied out to this PC',
     );
 
+    // A kill after the first rename leaves a finished .incoming that is newer than .previous: the PC must not lose it.
+    const doneStore = t.at('done-store');
+    t.write(path.join(doneStore, 'claude-mem.db.previous'), 'older');
+    t.write(path.join(doneStore, 'claude-mem.db.incoming'), 'newest-incoming');
+    t.write(path.join(doneStore, 'claude-mem.db.incoming.size'), String('newest-incoming'.length));
+    syncClaudeMem(cutHost, doneStore, { ...cutState, memHostStamp: stampNow(cutHostDb) }, 'in');
+    t.check(
+      fs.readFileSync(path.join(doneStore, 'claude-mem.db'), 'utf8') === 'newest-incoming' &&
+        !fs.existsSync(path.join(doneStore, 'claude-mem.db.previous')) &&
+        !fs.existsSync(path.join(doneStore, 'claude-mem.db.incoming.size')),
+      'a finished .incoming goes in ahead of the older .previous, and the PC sync-in does not wipe it',
+    );
+
     t.section('a log that grows for ever (Headroom appends to one on the data disk)');
     const logFile = t.at('rotate', 'proxy.log');
     fs.mkdirSync(path.dirname(logFile), { recursive: true });

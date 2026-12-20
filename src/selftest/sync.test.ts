@@ -35,6 +35,7 @@ function readTree(dir: string, base: string = dir): Record<string, string> {
 export const syncSuite: Suite = {
   name: 'sync',
   title: 'history and claude-mem sync',
+  runsEntries: ['src/guest/setup/claude-mem.ts', 'src/guest/setup/sqlite-snapshot.ts'],
   run: async (t, f) => {
     const hostWs = 'D:\\Code\\my-app';
     const guestWs = 'C:\\Workspace\\my-app';
@@ -553,7 +554,7 @@ async function guestSaveTests(t: Harness): Promise<void> {
 
   // B1: the end of a session saves at once.
   let s = scenario();
-  await s.run([make(db(s.local), 3), { op: 'save' }, { op: 'flush' }]);
+  await s.run([{ op: 'restore' }, make(db(s.local), 3), { op: 'save' }, { op: 'flush' }]);
   t.check(
     (await rowsOf(s, db(s.store))) === 3,
     'a session end (forced flush) puts a just-changed database into the store',
@@ -576,11 +577,34 @@ async function guestSaveTests(t: Harness): Promise<void> {
     fs.statSync(db(s.store)).size === before && (await rowsOf(s, db(s.store))) === 400,
     'a restore that failed: a fresh local database is not saved over the stored one',
   );
+  // S2: no finished restore, no save (a restore that never ran leaves no flag).
   s = scenario();
   await s.run([make(db(s.store), 400), make(db(s.local), 1), { op: 'flush' }]);
   t.check(
     (await rowsOf(s, db(s.store))) === 400,
-    'a local database more than 4 times smaller than the stored one is not saved over it',
+    'a boot whose restore never ran does not save over the stored database',
+  );
+  // S1: a database the worker made from scratch is refused when far smaller; the restored one may shrink on purpose.
+  s = scenario();
+  await s.run([make(db(s.store), 400), { op: 'restore' }]);
+  fs.rmSync(db(s.local), { force: true });
+  fs.rmSync(db(s.local) + '-wal', { force: true });
+  fs.rmSync(db(s.local) + '-shm', { force: true });
+  await s.run([make(db(s.local), 1), { op: 'flush' }]);
+  t.check(
+    (await rowsOf(s, db(s.store))) === 400,
+    'a new local database more than 4 times smaller than the stored one is not saved over it',
+  );
+  s = scenario();
+  await s.run([make(db(s.store), 400), { op: 'restore' }]);
+  const kept = db(s.local);
+  await s.run([
+    { op: 'sql', file: kept, sql: 'DELETE FROM t WHERE id > 5; PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' },
+    { op: 'flush' },
+  ]);
+  t.check(
+    (await rowsOf(s, db(s.store))) === 5,
+    'the restored database shrunk in place (claude-mem cleaning up and vacuuming) is saved',
   );
 
   // I2: a backup finishes while another connection writes, and a stuck one gives up.
@@ -593,10 +617,11 @@ async function guestSaveTests(t: Harness): Promise<void> {
       sql: 'PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<60000) INSERT INTO t(v) SELECT hex(randomblob(250)) FROM c;',
     },
   ]);
-  const [steady, stuck, after] = (await s.run([
+  const [steady, stuck, after, sameTarget] = (await s.run([
     { op: 'snapshot', source: big, target: path.join(s.local, 'a.db'), writes: true },
     { op: 'snapshot', source: big, target: path.join(s.local, 'b.db'), limitMs: 1 },
     { op: 'snapshot', source: big, target: path.join(s.local, 'c.db') },
+    { op: 'snapshot', source: big, target: path.join(s.local, 'b.db') },
   ])) as { ms?: number; error?: string }[];
   t.check(
     !!steady && !steady.error && (steady.ms ?? 1e9) < 20000,
@@ -609,6 +634,11 @@ async function guestSaveTests(t: Harness): Promise<void> {
     JSON.stringify(stuck),
   );
   t.check(!!after && !after.error, 'a later backup works after one that gave up', JSON.stringify(after));
+  t.check(
+    !!sameTarget && !sameTarget.error && fs.existsSync(path.join(s.local, 'b.db')),
+    'a backup to the same target works right after one that gave up on it',
+    JSON.stringify(sameTarget),
+  );
 
   // I3: a save cut off during the copy or between the renames loses nothing.
   s = scenario();
@@ -639,7 +669,7 @@ async function guestSaveTests(t: Harness): Promise<void> {
     'a save cut off between its two renames: the database is back',
   );
   s = scenario();
-  await s.run([make(db(s.local), 4), { op: 'flush' }]);
+  await s.run([{ op: 'restore' }, make(db(s.local), 4), { op: 'flush' }]);
   t.check(
     (await rowsOf(s, db(s.store))) === 4 && fs.readdirSync(s.store).every((f) => !/incoming|previous/.test(f)),
     'a finished save leaves no .incoming, size marker or .previous in the store',

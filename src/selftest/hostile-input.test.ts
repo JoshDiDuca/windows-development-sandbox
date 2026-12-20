@@ -257,7 +257,8 @@ export const hostileInputSuite: Suite = {
     t.write(path.join(doneStore, 'claude-mem.db.previous'), 'older');
     t.write(path.join(doneStore, 'claude-mem.db.incoming'), 'newest-incoming');
     t.write(path.join(doneStore, 'claude-mem.db.incoming.size'), String('newest-incoming'.length));
-    syncClaudeMem(cutHost, doneStore, { ...cutState, memHostStamp: stampNow(cutHostDb) }, 'in');
+    // The PC side is unchanged since the last sync (its -wal is newer than its database, so use a time after both).
+    syncClaudeMem(cutHost, doneStore, { ...cutState, memHostStamp: Date.now() + 60000 }, 'in');
     t.check(
       fs.readFileSync(path.join(doneStore, 'claude-mem.db'), 'utf8') === 'newest-incoming' &&
         !fs.existsSync(path.join(doneStore, 'claude-mem.db.previous')) &&

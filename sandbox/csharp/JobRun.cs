@@ -298,6 +298,26 @@ static class JobRun
         {
             return true;
         }
+        if (token.IndexOf('\\') >= 0 || token.IndexOf('/') >= 0)
+        {
+            // A relative path (`.\\claude`, `..\\bin\\claude`) is the program when it resolves, against the current folder, to us.
+            try
+            {
+                token = Path.GetFullPath(token);
+            }
+            catch (ArgumentException)
+            {
+                // not a path: compared as typed
+            }
+            catch (NotSupportedException)
+            {
+                // not a path: compared as typed
+            }
+            catch (PathTooLongException)
+            {
+                // not a path: compared as typed
+            }
+        }
         string name = token;
         int slash = Math.Max(token.LastIndexOf('\\'), token.LastIndexOf('/'));
         if (slash >= 0)

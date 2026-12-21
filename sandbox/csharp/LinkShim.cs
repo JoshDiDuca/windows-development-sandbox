@@ -38,7 +38,7 @@ static class LinkShim
             try
             {
                 string[] roots = Roots();
-                if (!CalledByUnrealBuildTool() && MayBeMapped(rawArgs, roots))
+                if (MayBeMapped(rawArgs, roots) && !CalledByUnrealBuildTool())
                 {
                     plan = MakePlan(Tokenize(rawArgs, false), roots);
                 }

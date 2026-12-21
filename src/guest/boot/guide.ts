@@ -130,6 +130,7 @@ export function sandboxGuide(
           ? 'internet yes, host LAN blocked'
           : 'internet yes, host LAN NOT blocked this time') +
       '. Other sessions may share this workspace; the user may be typing from the host.',
+    '- Never wait in a shell with `until`/`while ... sleep` loops (they can run for hours): run the command in the background with a timeout and read its result when it ends.',
     END,
   ].join('\n');
 }

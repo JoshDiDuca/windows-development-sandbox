@@ -151,6 +151,9 @@ sealed class Scanner
     private readonly DiskWatch disk;
     private Dictionary<string, Track> tracks = new Dictionary<string, Track>();
     private long lastMs = -1;
+    /// <summary>Programs each session's job had ever started at the last scan, and the shells already reported (rule 3).</summary>
+    private Dictionary<string, long> totals = new Dictionary<string, long>();
+    private readonly HashSet<string> loopsReported = new HashSet<string>();
     private bool warnedWindows;
 
     public Scanner(Config config, Log log)
@@ -215,9 +218,11 @@ sealed class Scanner
     {
         long now = clock.ElapsedMilliseconds;
         bool reliable = lastMs >= 0 && now - lastMs <= (long)(config.ScanSeconds * 3000);
+        long lastScanMs = lastMs;
         lastMs = now;
         List<Dictionary<string, object>> sessions = new List<Dictionary<string, object>>();
         Dictionary<string, Track> next = new Dictionary<string, Track>();
+        Dictionary<string, long> nextTotals = new Dictionary<string, long>();
         List<Marker> markers = ReadMarkers();
         Dictionary<int, Entry> snapshot = null;
         foreach (Marker marker in markers)
@@ -227,7 +232,8 @@ sealed class Scanner
                 continue;
             }
             int error;
-            List<int> members = Os.JobMembers(marker.Job, out error);
+            long total;
+            List<int> members = Os.JobMembers(marker.Job, out error, out total);
             if (members == null)
             {
                 if (error == Os.ErrorFileNotFound || error == Os.ErrorPathNotFound)
@@ -245,13 +251,24 @@ sealed class Scanner
                     break;
                 }
             }
-            Dictionary<string, object> session = Session(marker, members, snapshot, next, now, reliable);
+            double startsPerMinute = 0;
+            long before;
+            if (reliable && total >= 0 && totals.TryGetValue(marker.Job, out before) && total >= before)
+            {
+                startsPerMinute = (total - before) / ((now - lastScanMs) / 60000.0);
+            }
+            if (total >= 0)
+            {
+                nextTotals[marker.Job] = total;
+            }
+            Dictionary<string, object> session = Session(marker, members, snapshot, next, now, reliable, startsPerMinute);
             if (session != null)
             {
                 sessions.Add(session);
             }
         }
         tracks = next;
+        totals = nextTotals;
         Dictionary<string, object> status = new Dictionary<string, object>();
         status["updatedAt"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
         status["disk"] = disk.Tick(DateTime.UtcNow);
@@ -290,7 +307,7 @@ sealed class Scanner
         }
     }
 
-    private Dictionary<string, object> Session(Marker marker, List<int> members, Dictionary<int, Entry> snapshot, Dictionary<string, Track> next, long now, bool reliable)
+    private Dictionary<string, object> Session(Marker marker, List<int> members, Dictionary<int, Entry> snapshot, Dictionary<string, Track> next, long now, bool reliable, double startsPerMinute)
     {
         long fileTimeNow = DateTime.UtcNow.ToFileTimeUtc();
         List<Proc> procs = new List<Proc>();
@@ -338,6 +355,10 @@ sealed class Scanner
             {
                 candidate = true;
             }
+            if (startsPerMinute >= Reaper.LoopStartsPerMinute && p.AgeMinutes >= Reaper.LoopMinutes)
+            {
+                candidate = true;
+            }
             next[key] = track;
             starts[pid] = usage.Start;
             procs.Add(p);
@@ -376,6 +397,8 @@ sealed class Scanner
         Policy policy = new Policy();
         policy.StrayMinutes = config.StrayMinutes;
         policy.NoticeMinutes = config.NoticeMinutes;
+        policy.StartsPerMinute = startsPerMinute;
+        policy.ScanMinutes = config.ScanSeconds / 60.0;
         Dictionary<int, string> commands = new Dictionary<int, string>();
         Func<Proc, string> commandOf = delegate(Proc p)
         {
@@ -419,6 +442,10 @@ sealed class Scanner
             }
             else if (idleList.Count < NoticeCap)
             {
+                if (verdict.Loop && loopsReported.Add(Key(p.Pid, p.Start)))
+                {
+                    log.Write("notice: " + p.Name + " (pid " + p.Pid + ", session " + marker.Session + ") is a " + verdict.Reason + ": " + commandOf(p));
+                }
                 Dictionary<string, object> row = new Dictionary<string, object>();
                 row["pid"] = p.Pid;
                 row["start"] = p.Start.ToString(CultureInfo.InvariantCulture);
@@ -454,6 +481,7 @@ static class Hygiene
         object value;
         policy.StrayMinutes = map.TryGetValue("strayMinutes", out value) && value != null ? (double?)Convert.ToDouble(value, CultureInfo.InvariantCulture) : null;
         policy.NoticeMinutes = map.TryGetValue("noticeMinutes", out value) && value != null ? (double?)Convert.ToDouble(value, CultureInfo.InvariantCulture) : null;
+        policy.StartsPerMinute = map.TryGetValue("startsPerMinute", out value) && value != null ? Convert.ToDouble(value, CultureInfo.InvariantCulture) : 0;
         List<Proc> procs = new List<Proc>();
         Dictionary<int, bool> orphans = new Dictionary<int, bool>();
         Dictionary<int, bool> debugged = new Dictionary<int, bool>();
@@ -487,7 +515,7 @@ static class Hygiene
         verdicts.Sort(delegate(Verdict a, Verdict b) { return a.Proc.Pid.CompareTo(b.Proc.Pid); });
         foreach (Verdict v in verdicts)
         {
-            Console.WriteLine((v.Kill ? "kill " : "tell ") + v.Proc.Pid + " " + v.Reason);
+            Console.WriteLine((v.Kill ? "kill " : v.Loop ? "loop " : "tell ") + v.Proc.Pid + " " + v.Reason);
         }
         return 0;
     }

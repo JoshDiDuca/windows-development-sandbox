@@ -35,6 +35,8 @@ sealed class Verdict
 {
     public Proc Proc;
     public bool Kill;
+    /// <summary>A shell waiting in a loop that starts many programs (rule 3): only ever reported.</summary>
+    public bool Loop;
     public string Reason;
 }
 
@@ -44,11 +46,19 @@ sealed class Policy
     public double? StrayMinutes;
     /// <summary>Null = rule 2 is off.</summary>
     public double? NoticeMinutes;
+    /// <summary>Programs the session started per minute since the last scan (rule 3); 0 when unknown.</summary>
+    public double StartsPerMinute;
+    /// <summary>The scan interval in minutes: a child younger than this was started since the last scan.</summary>
+    public double ScanMinutes = 1;
 }
 
 static class Reaper
 {
     /// <summary>Started this long after the agent: a program it launched and waits for (MCP servers, their launchers).</summary>
+    /// <summary>Rule 3: a shell this old that keeps starting this many programs a minute is a polling loop.</summary>
+    public const double LoopMinutes = 120;
+    public const double LoopStartsPerMinute = 20;
+    private static readonly string[] ShellNames = { "bash.exe", "sh.exe", "zsh.exe", "powershell.exe", "pwsh.exe", "cmd.exe" };
     public const long LaunchWindow = 120L * 10000000L;
     private static readonly string[] SharedNames =
     {
@@ -288,13 +298,40 @@ static class Reaper
                 MarkUnderWindow(p);
             }
         }
+        // Rule 3 (report only): a long-lived shell with a program it started a moment ago, in a session that starts
+        // programs at a high rate. Only the shell is named; nothing is ended.
+        HashSet<Proc> looping = new HashSet<Proc>();
+        if (policy.StartsPerMinute >= LoopStartsPerMinute)
+        {
+            foreach (Proc p in procs)
+            {
+                if (p.IsRoot || p.UnderWindow || p.Window || p.AgeMinutes < LoopMinutes || Array.IndexOf(ShellNames, Lower(p.Name)) < 0)
+                {
+                    continue;
+                }
+                bool fresh = false;
+                foreach (Proc child in p.Children)
+                {
+                    fresh = fresh || child.AgeMinutes <= policy.ScanMinutes * 1.5;
+                }
+                if (fresh)
+                {
+                    looping.Add(p);
+                    Verdict loop = new Verdict();
+                    loop.Proc = p;
+                    loop.Loop = true;
+                    loop.Reason = "polling loop, " + Math.Round(policy.StartsPerMinute) + " programs a minute for " + Math.Floor(p.AgeMinutes) + " min";
+                    verdicts.Add(loop);
+                }
+            }
+        }
         Dictionary<Proc, bool> spared = new Dictionary<Proc, bool>();
         Dictionary<Proc, double> idle = new Dictionary<Proc, double>();
         Dictionary<Proc, bool> builds = new Dictionary<Proc, bool>();
         double least = Math.Min(policy.StrayMinutes.HasValue ? policy.StrayMinutes.Value : double.MaxValue, policy.NoticeMinutes.HasValue ? policy.NoticeMinutes.Value : double.MaxValue);
         foreach (Proc p in procs)
         {
-            if (p.IsRoot || IsConsoleHost(p))
+            if (p.IsRoot || IsConsoleHost(p) || looping.Contains(p))
             {
                 continue;
             }

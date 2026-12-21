@@ -35,6 +35,7 @@ static class Os
     public const int ErrorFileNotFound = 2;
     public const int ErrorPathNotFound = 3;
 
+    private const int JobObjectBasicAccountingInformation = 1;
     private const int JobObjectBasicProcessIdList = 3;
     private const uint Th32csSnapProcess = 0x2;
     private const int ProcessCommandLineInformation = 60;
@@ -188,7 +189,15 @@ static class Os
     /// </summary>
     public static List<int> JobMembers(string name, out int error)
     {
+        long total;
+        return JobMembers(name, out error, out total);
+    }
+
+    /// <summary>The same, and how many processes the job has ever had (-1 when unknown): the difference between two scans is how many were started.</summary>
+    public static List<int> JobMembers(string name, out int error, out long totalProcesses)
+    {
         error = 0;
+        totalProcesses = -1;
         IntPtr job = NativeMethods.OpenJobObjectW(JobObjectQuery, false, name);
         if (job == IntPtr.Zero)
         {
@@ -197,6 +206,7 @@ static class Os
         }
         try
         {
+            totalProcesses = TotalProcesses(job);
             int capacity = 256;
             while (capacity <= MaxListed)
             {
@@ -242,6 +252,25 @@ static class Os
         finally
         {
             Close(job);
+        }
+    }
+
+    private static long TotalProcesses(IntPtr job)
+    {
+        // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: four 8-byte times, then page faults, TotalProcesses (offset 36), active, terminated.
+        IntPtr buffer = Marshal.AllocHGlobal(48);
+        try
+        {
+            int returned;
+            if (!NativeMethods.QueryInformationJobObject(job, JobObjectBasicAccountingInformation, buffer, 48, out returned))
+            {
+                return -1;
+            }
+            return (uint)Marshal.ReadInt32(buffer, 36);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
         }
     }
 

@@ -60,7 +60,10 @@ export const hygieneSuite: Suite = {
   live: true,
   timeoutMs: 180000,
   run: async (t) => {
-    const hygiene = t.at('hygiene.exe');
+    // A lane's suites share one temp folder: everything here lives in a folder of its own.
+    const home = t.dir('hygiene');
+    const at = (name: string): string => path.join(home, name);
+    const hygiene = at('hygiene.exe');
     const root = path.join(t.packageRoot, 'sandbox', 'csharp');
     const errors = compile(
       SOURCES.map((f) => path.join(root, f)),
@@ -135,15 +138,33 @@ export const hygieneSuite: Suite = {
         // the program a debugger is attached to (it is not below the debugger)
         { pid: 83, parent: 91, name: 'UnrealEditor.exe', orphan: true, debugged: true, ...idle },
       ];
-      const fixture = t.writeJson(t.at('decide.json'), { strayMinutes: 60, noticeMinutes: 120, processes: rows });
+      const fixture = t.writeJson(at('decide.json'), { strayMinutes: 60, noticeMinutes: 120, processes: rows });
       const lines = ask('--decide', fixture).split(/\r?\n/);
       t.equal(
         lines.map((l) => l.split(' ').slice(0, 2).join(' ')),
         ['kill 10', 'tell 60', 'tell 80', 'tell 81', 'tell 82'],
         'only the hung orphan is ended; busy trees, servers, windows, console hosts, debuggers, watchers and young or unmeasured programs are not; a build (it may wait for a build in another session) or a debugged program is not',
       );
-      const off = t.writeJson(t.at('decide-off.json'), { strayMinutes: null, noticeMinutes: null, processes: rows });
+      const off = t.writeJson(at('decide-off.json'), { strayMinutes: null, noticeMinutes: null, processes: rows });
       t.equal(ask('--decide', off), '', 'with both rules off nothing is ended or reported');
+
+      // Rule 3 (report only): a shell that lives long under a session starting many programs a minute. Never ended.
+      const polling: Row[] = [
+        { pid: 1, name: 'claude.exe', ageMinutes: 500, root: true },
+        { pid: 2, parent: 1, name: 'bash.exe', ageMinutes: 200, idleMinutes: 200, orphan: true },
+        { pid: 3, parent: 2, name: 'sleep.exe', ageMinutes: 0.2, known: false },
+        { pid: 4, parent: 1, name: 'bash.exe', ageMinutes: 30, idleMinutes: 30 },
+        { pid: 5, parent: 4, name: 'sleep.exe', ageMinutes: 0.2, known: false },
+        { pid: 6, parent: 1, name: 'python.exe', ageMinutes: 200, idleMinutes: 200 },
+        { pid: 7, parent: 6, name: 'sleep.exe', ageMinutes: 0.2, known: false },
+        { pid: 8, parent: 1, name: 'bash.exe', ageMinutes: 200, idleMinutes: 10 },
+      ];
+      const loop = (rate: number): string[] =>
+        ask('--decide', t.writeJson(at('decide-loop-' + rate + '.json'), { strayMinutes: 60, noticeMinutes: 120, startsPerMinute: rate, processes: polling }))
+          .split(/\r?\n/)
+          .map((l) => l.split(' ').slice(0, 2).join(' '));
+      t.equal(loop(40), ['loop 2'], 'a long-lived shell that starts programs in a loop is reported, never ended; a young shell and a non-shell are not');
+      t.equal(loop(5), [''], 'a quiet session reports no loop');
     }
 
     t.section('the disk levels');
@@ -175,8 +196,8 @@ export const hygieneSuite: Suite = {
         ['protected', 'protected', 'protected', 'protected', 'allowed'],
         'project, data, build and workspace folders are protected; a lookalike name is not',
       );
-      const temp = t.at('clean-root');
-      const source = t.at('clean-source');
+      const temp = at('clean-root');
+      const source = at('clean-source');
       fs.mkdirSync(temp);
       fs.mkdirSync(source);
       fs.writeFileSync(path.join(temp, 'hygiene-test-root.txt'), 'test');
@@ -258,7 +279,7 @@ export const hygieneSuite: Suite = {
     t.section('a session: only the hung orphan ends');
     {
       const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
-      const jobsDir = t.at('jobs');
+      const jobsDir = at('jobs');
       fs.mkdirSync(jobsDir);
       const jobName = 'Local\\AgentSandboxAgentsJobTest' + process.pid + '-h' + Date.now();
       const env = {
@@ -269,15 +290,15 @@ export const hygieneSuite: Suite = {
         PTYHOST_SESSION_KIND: 'agent',
       };
       for (const name of ['h2-idle', 'h2-outside'])
-        fs.copyFileSync(path.join(system32, 'PING.EXE'), t.at(name + '.exe'));
-      const pidsFile = t.at('pids.json');
-      const helper = t.at('helper.js');
+        fs.copyFileSync(path.join(system32, 'PING.EXE'), at(name + '.exe'));
+      const pidsFile = at('pids.json');
+      const helper = at('helper.js');
       // The helper starts four detached programs and exits at once, so every one of them is an orphan.
       fs.writeFileSync(
         helper,
         'const cp = require("child_process"); const o = { detached: true, stdio: "ignore", windowsHide: true };\n' +
           'const idle = cp.spawn(' +
-          JSON.stringify(t.at('h2-idle.exe')) +
+          JSON.stringify(at('h2-idle.exe')) +
           ', ["-n", "600", "127.0.0.1"], o);\n' +
           'const server = cp.spawn(process.execPath, ["-e", "require(\'net\').createServer().listen(0); setInterval(() => {}, 1000)"], o);\n' +
           'const busy = cp.spawn(process.execPath, ["-e", "for (;;) {}"], o);\n' +
@@ -286,7 +307,7 @@ export const hygieneSuite: Suite = {
           JSON.stringify(pidsFile) +
           ', JSON.stringify({ helper: process.pid, idle: idle.pid, server: server.pid, busy: busy.pid }));\n',
       );
-      const rootJs = t.at('root.js');
+      const rootJs = at('root.js');
       fs.writeFileSync(
         rootJs,
         'require("child_process").spawn(process.execPath, [' +
@@ -294,7 +315,7 @@ export const hygieneSuite: Suite = {
           '], { stdio: "ignore", windowsHide: true });\n' +
           'setInterval(() => {}, 1000);\n',
       );
-      const jobrun = t.at('jobrun.exe');
+      const jobrun = at('jobrun.exe');
       const jobrunErrors = compile([path.join(root, 'JobRun.cs')], jobrun);
       t.check(!jobrunErrors, 'jobrun compiles', jobrunErrors);
       if (jobrunErrors) return;
@@ -304,7 +325,7 @@ export const hygieneSuite: Suite = {
         windowsHide: true,
         windowsVerbatimArguments: true,
       });
-      const outside = spawn(t.at('h2-outside.exe'), ['-n', '600', '127.0.0.1'], { stdio: 'ignore', windowsHide: true });
+      const outside = spawn(at('h2-outside.exe'), ['-n', '600', '127.0.0.1'], { stdio: 'ignore', windowsHide: true });
       let pids: { helper: number; idle: number; server: number; busy: number } | null = null;
       try {
         pids = await t.waitFor(() => {
@@ -321,11 +342,11 @@ export const hygieneSuite: Suite = {
           'the session lists its job and leaves four orphans',
         );
         if (!pids || !marker) return;
-        t.writeJson(t.at('config.json'), {
+        t.writeJson(at('config.json'), {
           jobsDir,
-          statusFile: t.at('status.json'),
-          logFile: t.at('hygiene.log'),
-          noticeFile: t.at('notice.txt'),
+          statusFile: at('status.json'),
+          logFile: at('hygiene.log'),
+          noticeFile: at('notice.txt'),
           strayMinutes: 0,
           noticeMinutes: null,
           diskWarnGb: null,
@@ -333,7 +354,7 @@ export const hygieneSuite: Suite = {
           scanSeconds: 2,
           testNoWindowCheck: true,
         });
-        const watch = spawn(hygiene, ['--config', t.at('config.json'), '--scans', '8', '--interval-seconds', '2'], {
+        const watch = spawn(hygiene, ['--config', at('config.json'), '--scans', '8', '--interval-seconds', '2'], {
           stdio: 'ignore',
           windowsHide: true,
         });
@@ -345,10 +366,10 @@ export const hygieneSuite: Suite = {
         t.check(alive(pids.busy), 'a working orphan survives');
         t.check(alive(outside.pid as number), 'a program outside every session survives');
         t.check(alive(wrapper.pid as number), "the agent itself (the session's root) survives");
-        const log = fs.existsSync(t.at('hygiene.log')) ? fs.readFileSync(t.at('hygiene.log'), 'utf8') : '';
+        const log = fs.existsSync(at('hygiene.log')) ? fs.readFileSync(at('hygiene.log'), 'utf8') : '';
         t.includes(log, 'ended stray', 'the end is logged with its reason');
         t.includes(log, 'parent gone', 'and says why');
-        const status = HygieneStatusSchema.safeParse(JSON.parse(fs.readFileSync(t.at('status.json'), 'utf8')));
+        const status = HygieneStatusSchema.safeParse(JSON.parse(fs.readFileSync(at('status.json'), 'utf8')));
         t.check(status.success && status.data.sessions[0]?.kind === 'agent', 'the status file is valid');
       } finally {
         // Ending JobRun closes the session job: the kernel ends everything the session started.

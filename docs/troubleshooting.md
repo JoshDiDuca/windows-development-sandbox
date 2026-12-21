@@ -205,6 +205,9 @@ two counters per program: it costs next to nothing.
   "listening" in this sense: when orphaned and idle for the stray time they are ended, and start again when needed.
 - **Only told (rule 2):** a program idle for `sandbox.idleProcessNoticeMinutes` (120) whose parent is alive is listed in
   `C:\ProgramData\AgentSandboxDaemon\hygiene\status.json`; it is never ended (an idle `cargo watch` looks the same).
+- **Only told (rule 3):** a shell (bash, sh, cmd, PowerShell) that has lived more than 120 minutes in a session that
+  starts more than 20 programs a minute is a polling loop (`until ... sleep`): it is listed in `status.json` and
+  logged once, never ended.
 - **Disk:** below `sandbox.diskWarnGb` (8) free on C: the status names the fastest-growing folders and one line goes to
   the terminals. Below `sandbox.diskCleanGb` (4) only a short list is cleaned, each item logged: `%TEMP%` and
   `C:\Windows\Temp` entries untouched for 12 h (not `claude`, `agent-sandbox`, `codex`, `opencode`, `wsbx-*`; not

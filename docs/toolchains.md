@@ -176,9 +176,19 @@ PC's own cache) is no longer trimmed by the sandbox: the PC's editor owns it.
 ### Mapped folders
 
 The workspace and `C:\AgentData` are folders shared from your PC, and Windows Sandbox allows no symlinks or junctions
-in them. So the sandbox sets pnpm to a flat `node_modules`, keeps Bun's cache on its own disk and turns off Gradle's
-file watching. npm workspaces with `file:` links, Deno's `node_modules` mode and saving Bun's lockfile still fail
-there: use a folder on `C:\` outside them.
+in them. So the sandbox sets pnpm to a flat `node_modules` (`pnpm_config_node_linker`) and writes pnpm's global
+settings (`rc` for pnpm 7 to 10, `config.yaml` for 11): copies instead of hard links, and the store in `C:\nvm\pnpm-store`
+on the sandbox disk, because pnpm 11 fails with a SQLite disk I/O error when its store is on a mapped folder. yarn
+berry's download cache is `C:\AgentData\tools\yarn-berry` (kept between sandboxes), Bun's cache is on local disk and
+Gradle's file watching is off. npm workspaces with `file:` links and Deno's `node_modules` mode still fail there: use a
+folder on `C:\` outside them. Bun cannot write its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`), so
+`bun` in front of it is a small shim (`tools\shims\bun`): `bun install`, `add`, `remove` and `update` resolve the
+lockfile with `--lockfile-only` in a copy of the project's manifests under `C:\nvm\bun-mirror` (package.json, `bun.lock`,
+`bunfig.toml`, `.npmrc`, `patches\` and the package.json of every workspace member, found up to 3 levels deep), copy
+the lockfile and changed package.json files back, then run `bun install --frozen-lockfile` in place. A `file:`,
+`link:` or relative dependency that is not a workspace member cannot be resolved there: the shim then runs the command
+with `--no-save` and says the lockfile was not updated. `AGENT_BUN_SHIM=0` turns the shim off. Workspace member links
+need symlinks, so a Bun workspace's `node_modules` still fails to link on the share (the lockfile is written).
 
 ### PATH
 

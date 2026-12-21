@@ -8,7 +8,7 @@ import { execOutputAsync, runScriptWithJson, runScriptWithJsonAsync } from '../r
 import { SYSTEM } from '../../shared/system.js';
 import { warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
-import { localStateVars } from '../agents/local-state.js';
+import { machineLocalStateVars } from '../agents/local-state.js';
 import { agentPaths } from '../agents/agent-files.js';
 import {
   appendMissing,
@@ -65,7 +65,7 @@ export function agentEnv(
     ...tools.vars,
     CLAUDE_CONFIG_DIR: claudeDir,
     ...homes,
-    ...localStateVars(),
+    ...machineLocalStateVars(),
     npm_config_cache: path.join(toolsDir, 'npm-cache'),
     npm_config_update_notifier: 'false',
     AGENT_WORKSPACE: target.workspace,
@@ -76,7 +76,7 @@ export function agentEnv(
     AGENT_SANDBOX: '1',
     AGENT_SANDBOX_WORKSPACE: target.workspace,
   };
-  const local = Object.keys(localStateVars());
+  const local = Object.keys(machineLocalStateVars());
   for (const dir of [
     env.CLAUDE_CONFIG_DIR,
     ...Object.keys(homes).map((n) => env[n]),
@@ -101,7 +101,7 @@ export function agentEnv(
 export async function persistEnvironment(env: NodeJS.ProcessEnv, toolVars: string[], additive = false): Promise<void> {
   if (!isWin || dryRun || testMode) return;
   const vars = Object.fromEntries(
-    [...toolVars, ...AGENT_VARS, ...Object.keys(agentHomes()), ...Object.keys(localStateVars())]
+    [...toolVars, ...AGENT_VARS, ...Object.keys(agentHomes()), ...Object.keys(machineLocalStateVars())]
       .filter((n) => env[n] !== undefined)
       .map((n) => [n, env[n] as string]),
   );

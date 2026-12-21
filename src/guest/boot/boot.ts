@@ -17,7 +17,13 @@ import {
   shellShimText,
   shimText,
 } from '../agents/agent-files.js';
-import { codexBootConfig, opencodeBootConfig, resetMachineBound, restoreLocalState } from '../agents/local-state.js';
+import {
+  codexBootConfig,
+  localStateVars,
+  opencodeBootConfig,
+  resetMachineBound,
+  restoreLocalState,
+} from '../agents/local-state.js';
 import { installShellPath } from '../setup/shell-path.js';
 import { linkProfileDirsAsync } from '../agents/profile-links.js';
 import { restoreClaudeMem } from '../setup/claude-mem.js';
@@ -159,7 +165,7 @@ async function writeAgentCommands(dir: string): Promise<void> {
   )) {
     const wrapped = jobrun ? { ...shim, jobrun } : shim;
     const cmdFile = path.join(dir, shim.command + '.cmd');
-    fs.writeFileSync(cmdFile, shimText(wrapped, install));
+    fs.writeFileSync(cmdFile, shimText(wrapped, install, localStateVars()));
     fs.writeFileSync(path.join(dir, shim.command), shellShimText(wrapped, cmdFile));
     const sidecar = jobrun ? exeShimText(shim, cmdFile) : null;
     if (jobrun && sidecar) {

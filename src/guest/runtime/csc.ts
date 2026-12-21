@@ -22,6 +22,7 @@ const SOURCES = {
   vswhere: ['VsWhere.cs'],
   openssl: ['OpenSsl.cs'],
   cargoshim: ['CargoShim.cs'],
+  bunshim: ['BunShim.cs'],
   linkgate: ['LinkGate.cs'],
   linkshim: ['LinkShim.cs'],
   pathsync: ['PathSync.cs'],

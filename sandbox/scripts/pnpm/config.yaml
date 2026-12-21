@@ -1,0 +1,5 @@
+# pnpm 11's global settings in the sandbox (pnpm 7 to 10 read the file "rc" next to this one).
+# Mapped project folders cannot hold pnpm's store (pnpm 11 fails there with a SQLite disk I/O error) and are another
+# volume than the store (copy instead of hard links). nodeLinker cannot be set here: pnpm_config_node_linker does it.
+storeDir: @STORE_DIR@
+packageImportMethod: copy

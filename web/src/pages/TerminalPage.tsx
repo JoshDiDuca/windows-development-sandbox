@@ -29,7 +29,7 @@ import {
   IconTextIncrease,
   IconX,
 } from '@tabler/icons-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { queryById, type SessionsList } from '../../../src/app/features/defs';
 import type { OperationAction } from '../../../src/app/kernel/index';
 import { ActionButton, offered, useAct } from '../render/actions';
@@ -37,6 +37,7 @@ import { ItemIcon } from '../render/icons';
 import { EmptyState } from '../render/states';
 import { navigate, viewPath } from '../router';
 import { useQueryData } from '../rpc/hooks';
+import { pruneTerminals } from '../terminal/live-terminals';
 import { FONT_SIZES, TerminalView, type TerminalHandle } from '../terminal/TerminalView';
 import type { ConnectionState } from '../terminal/connection';
 
@@ -122,6 +123,10 @@ export function TerminalPage({ id }: { readonly id: string }) {
   const touch = useMediaQuery('(pointer: coarse)', false, { getInitialValueInEffect: false });
   const sessions = useQueryData(SESSIONS!, {}).data as SessionsList | undefined;
   const session = sessions?.sessions.find((s) => s.id === id);
+  // Kept terminals of sessions that are gone are disposed.
+  useEffect(() => {
+    if (sessions) pruneTerminals(new Set(sessions.sessions.map((s) => s.id)));
+  }, [sessions]);
   // A brand-new session may be reached before the list has it: "gone" only counts once it was listed.
   const listed = useRef(false);
   if (session) listed.current = true;

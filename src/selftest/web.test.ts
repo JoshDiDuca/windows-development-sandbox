@@ -35,6 +35,7 @@ import {
   OutputBatcher,
   parseClientMessage,
   Resync,
+  TerminalCache,
   TouchScroll,
   type KeyInput,
   type KeyState,
@@ -898,6 +899,35 @@ export const webSuite: Suite = {
       t.check(hasOsc52(Buffer.from('x\x1b]52;c;aGk=\x07')), 'an OSC 52 clipboard write is found in bytes');
       t.check(hasOsc52(Buffer.from('\x1b]052;c;aGk=\x07')), 'also with leading zeros');
       t.check(!hasOsc52(Buffer.from('\x1b]0;title 52;\x07 plain 52;')), 'a title or plain text is not one');
+    }
+
+    t.section('web terminal cache: cap, prune, ended sessions');
+    {
+      const gone: string[] = [];
+      const cache = new TerminalCache<{ over: boolean; id?: string }>(2, (item) => gone.push(String(item.id)));
+      const open = (id: string, over = false): { over: boolean } => cache.acquire(id, () => ({ over, id }));
+      const a = open('a');
+      t.check(open('a') === a, 'the same session gets the same terminal back');
+      cache.release('a');
+      open('b');
+      cache.release('b');
+      open('c');
+      cache.release('c');
+      t.equal(cache.size, 2, 'past the cap the oldest terminal nobody shows is disposed');
+      t.equal(gone.join(), 'a', 'and it is the least recently shown one');
+      open('d');
+      t.equal(cache.size, 3, 'a terminal being shown is never disposed for the cap');
+      cache.release('d');
+      t.equal(cache.size, 2, 'it is counted once it is left');
+      open('e', true);
+      cache.release('e');
+      t.check(!cache.has('e'), 'a terminal whose session is over is disposed when its page is left');
+      open('c');
+      cache.prune(new Set(['d']));
+      t.check(cache.has('c') && cache.has('d') === true, 'prune leaves listed sessions and the one being shown');
+      cache.release('c');
+      cache.prune(new Set(['d']));
+      t.check(!cache.has('c') && cache.has('d'), 'prune disposes kept terminals of sessions no longer listed');
     }
 
     t.section('the state file');

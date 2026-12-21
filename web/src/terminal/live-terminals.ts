@@ -16,6 +16,7 @@ import {
   CtrlCDecider,
   OutputBatcher,
   Resync,
+  TerminalCache,
   TouchScroll,
   classifyInput,
   hasOsc52,
@@ -574,40 +575,25 @@ export class LiveTerminal {
 
 // ---- the cache ----
 
-const cache = new Map<string, LiveTerminal>();
+const cache = new TerminalCache<LiveTerminal>(MAX_CACHED, (live) => live.dispose());
 
 /** The terminal for this session: the kept one, or a new one. It is not shown until attach(). */
 export function acquireTerminal(sessionId: string, options: TerminalOptions): LiveTerminal {
-  const kept = cache.get(sessionId);
-  if (kept) {
-    cache.delete(sessionId);
-    cache.set(sessionId, kept); // most recently used last
-    return kept;
-  }
-  const made = new LiveTerminal(sessionId, options);
-  cache.set(sessionId, made);
-  return made;
+  return cache.acquire(sessionId, () => new LiveTerminal(sessionId, options));
 }
 
 /** The view lets go of a terminal: kept for the next visit unless its session is over; the oldest ones are disposed. */
 export function releaseTerminal(live: LiveTerminal): void {
   live.detach();
-  if (live.over) destroyTerminal(live.sessionId);
-  for (const [id, candidate] of cache) {
-    if (cache.size <= MAX_CACHED) break;
-    if (candidate !== live && candidate.element.isConnected === false) destroyTerminal(id);
-  }
+  cache.release(live.sessionId);
 }
 
-/** Ends a terminal for good (Detach, a session that is gone). */
+/** Ends a terminal for good (Detach). */
 export function destroyTerminal(sessionId: string): void {
-  const live = cache.get(sessionId);
-  if (!live) return;
-  cache.delete(sessionId);
-  live.dispose();
+  cache.destroy(sessionId);
 }
 
 /** Disposes the kept terminals of sessions that are no longer listed. */
 export function pruneTerminals(listed: ReadonlySet<string>): void {
-  for (const id of [...cache.keys()]) if (!listed.has(id)) destroyTerminal(id);
+  cache.prune(listed);
 }

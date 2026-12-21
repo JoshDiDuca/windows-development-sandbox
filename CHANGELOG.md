@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.40.0 (2026-12-21)
 
 - .NET Framework tests (net48) run in project folders: `.dll` files there no longer get the "from the internet" mark, which made .NET Framework refuse to load them (the tests ran 0 tests and passed). Every other risky file type keeps the mark.
 - Typing `.\claude` (a relative path) in cmd runs Claude instead of printing the usage; the link shim checks for a mapped folder first, so links outside them pay nothing extra.

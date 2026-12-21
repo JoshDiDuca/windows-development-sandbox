@@ -3,9 +3,11 @@
 // the file of the level asked for. Secrets never go into a settings file. Talks only through io.
 import fs from 'node:fs';
 import path from 'node:path';
+import { AuditLog } from '../../../host/audit/index.js';
 import { insideSandbox, isSandboxRunning } from '../../../host/sandbox/index.js';
 import {
   hostClaudeDir,
+  openInEditor,
   isSecretName,
   isSecretValue,
   mergeIntoRunningSandbox,
@@ -142,6 +144,11 @@ const LOCKS: Readonly<Record<string, { why: string; by: string }>> = {
   'attribution.commit': { why: 'No Claude trailer in commits.', by: 'provisioning.git.attribution' },
   'attribution.pr': { why: 'No Claude note in pull requests.', by: 'provisioning.git.attribution' },
   includeCoAuthoredBy: { why: 'No Co-Authored-By line.', by: 'provisioning.git.attribution' },
+  'autoMode.environment': {
+    why: 'Auto mode is told this is a sandbox.',
+    by: 'provisioning.claude.autoModeSandboxContext',
+  },
+  'autoMode.allow': { why: 'Auto mode is told this is a sandbox.', by: 'provisioning.claude.autoModeSandboxContext' },
 };
 
 function lockOf(id: string, managed: Json): { why: string; by: string } | undefined {
@@ -308,6 +315,8 @@ export const claudeSettingsRun = implement(claudeSettings, (ctx, input): ClaudeS
     if (CONTAINERS.has(id) || spec.managedOnly) continue;
     const layers: ClaudeRow['layers'] = {};
     for (const l of used) {
+      // The managed settings only decide a row they lock; the rest of them (rules, hooks) are listed apart.
+      if (l === 'managed' && !lockOf(id, managed.json)) continue;
       const v = getAt(layerOf[l], spec.key);
       if (v !== undefined) layers[l] = clean(ctx, spec.key, v);
     }
@@ -400,17 +409,50 @@ function targetOf(ctx: AppContext, project: string | undefined, local: boolean):
 const where = (t: Target): string =>
   t.level === 'sandbox' ? "the sandbox's Claude settings" : t.name + "'s .claude/" + path.basename(t.file);
 
-/** Secrets never go into a settings file: not an env entry named like one, nor a value that looks like one. */
-function refuseSecrets(ctx: AppContext, id: string, value: unknown, t: Target): void {
-  if (id !== 'env' || !isObject(value)) return;
+/** Where a secret goes instead, for the message. */
+function secretFix(t: Target): string {
+  return t.level === 'sandbox'
+    ? 'Set it under Agents > Claude environment. It is not kept in settings files.'
+    : 'Set secrets under All projects. They never go into project files.';
+}
+
+/**
+ * Secrets never go into a settings file: not an env entry named like one, and not any value, anywhere in it (a token
+ * pasted into a status line command, apiKeyHelper or a hook), that looks like one.
+ */
+export function refuseSecrets(ctx: AppContext, value: unknown, t: Target, where: readonly string[] = []): void {
+  const secrets = ctx.loaded.config.secrets;
+  if (typeof value === 'string') {
+    if (isSecretValue(value)) fail((where.join('.') || 'That value') + ' looks like a secret.', secretFix(t));
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v) => refuseSecrets(ctx, v, t, where));
+    return;
+  }
+  if (!isObject(value)) return;
   for (const [name, v] of Object.entries(value)) {
-    if (isSecretName(name, ctx.loaded.config.secrets) || (typeof v === 'string' && isSecretValue(v)))
-      fail(
-        name + ' looks like a secret.',
-        t.level === 'sandbox'
-          ? 'Set it under Agents > Claude environment. It is not kept in settings files.'
-          : 'Set secrets under All projects. They never go into project files.',
-      );
+    if (where.join('.') === 'env' && typeof v === 'string' && isSecretName(name, secrets))
+      fail(name + ' looks like a secret.', secretFix(t));
+    refuseSecrets(ctx, v, t, [...where, name]);
+  }
+}
+
+/** One line in the audit log: who changed which Claude setting where. A record, never a reason to fail. */
+function auditWrite(ctx: AppContext, key: string, what: string, file: string): void {
+  try {
+    const { days, maxMb } = ctx.loaded.config.audit;
+    const log = new AuditLog(AuditLog.dirFor(ctx.storageRoot, ctx.dataPath), { days, maxMb });
+    log.append([
+      {
+        t: new Date().toISOString(),
+        k: 'note',
+        p: 'Claude setting ' + (key || 'file') + ' ' + what + ' in ' + file,
+        a: 'claude',
+      },
+    ]);
+  } catch {
+    // The audit log is a record only.
   }
 }
 
@@ -428,6 +470,15 @@ function sandboxLayerWrite(ctx: AppContext, layer: Json, applied: boolean): stri
   }
 }
 
+/** After a project write: what the value overrides, in words ("wins over the sandbox's sonnet"). */
+function winsNote(ctx: AppContext, t: Target, key: readonly string[], next: unknown): string {
+  if (t.level === 'sandbox' || next === undefined) return '';
+  const lower = getAt(readSandboxLayer(ctx.storageRoot), key);
+  const shown = typeof lower === 'string' ? lower : JSON.stringify(lower);
+  if (lower === undefined || JSON.stringify(lower) === JSON.stringify(next) || shown.length > 40) return '';
+  return " (wins over the sandbox's " + shown + ')';
+}
+
 /** Reads the file of a target, checks the hash, changes one key and writes it. Returns the message. */
 export function changeSetting(
   ctx: AppContext,
@@ -443,25 +494,30 @@ export function changeSetting(
   const file = t.level === 'sandbox' ? undefined : readSettingsFile(t.file, t.folder);
   if (file) checkHash(file, expectHash);
   const base: Json = file ? file.json : readSandboxLayer(ctx.storageRoot);
+  const key = id.split('.');
   let next: unknown = undefined;
   if (value !== undefined && value !== null) {
     next = coerce(spec, value, isRules(id));
     const parsed = specZod(spec, isRules(id)).safeParse(next);
     if (!parsed.success) fail(shown + ': ' + issuesText(parsed.error));
-    refuseSecrets(ctx, id, next, t);
+    refuseSecrets(ctx, next, t, key);
   }
-  const key = id.split('.');
   if (next === undefined && getAt(base, key) === undefined) return shown + ' was not set in ' + where(t) + '.';
   const json = setAt(base, key, next);
+  const verb = next === undefined ? 'removed' : 'set';
   if (t.level === 'sandbox') {
     const note = sandboxLayerWrite(ctx, json, next !== undefined);
+    auditWrite(ctx, id, verb, t.file);
     return next === undefined
       ? 'Removed ' + shown + " from the sandbox's Claude settings. It takes effect at the next start."
       : 'Set ' + shown + " in the sandbox's Claude settings." + note;
   }
   writeSettingsFile(t.file, json, t.folder!);
   if (t.level === 'local') ignoreLocalFile(t.folder!);
-  return next === undefined ? 'Removed ' + shown + ' from ' + where(t) + '.' : 'Set ' + shown + ' in ' + where(t) + '.';
+  auditWrite(ctx, id, verb, t.file);
+  return next === undefined
+    ? 'Removed ' + shown + ' from ' + where(t) + '.'
+    : 'Set ' + shown + ' in ' + where(t) + winsNote(ctx, t, key, next) + '.';
 }
 
 export const claudeSettingsSetRun = implement(claudeSettingsSet, (ctx, input) => {
@@ -510,7 +566,30 @@ export const claudeRuleAllowRun = implement(claudeRuleAllow, (ctx, input) => rul
 export const claudeRuleAskRun = implement(claudeRuleAsk, (ctx, input) => ruleChange(ctx, 'ask', input));
 export const claudeRuleDenyRun = implement(claudeRuleDeny, (ctx, input) => ruleChange(ctx, 'deny', input));
 
-/** Whole-file edit: the JSON is checked, what changes is shown, and a yes writes it. */
+/** The problems of a whole file as it would be saved: only what changed is judged (an old value is not blamed). */
+function checkWhole(ctx: AppContext, t: Target, current: Json, next: Json): void {
+  const managed = managedOf(ctx).json;
+  for (const name of Object.keys({ ...current, ...next })) {
+    if (JSON.stringify(current[name]) === JSON.stringify(next[name])) continue;
+    refuseSecrets(ctx, next[name], t, [name]);
+    for (const spec of CATALOGUE.filter((s) => s.key[0] === name && !CONTAINERS.has(s.key.join('.')))) {
+      const id = spec.key.join('.');
+      const was = getAt(current, spec.key);
+      const now = getAt(next, spec.key);
+      if (JSON.stringify(was) === JSON.stringify(now)) continue;
+      const label = curationOf(spec).label;
+      if (spec.managedOnly) fail(id + ' can only be set in the managed settings, which the sandbox writes.');
+      const lock = lockOf(id, managed);
+      if (lock)
+        fail('The sandbox sets ' + label + '. ' + lock.why, 'Change the sandbox setting ' + lock.by + ' instead.');
+      if (now === undefined) continue;
+      const parsed = specZod(spec, isRules(id)).safeParse(now);
+      if (!parsed.success) fail(label + ': ' + issuesText(parsed.error));
+    }
+  }
+}
+
+/** The text of a whole-file edit: given as JSON, read from --from, or typed in the owner's editor. */
 async function editText(
   ctx: AppContext,
   input: { json?: unknown; from?: string },
@@ -526,20 +605,33 @@ async function editText(
     if (stat.size > MAX_FILE_BYTES) fail('That file is too big (over 256 KB).');
     return fs.readFileSync(file, 'utf8');
   }
-  void ctx;
-  const typed = await io.text({
-    title: 'The whole file as JSON (on one line)',
-    initial: JSON.stringify(current),
-    validate: (v) => (v.length > 65536 ? 'At most 64 KB.' : (jsonProblem(v) ?? true)),
-  });
-  return typed ?? fail('Nothing to write.');
+  const dir = path.join(ctx.storageRoot, 'claude', 'tmp');
+  fs.mkdirSync(dir, { recursive: true });
+  const temp = path.join(dir, 'settings-' + process.pid + '.json');
+  fs.writeFileSync(temp, JSON.stringify(current, null, 2) + '\n', 'utf8');
+  try {
+    for (;;) {
+      await openInEditor(temp);
+      const text = fs.readFileSync(temp, 'utf8');
+      const problem = text.length > MAX_FILE_BYTES ? 'That is too big.' : jsonProblem(text);
+      if (!problem) return text;
+      const again = await io.confirm({
+        title: problem + ' Open the editor again?',
+        yes: 'Open',
+        noTerminal: { message: problem, fix: 'Fix the JSON and try again.' },
+      });
+      if (!again) return fail('Nothing was changed.');
+    }
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 function jsonProblem(text: string): string | undefined {
   try {
     return isObject(JSON.parse(text)) ? undefined : 'The file must be a JSON object.';
-  } catch {
-    return 'That is not valid JSON.';
+  } catch (e) {
+    return 'That is not valid JSON: ' + (e instanceof Error ? e.message : 'unreadable') + '.';
   }
 }
 
@@ -552,22 +644,24 @@ export const claudeSettingsEditRun = implement(claudeSettingsEdit, async (ctx, i
   const problem = jsonProblem(text);
   if (problem) fail(problem, 'Fix the JSON and try again.');
   const next = JSON.parse(text) as Json;
-  const env = next.env;
-  if (isObject(env)) refuseSecrets(ctx, 'env', env, t);
+  checkWhole(ctx, t, current, next);
   const lines = changeLines(current, next);
   if (!lines.length) return { file: t.file, key: '', message: 'Nothing changed in ' + where(t) + '.' };
   const yes = await io.confirm({
-    title: 'Write ' + where(t) + '?',
+    title: 'Save these changes to ' + where(t) + '?',
     lines,
-    yes: 'Write',
+    yes: 'Save',
     noTerminal: { message: 'This needs an answer.', fix: 'Add --yes to write without asking.' },
   });
   if (!yes) return { file: t.file, key: '', message: 'Nothing changed.' };
+  // Read again: a file that changed while the editor was open is not overwritten.
+  if (file) checkHash(readSettingsFile(t.file, t.folder), file.hash);
   if (t.level === 'sandbox') sandboxLayerWrite(ctx, next, true);
   else {
     writeSettingsFile(t.file, next, t.folder!);
     if (t.level === 'local') ignoreLocalFile(t.folder!);
   }
+  auditWrite(ctx, '', 'edited (' + lines.length + ' changes)', t.file);
   return {
     file: t.file,
     key: '',

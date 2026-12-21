@@ -249,7 +249,7 @@ export const claudeSettingsEdit = defineOperation({
   title: 'Edit as JSON…',
   summary: 'replace a whole settings file with JSON you give (checked first; shows what changes)',
   input: z.object({
-    json: z.unknown().describe('The whole file as JSON (text, up to 64 KB)'),
+    json: z.unknown().optional().describe('The whole file as JSON (text, up to 64 KB)'),
     from: z.string().max(1000).optional().describe('Read the JSON from this file'),
     project: ProjectName,
     local: Local,
@@ -293,7 +293,8 @@ function jsonLine(value: unknown): string {
 /** How a row's value reads in a list. Pure. */
 export function claudeValueText(r: ClaudeRow): string {
   if (!r.set) return 'default';
-  if (r.field.kind === 'rules') return Array.isArray(r.value) ? r.value.length + ' rules' : 'set';
+  if (r.field.kind === 'rules')
+    return Array.isArray(r.value) ? r.value.length + (r.value.length === 1 ? ' rule' : ' rules') : 'set';
   if (r.field.kind === 'json' || r.field.kind === 'map') return jsonLine(r.value);
   return valueText(r.value, r.field, 50).text;
 }
@@ -331,7 +332,8 @@ function sandboxRowItem(r: ClaudeRow): Item {
   return {
     id: 'claude:' + r.id,
     label: r.label,
-    hint: claudeValueText(r),
+    hint: claudeValueText(r) + '  Sandbox',
+    webHint: claudeValueText(r),
     cells: cellsOf(r),
     code: r.via?.kind === 'setting' ? r.via.key : undefined,
     tone: r.set ? 'ok' : 'muted',
@@ -389,7 +391,8 @@ function rowItem(r: ClaudeRow, project: string | null, hash: { project?: string;
   return {
     id: 'claude:' + r.id,
     label: r.label,
-    hint: claudeValueText(r),
+    hint: claudeValueText(r) + (r.set ? '  ' + (r.locked ? 'Locked' : SOURCE_LABELS[r.source]) : ''),
+    webHint: claudeValueText(r),
     cells: cellsOf(r),
     code: r.id,
     tone: r.locked ? 'muted' : r.set ? 'ok' : 'muted',
@@ -447,7 +450,12 @@ export function claudePage(o: ClaudeSettings, advanced = false): Page {
     });
   return {
     title: project === null ? 'Claude settings · all projects' : 'Claude settings · ' + project,
-    notice: { text: project === null ? 'Claude settings · all projects' : 'Claude settings · ' + project },
+    notice: {
+      text:
+        project === null
+          ? "All projects: the sandbox's own settings."
+          : project + ': saved in the project, so everyone who opens it gets them.',
+    },
     sections,
     actions: [
       action(

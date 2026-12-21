@@ -30,3 +30,4 @@ export {
   writeSandboxLayer,
   SANDBOX_LAYER_NAME,
 } from './sandbox-layer.js';
+export { editorCommand, openInEditor, splitCommand } from './editor.js';

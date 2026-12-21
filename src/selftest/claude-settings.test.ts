@@ -10,6 +10,7 @@ import { CATALOGUE } from '../app/features/claude/schema/catalogue.generated.js'
 import { specZod } from '../app/features/claude/spec-zod.js';
 import { setAt } from '../app/features/claude/claude-files.js';
 import { mergeSandboxLayer } from '../shared/claude/index.js';
+import { editorCommand } from '../host/profile/index.js';
 import type { Suite } from './support/suite.js';
 
 export const claudeSettingsSuite: Suite = {
@@ -145,6 +146,21 @@ export const claudeSettingsSuite: Suite = {
       changeSetting(ctx, target, 'env', { FOO: 'bar' }, undefined).includes('Set'),
       'an ordinary variable is fine',
     );
+    const token = 'sk-ant-api03-' + 'b'.repeat(40);
+    for (const [key, value] of [
+      ['statusLine.command', 'curl -H "x-api-key: ' + token + '" example.com'],
+      ['apiKeyHelper', 'echo ' + token],
+      ['model', token],
+    ] as const)
+      await t.throws(
+        () => changeSetting(ctx, target, key, value, undefined),
+        'looks like a secret',
+        'a secret in ' + key + ' (not only in env) is refused',
+      );
+    t.check(!fs.readFileSync(file, 'utf8').includes('sk-ant'), 'and never reached the file');
+    const day = new Date().toISOString().slice(0, 10);
+    const audit = fs.readFileSync(path.join(storage, 'audit', 'x', day + '.jsonl'), 'utf8');
+    t.check(audit.includes('Claude setting model set'), 'a write leaves a line in the audit log');
     await t.throws(
       () => changeSetting(ctx, target, 'attribution.commit', 'x', undefined),
       'sandbox sets',
@@ -153,6 +169,20 @@ export const claudeSettingsSuite: Suite = {
     const managedOnly = CATALOGUE.find((s) => s.managedOnly);
     if (managedOnly)
       await t.throws(() => specOf(managedOnly.key.join('.')), 'managed settings', 'a managed-only key is refused');
+
+    t.section('the editor for edit');
+    const exe = t.write(path.join(root, 'my editor.exe'), 'x');
+    t.equal(
+      path.isAbsolute(editorCommand({ EDITOR: 'notepad' } as NodeJS.ProcessEnv).program),
+      true,
+      'a bare name is resolved to a full path, never run as typed',
+    );
+    t.equal(
+      editorCommand({ VISUAL: '"' + exe + '" --wait' } as NodeJS.ProcessEnv),
+      { program: exe, args: ['--wait'] },
+      'VISUAL with arguments',
+    );
+    t.check(path.isAbsolute(editorCommand({} as NodeJS.ProcessEnv).program), 'without any, Notepad by absolute path');
 
     t.section('links in a project');
     const linked = t.dir('claude-linked');

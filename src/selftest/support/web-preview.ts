@@ -22,6 +22,7 @@ import { auditListing, listAudit } from '../../app/features/audit/index.js';
 import type { WebUsers } from '../../app/features/defs.js';
 import { AuditLog, type AuditEvent } from '../../host/audit/index.js';
 import { cancelled, type OperationIO, type RpcHost } from '../../app/kernel/index.js';
+import { loadConfig } from '../../core/config/index.js';
 import { runDefinition } from '../../app/registry.js';
 import { webSession } from '../../cli/services/index.js';
 import type { SessionStatus } from '../../core/types.js';
@@ -979,6 +980,10 @@ function previewRpc(ctx: AppContext, state: { running: boolean; vpnLogin: 'none'
     'sandbox.status': 'query',
     'sessions.list': 'query',
     'settings.list': 'query',
+    'claude.settings': 'query',
+    'claude.settings.set': 'operation',
+    'claude.settings.unset': 'operation',
+    'claude.settings.edit': 'operation',
     'vpn.status': 'query',
     'vpn.login': 'operation',
     'vpn.logout': 'operation',
@@ -1051,7 +1056,8 @@ function previewRpc(ctx: AppContext, state: { running: boolean; vpnLogin: 'none'
     need: (id) => (kinds[id] ? 'view' : undefined),
     liveMs: (id) => (id === 'sandbox.status' || id === 'sessions.list' ? 2500 : id === 'logs.tail' ? 1000 : undefined),
     run: async (id, input, io) =>
-      id !== 'apps.request' && (id.startsWith('settings.') || id.startsWith('apps.') || id === 'files.browse')
+      id !== 'apps.request' &&
+      (id.startsWith('settings.') || id.startsWith('apps.') || id.startsWith('claude.') || id === 'files.browse')
         ? runDefinition(id, ctx, input, io)
         : ((await sample(id, input, io)) ?? {}),
   };
@@ -1084,7 +1090,7 @@ async function main(): Promise<void> {
     fs.writeFileSync(path.join(marker, '.agent-sandbox-app'), id);
   }
   const ctx = {
-    loaded: { configPath },
+    loaded: loadConfig(configPath),
     options: { workspace: project },
     storageRoot: path.join(temp, 'storage'),
     dataPath,

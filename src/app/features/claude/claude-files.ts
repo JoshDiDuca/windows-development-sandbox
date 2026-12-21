@@ -107,15 +107,17 @@ export function ignoreLocalFile(folder: string): void {
   writeFileAtomic(file, text + (text === '' || text.endsWith('\n') ? '' : eol) + '.claude/' + LOCAL_NAME + eol);
 }
 
-/** The top-level keys and lists that differ, in words (the confirmation of a whole-file edit). */
+/** One short piece of text for a value in a diff. */
+function shortJson(value: unknown): string {
+  if (value === undefined) return '(not set)';
+  const text = JSON.stringify(value);
+  return text.length > 120 ? text.slice(0, 117) + '…' : text;
+}
+
+/** The top-level keys that differ, as `key: old -> new` (the confirmation of a whole-file edit). */
 export function changeLines(before: Json, after: Json): string[] {
   const names = [...new Set([...Object.keys(before), ...Object.keys(after)])];
-  const lines: string[] = [];
-  for (const name of names) {
-    const a = JSON.stringify(before[name]);
-    const b = JSON.stringify(after[name]);
-    if (a === b) continue;
-    lines.push((a === undefined ? 'Add ' : b === undefined ? 'Remove ' : 'Change ') + name);
-  }
-  return lines;
+  return names
+    .filter((name) => JSON.stringify(before[name]) !== JSON.stringify(after[name]))
+    .map((name) => name + ': ' + shortJson(before[name]) + ' -> ' + shortJson(after[name]));
 }

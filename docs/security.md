@@ -187,6 +187,12 @@ A project file can never accept a licence for you: every `toolchains.<name>.acce
 FiveM server) is a protection a project can only turn off. Those toolchains are 1-60 GB, so "auto"
 installs them only once you accept. Big installs check for room first, and `sandbox data` lists their sizes.
 
+## Settings snapshots
+
+Every version switch copies `config.json` (with any agent `environment` API keys in it) and `migrations.json` to
+`<user folder>\backups\versions`, up to 20 times. A key you delete from `config.json` therefore lives on in those
+backups until they rotate out. The copies stay inside your user folder and are never sent anywhere.
+
 ## Installs on this PC
 
 `pcInstalls` maps games, engines and editors installed on your PC into sandboxes **read-only** (under `C:\PcInstalls`),

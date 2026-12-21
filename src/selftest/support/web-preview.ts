@@ -237,6 +237,8 @@ export function sampleUpdates(): unknown {
     autoUpdate: true,
     autoOffText: null,
     previous: '1.4.2',
+    held: null,
+    rescue: true,
     failed: { version: '1.4.4', reason: 'it did not start' },
     npmCommand: 'npm install -g windows-development-sandbox',
     error: null,

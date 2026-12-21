@@ -62,6 +62,13 @@ The one-liner takes no options. To pass them, run the script as a script block:
 | `-Uninstall`                                            | `WDS_UNINSTALL=1`           | remove the program, PATH entry, shortcut, scheduled task and storage helper. Your data stays                                                                                   |
 | `-RemoveData`                                           | `WDS_REMOVEDATA=1`          | with `-Uninstall`: also delete your saved data, after you type `DELETE` (`-Confirm:$false` skips that)                                                                         |
 | `-Version x.y.z`                                        | `WDS_VERSION`               | install this release instead of the latest (older ones too)                                                                                                                    |
+| `-List`                                                 |                             | rescue: print the versions there are (GitHub and installed) and stop                                                                                                           |
+| `-Pick`                                                 |                             | rescue: choose a version from that list, then install it                                                                                                                       |
+| `-Rollback`                                             |                             | rescue: go back to the version before this one; works offline when it is installed                                                                                             |
+| `-Rescue`                                               |                             | only switch versions (no Windows checks, Node download, machine setup or doctor); implied by `-List`, `-Pick`, `-Rollback`                                                      |
+| `-Reinstall`                                            |                             | download the chosen version again even when it is installed                                                                                                                    |
+| `-Yes`                                                  |                             | answer the settings question with its default (yes)                                                                                                                            |
+| `-UserDir <folder>`                                     | `AGENT_SANDBOX_HOME`        | where your `config.json` is, for the settings copy and check (default `~\.agent-sandbox`)                                                                                      |
 |                                                         | `WDS_PACKAGE`, `WDS_SHA256` | install this package (a file or https address) instead, checked against that checksum                                                                                          |
 |                                                         | `WDS_ALLOW_UNVERIFIED=1`    | install a release that GitHub lists no SHA-256 for                                                                                                                             |
 
@@ -117,9 +124,58 @@ A network error before anything was downloaded changes nothing. Your saved data 
 
 ### Rolling back, or installing an older version
 
-`sandbox update --rollback` returns to the version the last update replaced. To go further back, run the installer
-with `-Version x.y.z` (for example `-Version 1.4.0`). Your data folder is pinned in your settings, so an older version
-still finds it.
+- `sandbox versions` lists every release from 1.7.0 on (newest first) and marks the ones on this PC, the running one,
+  the one a rollback goes back to and the newest. Without a connection it lists the installed ones.
+- `sandbox update --version 1.36.0` installs that one; `sandbox update --pick` lists them and asks. A version that is
+  already on this PC needs no download. Anything else is downloaded and its SHA-256 checked; GitHub must list one.
+- `sandbox update --rollback` goes back to the version the last update replaced, or else the newest installed one
+  below the current version.
+- The web UI of the version you left is stopped, so the page you open matches the version that runs.
+
+**The hold.** Installing a version below the newest release turns automatic updates off (the scheduled task of an
+all-users install is removed too) and records it in `hold.json` in the install folder. The schedule and the start of a
+command never end a hold: only `sandbox update` (or installing the newest version) does, and it puts automatic updates
+back as they were. The Updates page and `sandbox versions` show "Held at 1.36.0". The hold is written before anything
+moves, and undone if the switch fails. If a newer version than the held one ends up running anyway (an old version
+updated itself), the hold ends by itself on the next start and your settings come back. While a hold lasts,
+`sandbox update --auto on` says why it cannot turn them on. Going back to an older version while a sandbox runs is
+refused (it may misread what the running one wrote); `--force` (`-Force` in the installer) goes on anyway.
+
+**Your settings.** Before every switch, `config.json` and `migrations.json` are copied to
+`<user folder>\backups\versions\<from>-to-<to>-<time>` (the last 20 are kept). Versions after this one ignore settings
+they do not know and say so, but only on a PC where a newer version has been; elsewhere a typo in a setting is still an
+error. An older version may refuse them; the switch then offers to take out only the settings it refuses, so every
+other setting (networking, git, clipboard) stays. The whole file is kept as `config.newer.json`. Only if that is not
+enough does it ask, as its own question that `-Yes` never answers, whether to run on the built-in defaults, which loosen
+every protection. Nothing is deleted: updating again puts yours back, unless you changed the file meanwhile (then both
+are kept). For an install for everyone, the settings step is skipped when the window runs as another account than the
+one signed in, and the update task (SYSTEM) never touches a user's settings; each user then runs
+`sandbox-rescue -Settings` (no admin needed). A hold that another account ends leaves a `restore-pending.json` beside
+the saved file, and the owner's next start puts the full `config.json` back. A setting inside `mappings` or `harnesses`
+that an older version does not know is not taken out by the offer: `sandbox-rescue -Settings` takes it out. In the
+installer, `config.json` is rewritten without its comments while the hold lasts; they come back when you update.
+
+**When nothing starts: `sandbox-rescue`.** Every switch keeps a copy of the installer in `<install folder>\rescue` and a
+`sandbox-rescue` command next to `sandbox`. It runs without any installed version, so a version that does not start
+cannot stop it:
+
+| `sandbox-rescue` | |
+| --- | --- |
+| (no options) | lists the versions and asks which to install |
+| `-List` | lists them and stops |
+| `-Pick` | asks even when `-Version` could be guessed |
+| `-Version x.y.z` | installs that version without asking |
+| `-Rollback` | goes back to the previous version |
+| `-Reinstall` | downloads the version again even if it is on this PC (a damaged copy) |
+| `-Yes` | answers the questions with yes (never the "built-in defaults" question) |
+| `-Force` | goes back even while a sandbox runs |
+| `-Settings` | only your settings: copy, check and fix them for the version that runs (no admin) |
+
+It stops the web UI and the watcher of the version it leaves. A rescue for everyone on this PC needs an admin
+terminal, and saves the settings of the admin's own user folder only. Versions up to 1.38.x have no rescue copy; run
+the installer's one-liner with `-Rescue` (or `-List`, `-Version x.y.z`) once, which makes it.
+
+Note: 1.37.0 has the same launch bug as 1.38.0 (a memory limit with vGPU); 1.36.0 and 1.38.1 are the safe targets.
 
 ## Upgrading from an older version
 

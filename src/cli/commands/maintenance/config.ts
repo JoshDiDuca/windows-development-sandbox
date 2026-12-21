@@ -87,6 +87,15 @@ function printSchemaSettings(): number {
  * state), without launching. Fails with the same message a launch would give when the file is not valid.
  */
 function checkLocalConfig(ctx: Context): number {
+  const ignored = ctx.loaded.ignoredKeys ?? [];
+  if (ignored.length)
+    console.log(
+      c.yellow('Warning: ') +
+        (ctx.loaded.configPath ?? 'your settings') +
+        ' has settings this version does not know (' +
+        ignored.join(', ') +
+        '); they are kept and ignored.\n',
+    );
   const dir = path.resolve(ctx.options.workspace ?? process.cwd());
   const file = readLocalConfig(dir);
   if (!file) {

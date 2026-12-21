@@ -27,7 +27,7 @@ export function machineConfigPath(env: NodeJS.ProcessEnv = process.env): string 
  * The machine file, merged over the defaults and validated like a user file. Every user of the PC reads it, so the
  * folders in it must be full paths (after %VARIABLES% expand), never relative to someone's folder.
  */
-function readMachineConfig(file: string): Config | null {
+function readMachineConfig(file: string): { config: Config; ignored: string[] } | null {
   // existsSync says false on "access denied": a user not yet in the group would silently get the defaults.
   try {
     fs.accessSync(file, fs.constants.R_OK);
@@ -42,7 +42,7 @@ function readMachineConfig(file: string): Config | null {
     throw e;
   }
   const raw = readJsonc<unknown>(file);
-  const config = validateConfig(mergeConfig(DEFAULTS, raw), file);
+  const { config, ignored } = validateConfigLenient(mergeConfig(DEFAULTS, raw), file);
   const folders: [string, string][] = config.mappings.map((m, i) => ['mappings[' + i + '].host', m.host]);
   if (_.has(raw, 'storage.root')) folders.push(['storage.root', config.storage.root]);
   const relative = folders.find(([, value]) => !path.isAbsolute(expandVariables(value)));
@@ -56,7 +56,7 @@ function readMachineConfig(file: string): Config | null {
         '" must be a full path (e.g. C:\\ProgramData\\...).',
       'Give the full path in the machine config.',
     );
-  return config;
+  return { config, ignored };
 }
 
 /**
@@ -77,6 +77,68 @@ export function validateConfig(config: unknown, source: string): Config {
 }
 
 /**
+ * The settings the schema does not know, and the config without them. Only when EVERY problem is an unknown key: any
+ * other problem leaves the config as it is (and fails as always). Newer versions add settings; an older version must
+ * still start with a file that has them, so it ignores them instead of refusing the whole file.
+ */
+export function withoutUnknownKeys(
+  config: unknown,
+  parsedBefore: ReturnType<typeof ConfigSchema.safeParse> = ConfigSchema.safeParse(config),
+): { config: unknown; ignored: string[] } {
+  const parsed = parsedBefore;
+  if (
+    parsed.success ||
+    !parsed.error.issues.every((issue) => issue.code === 'unrecognized_keys') ||
+    !newerVersionHere()
+  )
+    return { config, ignored: [] };
+  const copy = _.cloneDeep(config);
+  const ignored: string[] = [];
+  for (const issue of parsed.error.issues) {
+    if (issue.code !== 'unrecognized_keys') continue;
+    for (const key of issue.keys) {
+      const at = [...issue.path.map(String), key];
+      _.unset(copy, at);
+      ignored.push(at.join('.'));
+    }
+  }
+  return { config: copy, ignored };
+}
+
+/** validateConfig, except that settings this version does not know are ignored and listed (never rewritten). */
+export function validateConfigLenient(config: unknown, source: string): { config: Config; ignored: string[] } {
+  const parsed = ConfigSchema.safeParse(config);
+  // The happy path parses once.
+  if (parsed.success) return { config: parsed.data, ignored: [] };
+  const { config: known, ignored } = withoutUnknownKeys(config, parsed);
+  if (ignored.length) {
+    const again = ConfigSchema.safeParse(known);
+    if (again.success) return { config: again.data, ignored };
+  }
+  // Anything else (or a file with other problems too) reports all of them, the unknown keys included.
+  return { config: validateConfig(config, source), ignored: [] };
+}
+
+let newerCheck: () => boolean = () => false;
+let newerAnswer: boolean | null = null;
+
+/**
+ * Whether a NEWER version has been on this PC (the CLI sets it from the install record and the settings snapshots;
+ * core does not read the install). Only then are settings this version does not know ignored: they are the newer
+ * version's. Otherwise an unknown setting is a typo and the file is refused, as before. Asked once, and only when a
+ * file has an unknown key.
+ */
+export function setNewerVersionCheck(check: () => boolean): void {
+  newerCheck = check;
+  newerAnswer = null;
+}
+
+function newerVersionHere(): boolean {
+  newerAnswer ??= newerCheck();
+  return newerAnswer;
+}
+
+/**
  * Layers, lowest first: built-in defaults, the machine file (%ProgramData%\AgentSandbox\config.json, when present), the
  * user file (--config, %AGENT_SANDBOX_CONFIG%, else ~/.agent-sandbox/config.json). Each file (JSON with comments) only
  * needs the keys it changes; the user file wins.
@@ -91,15 +153,19 @@ export function loadConfig(explicitPath?: string): LoadedConfig {
       'Check the --config path or AGENT_SANDBOX_CONFIG, or create one with: sandbox config init',
     );
   const machineFile = machineConfigPath();
-  const machine = readMachineConfig(machineFile);
+  const machineRead = readMachineConfig(machineFile);
+  const machine = machineRead?.config ?? null;
   const lowest = machine ?? structuredClone(DEFAULTS);
   const layers = { machine: machine ? machineFile : null, user: userFile };
-  if (!userFile) return { config: lowest, configPath: null, base: userDir(), layers };
+  const machineIgnored = machineRead?.ignored ?? [];
+  if (!userFile) return { config: lowest, configPath: null, base: userDir(), layers, ignoredKeys: machineIgnored };
+  const user = validateConfigLenient(mergeConfig(lowest, readJsonc<unknown>(userFile)), userFile);
   return {
-    config: validateConfig(mergeConfig(lowest, readJsonc<unknown>(userFile)), userFile),
+    config: user.config,
     configPath: userFile,
     base: path.dirname(userFile),
     layers,
+    ignoredKeys: [...machineIgnored, ...user.ignored],
   };
 }
 

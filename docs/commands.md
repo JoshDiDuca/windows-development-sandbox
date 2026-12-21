@@ -138,6 +138,8 @@ Changes to what is mapped apply from the next start.
 |                                                    |                                                                                                                  |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `sandbox update [--check] [--rollback]`            | install the newest version (also while a sandbox runs); `--check` only looks; `--rollback` goes back one version |
+| `sandbox update --version <x.y.z>` / `--pick`      | install that exact version, also an older one; `--pick` lists them and asks (a version below the newest turns automatic updates off until you update); `--force` goes back even while a sandbox runs |
+| `sandbox versions [--json]`                        | the versions you can install, newest first, and which are on this PC (offline: the installed ones)               |
 | `sandbox update --auto on\|off`                    | install new versions by themselves (for everyone, this needs an admin terminal)                                  |
 | `sandbox migrate [--dry-run] [--restore <backup>]` | bring your saved settings up to date (runs by itself after an update; a backup is kept first)                    |
 | `sandbox --version` (`-v`)                         | the version and where this copy runs from; `--short` prints the number alone                                     |

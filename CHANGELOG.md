@@ -29,6 +29,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Build disk, reviewed:** binds happen before the first session can build; recovery runs beside the toolchains and a dirty disk is checked in the background; the disk is flushed only after a write, with a state record that is never ahead of the data; copy back never overwrites newer files, copies each Binaries folder whole and only after a build; a slow or offline disk is never deleted; a new file is sized to leave minFreeGb free and copying pauses when the PC drive is nearly full.
 - **Small fixes:** old download leftovers are swept, jobrun never guesses the program to run, a failed viewer drop no longer ends ptyhost, and the web server honours `br;q=0`.
 
+## 1.39.0 (2026-12-21)
+
+- **Going back to an older version works, whatever state the program is in.** `sandbox versions` lists every release from 1.7.0 on (and the ones on this PC); `sandbox update --version x.y.z` installs one, `--pick` asks; `--rollback` goes back to the version before even when the last update was not made by the updater. Every switch keeps a copy of the installer, and `sandbox-rescue` (also `install.ps1 -Rescue`) switches versions without running any installed one.
+- Installing a version below the newest turns automatic updates off and holds it there; only `sandbox update` (or the newest version) ends the hold and puts automatic updates back. A switch stops the web UI and watcher of the version it leaves.
+- Your settings across versions: config.json and migrations.json are copied before every switch; an older version that refuses newer settings is offered the settings you had with it, with only the refused settings taken out (every protection you set stays). Nothing is deleted.
+- A hold ends by itself when a newer version than the held one runs; it is written before the switch and undone if the switch fails. Going back while a sandbox runs is refused unless `--force`. `sandbox-rescue -Settings` fixes your settings without admin; an all-users install skips the settings step for another account. A hold that another account ends (the update task) leaves your settings for you: your next start puts the full `config.json` back. A switch from the web UI hands the web server over: it exits and a waiter starts `web start` of the new version, also for versions older than 1.39.
+- 1.37.0 has the same launch bug as 1.38.0 (a memory limit with vGPU): go back to 1.36.0, or on to 1.38.1 or newer.
+
 ## 1.38.2 (2026-12-21)
 
 - The vGPU start retry is sturdier: the size that worked is remembered with the free memory from before the start, so the next launch really uses it. A retry waits until the failed start has fully closed. Only a real memory refusal (Hyper-V 3275 or 3122) retries; other restore errors no longer shrink the sandbox. Watching stops after 45 seconds, says what it is doing, and no longer freezes the terminal.

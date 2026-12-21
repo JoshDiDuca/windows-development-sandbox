@@ -8,6 +8,9 @@ export {
   machineConfigPath,
   mergeConfig,
   validateConfig,
+  validateConfigLenient,
+  setNewerVersionCheck,
+  withoutUnknownKeys,
   loadConfig,
   assertNoGuestOverlap,
 } from './loader.js';

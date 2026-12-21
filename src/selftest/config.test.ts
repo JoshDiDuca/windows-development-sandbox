@@ -2,12 +2,14 @@
 import path from 'node:path';
 import _ from 'lodash';
 import fs from 'node:fs';
-import { DEFAULTS, loadConfig, mergeConfig, validateConfig } from '../core/config/index.js';
+import { DEFAULTS, loadConfig, mergeConfig, setNewerVersionCheck, validateConfig } from '../core/config/index.js';
 import { diffText, exportSettings, loosening, planImport } from '../app/features/settings/settings-share.js';
 import type { Config } from '../core/types.js';
 import type { AppContext } from '../app/context.js';
 import { fakeIO } from '../app/kernel/index.js';
 import { runDefinition } from '../app/registry.js';
+import { editConfigText } from '../app/features/settings/index.js';
+import { LocalOverridesSchema } from '../core/schema/index.js';
 import { readJsonc } from '../core/util/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -47,6 +49,54 @@ export const configSuite: Suite = {
       'a clipboard value that is not a mode is refused with a readable message',
       badClipboard,
     );
+
+    t.section('settings a newer version wrote');
+    // I2: with no newer version ever on this PC an unknown setting is a typo, and it fails (a protection included).
+    const typoFile = t.writeJson(t.at('typo.json'), { sandbox: { networkng: false } });
+    const typo = await t.thrownMessage(() => loadConfig(typoFile));
+    t.check(
+      typo.includes('networkng') && typo.includes('is not valid'),
+      'a misspelled setting is refused when no newer version has been here',
+      typo,
+    );
+    setNewerVersionCheck(() => true);
+    const newerFile = t.writeJson(t.at('newer.json'), {
+      sandbox: { headless: true, fromTheFuture: 1 },
+      tomorrow: { x: 2 },
+    });
+    const newer = loadConfig(newerFile);
+    t.equal(
+      [newer.config.sandbox.headless, [...(newer.ignoredKeys ?? [])].sort()],
+      [true, ['sandbox.fromTheFuture', 'tomorrow']],
+      'a settings file with keys this version does not know loads, and lists them',
+    );
+    t.check(
+      JSON.parse(fs.readFileSync(newerFile, 'utf8')).tomorrow.x === 2,
+      'the file is never rewritten to drop them',
+    );
+    const mixed = await t.thrownMessage(() =>
+      loadConfig(t.writeJson(t.at('mixed.json'), { sandbox: { memoryMb: 'lots', fromTheFuture: 1 } })),
+    );
+    t.check(
+      mixed.includes('sandbox.memoryMb') && mixed.includes('fromTheFuture'),
+      'an unknown key together with a real mistake still fails, and names both',
+      mixed,
+    );
+    const edited = editConfigText('{"tomorrow": {"x": 2}}', ['sandbox', 'headless'], true);
+    t.check(
+      'text' in edited && edited.text.includes('"tomorrow"') && edited.text.includes('"headless": true'),
+      "config set works with a newer version's key in the file, and keeps it",
+      JSON.stringify(edited),
+    );
+    t.check(
+      'problems' in editConfigText('{}', ['sandbox', 'nonsense'], 1),
+      'a key typed in config set that does not exist is still refused',
+    );
+    t.check(
+      !LocalOverridesSchema.safeParse({ tomorrow: 1 }).success,
+      'a project file (.sandbox-config.json) stays strict: it is untrusted and may only tighten',
+    );
+    setNewerVersionCheck(() => false);
 
     t.section('a user config file');
     const customFile = t.writeJson(t.at('cfg.json'), {

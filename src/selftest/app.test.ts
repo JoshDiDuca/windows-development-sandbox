@@ -1340,10 +1340,17 @@ export const appSuite: Suite = {
         JSON.stringify([
           ['--check', '', 'only look whether a newer version exists'],
           ['--rollback', '', 'go back to the version before the last update'],
+          ['--version', '', 'install this exact version, also an older one'],
+          ['--pick', '', 'choose the version from a list'],
+          [
+            '--force',
+            '',
+            'go back to an older version even while a sandbox runs (an older version may misread its files)',
+          ],
           ['--auto', '', 'install new versions by themselves (for everyone on this PC: needs an admin terminal)'],
           ['--unattended', '', 'used by automatic updates: no questions, short output'],
           ['--feed', '', 'take the release from this folder (a feed.json and the package) instead of GitHub'],
-          ['--yes', '-y', '(--rollback) do not ask first'],
+          ['--yes', '-y', '(--rollback, --version, --pick) do not ask first'],
         ]) &&
         flagsOf('migrate') ===
           JSON.stringify([
@@ -1380,6 +1387,8 @@ export const appSuite: Suite = {
     const updPage = (status: UpdatesStatus, latest: string | null): Page => updatesPage(status, latest);
     const managed: UpdatesStatus = {
       managed: true,
+      held: null,
+      rescue: true,
       version: '1.4.3',
       scope: 'user',
       autoUpdate: true,

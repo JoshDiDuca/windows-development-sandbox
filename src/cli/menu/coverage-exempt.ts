@@ -55,6 +55,7 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   clean: { place: 'Maintenance > Data' },
   update: { place: 'Maintenance > Updates' },
   migrate: { place: 'Maintenance > Updates' },
+  versions: { place: 'Maintenance > Updates (Versions row)' },
   status: { place: 'Sandbox > Status' },
   sessions: { place: 'Sessions' },
   audit: { place: 'Maintenance > Activity' },

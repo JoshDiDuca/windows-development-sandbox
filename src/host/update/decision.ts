@@ -4,7 +4,7 @@ import { compareVersions } from '../install/layout.js';
 import type { ReleaseInfo } from './release-source.js';
 import type { UpdateState } from './update-state.js';
 
-export type SkipReason = 'no-release' | 'up-to-date' | 'failed-before' | 'too-soon';
+export type SkipReason = 'no-release' | 'up-to-date' | 'failed-before' | 'too-soon' | 'held';
 
 export type UpdateDecision = { kind: 'install'; release: ReleaseInfo } | { kind: 'skip'; reason: SkipReason };
 
@@ -19,6 +19,10 @@ export interface DecisionInput {
   minHoursBetweenChecks: number;
   /** Ignores the time gate between checks (a manual `sandbox update`). */
   force?: boolean;
+  /** The version this install is held at (hold.json), or null. A hold stops every update nobody typed. */
+  held?: string | null;
+  /** A person asked for this update: typing `sandbox update` ends a hold, the schedule and the CLI start never do. */
+  explicit?: boolean;
 }
 
 /** True when GitHub was asked less than `minHours` ago. */
@@ -31,11 +35,13 @@ export function isTooSoon(state: UpdateState, now: Date, minHours: number): bool
 
 /**
  * Install only a version newer than the current one, and never a version that failed before (or an older one than
- * the failure). A running sandbox is no reason to wait: each version has its own folder, the sandbox and this PC's
- * helpers keep running the version they started with, and old versions are only removed when no sandbox runs.
+ * the failure). An install held at an older version (a downgrade or a rollback) only updates when a person asks.
+ * A running sandbox is no reason to wait: each version has its own folder, the sandbox and this PC's helpers keep
+ * running the version they started with, and old versions are only removed when no sandbox runs.
  */
 export function decideUpdate(input: DecisionInput): UpdateDecision {
   const skip = (reason: SkipReason): UpdateDecision => ({ kind: 'skip', reason });
+  if (input.held && !input.explicit) return skip('held');
   if (!input.force && isTooSoon(input.state, input.now, input.minHoursBetweenChecks)) return skip('too-soon');
   if (!input.latest) return skip('no-release');
   const latest = input.latest;

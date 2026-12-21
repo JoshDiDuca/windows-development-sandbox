@@ -14,7 +14,7 @@ import { sessionsView } from '../../app/features/sessions/index.js';
 import { buildDiskView, storageView } from '../../app/features/storage/index.js';
 import { settingsView } from '../../app/features/settings/index.js';
 import { engineView } from '../../app/features/engine/index.js';
-import { updatesView } from '../../app/features/updates/index.js';
+import { updatesView, versionsView } from '../../app/features/updates/index.js';
 import { webView } from '../../app/features/web/index.js';
 import { vpnView } from '../../app/features/vpn/index.js';
 import { githubView } from '../../app/features/github/index.js';
@@ -47,6 +47,7 @@ export const MENU_VIEWS: readonly MenuViewPlace[] = [
   { view: logsView, section: 'Maintenance' },
   { view: auditView, section: 'Maintenance' },
   { view: updatesView, section: 'Maintenance' },
+  { view: versionsView, section: 'Maintenance' },
   { view: engineView, section: 'Maintenance' },
   { view: webView, section: 'Maintenance' },
   { view: accessView, section: 'Maintenance' },

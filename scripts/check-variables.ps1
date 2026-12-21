@@ -25,7 +25,7 @@ $preferenceNames = @(
     'progresspreference', 'confirmpreference', 'whatifpreference', 'errorview', 'maximumhistorycount',
     'outputencoding', 'psdefaultparametervalues'
 )
-$envAllowed = @('path', 'pathext', 'psmodulepath', 'temp', 'tmp')
+$envAllowed = @('path', 'pathext', 'psmodulepath', 'temp', 'tmp', 'agent_sandbox_home')
 
 function Get-VarName {
     param($Variable)

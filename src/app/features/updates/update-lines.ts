@@ -49,6 +49,8 @@ export function describeResult(result: UpdateResult | null, _unattended: boolean
       return { line: 'No release was found.', code: 0 };
     case 'too-soon':
       return { line: 'Looked a short while ago; nothing to do yet.', code: 0 };
+    case 'held':
+      return { line: 'Held at ' + result.current + ': automatic updates are off until you update.', code: 0 };
   }
 }
 

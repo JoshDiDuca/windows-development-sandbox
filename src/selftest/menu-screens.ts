@@ -406,6 +406,8 @@ export function renderScreens(dir: string): string {
     updates: {
       status: {
         managed: true,
+        held: null,
+        rescue: true,
         version: '1.4.3',
         scope: 'user',
         autoUpdate: true,

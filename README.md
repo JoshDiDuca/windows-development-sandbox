@@ -29,7 +29,7 @@ unless you ask.
 
 - `sandbox update` installs a newer version, and can do it by itself. A running sandbox keeps its version until it
   restarts.
-- A new version that fails to start is rolled back for you. `sandbox update --rollback` goes back one version by hand.
+- A new version that fails to start is rolled back for you. `sandbox update --rollback` goes back one version by hand; `sandbox versions` lists every release and `sandbox update --pick` installs any of them.
 
 Needs Windows 10/11 **Pro, Enterprise or Education**. With Node.js 22+, `npm install -g windows-development-sandbox`
 works too. More: [install options, upgrading, uninstall](docs/install.md).

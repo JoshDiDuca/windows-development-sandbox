@@ -450,7 +450,8 @@ sealed class Client
                 {
                     // Output is streaming (the last write ended a moment ago and this frame is small): wait a tick so
                     // the frames behind it join this write. One wake-up and one socket write per line cost far more CPU
-                    // than the lines. An idle viewer never waits: its first frame goes out at once.
+                    // than the lines. An idle viewer never waits: its first frame goes out at once. The sleep lasts up to
+                    // one timer tick (about 15.6 ms at Windows' default resolution), only while output streams.
                     Thread.Sleep(1);
                 }
                 while (total < MergeBytes && Outbox.TryTake(out next))

@@ -7,14 +7,13 @@ const ESC = '\x1b';
 /**
  * What a full reset does without ESC c (it makes the renderer clear its rows at once: a blank frame): soft reset (it
  * also ends synchronized output, so it comes first), synchronized output on (xterm draws nothing until it ends), mouse,
- * paste and focus modes off, the alternate screen left (only when it is on: leaving it clears the rows too), scrollback
- * and screen erased, cursor home.
+ * paste and focus modes off, scrollback and screen erased, cursor home. The screen buffer is never switched here: xterm clears
+ * its rows at once on a switch, even in synchronized output; the replay carries the program's own ?1049 state.
  */
-function resetSequence(altScreen: boolean): string {
+function resetSequence(): string {
   const off = ['1000', '1002', '1003', '1005', '1006', '1015', '1004', '2004', '9001', '1'];
   let text = ESC + '[!p' + ESC + '[?2026h';
   for (const mode of off) text += ESC + '[?' + mode + 'l';
-  if (altScreen) text += ESC + '[?1049l';
   return text + ESC + '[3J' + ESC + '[2J' + ESC + '[H';
 }
 const SYNC_END = ESC + '[?2026l';
@@ -34,8 +33,8 @@ export class Resync {
   private lastAt = 0;
 
   /** The connection is ready: what arrives next is the replay. */
-  begin(now: number, altScreen = false): void {
-    this.reset = encoder.encode(resetSequence(altScreen));
+  begin(now: number): void {
+    this.reset = encoder.encode(resetSequence());
     this.resyncing = true;
     this.started = false;
     this.beganAt = now;

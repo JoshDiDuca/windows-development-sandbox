@@ -28,6 +28,8 @@ const RETRY_DIAL_MS = 500;
 const MAX_STALLED_MS = 60 * 1000;
 /** With Windows' ConPTY the repaint after HELLO is awaited this long, then the page is told the screen is complete. */
 const WINDOWS_REPLAY_MS = 300;
+/** ... or this long after the last output (the attach repaint arrives in several pieces), whichever is first. */
+const WINDOWS_QUIET_MS = 50;
 
 export class TerminalBridge {
   private socket: net.Socket | null = null;
@@ -37,8 +39,9 @@ export class TerminalBridge {
   private done = false;
   private readonly filter = new OutputFilter();
   private readonly reader = new FrameReader();
-  /** Windows' ConPTY has no replay: the program repaints on attach, so the first output ends the resync. */
+  /** Windows' ConPTY has no replay: the program repaints on attach; the resync ends when that output goes quiet. */
   private awaitingFirstOutput = false;
+  private replayDeadline = 0;
   private replayTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -122,7 +125,7 @@ export class TerminalBridge {
       const joined = out.length === 1 ? out[0]! : Buffer.concat(out);
       out.length = 0;
       if (this.ws.readyState === this.ws.OPEN) this.ws.send(joined, { binary: true });
-      if (this.awaitingFirstOutput) this.sessionReplayed();
+      if (this.awaitingFirstOutput) this.armReplayEnd();
     };
     for (const frame of frames) {
       if (this.done) return;
@@ -170,7 +173,15 @@ export class TerminalBridge {
     this.tell({ t: 'console', kind: windows ? 'windows' : 'conpty' });
     if (!windows) return;
     this.awaitingFirstOutput = true;
+    this.replayDeadline = Date.now() + WINDOWS_REPLAY_MS;
     this.replayTimer = setTimeout(() => this.sessionReplayed(), WINDOWS_REPLAY_MS);
+  }
+
+  /** Output arrived: the repaint may not be complete, end the resync after a quiet moment (never past the deadline). */
+  private armReplayEnd(): void {
+    if (this.replayTimer) clearTimeout(this.replayTimer);
+    const wait = Math.max(0, Math.min(WINDOWS_QUIET_MS, this.replayDeadline - Date.now()));
+    this.replayTimer = setTimeout(() => this.sessionReplayed(), wait);
   }
 
   private sessionReplayed(): void {

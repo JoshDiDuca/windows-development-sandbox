@@ -28,7 +28,6 @@ import {
   CSRF_HEADER,
   CSRF_VALUE,
   CtrlCDecider,
-  hasOsc52,
   isTerminalReply,
   joinChunks,
   mapKey,
@@ -868,13 +867,13 @@ export const webSuite: Suite = {
       t.equal(mapKey(key({ key: 'c', ctrlKey: true }), state(false, 1000)).kind, 'xterm', 'a lone Ctrl+C is sent');
       t.equal(
         mapKey(key({ key: 'c', ctrlKey: true }), state(false, 1050)).kind,
-        'hint',
-        'a held Ctrl+C (auto-repeat) is not',
+        'xterm',
+        'two Ctrl+C within 120 ms are both sent, with no hint of ours',
       );
       t.equal(
         mapKey(key({ key: 'c', ctrlKey: true }), state(false, 2000)).kind,
         'xterm',
-        'the second Ctrl+C is sent too',
+        'a Ctrl+C long after is sent too',
       );
       t.equal(
         mapKey(key({ key: 'c', ctrlKey: true }), state(true, 3000)).kind,
@@ -896,9 +895,6 @@ export const webSuite: Suite = {
       t.check(batcher.add(a) && !batcher.add(b), 'only the first chunk of a batch asks for a flush');
       t.equal(Buffer.from(batcher.take() ?? new Uint8Array()).toString(), 'abcde', 'a batch is taken whole');
       t.check(batcher.take() === null, 'and then it is empty');
-      t.check(hasOsc52(Buffer.from('x\x1b]52;c;aGk=\x07')), 'an OSC 52 clipboard write is found in bytes');
-      t.check(hasOsc52(Buffer.from('\x1b]052;c;aGk=\x07')), 'also with leading zeros');
-      t.check(!hasOsc52(Buffer.from('\x1b]0;title 52;\x07 plain 52;')), 'a title or plain text is not one');
     }
 
     t.section('web terminal cache: cap, prune, ended sessions');

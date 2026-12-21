@@ -18,8 +18,6 @@ import {
   Resync,
   TerminalCache,
   TouchScroll,
-  classifyInput,
-  hasOsc52,
   isTerminalReply,
   mapKey,
 } from '../../../src/shared/web/index';
@@ -327,7 +325,6 @@ export class LiveTerminal {
         case 'send':
           e.preventDefault();
           this.lastOwnAt = Date.now();
-          this.decider.otherInput();
           this.type(action.text);
           return false;
         case 'copy':
@@ -343,22 +340,14 @@ export class LiveTerminal {
 
   private installInput(): void {
     const term = this.term;
-    // What the program sees decides whether the next Ctrl+C is "copy": see CtrlCDecider.
-    const watchInput = (text: string): void => {
-      const c = classifyInput(text);
-      if (c.keys || c.mouse === 'click') this.decider.otherInput();
-      else if (c.mouse === 'drag') this.decider.selection();
-    };
     this.disposables.push(
       term.onData((text) => {
         // While the screen is replayed xterm answers the program's old queries again; those answers are not typed.
         if (this.dropReplies && isTerminalReply(text)) return;
-        watchInput(text);
         this.lastOwnAt = Date.now();
         if (this.canType) this.connection.send(this.encoder.encode(text));
       }),
       term.onBinary((text) => {
-        watchInput(text);
         this.lastOwnAt = Date.now();
         if (this.canType) this.connection.send(Uint8Array.from(text, (ch) => ch.charCodeAt(0)));
       }),
@@ -408,7 +397,7 @@ export class LiveTerminal {
   // ---- output: resync, clear joining, one write per animation frame ----
 
   private onResync(): void {
-    this.resync.begin(performance.now(), this.term.buffer.active.type === 'alternate');
+    this.resync.begin(performance.now());
     this.dropReplies = true;
     this.armResync();
   }
@@ -447,7 +436,6 @@ export class LiveTerminal {
   }
 
   private onOutput(bytes: Uint8Array): void {
-    if (hasOsc52(bytes)) this.decider.selection();
     this.pendingBytes += bytes.byteLength;
     if (!this.paused && this.pendingBytes > PAUSE_BYTES) {
       this.paused = true;

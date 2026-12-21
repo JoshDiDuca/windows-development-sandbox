@@ -116,11 +116,13 @@ export async function lldLink(env: ToolEnv, rust: Toolchains['rust'], host: stri
 export async function startSccacheServer(env: ToolEnv): Promise<void> {
   const exe = path.join(tool('rust', 'cargo', 'bin'), 'sccache.exe');
   if (!exists(exe)) return;
-  const cache = env.vars.SCCACHE_DIR ?? process.env.SCCACHE_DIR ?? path.join(dataDir, 'cache', 'sccache');
   env.vars.SCCACHE_IDLE_TIMEOUT = '0';
+  // The server reads its settings (cache folder, size ...) from its own environment: give it the toolchain's too, so a
+  // server started by a session's compile would have been set up the same way.
   const started = await startOutside(exe, ['--start-server'], path.join(logsDir, 'sccache.log'), localDir, {
     ...process.env,
-    SCCACHE_DIR: cache,
+    SCCACHE_DIR: path.join(dataDir, 'cache', 'sccache'),
+    ...env.vars,
     SCCACHE_IDLE_TIMEOUT: '0',
   });
   if (started)

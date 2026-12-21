@@ -167,10 +167,20 @@ async function writeAgentCommands(dir: string): Promise<void> {
       fs.writeFileSync(path.join(dir, shim.command + '.shim'), sidecar);
       try {
         // A copy that is running now cannot be replaced (Windows locks it): the one there is the same program.
-        if (!exists(exe) || fs.statSync(exe).size !== fs.statSync(jobrun).size) fs.copyFileSync(jobrun, exe);
+        if (!exists(exe) || fs.statSync(exe).size !== fs.statSync(jobrun).size) {
+          fs.copyFileSync(jobrun, exe + '.tmp');
+          fs.renameSync(exe + '.tmp', exe);
+        }
       } catch (e) {
         warn(shim.command + '.exe could not be written (' + errMsg(e) + '); the .cmd runs it instead');
-        fs.rmSync(path.join(dir, shim.command + '.shim'), { force: true });
+        // Without its .shim a jobrun copy would act as plain jobrun and shadow the .cmd: remove both.
+        for (const f of [exe + '.tmp', exe, path.join(dir, shim.command + '.shim')]) {
+          try {
+            fs.rmSync(f, { force: true });
+          } catch {
+            // A copy that is running now is locked; the next boot tries again.
+          }
+        }
       }
     }
   }

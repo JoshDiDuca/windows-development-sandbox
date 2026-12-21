@@ -426,12 +426,19 @@ export const liveTerminalSuite: Suite = {
         await t.waitFor(() => outer.exitCode !== null, 30000);
         if (outer.exitCode === null) outer.kill();
 
-        // A program with a visible window (an editor the agent opened) is waited for; the rest ends once it closes.
+        // A program with a visible window (an editor the agent opened) is spared with its whole process tree (VS Code's
+        // renderer and extension host hold the unsaved work); the rest ends at once and nothing waits for the window.
         {
           const form = t.at('window-probe.exe');
+          const child = t.at('window-child.exe');
+          fs.copyFileSync(path.join(system32, 'PING.EXE'), child);
           fs.writeFileSync(
             t.at('window-probe.cs'),
-            'using System.Windows.Forms;\nstatic class P { static void Main() { Form f = new Form(); f.Text = "window-probe"; Application.Run(f); } }\n',
+            'using System.Diagnostics;\nusing System.Windows.Forms;\nstatic class P { static void Main() {\n' +
+              '  Process.Start(new ProcessStartInfo(' +
+              JSON.stringify(child) +
+              ', "-n 600 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false });\n' +
+              '  Form f = new Form(); f.Text = "window-probe"; Application.Run(f); } }\n',
           );
           const built = spawnSync(
             CSC,
@@ -439,7 +446,7 @@ export const liveTerminalSuite: Suite = {
             { encoding: 'utf8', windowsHide: true },
           );
           t.check(built.status === 0, 'the window stand-in compiles', (built.stdout ?? '') + (built.stderr ?? ''));
-          const { probe } = hideAndSeek('jr-win');
+          hideAndSeek('jr-win');
           fs.writeFileSync(
             t.at('jr-win-run.js'),
             'const cp = require("child_process");\n' +
@@ -449,41 +456,40 @@ export const liveTerminalSuite: Suite = {
               'cp.spawn(process.env.ComSpec, ["/c", ' +
               JSON.stringify(t.at('jr-win.cmd')) +
               '], { stdio: "ignore", windowsHide: true }).unref();\n' +
-              'setTimeout(() => {}, 1500);\n',
+              'setTimeout(() => {}, 3000);\n',
           );
           if (built.status === 0) {
             let notice = '';
+            const started = Date.now();
             const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + t.at('jr-win-run.js') + '"'], {
-              env: sessionEnv('jr-3', { PTYHOST_WINDOW_WAIT_MINUTES: '2' }),
+              env: sessionEnv('jr-3'),
               stdio: ['ignore', 'ignore', 'pipe'],
               windowsHide: false,
               windowsVerbatimArguments: true,
             });
             wrapper.stderr?.on('data', (d: Buffer) => (notice += d.toString()));
             const ping = await t.waitFor(() => pidsOf('jr-win.exe')[0] ?? null, WAIT.screen);
-            const waiting = await t.waitFor(() => notice.includes('waiting for window-probe.exe'), 20000);
-            if (waiting === null) {
-              // No desktop to show a window on (a build machine): nothing to wait for.
-              t.check(true, 'no visible window here (no desktop): the window wait is not exercised');
+            const returned = await t.waitFor(() => wrapper.exitCode !== null, 30000);
+            if (!notice.includes('has a window open')) {
+              // No desktop to show a window on (a build machine): nothing is spared there.
+              t.check(returned !== null, 'no visible window here (no desktop): the window spare is not exercised');
             } else {
-              await new Promise((r) => setTimeout(r, 2500));
               const window = pidsOf('window-probe.exe')[0];
+              const kept = pidsOf('window-child.exe')[0];
               t.check(
-                ping !== null && window !== undefined && alive(ping) && alive(window),
-                'a session with a visible-window program keeps both it and the hidden program running',
+                returned !== null && Date.now() - started < 20000,
+                'the prompt comes back at once, whatever window is open (jobrun never waits for it)',
               );
-              if (window !== undefined) stop(window);
+              t.check(
+                window !== undefined && kept !== undefined && alive(window) && alive(kept),
+                'the window program and its child (its whole tree) keep running',
+              );
               const ended = ping !== null ? await t.waitFor(() => !alive(ping), 15000) : null;
-              t.check(
-                ended !== null,
-                'once the window program closes, the rest of the session ends',
-                'pid ' + String(ping),
-              );
+              t.check(ended !== null, 'the rest of the session (the hidden program) ended', 'pid ' + String(ping));
             }
-            await t.waitFor(() => wrapper.exitCode !== null, 15000);
             if (wrapper.exitCode === null) wrapper.kill();
-            for (const pid of pidsOf('window-probe.exe')) stop(pid);
-            if (probe) for (const pid of pidsOf('jr-win.exe')) stop(pid);
+            for (const name of ['window-probe.exe', 'window-child.exe', 'jr-win.exe'])
+              for (const pid of pidsOf(name)) stop(pid);
           }
         }
 
@@ -553,6 +559,41 @@ export const liveTerminalSuite: Suite = {
               'Ctrl+C spammed behind the shim: the agent exits once and cmd asks no "Terminate batch job" question',
               tail(screen, 800),
             );
+            // The same on the first-use install path (also a waiting update, `claude update`): the .exe runs the .cmd,
+            // which runs the installer. Ctrl+C must reach it and the .exe must wait for it, so the prompt only comes
+            // back once the installer ended (not while cmd still runs behind it).
+            const installJs = t.at('ctrlu-install.js');
+            fs.writeFileSync(
+              installJs,
+              'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("INSTALL-EXIT"); process.exit(1); }\n' +
+                '  console.log("INSTALL-HINT");\n});\nconsole.log("INSTALL-READY");\nsetInterval(() => {}, 1000);\n',
+            );
+            const first = { ...shim, name: 'ctrlu', command: 'ctrlu', target: t.at('ctrlu-not-installed.exe') };
+            const firstCmd = t.at('ctrlu.cmd');
+            fs.writeFileSync(firstCmd, shimText(first, { node: process.execPath, script: installJs }));
+            fs.copyFileSync(jobrun, t.at('ctrlu.exe'));
+            fs.writeFileSync(t.at('ctrlu.shim'), exeShimText(first, firstCmd) ?? '');
+            const from = viewer.output().length;
+            viewer.type('"' + t.at('ctrlu') + '"');
+            const installing = await t.waitFor(() => viewer!.output().includes('INSTALL-READY'), WAIT.screen);
+            t.check(Boolean(installing), 'the first-use install behind the shim starts', tail(viewer.output()));
+            if (installing) {
+              for (let i = 0; i < 5; i++) {
+                viewer.socket.write(encodeFrame(FrameType.Input, Buffer.from('\x03')));
+                await new Promise((r) => setTimeout(r, 200));
+              }
+              await t.waitFor(() => viewer!.output().includes('INSTALL-EXIT'), WAIT.screen);
+              await new Promise((r) => setTimeout(r, 1500));
+              const text = viewer.output().slice(from);
+              const running = text.slice(text.indexOf('INSTALL-READY'), text.indexOf('INSTALL-EXIT'));
+              t.check(
+                text.split('INSTALL-EXIT').length - 1 === 1 &&
+                  !/[A-Za-z]>\s*\r?\n/.test(running) &&
+                  (text.match(/Terminate batch job/gi) ?? []).length <= 1,
+                'Ctrl+C on the first-use install path: the installer gets it, the prompt waits for it, no repeated question',
+                tail(text, 800),
+              );
+            }
           }
         } finally {
           viewer?.close();

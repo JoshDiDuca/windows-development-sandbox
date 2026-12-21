@@ -161,10 +161,10 @@ PowerShell processes an agent left behind, and anything started detached (`start
   `sbx-db` for databases: databases (and the web UI of DynamoDB) are started outside every session and keep running.
   `sccache`'s server is started at boot outside every job (`logs\sccache.log`), so every session shares one. A server
   you start by hand (`redis-server`, `pg_ctl start`, a second `sccache`) ends with your session, and the log says so by name.
-- **A program with a window stays.** If the agent opened an editor or a game (`UnrealEditor`, `code .`, Blender) and
-  that window is still open when the session ends, the end waits for it (up to 60 minutes, `PTYHOST_WINDOW_WAIT_MINUTES`,
-  `0` = no wait) and ends the rest afterwards; a window still open then is left running, never killed. Closing the
-  terminal tab itself ends the rest at once and leaves the window's program running.
+- **A program with a window stays, with everything it started.** If the agent opened an editor or a game
+  (`UnrealEditor`, `code .`, Blender) and its window is still open when the session ends, that program and its whole
+  process tree (VS Code's renderer, extension host and language servers hold the unsaved work) keep running; the rest
+  of the session ends at once and nothing waits for the window.
 - **Build servers are per session.** MSBuild nodes (`MSBUILDNODEHANDSHAKESALT`) and Gradle daemons (a registry folder
   under `C:\nvm\gradle-daemons`) are reused inside a session and not shared with other sessions, so one session ending
   never breaks another's build. The build and dependency caches stay shared. Roslyn's compiler server falls back to

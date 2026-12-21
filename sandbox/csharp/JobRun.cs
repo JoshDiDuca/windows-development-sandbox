@@ -35,8 +35,7 @@ static class JobRun
     private const int MaxJobProcesses = 4096;
     private const uint ProcessTerminate = 0x0001;
     private const uint GwOwner = 4;
-    private const int WindowPollMs = 2000;
-    private const int DefaultWindowWaitMinutes = 60;
+    private const uint SnapProcess = 0x00000002;
     private const uint CtrlCEvent = 0;
     private const uint CtrlBreakEvent = 1;
     private const uint CtrlCloseEvent = 2;
@@ -122,6 +121,23 @@ static class JobRun
         public UIntPtr PeakJobMemoryUsed;
     }
 
+    // PROCESSENTRY32W.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProcessEntry
+    {
+        public uint Size;
+        public uint Usage;
+        public uint ProcessId;
+        public IntPtr DefaultHeapId;
+        public uint ModuleId;
+        public uint Threads;
+        public uint ParentProcessId;
+        public int PriorityBase;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string ExeFile;
+    }
+
     private delegate bool ConsoleHandler(uint ctrlType);
 
     private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
@@ -145,6 +161,15 @@ static class JobRun
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, int length, out int returned);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool TerminateProcess(IntPtr process, uint exitCode);
@@ -485,8 +510,76 @@ static class JobRun
         }
 
         /// <summary>
-        /// The program with a visible window is left running (no kill-on-close) and the rest of the job is ended now: the
-        /// terminal is going away and an editor with unsaved work must not go with it. True when something was spared.
+        /// The processes of `owners` and everything they started that still runs, however deep (one process snapshot). A
+        /// child counts only when it started after its parent, so a reused process id is never taken for one.
+        /// </summary>
+        private static HashSet<int> WithDescendants(List<int> owners)
+        {
+            HashSet<int> all = new HashSet<int>(owners);
+            Dictionary<int, long> started = new Dictionary<int, long>();
+            Dictionary<int, int> parentOf = new Dictionary<int, int>();
+            IntPtr snapshot = NativeMethods.CreateToolhelp32Snapshot(SnapProcess, 0);
+            if (snapshot == new IntPtr(-1) || snapshot == IntPtr.Zero)
+            {
+                return all;
+            }
+            try
+            {
+                ProcessEntry entry = new ProcessEntry();
+                entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+                bool more = NativeMethods.Process32FirstW(snapshot, ref entry);
+                while (more)
+                {
+                    parentOf[(int)entry.ProcessId] = (int)entry.ParentProcessId;
+                    more = NativeMethods.Process32NextW(snapshot, ref entry);
+                }
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(snapshot);
+            }
+            bool grew = true;
+            while (grew)
+            {
+                grew = false;
+                foreach (KeyValuePair<int, int> p in parentOf)
+                {
+                    if (all.Contains(p.Key) || !all.Contains(p.Value))
+                    {
+                        continue;
+                    }
+                    long childStart = StartOf(started, p.Key);
+                    if (childStart != 0 && childStart >= StartOf(started, p.Value))
+                    {
+                        all.Add(p.Key);
+                        grew = true;
+                    }
+                }
+            }
+            return all;
+        }
+
+        private static long StartOf(Dictionary<int, long> cache, int pid)
+        {
+            long value;
+            if (!cache.TryGetValue(pid, out value))
+            {
+                value = 0;
+                IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited, false, pid);
+                if (process != IntPtr.Zero)
+                {
+                    value = JobRun.StartTime(process);
+                    NativeMethods.CloseHandle(process);
+                }
+                cache[pid] = value;
+            }
+            return value;
+        }
+
+        /// <summary>
+        /// A program with a visible window (an editor the agent opened for the owner) is spared with its whole process
+        /// tree (VS Code's renderer, extension host and language servers hold the unsaved work): kill-on-close is
+        /// removed and everything else in the job ends now. True when something was spared. Nothing ever waits.
         /// </summary>
         public bool SpareWindows()
         {
@@ -505,9 +598,10 @@ static class JobRun
                 }
                 JobExtendedLimit info = new JobExtendedLimit();
                 NativeMethods.SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(JobExtendedLimit)));
+                HashSet<int> spared = WithDescendants(windowed);
                 foreach (int pid in members)
                 {
-                    if (!windowed.Contains(pid))
+                    if (!spared.Contains(pid))
                     {
                         IntPtr process = NativeMethods.OpenProcess(ProcessTerminate, false, pid);
                         if (process != IntPtr.Zero)
@@ -517,22 +611,19 @@ static class JobRun
                         }
                     }
                 }
+                Console.Error.WriteLine("jobrun: " + ImageName(windowed[0]) + " (pid " + windowed[0] + ") has a window open; it and what it started keep running, the rest ended");
                 return true;
             }
         }
 
-        /// <summary>
-        /// Ends the job: the marker goes, a program with a visible window is waited for first (PTYHOST_WINDOW_WAIT_MINUTES,
-        /// default 60, 0 = no wait; then it is left running and the rest ends), the rest ends when the handle closes.
-        /// </summary>
+        /// <summary>Ends the job at once: windows and their process trees are spared, everything else ends (see SpareWindows).</summary>
         public void Close()
         {
             if (handle == IntPtr.Zero)
             {
                 return;
             }
-            List<int> members = Members();
-            foreach (int pid in members)
+            foreach (int pid in Members())
             {
                 string image = ImageName(pid);
                 if (SharedServers.Contains(image))
@@ -540,28 +631,7 @@ static class JobRun
                     Console.Error.WriteLine("jobrun: ended " + image + " (pid " + pid + ") with the session; shared servers are started outside it (sbx-db, or at boot)");
                 }
             }
-            int minutes = DefaultWindowWaitMinutes;
-            int parsed;
-            if (int.TryParse(Environment.GetEnvironmentVariable("PTYHOST_WINDOW_WAIT_MINUTES"), out parsed) && parsed >= 0)
-            {
-                minutes = parsed;
-            }
-            List<int> windowed = minutes > 0 ? WindowOwners(members) : new List<int>();
-            if (windowed.Count > 0)
-            {
-                Console.Error.WriteLine("jobrun: waiting for " + ImageName(windowed[0]) + " (pid " + windowed[0] + ") to close before ending the rest (up to " + minutes + " min)");
-                DateTime end = DateTime.UtcNow.AddMinutes(minutes);
-                while (windowed.Count > 0 && DateTime.UtcNow < end)
-                {
-                    System.Threading.Thread.Sleep(WindowPollMs);
-                    windowed = WindowOwners(Members());
-                }
-                if (windowed.Count > 0)
-                {
-                    Console.Error.WriteLine("jobrun: " + ImageName(windowed[0]) + " is still open; it keeps running, the rest ended");
-                    SpareWindows();
-                }
-            }
+            SpareWindows();
             DeleteMarker();
             NativeMethods.CloseHandle(handle);
             handle = IntPtr.Zero;
@@ -780,6 +850,11 @@ static class JobRun
         string first = TakeToken(args, out rest);
         bool viaBatch = !File.Exists(target) || File.Exists(target + ".new") ||
             (updateWord.Length > 0 && string.Equals(first, updateWord, StringComparison.OrdinalIgnoreCase));
+        // Ctrl+C and Ctrl+Break reach the child (it shares the console), never this program: it waits for the child and
+        // ends with it, so the shell's prompt never comes back while cmd or the agent still runs. Handlers are not
+        // inherited; what the child does with the key is its own.
+        ctrlHandler = OnConsoleEvent;
+        NativeMethods.SetConsoleCtrlHandler(ctrlHandler, true);
         try
         {
             if (viaBatch)

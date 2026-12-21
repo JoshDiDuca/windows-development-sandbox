@@ -1346,9 +1346,9 @@ sealed class ProcessTree
             }
             int count = 0;
             // A program with a visible window (an editor opened for the owner) is left to the session job's wait.
-            List<int> windowed = root == 0 || Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") == "0"
-                ? new List<int>()
-                : SessionJob.WindowOwners(new List<int>(known.Keys));
+            HashSet<int> windowed = root == 0 || Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") == "0"
+                ? new HashSet<int>()
+                : WithDescendants(SessionJob.WindowOwners(new List<int>(known.Keys)));
             foreach (KeyValuePair<int, long> p in known)
             {
                 if (p.Key != root && !windowed.Contains(p.Key) && StartTime(p.Key) == p.Value && Terminate(p.Key))
@@ -1385,6 +1385,53 @@ sealed class ProcessTree
             NativeMethods.CloseHandle(snapshot);
         }
         return all;
+    }
+
+    /// <summary>
+    /// The owners and everything they started that still runs, however deep (one process snapshot). A child counts only
+    /// when it started after its parent, so a reused process id is never taken for one.
+    /// </summary>
+    public static HashSet<int> WithDescendants(ICollection<int> owners)
+    {
+        HashSet<int> all = new HashSet<int>(owners);
+        if (all.Count == 0)
+        {
+            return all;
+        }
+        List<ProcessEntry> snapshot = Snapshot();
+        Dictionary<int, long> started = new Dictionary<int, long>();
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (ProcessEntry entry in snapshot)
+            {
+                int pid = (int)entry.ProcessId;
+                int parent = (int)entry.ParentProcessId;
+                if (all.Contains(pid) || !all.Contains(parent))
+                {
+                    continue;
+                }
+                long childStart = StartOf(started, pid);
+                if (childStart != 0 && childStart >= StartOf(started, parent))
+                {
+                    all.Add(pid);
+                    grew = true;
+                }
+            }
+        }
+        return all;
+    }
+
+    private static long StartOf(Dictionary<int, long> cache, int pid)
+    {
+        long value;
+        if (!cache.TryGetValue(pid, out value))
+        {
+            value = StartTime(pid);
+            cache[pid] = value;
+        }
+        return value;
     }
 
     /// <summary>When the process started (FILETIME), or 0 when it is gone or cannot be read.</summary>
@@ -1809,8 +1856,6 @@ sealed class SessionJob
     private const uint GwOwner = 4;
     private const uint ProcessQueryLimited = 0x1000;
     private const uint ProcessTerminate = 0x0001;
-    private const int WindowPollMs = 2000;
-    private const int DefaultWindowWaitMinutes = 60;
     private const int MaxJobProcesses = 4096;
     private const int ErrorAlreadyExists = 183;
     /// <summary>Counts the runs of this ptyhost: every run gets a job name of its own (a name can be reused while the old job lingers).</summary>
@@ -2065,10 +2110,10 @@ sealed class SessionJob
     }
 
     /// <summary>
-    /// Ends the job: the marker goes, then the handle closes and the kernel ends what is left. A process that owns a
-    /// visible window (an editor the agent opened for the owner) is waited for first, on a thread that keeps ptyhost
-    /// alive, for PTYHOST_WINDOW_WAIT_MINUTES (default 60, 0 = no wait); after that the window's program is left
-    /// running and only the rest ends, so an unsaved editor is never killed. False when already closed.
+    /// Ends the job at once: the marker goes, then everything in it ends (the kernel ends what is left when the handle
+    /// closes). A program that owns a visible window (an editor the agent opened for the owner) is spared with its whole
+    /// process tree (VS Code's renderer, extension host and language servers hold the unsaved work); nothing waits for
+    /// it. False when already closed.
     /// </summary>
     public bool Close()
     {
@@ -2089,57 +2134,31 @@ sealed class SessionJob
                     Notice("session job: ended " + image + " (pid " + pid + ") with the session; shared servers are started outside it (sbx-db, or at boot)");
                 }
             }
-            int minutes = DefaultWindowWaitMinutes;
-            int parsed;
-            if (int.TryParse(Environment.GetEnvironmentVariable("PTYHOST_WINDOW_WAIT_MINUTES"), out parsed) && parsed >= 0)
+            List<int> windowed = WindowOwners(members);
+            DeleteMarker();
+            if (windowed.Count > 0)
             {
-                minutes = parsed;
-            }
-            List<int> windowed = minutes > 0 ? WindowOwners(members) : new List<int>();
-            if (windowed.Count == 0)
-            {
-                DeleteMarker();
-                NativeMethods.CloseHandle(job);
-                return true;
-            }
-            Notice("session job: waiting for " + ImageName(windowed[0]) + " (pid " + windowed[0] + ") to close before ending the rest (up to " + minutes + " min)");
-            Thread waiter = new Thread(delegate() { WaitForWindows(job, minutes); });
-            waiter.IsBackground = false;
-            waiter.Start();
-            return true;
-        }
-    }
-
-    private void WaitForWindows(IntPtr job, int minutes)
-    {
-        DateTime end = DateTime.UtcNow.AddMinutes(minutes);
-        List<int> windowed = WindowOwners(Members(job));
-        while (windowed.Count > 0 && DateTime.UtcNow < end)
-        {
-            Thread.Sleep(WindowPollMs);
-            windowed = WindowOwners(Members(job));
-        }
-        if (windowed.Count > 0)
-        {
-            // Out of patience: end the rest, never the window's program (it may hold unsaved work).
-            Notice("session job: " + ImageName(windowed[0]) + " is still open after " + minutes + " min; it keeps running, the rest of the session ended");
-            Native.JobExtendedLimit info = new Native.JobExtendedLimit();
-            NativeMethods.SetInformationJobObject(job, ExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(Native.JobExtendedLimit)));
-            foreach (int pid in Members(job))
-            {
-                if (!windowed.Contains(pid))
+                Notice("session job: " + ImageName(windowed[0]) + " (pid " + windowed[0] + ") has a window open; it and what it started keep running, the rest of the session ended");
+                // No kill-on-close any more: end every member outside the window trees now, then let the handle go.
+                Native.JobExtendedLimit info = new Native.JobExtendedLimit();
+                NativeMethods.SetInformationJobObject(job, ExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(Native.JobExtendedLimit)));
+                HashSet<int> spared = ProcessTree.WithDescendants(windowed);
+                foreach (int pid in members)
                 {
-                    IntPtr process = NativeMethods.OpenProcess(ProcessTerminate, false, pid);
-                    if (process != IntPtr.Zero)
+                    if (!spared.Contains(pid))
                     {
-                        NativeMethods.TerminateProcess(process, 1);
-                        NativeMethods.CloseHandle(process);
+                        IntPtr process = NativeMethods.OpenProcess(ProcessTerminate, false, pid);
+                        if (process != IntPtr.Zero)
+                        {
+                            NativeMethods.TerminateProcess(process, 1);
+                            NativeMethods.CloseHandle(process);
+                        }
                     }
                 }
             }
+            NativeMethods.CloseHandle(job);
+            return true;
         }
-        DeleteMarker();
-        NativeMethods.CloseHandle(job);
     }
 }
 

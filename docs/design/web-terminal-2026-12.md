@@ -249,3 +249,75 @@ Then the lead compares the before/after videos and numbers and signs off, or sen
 ## Owner report 2026-12-21: chat repeats when scrolling up
 
 In the web terminal, scrolling up shows the chat repeated. Suspects: (1) the history replay is written into an xterm that already holds it (page revisit, reconnect, or `ready` before replay), so the scrollback gets a second copy; (2) Claude Code redraws (a clear plus a full repaint, or a resize repaint) land in the scrollback because the server-side buffer keeps every frame; (3) both the ptyhost replay and the bridge outbox resend the same bytes after a reconnect. Acceptance: after 10 reconnects, 5 page revisits and 5 resizes during a long Claude session, the scrollback holds each line of the chat exactly once (compare it against a local Windows Terminal capture of the same session).
+
+### Findings (after-review/chat-real, chat-real2, real Claude Code)
+- Reconnects and revisits with no resize in between: exact (suspects 1 and 3 are fixed by 3.1 and 3.3).
+- **Live, after resizes:** the last 1-3 messages that were on screen gain 2-6 extra copies (`26x5`, `27x8`). Claude
+  Code redraws its live region after every resize; what was on screen at the old width scrolls into the scrollback.
+  The same stream fed into any xterm gives the same result, so this is the program's own behaviour. It is not the
+  bug below, and 3.10 does not change it (see the 3.10 acceptance).
+- **Reconnect or reload after resizes: every message x4-6 (the owner's bug).** ptyhost's replay is one raw stream
+  written at several widths; replayed into one xterm at one width, every cursor-up/erase redraw that assumed another
+  width misses its lines, and each redraw leaves a copy.
+
+## 3.10 Replay at the widths it was written at (fix for the owner's "chat repeats")
+
+Chosen design: **size markers in ptyhost's replay; the browser replays each segment at its own size and lets xterm
+reflow**. The browser's xterm then ends in the same state as a terminal that lived through the session and its
+resizes, so a reload equals what the live page showed.
+
+Rejected: a headless xterm per session in the web server (`@xterm/headless` + `addon-serialize`). Its costs:
+- 7-14 MB of PC memory per session (10 000 lines x 120 cols x 12 bytes per cell);
+- a second parse of all output on the PC;
+- a new one-upstream fan-out design in the bridge;
+- it still gets the history from before the web server first attached as the mixed-width replay, so the bug stays
+  for any session older than the page.
+
+Byte-offset resume is not needed: reconnects and revisits are already exact, with the terminal kept (3.3) and the
+scrollback reset (3.1).
+
+1. **`sandbox/csharp/PtyHost.cs`, `ClientHub`** (C# 5):
+   - Keep `List<SizeMark> marks` (a struct: `long Offset; short Cols; short Rows`) beside `replay`, guarded by
+     `replayGate`.
+   - In `Record`:
+     - when a clear empties the replay, set `marks` to one entry `(0, cols, rows)` (the current size);
+     - when the cap trims the replay at `from + 1`, keep the last mark at or before the cut as `(0, its cols, its
+       rows)`, drop the marks before it, and subtract the cut from the later offsets.
+   - In `Apply`, when the size really changes: take `replayGate` and append `(replay.Length, width, height)` (replace
+     the last mark when its offset equals `replay.Length`), then call `console.Resize`. Taking the lock first means
+     output produced after the resize lands after the mark.
+   - Cap at 1024 marks; past that, drop the oldest one (that history replays at the wrong width: graceful).
+   - Passthrough (conpty.dll) only, since Windows' ConPTY has no replay. Nothing per byte; one list entry per resize.
+2. **Protocol:**
+   - New host -> client frame `23 SIZE [cols:2][rows:2]`, sent only inside `Admit`'s replay. Instead of fixed 64 KiB
+     chunks, split the replay at the mark offsets: `SIZE(first mark)`, then OUTPUT chunks up to the next mark,
+     `SIZE`, and so on, then `REPLAYED`. Live output gets no SIZE frames.
+   - `FrameType.Size = 23` in `src/shared/pty/protocol.ts`, and the frame in the header comment.
+   - The CLI viewer (`shared/pty/terminal.ts`) ignores frame 23. Checked: it is an if/else chain with no default
+     action.
+3. **`src/host/web/bridge.ts`:** turn `FrameType.Size` into the text message `{"t":"size","cols":c,"rows":r}`,
+   validated: integers within `MIN_COLS..MAX_COLS` and `MIN_ROWS..MAX_ROWS`, else drop the frame (the guest is
+   hostile). Flush the output before it, as for the other status messages. Add `{ t: 'size'; cols; rows }` to
+   `ServerMessage`. An old page ignores it, which behaves like today.
+4. **Browser (`web/src/terminal/live-terminals.ts`, `connection.ts`, `messages.ts`), during a resync only:**
+   - On `size`, flush the queued output (`term.write` of the batch), then `term.resize(cols, rows)`.
+   - Suppress `onResize -> connection.resize` and the fit observer while resyncing: nothing reaches the server.
+   - On `replayed`, after `?2026l` is queued, refit to the page's own size: one `fit`, and this one sends a resize
+     only if it differs from the size last sent by this terminal.
+   - All of this stays inside synchronized output, so nothing is drawn between segments (verify that xterm 6 defers
+     rendering across `resize` while `?2026h` is on; if it does not, hide the screen element for the resync and say
+     so).
+   - A `size` outside a resync is ignored.
+5. **Tests (tricky logic only):**
+   - ptyhost: marks survive a clear and a cap trim (the first segment's size is the size in force at the cut), and a
+     late viewer gets `SIZE, OUTPUT.., SIZE, OUTPUT.., REPLAYED` with the bytes concatenating to the replay (extend
+     the late-viewer test in `live-terminal`).
+   - bridge: a SIZE frame out of range is dropped.
+   - web: the resync applies sizes in order and sends no resize to the server.
+6. **Acceptance:**
+   - Re-run the real-Claude chat script (after-review/chat-real2): after 5 resizes, then 3 reconnects and a reload,
+     every marker count equals the live count before the reconnect (the `26x5`/`27x8` program duplicates may remain;
+     nothing else repeats; today it goes from `30x2` to `1x4 .. 6x6`).
+   - Re-run the performance rows of section 4: ptyhost CPU and relay CPU not above the after-review numbers
+     (78-94 ms, 31 ms).
+   - Run one with an old ptyhost (no SIZE frames): behaves as today.

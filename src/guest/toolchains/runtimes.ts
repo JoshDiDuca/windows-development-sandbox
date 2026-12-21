@@ -1,8 +1,11 @@
 // Bun, uv and Deno: single-binary tools from GitHub releases (claude-mem needs Bun and uv).
+import fs from 'node:fs';
 import path from 'node:path';
 import { dryRun, localDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
-import { log } from '../runtime/log.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
+import { log, warn } from '../runtime/log.js';
+import { errMsg } from '../../core/util/errors.js';
 import { arch, tool, versionOfAsync, type ToolEnv } from './tool-env.js';
 import { installFromGithub } from './install.js';
 
@@ -63,6 +66,26 @@ export async function setupBun(env: ToolEnv): Promise<void> {
   const temp = path.join(localDir, 'bun-tmp');
   if (!dryRun) [cache, temp].forEach((dir) => mkdirp(dir));
   Object.assign(env.vars, { BUN_INSTALL: tool('bun'), BUN_INSTALL_CACHE_DIR: cache, BUN_TMPDIR: temp });
+  await bunShim(env);
+}
+
+/**
+ * tools\shims\bun\bun.exe and bunx.exe in front of the real Bun (sandbox/csharp/BunShim.cs): Bun cannot write its
+ * lockfile into a mapped folder, so the shim resolves it on the sandbox's disk and copies it back (AGENT_BUN_SHIM=0
+ * turns it off).
+ */
+async function bunShim(env: ToolEnv): Promise<void> {
+  const real = tool('bun', 'bin', 'bun.exe');
+  if (dryRun || !exists(real)) return;
+  try {
+    const dir = mkdirp(tool('shims', 'bun'));
+    const compiled = await ensureCompiledAsync('bunshim');
+    for (const name of ['bun.exe', 'bunx.exe']) fs.copyFileSync(compiled, path.join(dir, name));
+    env.prepend.unshift(dir);
+    env.vars.AGENT_REAL_BUN = real;
+  } catch (e) {
+    warn('bun shim not installed: bun cannot save bun.lock in mapped folders (' + errMsg(e) + ')');
+  }
 }
 
 export async function setupDeno(env: ToolEnv): Promise<void> {

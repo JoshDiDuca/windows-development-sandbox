@@ -122,7 +122,7 @@ export function sandboxGuide(
     // Agent add-ons that change how the agent works (rtk, Headroom, MCP servers, ccusage).
     ...addons,
     '- Persistent installs: `npm i -g` (per nvm version), `pip`, `cargo install`, `dotnet tool -g`, `uv tool`, `bun add -g`. Real installers must re-run each boot via a hook (ask the user).',
-    '- Mapped folders (workspace, C:\\AgentData) allow NO symlinks or junctions: pnpm runs hoisted (set), npm workspaces / `file:` deps and deno node_modules dirs fail there (use a folder on C:\\ outside them), bun cannot save its lockfile there (`bun install --no-save`).',
+    "- Mapped folders (workspace, C:\\AgentData) allow NO symlinks or junctions: pnpm runs hoisted (set), npm workspaces / `file:` deps and deno node_modules dirs fail there (use a folder on C:\\ outside them). `bun install/add/remove/update` write bun.lock through the sandbox's bun shim (resolved on C:\\, copied back); with a `file:`/`link:` dependency outside the project it runs `--no-save` instead (AGENT_BUN_SHIM=0 turns the shim off). Bun workspace member links need symlinks and fail there.",
     '- Network: ' +
       (lan === 'offline'
         ? 'OFF'

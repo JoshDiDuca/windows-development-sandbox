@@ -74,6 +74,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/AppActivation.cs',
   'sandbox/csharp/BindMount.cs',
   'sandbox/csharp/BuildDisk.cs',
+  'sandbox/csharp/BunShim.cs',
   'sandbox/csharp/CargoShim.cs',
   'sandbox/csharp/ClipboardBridge.cs',
   'sandbox/csharp/ClipboardEvents.cs',

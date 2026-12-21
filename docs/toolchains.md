@@ -181,9 +181,14 @@ settings (`rc` for pnpm 7 to 10, `config.yaml` for 11): copies instead of hard l
 on the sandbox disk, because pnpm 11 fails with a SQLite disk I/O error when its store is on a mapped folder. yarn
 berry's download cache is `C:\AgentData\tools\yarn-berry` (kept between sandboxes), Bun's cache is on local disk and
 Gradle's file watching is off. npm workspaces with `file:` links and Deno's `node_modules` mode still fail there: use a
-folder on `C:\` outside them. Bun cannot save its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`): use
-`bun install --no-save`, or create `bun.lock` in a folder on `C:\` and copy it in (an unchanged lockfile is not
-rewritten, so `bun install` and `--frozen-lockfile` work with it; `bun add` still fails).
+folder on `C:\` outside them. Bun cannot write its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`), so
+`bun` in front of it is a small shim (`tools\shims\bun`): `bun install`, `add`, `remove` and `update` resolve the
+lockfile with `--lockfile-only` in a copy of the project's manifests under `C:\nvm\bun-mirror` (package.json, `bun.lock`,
+`bunfig.toml`, `.npmrc`, `patches\` and the package.json of every workspace member, found up to 3 levels deep), copy
+the lockfile and changed package.json files back, then run `bun install --frozen-lockfile` in place. A `file:`,
+`link:` or relative dependency that is not a workspace member cannot be resolved there: the shim then runs the command
+with `--no-save` and says the lockfile was not updated. `AGENT_BUN_SHIM=0` turns the shim off. Workspace member links
+need symlinks, so a Bun workspace's `node_modules` still fails to link on the share (the lockfile is written).
 
 ### PATH
 

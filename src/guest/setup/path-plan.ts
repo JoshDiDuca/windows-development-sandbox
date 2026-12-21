@@ -166,9 +166,17 @@ export function installedToolPaths(
   toolsDir: string,
   fsApi: ToolsFs,
   skip: ReadonlySet<'python' | 'rust'> = new Set(),
-): { readonly append: string[]; readonly vars: Record<string, string>; readonly summary: string[] } {
+  /** The environment the user's own settings are read from (injected so the function stays pure). */
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): {
+  readonly append: string[];
+  readonly prepend: string[];
+  readonly vars: Record<string, string>;
+  readonly summary: string[];
+} {
   const join = (...parts: string[]): string => path.win32.join(toolsDir, ...parts);
   const append: string[] = [];
+  const prepend: string[] = [];
   const vars: Record<string, string> = {};
   const summary: string[] = [];
   if (!skip.has('python')) {
@@ -182,6 +190,7 @@ export function installedToolPaths(
       const dir = join('python', 'python-' + newest);
       append.push(dir, join('python', 'python-' + newest, 'Scripts'));
       if (fsApi.exists(join('shims', 'py.cmd'))) append.push(join('shims'));
+      vars.PIP_CACHE_DIR = join('pip-cache');
       summary.push('python: ' + newest + ' (already installed here, on PATH for every project)');
     }
   }
@@ -189,7 +198,23 @@ export function installedToolPaths(
     append.push(join('rust', 'cargo', 'bin'));
     vars.RUSTUP_HOME = join('rust', 'rustup');
     vars.CARGO_HOME = join('rust', 'cargo');
-    summary.push('rust: rustup (already installed here, on PATH for every project)');
+    // The rust step is not running, so its setup (made by an earlier boot) is wired here: lld as the msvc linker
+    // (link.exe writes zero-filled files on mapped folders, os error 1392) and the cargo shim (local targets).
+    const lld = join('shims', 'lld-link.exe');
+    const linkerVar = 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER';
+    const hasLld = fsApi.exists(lld) && !env[linkerVar];
+    if (hasLld) vars[linkerVar] = lld;
+    const realCargo = join('rust', 'cargo', 'bin', 'cargo.exe');
+    const shimDir = join('shims', 'cargo');
+    const hasShim = fsApi.exists(realCargo) && fsApi.exists(join('shims', 'cargo', 'cargo.exe'));
+    if (hasShim) {
+      prepend.push(shimDir);
+      vars.AGENT_REAL_CARGO = realCargo;
+    }
+    summary.push(
+      'rust: rustup (already installed here' +
+        (hasLld || hasShim ? '; lld linking and local targets as in a rust project)' : ', on PATH for every project)'),
+    );
   }
-  return { append, vars, summary };
+  return { append, prepend, vars, summary };
 }

@@ -1,6 +1,7 @@
 // Agent commands in every terminal, SQLite folders of agents, and the PATH rules (planner, rebuild, shell start-up).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DEFAULTS, mergeConfig, validateConfig } from '../core/config/index.js';
 import { isWin } from '../core/util/index.js';
@@ -36,6 +37,7 @@ import {
   sessionPath,
   splitPath,
 } from '../guest/setup/path-plan.js';
+import { disableStrayWrappers, findStrayWrappers } from '../guest/toolchains/stray-wrappers.js';
 import { ensureClaudeKeybindings, withUnboundChords } from '../guest/setup/claude-keybindings.js';
 import { withClipboardKeys, withCopyOnSelect, withReloadEnvironment } from '../host/tools/index.js';
 import { HarnessSchema } from '../core/schema/index.js';
@@ -44,7 +46,7 @@ import type { Suite } from './support/suite.js';
 export const agentPathsSuite: Suite = {
   name: 'agent-paths',
   title: 'agent commands, agent SQLite folders and PATH rules',
-  run: (t) => {
+  run: async (t) => {
     t.section('agent commands');
     const tools = 'C:\\AgentData\\tools';
     const shims = agentShims(tools, DEFAULTS.harnesses);
@@ -352,7 +354,7 @@ export const agentPathsSuite: Suite = {
     );
     t.equal(
       both.vars,
-      { RUSTUP_HOME: 'C:\\T\\rust\\rustup', CARGO_HOME: 'C:\\T\\rust\\cargo' },
+      { PIP_CACHE_DIR: 'C:\\T\\pip-cache', RUSTUP_HOME: 'C:\\T\\rust\\rustup', CARGO_HOME: 'C:\\T\\rust\\cargo' },
       "rust's own tools find their homes",
     );
     t.check(both.summary.length === 2, 'the guide can say what is there');
@@ -365,6 +367,70 @@ export const agentPathsSuite: Suite = {
       installedToolPaths('C:\\Empty', { exists: () => false, list: () => [] }).append,
       [],
       'nothing installed: nothing added',
+    );
+
+    const rustTree = new Set([
+      'c:\\t\\rust\\cargo\\bin\\rustup.exe',
+      'c:\\t\\rust\\cargo\\bin\\cargo.exe',
+      'c:\\t\\shims\\lld-link.exe',
+      'c:\\t\\shims\\cargo\\cargo.exe',
+    ]);
+    const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
+    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
+    t.check(
+      wired.vars.AGENT_REAL_CARGO === 'C:\\T\\rust\\cargo\\bin\\cargo.exe' &&
+        wired.vars.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER === 'C:\\T\\shims\\lld-link.exe',
+      'persisted rust gets lld and the real cargo path',
+    );
+    rustTree.delete('c:\\t\\shims\\lld-link.exe');
+    rustTree.delete('c:\\t\\shims\\cargo\\cargo.exe');
+    const bare = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    t.check(!bare.prepend.length && !bare.vars.AGENT_REAL_CARGO, 'without the shim files nothing is wired');
+    t.equal(
+      findStrayWrappers('C:\\bin', () => [
+        'cargo.cmd',
+        'Python.exe',
+        'pnpm.cmd',
+        'yarn',
+        'npm.cmd',
+        'pip3.cmd',
+        'x.exe',
+      ]),
+      ['Python.exe', 'cargo.cmd', 'npm.cmd', 'pip3.cmd'],
+      'hand-made cargo/python/npm wrappers are found, the sandbox’s own pnpm/yarn are not',
+    );
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stray-bin-'));
+    try {
+      for (const f of ['cargo', 'cargo.cmd', 'cargo.cmd.disabled', 'node.exe', 'pnpm.cmd'])
+        fs.writeFileSync(path.join(binDir, f), f);
+      const report = await disableStrayWrappers(binDir, findStrayWrappers(binDir));
+      t.equal(
+        report.lines.map((l) => l.replace(/ \(rename it back to undo\)$/, '')),
+        [
+          'Renamed tools\\bin\\cargo to cargo.disabled: it sent Rust builds to the share',
+          'Renamed tools\\bin\\cargo.cmd to cargo.cmd.disabled-2: it sent Rust builds to the share',
+          "tools\\bin\\node.exe shadows the sandbox's own tool (it shadowed the sandbox's own node); it is a program, so it was left as it is",
+        ],
+        'text wrappers are renamed, a program is only reported',
+      );
+      t.check(
+        fs.readFileSync(path.join(binDir, 'cargo.cmd.disabled'), 'utf8') === 'cargo.cmd.disabled' &&
+          fs.existsSync(path.join(binDir, 'node.exe')) &&
+          fs.existsSync(path.join(binDir, 'pnpm.cmd')) &&
+          !fs.existsSync(path.join(binDir, 'cargo.cmd')) &&
+          !report.warnings.length,
+        'an existing .disabled is never overwritten; node.exe and the sandbox’s own pnpm.cmd stay',
+      );
+    } finally {
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+    rustTree.add('c:\\t\\shims\\lld-link.exe');
+    t.check(
+      installedToolPaths('C:\\T', rustFs, new Set(['python']), {
+        CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: 'D:\\mine\\link.exe',
+      }).vars.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER === undefined,
+      'a linker the user already set wins',
     );
 
     t.section('Windows Terminal reloads the environment');

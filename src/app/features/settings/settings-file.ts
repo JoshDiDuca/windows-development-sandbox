@@ -6,7 +6,7 @@ import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import _ from 'lodash';
 import { updateTextFile } from '../../../core/util/index.js';
-import { DEFAULTS, loadConfig, mergeConfig, userConfigPath } from '../../../core/config/index.js';
+import { DEFAULTS, loadConfig, mergeConfig, userConfigPath, withoutUnknownKeys } from '../../../core/config/index.js';
 import { LOCAL_CONFIG_NAME } from '../../../core/local-config/index.js';
 import { ConfigSchema, describeIssues, LocalOverridesSchema } from '../../../core/schema/index.js';
 import type { Config } from '../../../core/types.js';
@@ -36,10 +36,15 @@ export function editConfigText(
       ? []
       : modify(text || '{}', key, value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' } });
   const next = applyEdits(text || '{}', edits);
+  // Settings a newer version wrote (keys this version does not know) are left in the file and do not stop a change to
+  // another setting; a key typed here that does not exist still does.
+  const merged = mergeConfig(DEFAULTS, parse(next) ?? {});
+  const stripped = target === 'project' ? null : withoutUnknownKeys(merged);
+  const typedHere = stripped?.ignored.some((k) => k === key.join('.') || k.startsWith(key.join('.') + '.')) ?? false;
   const parsed =
     target === 'project'
       ? LocalOverridesSchema.safeParse(parse(next) ?? {})
-      : ConfigSchema.safeParse(mergeConfig(DEFAULTS, parse(next) ?? {}));
+      : ConfigSchema.safeParse(stripped && !typedHere ? stripped.config : merged);
   return parsed.success
     ? { text: next.endsWith('\n') ? next : next + '\n' }
     : { problems: describeIssues(parsed.error) };

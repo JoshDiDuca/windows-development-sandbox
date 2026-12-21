@@ -17,6 +17,7 @@ import { versionText } from './version.js';
 import { HANDLERS } from './commands/index.js';
 import { definitionHandler, operationHandler } from './operations/index.js';
 import { runUpdate } from '../app/features/updates/index.js';
+import type { Context } from './commands/context.js';
 
 const entry = path.join(PACKAGE_ROOT, 'dist', 'bin', 'sandbox.js');
 
@@ -127,6 +128,7 @@ export async function main(rawArgv: string[], preset: Preset = {}): Promise<numb
     );
   const ctx = commands.createContext(PACKAGE_ROOT, entry, options);
   validateOptions(ctx);
+  noteIgnoredSettings(ctx, options.command);
   if (options.command === 'launch') hiddenInstallNotice(ctx.storageRoot);
   await commands.migrateBeforeCommand(ctx, options.command);
   commands.updatesBeforeCommand(entry, options.command);
@@ -134,6 +136,23 @@ export async function main(rawArgv: string[], preset: Preset = {}): Promise<numb
   // Only what parsed and validated is offered again by the menu, without the --config (it is the same every time).
   keepInHistory(typed, options.passthrough);
   return (await handler(ctx)) ?? 0;
+}
+
+/** Commands that run in the background: nobody reads what they print. */
+const SILENT_COMMANDS = new Set(['_web', '_watch']);
+
+/**
+ * A settings file written by a newer version can hold settings this one does not know. They are ignored and kept in the
+ * file; say so once per command, on stderr (stdout may be JSON).
+ */
+function noteIgnoredSettings(ctx: Context, command: string): void {
+  const ignored = ctx.loaded.ignoredKeys ?? [];
+  if (!ignored.length || SILENT_COMMANDS.has(command)) return;
+  console.error(
+    c.dim(
+      'config.json has settings this version does not know (' + ignored.join(', ') + '); they are kept and ignored.',
+    ),
+  );
 }
 
 /** Remembers a typed command for the menu, minus whatever must never be kept (see historyArgv). */

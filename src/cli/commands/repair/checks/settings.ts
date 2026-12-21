@@ -56,6 +56,17 @@ export const SETTINGS_CHECKS: Check[] = [
     name: 'Settings file',
     run: (env: RepairEnv): Finding => {
       const error = env.configError;
+      const ignored = env.ctx.loaded.ignoredKeys ?? [];
+      if (!error && ignored.length)
+        return {
+          status: 'warn',
+          detail:
+            (env.ctx.loaded.configPath ?? 'The settings') +
+            ' has settings this version does not know: ' +
+            ignored.join(', ') +
+            '.',
+          means: 'They are kept in the file and ignored; the version that wrote them uses them.',
+        };
       if (!error)
         return ok(
           env.ctx.loaded.configPath

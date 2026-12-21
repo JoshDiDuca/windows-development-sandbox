@@ -168,7 +168,7 @@ function stubPackage(t: Harness, root: string, version: string, withScript?: str
       "if (a[0] === 'config' && a[1] === 'path') {",
       "  const f = path.join(process.env.WDS_STUB_USER || '', 'config.json');",
       refuses
-        ? "  if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes('attribution')) { console.error('config.json is not valid:\\n  - git: Unrecognized key: \"attribution\"'); process.exit(1); }"
+        ? "  if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes('attribution')) { console.error('config.json is not valid:\\n  - git.attribution is not allowed here'); process.exit(1); }"
         : '',
       '  process.exit(0);',
       '}',

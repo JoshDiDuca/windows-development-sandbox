@@ -8,6 +8,8 @@ import type { Config } from '../core/types.js';
 import type { AppContext } from '../app/context.js';
 import { fakeIO } from '../app/kernel/index.js';
 import { runDefinition } from '../app/registry.js';
+import { editConfigText } from '../app/features/settings/index.js';
+import { LocalOverridesSchema } from '../core/schema/index.js';
 import { readJsonc } from '../core/util/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -46,6 +48,44 @@ export const configSuite: Suite = {
       badClipboard.includes('x.json is not valid') && badClipboard.includes('sandbox.clipboard'),
       'a clipboard value that is not a mode is refused with a readable message',
       badClipboard,
+    );
+
+    t.section('settings a newer version wrote');
+    const newerFile = t.writeJson(t.at('newer.json'), {
+      sandbox: { headless: true, fromTheFuture: 1 },
+      tomorrow: { x: 2 },
+    });
+    const newer = loadConfig(newerFile);
+    t.equal(
+      [newer.config.sandbox.headless, [...(newer.ignoredKeys ?? [])].sort()],
+      [true, ['sandbox.fromTheFuture', 'tomorrow']],
+      'a settings file with keys this version does not know loads, and lists them',
+    );
+    t.check(
+      JSON.parse(fs.readFileSync(newerFile, 'utf8')).tomorrow.x === 2,
+      'the file is never rewritten to drop them',
+    );
+    const mixed = await t.thrownMessage(() =>
+      loadConfig(t.writeJson(t.at('mixed.json'), { sandbox: { memoryMb: 'lots', fromTheFuture: 1 } })),
+    );
+    t.check(
+      mixed.includes('sandbox.memoryMb') && mixed.includes('fromTheFuture'),
+      'an unknown key together with a real mistake still fails, and names both',
+      mixed,
+    );
+    const edited = editConfigText('{"tomorrow": {"x": 2}}', ['sandbox', 'headless'], true);
+    t.check(
+      'text' in edited && edited.text.includes('"tomorrow"') && edited.text.includes('"headless": true'),
+      "config set works with a newer version's key in the file, and keeps it",
+      JSON.stringify(edited),
+    );
+    t.check(
+      'problems' in editConfigText('{}', ['sandbox', 'nonsense'], 1),
+      'a key typed in config set that does not exist is still refused',
+    );
+    t.check(
+      !LocalOverridesSchema.safeParse({ tomorrow: 1 }).success,
+      'a project file (.sandbox-config.json) stays strict: it is untrusted and may only tighten',
     );
 
     t.section('a user config file');

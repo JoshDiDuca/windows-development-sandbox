@@ -95,14 +95,19 @@ export interface ProbeResult {
   readonly lines: string[];
 }
 
-/** The keys named in a version's own "is not valid" output. Pure. */
+/**
+ * The keys named in a version's own "is not valid" output. Versions up to 1.38 say `  - git.attribution is not allowed
+ * here` (several are joined with "; "); the plain zod text is `  - git: Unrecognized key: "attribution"`. Pure.
+ */
 export function refusedKeys(text: string): string[] {
   const keys: string[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const match = /^\s+-\s+([^:]*):\s+Unrecognized keys?:\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const where = match[1].trim();
-    for (const name of match[2].split(',').map((n) => n.trim().replace(/^"|"$/g, ''))) {
+    if (!line.startsWith('  - ')) continue;
+    for (const match of line.matchAll(/([^\s;]+) is not allowed here/g)) keys.push(match[1]);
+    const plain = /^\s+-\s+([^:]*):\s+Unrecognized keys?:\s+(.+)$/.exec(line);
+    if (!plain) continue;
+    const where = plain[1].trim();
+    for (const name of plain[2].split(',').map((n) => n.trim().replace(/^"|"$/g, ''))) {
       if (name) keys.push(where && where !== '(root)' ? where + '.' + name : name);
     }
   }

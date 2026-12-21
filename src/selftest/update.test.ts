@@ -435,7 +435,7 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
       "if (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }",
       "const f = path.join(process.env.AGENT_SANDBOX_HOME || '', 'config.json');",
       "if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes('attribution')) {",
-      '  console.error(\'config.json is not valid:\\n  - git: Unrecognized key: "attribution"\'); process.exit(1);',
+      "  console.error('config.json is not valid:\\n  - git.attribution is not allowed here'); process.exit(1);",
       '}',
       '',
     ].join('\n'),

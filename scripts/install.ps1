@@ -464,8 +464,12 @@ param(
     }
   }
   function Get-RefusedKeys($text) {
+    # Versions up to 1.38 say "  - git.attribution is not allowed here" (several joined with "; "); plain zod says
+    # '  - git: Unrecognized key: "attribution"'. Both are read.
     $keys = @()
     foreach ($line in ($text -split "`r?`n")) {
+      if ($line -notmatch '^  - ') { continue }
+      foreach ($found in [regex]::Matches($line, '([^\s;]+) is not allowed here')) { $keys += $found.Groups[1].Value }
       if ($line -match '^\s+-\s+([^:]*):\s+Unrecognized keys?:\s+(.+)$') {
         $where = $Matches[1].Trim(); $names = @(($Matches[2] -split ',') | ForEach-Object { $_.Trim().Trim('"') })
         foreach ($name in $names) { $keys += $(if ($where -and $where -ne '(root)') { "$where.$name" } else { $name }) }

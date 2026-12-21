@@ -52,6 +52,11 @@ export interface LoadedConfig {
    * Optional so callers that build a LoadedConfig by hand (no files) keep compiling.
    */
   layers?: { machine: string | null; user: string | null };
+  /**
+   * Settings in those files that this version does not know (a newer version wrote them): ignored, never removed from
+   * the file. Optional so callers that build a LoadedConfig by hand keep compiling.
+   */
+  ignoredKeys?: readonly string[];
 }
 
 export interface RunRequest {

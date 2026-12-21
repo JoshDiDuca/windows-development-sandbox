@@ -5,46 +5,20 @@
 
 const ESC = '\x1b';
 /**
- * A soft reset (it also ends synchronized output, so it comes first), synchronized output on (xterm draws nothing until it ends), then what a full reset does without ESC c: ESC c makes
- * the renderer clear its rows at once, which shows a blank frame. Soft reset, mouse / paste / focus modes off, normal
- * screen, scrollback and screen erased, cursor home.
+ * What a full reset does without ESC c (it makes the renderer clear its rows at once: a blank frame): soft reset (it
+ * also ends synchronized output, so it comes first), synchronized output on (xterm draws nothing until it ends), mouse,
+ * paste and focus modes off, the alternate screen left (only when it is on: leaving it clears the rows too), scrollback
+ * and screen erased, cursor home.
  */
-const RESET_SYNC =
-  ESC +
-  '[!p' +
-  ESC +
-  '[?2026h' +
-  ESC +
-  '[?1000l' +
-  ESC +
-  '[?1002l' +
-  ESC +
-  '[?1003l' +
-  ESC +
-  '[?1005l' +
-  ESC +
-  '[?1006l' +
-  ESC +
-  '[?1015l' +
-  ESC +
-  '[?1004l' +
-  ESC +
-  '[?2004l' +
-  ESC +
-  '[?9001l' +
-  ESC +
-  '[?1l' +
-  ESC +
-  '[?1049l' +
-  ESC +
-  '[3J' +
-  ESC +
-  '[2J' +
-  ESC +
-  '[H';
+function resetSequence(altScreen: boolean): string {
+  const off = ['1000', '1002', '1003', '1005', '1006', '1015', '1004', '2004', '9001', '1'];
+  let text = ESC + '[!p' + ESC + '[?2026h';
+  for (const mode of off) text += ESC + '[?' + mode + 'l';
+  if (altScreen) text += ESC + '[?1049l';
+  return text + ESC + '[3J' + ESC + '[2J' + ESC + '[H';
+}
 const SYNC_END = ESC + '[?2026l';
 const encoder = new TextEncoder();
-const RESET_SYNC_BYTES = encoder.encode(RESET_SYNC);
 const SYNC_END_BYTES = encoder.encode(SYNC_END);
 
 /** No replay output for this long after a chunk ends the resync (an old ptyhost sends no end-of-replay marker). */
@@ -55,11 +29,13 @@ export const RESYNC_MAX_MS = 800;
 export class Resync {
   private resyncing = false;
   private started = false;
+  private reset: Uint8Array = new Uint8Array(0);
   private beganAt = 0;
   private lastAt = 0;
 
   /** The connection is ready: what arrives next is the replay. */
-  begin(now: number): void {
+  begin(now: number, altScreen = false): void {
+    this.reset = encoder.encode(resetSequence(altScreen));
     this.resyncing = true;
     this.started = false;
     this.beganAt = now;
@@ -76,13 +52,13 @@ export class Resync {
     this.lastAt = now;
     if (this.started) return [bytes];
     this.started = true;
-    return [RESET_SYNC_BYTES, bytes];
+    return [this.reset, bytes];
   }
 
   /** The replay is complete (marker or fallback): what to write to end it (nothing when no resync is running). */
   replayed(): Uint8Array[] {
     if (!this.resyncing) return [];
-    const out = this.started ? [SYNC_END_BYTES] : [RESET_SYNC_BYTES, SYNC_END_BYTES];
+    const out = this.started ? [SYNC_END_BYTES] : [this.reset, SYNC_END_BYTES];
     this.resyncing = false;
     this.started = false;
     return out;

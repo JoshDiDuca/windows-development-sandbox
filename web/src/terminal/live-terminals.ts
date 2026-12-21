@@ -112,6 +112,7 @@ export class LiveTerminal {
   private readonly batcher = new OutputBatcher();
   private queuedCount = 0;
   private endAtFlush = false;
+  private deferredEnd: Uint8Array[] | null = null;
   private dropReplies = false;
   private pendingBytes = 0;
   private paused = false;
@@ -396,7 +397,7 @@ export class LiveTerminal {
   // ---- output: resync, clear joining, one write per animation frame ----
 
   private onResync(): void {
-    this.resync.begin(performance.now());
+    this.resync.begin(performance.now(), this.term.buffer.active.type === 'alternate');
     this.dropReplies = true;
     this.armResync();
   }
@@ -405,8 +406,20 @@ export class LiveTerminal {
     window.clearTimeout(this.resyncTimer);
     const parts = this.resync.replayed();
     if (parts.length === 0) return;
-    for (const part of parts) this.enqueue(part, 0);
     this.endAtFlush = true;
+    // With Windows' ConPTY the first output can be a lone clear (held by the joiner): the replay ends with the repaint.
+    if (this.joiner.holding) {
+      this.deferredEnd = parts;
+      return;
+    }
+    for (const part of parts) this.enqueue(part, 0);
+  }
+
+  private release(): void {
+    const parts = this.deferredEnd;
+    if (!parts || this.joiner.holding) return;
+    this.deferredEnd = null;
+    for (const part of parts) if (this.batcher.add(part)) this.schedule();
   }
 
   /** The fallback for a session that sends no end-of-replay marker: one timer, only while a resync runs. */
@@ -442,11 +455,13 @@ export class LiveTerminal {
     const joined = this.joiner.push(bytes);
     this.queuedCount += counted;
     if (this.batcher.add(joined)) this.schedule();
+    this.release();
     window.clearTimeout(this.clearTimer);
     if (this.joiner.holding) {
       this.clearTimer = window.setTimeout(() => {
         const end = this.joiner.end();
         if (end.length > 0 && this.batcher.add(end)) this.schedule();
+        this.release();
       }, CLEAR_HOLD_MS);
     }
   }

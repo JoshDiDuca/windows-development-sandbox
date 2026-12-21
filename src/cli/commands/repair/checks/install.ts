@@ -19,7 +19,7 @@ import {
   shimProblems,
   type CommandCopy,
 } from '../../../../host/health/index.js';
-import { UpdateTask, writeShims } from '../../../../host/install/index.js';
+import { UpdateTask, hasRescue, writeShims } from '../../../../host/install/index.js';
 import { assertTestWritable, refuseInSelfTest } from '../../../../host/test-guard.js';
 import { globalPackages } from '../finders.js';
 import type { Check, Finding, FixOutcome, RepairEnv } from '../types.js';
@@ -77,6 +77,22 @@ export const INSTALL_CHECKS: Check[] = [
       if (!layout) return ok('npm global install (update it with npm; there are no automatic updates)');
       const who = layout.scope === 'machine' ? 'for everyone on this PC' : 'for you';
       return ok('managed install ' + who + ' in ' + layout.root + ', version ' + (layout.activeVersion() ?? 'unknown'));
+    },
+  },
+  {
+    id: 'install-rescue',
+    group: 'Install',
+    name: 'Rescue copy',
+    applies: managed,
+    run: (env: RepairEnv): Finding => {
+      const layout = env.layout;
+      if (!layout || hasRescue(layout)) return ok('sandbox-rescue installs any version, even when no version starts');
+      return {
+        status: 'warn',
+        detail: 'No rescue copy in ' + path.join(layout.root, 'rescue') + '.',
+        means: 'If a version stops starting, sandbox-rescue is not there to go back; the installer still works.',
+        fix: 'Update or switch versions once: the rescue copy is made then.',
+      };
     },
   },
   {

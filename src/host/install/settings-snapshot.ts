@@ -1,9 +1,9 @@
 // Your settings across a version switch: config.json and migrations.json of the user folder are copied before every
-// switch (<user folder>\backups\versions\<from>-to-<to>-<stamp>), and after a switch to an OLDER version a probe asks it
-// whether it accepts them. Older versions refuse a key they do not know, so the probe can offer the settings you had
-// with that version, or put config.json aside while it runs. Nothing is ever deleted: the newer settings are kept and
-// come back when you update again, unless you changed settings meanwhile (then both files stay). The storage folder
-// (accounts, sign-ins, launches) is never read or moved here.
+// switch (<user folder>\backups\versions\<from>-to-<to>-<stamp>), and after a switch to an OLDER version a probe asks
+// it whether it accepts them. Older versions refuse a key they do not know, so the probe can offer the settings you
+// had with that version, or put config.json aside while it runs. Nothing is ever deleted: the newer settings are kept
+// and come back when you update again, unless you changed settings meanwhile (then both files stay). The storage
+// folder (accounts, sign-ins, launches) is never read or moved here.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -181,7 +181,8 @@ export interface AsideRecord {
 
 /**
  * Carries out the offer: the settings you had with that version are put in place and the current ones saved beside the
- * snapshot, or config.json is moved into the new snapshot. `probeAgain` must then accept them, else everything goes back.
+ * snapshot, or config.json is moved into the new snapshot. `probeAgain` must then accept them, else everything goes
+ * back.
  * Returns what the hold should remember (null: nothing was changed).
  */
 export function applySettingsOffer(

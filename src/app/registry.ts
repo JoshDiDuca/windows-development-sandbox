@@ -83,7 +83,7 @@ import {
   resetSettingRun,
   setSettingRun,
 } from './features/settings/index.js';
-import { migrateSettingsRun, runUpdateRun, updatesStatusRun } from './features/updates/index.js';
+import { migrateSettingsRun, runUpdateRun, updatesStatusRun, updatesVersionsRun } from './features/updates/index.js';
 import { checkEngineRun, cleanEngineRun, engineLeftoversRun, engineStatusRun } from './features/engine/index.js';
 import { openWebRun, startWebRun, stopWebRun, webStatusRun } from './features/web/index.js';
 import { agentCommandsOffRun, agentCommandsOnRun, agentCommandsStatusRun } from './features/agent-commands/index.js';
@@ -182,6 +182,7 @@ export const IMPLEMENTATIONS: readonly Implementation<AnyDefinition, AppContext>
   runUpdateRun,
   migrateSettingsRun,
   updatesStatusRun,
+  updatesVersionsRun,
   engineStatusRun,
   checkEngineRun,
   engineLeftoversRun,

@@ -101,7 +101,7 @@ function installerText(t: Harness, script: string): void {
   t.includes(printedShim(script, 'cmd', 'x y'), 'exit', 'a name that is not a command name is refused');
 }
 
-/** The rescue shim text and the rescue copy rules (a copy of the same or a newer generation is never replaced by an older one). */
+/** The rescue shim text and the rescue copy rules (a copy of the same or newer generation is never replaced). */
 function rescueUnits(t: Harness, script: string): void {
   t.section('the rescue copy');
   const printed = spawnSync(
@@ -150,7 +150,7 @@ function rescueUnits(t: Harness, script: string): void {
   );
 }
 
-/** A stub release: prints its version; version 9.0.1 refuses a config.json that sets git.attribution (as 1.36.0 does). */
+/** A stub release: prints its version; 9.0.1 refuses a config.json that sets git.attribution (as 1.36.0 does). */
 function stubPackage(t: Harness, root: string, version: string, withScript?: string): void {
   const dir = path.join(root, 'versions', version, 'package');
   t.writeJson(path.join(dir, 'package.json'), {

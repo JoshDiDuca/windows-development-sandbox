@@ -33,6 +33,24 @@ export async function currentServer(control: WebControl): Promise<WebState | nul
   return null;
 }
 
+/**
+ * After an update, rollback or downgrade: the web server of another version than `version` keeps its old files open and
+ * serves the old page, so it is stopped. Never the process that asks (a web page that runs the update). Returns the
+ * version it ran ('an older version' when it did not say), or null when nothing was stopped.
+ */
+export async function stopOtherWebServer(ctx: AppContext, version: string): Promise<string | null> {
+  const control = controlOf(ctx);
+  const { running, state } = await control.status();
+  if (!state || state.version === version || state.pid === process.pid) return null;
+  if (running) {
+    await control.stop(state);
+    for (const started = Date.now(); Date.now() - started < START_WAIT_MS; await sleep(300))
+      if (!(await control.status()).running) break;
+  }
+  control.clear();
+  return state.version ?? 'an older version';
+}
+
 interface Started {
   readonly port: number;
   readonly message: string;

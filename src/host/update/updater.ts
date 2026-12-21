@@ -48,7 +48,7 @@ export interface UpdaterOptions {
   /** How long to wait between two looks at GitHub (not for `force`). */
   minHoursBetweenChecks?: number;
   downloader?: Downloader;
-  /** The scheduled task of an all-users install: removed when a failed install or a hold turns automatic updates off. */
+  /** The scheduled task of an all-users install: removed when a failed install or a hold turns updates off. */
   task?: { remove(): void; register(): void } | null;
   /**
    * The user folder (config.json, migrations.json): copied before every switch and checked after a switch to an older
@@ -597,7 +597,7 @@ export class Updater {
       }
   }
 
-  /** Deletes the half-made folders; `version` only when this run made its folder (an installed one is never deleted). */
+  /** Deletes the half-made folders; `version` only when this run made it (an installed one is never deleted). */
   private discard(work: string, version: string | null): void {
     for (const dir of version ? [work, this.layout.versionDir(version)] : [work])
       try {

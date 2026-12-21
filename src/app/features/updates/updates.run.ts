@@ -2,7 +2,9 @@
 // your saved settings (MigrateService). Talks only through io. The installer's own safety (rollback on failure; old
 // versions kept while a sandbox runs) stays in host/update.
 import { userDir } from '../../../core/config/index.js';
-import { errMsg, fail } from '../../../core/util/index.js';
+import { errMsg, fail, safeText } from '../../../core/util/index.js';
+import { compareVersions, type SettingsProblem } from '../../../host/install/index.js';
+import type { UpdateResult } from '../../../host/update/index.js';
 import {
   AgentCommandsService,
   MigrateService,
@@ -12,7 +14,114 @@ import {
 import { implement } from '../../context.js';
 import { cancelled, type InputOf, type OperationIO, type OutputOf } from '../../kernel/index.js';
 import { describeResult, whereOf } from './update-lines.js';
-import { migrateSettings, runUpdate, updatesStatus, type UpdatesStatus } from './updates.def.js';
+import { stopOtherWebServer } from '../web/web.run.js';
+import {
+  migrateSettings,
+  runUpdate,
+  updatesStatus,
+  updatesVersions,
+  type UpdatesStatus,
+  type Versions,
+} from './updates.def.js';
+
+/** The question after a switch to an older version that refuses some of your settings; says what is left either way. */
+async function settingsQuestion(service: UpdateService, problem: SettingsProblem, io: OperationIO): Promise<void> {
+  const keys = problem.keys.length ? problem.keys.join(', ') : 'what is listed above';
+  const refused = problem.version + ' will refuse your settings until you remove: ' + keys + '.';
+  io.log(safeText(problem.version + ' does not know a setting in config.json: ' + keys + '.'), 'warn');
+  if (problem.offer === 'none') return io.log(safeText(refused), 'warn');
+  const title =
+    problem.offer === 'snapshot'
+      ? 'Use the settings you had with ' + problem.version + ' (saved ' + (problem.savedOn ?? 'earlier') + ')?'
+      : 'Set config.json aside while ' + problem.version + ' runs?';
+  let yes = false;
+  try {
+    yes = await io.confirm({
+      title,
+      lines: ['Yours are kept for when you update.'],
+      yes: problem.offer === 'snapshot' ? 'Use them' : 'Set aside',
+      implied: false,
+    });
+  } catch {
+    // No terminal to ask on: the version is installed; the sentence below says what is left.
+  }
+  if (yes && service.fixSettings(problem)) return io.log(problem.version + ' accepts your settings now.');
+  io.log(safeText(refused), 'warn');
+}
+
+/** What an install of one exact version says when it ended. */
+function installedLine(result: UpdateResult): string {
+  if (result.kind === 'installed')
+    return (
+      'Now on ' +
+      result.version +
+      '.' +
+      (result.held ? ' Automatic updates are off until you update.' : '') +
+      (result.endedHold ? ' Automatic updates are on again.' : '')
+    );
+  if (result.kind === 'failed') {
+    const done = describeResult(result, false);
+    return fail(done.line);
+  }
+  if (result.kind === 'skipped') return 'You are on ' + result.current + ' already.';
+  return '';
+}
+
+/** sandbox update --version x.y.z, and --pick: any release, also an older one. */
+async function installExact(
+  service: UpdateService,
+  input: InputOf<typeof runUpdate>,
+  io: OperationIO,
+): Promise<OutputOf<typeof runUpdate>> {
+  const status = service.status();
+  const list: Versions = await service.versions();
+  let version = input.version;
+  if (input.pick) {
+    const rows = list.rows.filter((r) => !r.current);
+    if (!rows.length) fail('There is no other version to install.', 'Connect to GitHub to list more.');
+    version = await io.choose({
+      title: 'Install which version?',
+      choices: rows.map((r) => ({
+        value: r.version,
+        label: r.version + (r.date ? '  ' + r.date : ''),
+        description: [r.installed ? 'installed' : null, r.previous ? 'previous' : null, r.newest ? 'newest' : null]
+          .filter((m) => m !== null)
+          .join(', '),
+      })),
+      initial: rows.find((r) => r.previous)?.version ?? rows[0].version,
+      noTerminal: { message: 'Cannot ask here (no terminal).', fix: 'Name the version: --version x.y.z.' },
+    });
+    if (!version) cancelled('Nothing was changed.');
+  }
+  if (!version) return { line: '', latest: null };
+  if (version === status.version) return { line: 'You are on ' + version + ' already.', latest: null };
+  const older = compareVersions(version, status.version) < 0;
+  const newest = list.rows.find((r) => r.newest)?.version ?? null;
+  const toNewest = newest === version;
+  const lines = toNewest
+    ? status.held
+      ? ['You are on the newest version again; automatic updates go back on.']
+      : []
+    : older || status.held
+      ? ['Automatic updates stay off until you update.']
+      : [];
+  const yes = await io.confirm({
+    title: 'Install ' + version + (older ? ' (older than ' + status.version + ')' : '') + '?',
+    lines,
+    yes: 'Install',
+    danger: true,
+    implied: true,
+  });
+  if (!yes) cancelled('Nothing was changed.');
+  io.progress('Installing ' + version);
+  const result = await service.install(version);
+  const line = installedLine(result);
+  const problem = result.kind === 'installed' ? (result.settings ?? service.settingsProblem()) : null;
+  if (result.kind === 'installed' && result.settingsKeptAt)
+    io.log('Your settings from before are kept in ' + result.settingsKeptAt + '.');
+  if (problem) await settingsQuestion(service, problem, io);
+  return { line, latest: null };
+}
 
 /** sandbox update's work, given the service (tests pass their own). */
 export async function updateWith(
@@ -29,18 +138,26 @@ export async function updateWith(
     service.setAuto(input.auto === 'on');
     return { line: 'Automatic updates are ' + input.auto + '.', latest: null };
   }
+  if (input.pick || input.version) return installExact(service, input, io);
   if (input.rollback) {
-    const { version, state } = service.status();
-    const target = state.previous ? 'version ' + state.previous : 'the version before the last update';
+    const { version, rollbackTo } = service.status();
+    const target = rollbackTo ?? 'the version before the last update';
     const yes = await io.confirm({
       title: 'Go back from version ' + version + ' to ' + target + '?',
-      lines: ['Takes effect the next time you start it.'],
+      lines: ['Takes effect the next time you start it.', 'Automatic updates stay off until you update.'],
       yes: 'Go back',
       danger: true,
       noTerminal: { message: 'Cannot ask here (no terminal).', fix: 'Add --yes to go back without asking.' },
     });
     if (!yes) cancelled('Nothing was changed.');
-    return { line: 'Went back to version ' + service.rollback() + '.', latest: null };
+    const back = await service.rollback();
+    const problem = service.settingsProblem();
+    if (problem) await settingsQuestion(service, problem, io);
+    return {
+      line:
+        'Went back to ' + back + '.' + (service.status().held ? ' Automatic updates are off until you update.' : ''),
+      latest: null,
+    };
   }
   if (input.check) {
     io.progress('Looking for a newer version');
@@ -59,9 +176,11 @@ export async function updateWith(
   }
   // Implied: the command line never asks (typing it was the decision, and --unattended runs from a task); the menu and
   // the web ask, because they replace the program from a click.
+  const held = service.status().held;
   const go = await io.confirm({
     title: 'Install the newest version if there is one?',
     lines: [
+      ...(held ? ['Ends the hold at ' + held.version + '.'] : []),
       'The program files are replaced. Open a new terminal afterwards to use it.',
       'A running sandbox keeps the version it started with until it restarts.',
     ],
@@ -71,19 +190,28 @@ export async function updateWith(
   });
   if (!go) cancelled();
   io.progress('Installing the newest version');
-  const done = describeResult(await service.run(), input.unattended);
+  const result = await service.run(input.unattended);
+  const done = describeResult(result, input.unattended);
   if (done.code !== 0) fail(done.line);
+  if (result?.kind === 'installed' && result.endedHold)
+    return { line: 'Installed ' + result.version + '; automatic updates are on again.', latest: null };
   return { line: done.line, latest: null };
 }
 
 export const runUpdateRun = implement(runUpdate, async (ctx, input, io) => {
   // A folder of the user's choosing is installed from only on the command line (the web and the menu send no feed).
   if (input.feed !== undefined && input.feed !== ctx.options.feed) fail('--feed works only on the command line.');
-  const result = await updateWith(
-    UpdateService.forPackage(ctx.packageRoot, input.feed, { userDir: userDir() }),
-    input,
-    io,
-  );
+  const service = UpdateService.forPackage(ctx.packageRoot, input.feed, { userDir: userDir() });
+  const result = await updateWith(service, input, io);
+  // The web UI server of the version just left would keep running its old files: stop it (never the one asking).
+  if (service.managed && !input.check && !input.auto && !input.unattended) {
+    try {
+      const was = await stopOtherWebServer(ctx, service.status().version);
+      if (was) io.log('Stopped the web UI (it ran ' + was + ').');
+    } catch {
+      // The update worked; a web server that did not stop is found by the next 'web start'.
+    }
+  }
   // The agent commands (claude, codex ...) point at the program: bring them in line with what is installed now.
   if (ctx.loaded.config.agentCommands.enabled && !input.check && !input.rollback && !input.auto) {
     try {
@@ -141,12 +269,14 @@ export const updatesStatusRun = implement(updatesStatus, (ctx): UpdatesStatus =>
     const service = UpdateService.forPackage(ctx.packageRoot, undefined, { userDir: userDir() });
     const s = service.status();
     program = {
+      held: s.held?.version ?? null,
+      rescue: s.rescue ?? false,
       managed: s.managed,
       version: s.version,
       scope: s.scope,
       autoUpdate: s.autoUpdate,
       autoOffText: s.autoOffText ?? null,
-      previous: s.state.previous ?? null,
+      previous: s.rollbackTo ?? s.state.previous ?? null,
       failed: s.state.failed ? { version: s.state.failed.version, reason: s.state.failed.reason } : null,
       latest: service.lastFound(),
       npmCommand: NPM_UPDATE_COMMAND,
@@ -154,6 +284,8 @@ export const updatesStatusRun = implement(updatesStatus, (ctx): UpdatesStatus =>
     };
   } catch (e) {
     program = {
+      held: null,
+      rescue: false,
       managed: false,
       version: '',
       scope: null,
@@ -173,4 +305,15 @@ export const updatesStatusRun = implement(updatesStatus, (ctx): UpdatesStatus =>
     settings = { pending: [], error: errMsg(e) };
   }
   return { ...program, settings };
+});
+
+/** What the page shows for sandbox versions: every release and every installed version, newest first. */
+export const updatesVersionsRun = implement(updatesVersions, async (ctx): Promise<Versions> => {
+  const service = UpdateService.forPackage(ctx.packageRoot, undefined, { userDir: userDir() });
+  if (!service.managed)
+    fail(
+      'This copy was installed with npm, so it cannot install other versions.',
+      'Update it with: ' + NPM_UPDATE_COMMAND,
+    );
+  return service.versions();
 });

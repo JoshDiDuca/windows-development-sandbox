@@ -35,8 +35,9 @@ export function isTooSoon(state: UpdateState, now: Date, minHours: number): bool
 
 /**
  * Install only a version newer than the current one, and never a version that failed before (or an older one than
- * the failure). An install held at an older version (a downgrade or a rollback) only updates when a person asks. A running sandbox is no reason to wait: each version has its own folder, the sandbox and this PC's
- * helpers keep running the version they started with, and old versions are only removed when no sandbox runs.
+ * the failure). An install held at an older version (a downgrade or a rollback) only updates when a person asks.
+ * A running sandbox is no reason to wait: each version has its own folder, the sandbox and this PC's helpers keep
+ * running the version they started with, and old versions are only removed when no sandbox runs.
  */
 export function decideUpdate(input: DecisionInput): UpdateDecision {
   const skip = (reason: SkipReason): UpdateDecision => ({ kind: 'skip', reason });

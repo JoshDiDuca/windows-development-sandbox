@@ -11,7 +11,7 @@ import { fakeIO } from '../app/kernel/index.js';
 import { UpdateService, runsAsSystem, type UpdateTaskPort } from '../cli/services/index.js';
 import { InstallLayout, InstallRecordFile, UpdateTask, shimText } from '../host/install/index.js';
 import { nativeScript } from '../host/native.js';
-import { FolderFeed, UpdateLock, updateNotice } from '../host/update/index.js';
+import { FolderFeed, HoldFile, UpdateLock, updateNotice } from '../host/update/index.js';
 import { SYSTEM } from '../shared/system.js';
 import { NODE, installFirst, publish, runShim } from './support/releases.js';
 import type { Harness } from './support/harness.js';
@@ -114,9 +114,29 @@ async function service(t: Harness): Promise<void> {
     'a broken release fails, is blocked and announced',
   );
   t.check(
-    svc.rollback() === '1.0.0' && runShim(layout) === '1.0.0',
+    (await svc.rollback()) === '1.0.0' && runShim(layout) === '1.0.0',
     'rollback returns the version the update replaced',
   );
+
+  // The rollback above put the install on an older version on purpose: that is a hold, and a hold is never due.
+  t.check(
+    new HoldFile(root).read()?.version === '1.0.0' && !svc.status().autoUpdate,
+    'going back holds the install: automatic updates are off',
+  );
+  const listed = await svc.versions();
+  const row = (v: string): (typeof listed.rows)[number] | undefined => listed.rows.find((r) => r.version === v);
+  t.check(
+    listed.held === '1.0.0' &&
+      !listed.offline &&
+      listed.rows[0]?.version === '1.0.2' &&
+      listed.rows[0].newest &&
+      !listed.rows[0].installed &&
+      row('1.0.1')?.previous === true &&
+      row('1.0.1')?.installed === true &&
+      row('1.0.0')?.current === true,
+    'versions lists the releases and the installed ones newest first, marks running, previous and newest, and says it is held',
+  );
+  new HoldFile(root).clear();
 
   t.section('update service: automatic updates');
   const dueOff = svc.autoUpdateDue();
@@ -226,14 +246,15 @@ async function failedInstall(t: Harness): Promise<void> {
     bad2?.kind === 'failed' &&
       bad2.autoUpdateOff &&
       new InstallRecordFile(root2).read()?.autoUpdate === false &&
-      (await updateWith(svc2, { check: false, rollback: false, unattended: true }, fakeIO().io)).line === '' &&
+      (await updateWith(svc2, { check: false, rollback: false, pick: false, unattended: true }, fakeIO().io)).line ===
+        '' &&
       layout2.activeVersion() === '1.0.0',
     'a task that cannot be removed does not stop the rollback; an unattended run with updates off does nothing',
   );
   publish(t, feed2, '1.0.2', 'good');
   const ok2 = await svc2.run();
   fs.writeFileSync(path.join(layout2.binDir, 'sandbox.cmd'), '@echo off\r\nrem marker\r\n');
-  const back = ok2?.kind === 'installed' ? svc2.rollback() : null;
+  const back = ok2?.kind === 'installed' ? await svc2.rollback() : null;
   t.check(
     back === '1.0.0' &&
       fs.readFileSync(path.join(layout2.binDir, 'sandbox.cmd'), 'utf8') === goodShim &&
@@ -281,7 +302,7 @@ async function command(t: Harness): Promise<void> {
     const auto = input.auto ? { auto: input.auto } : {};
     const out = await updateWith(
       svc,
-      { check: input.check ?? false, rollback: false, unattended: false, ...auto },
+      { check: input.check ?? false, rollback: false, pick: false, unattended: false, ...auto },
       fakeIO([true]).io,
     );
     lines.push(out.line);

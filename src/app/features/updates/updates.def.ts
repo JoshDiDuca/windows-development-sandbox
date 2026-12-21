@@ -7,6 +7,7 @@ import {
   defineOperation,
   defineQuery,
   defineView,
+  link,
   type Item,
   type Page,
   type Section,
@@ -23,7 +24,15 @@ export const UpdatesStatusSchema = z.object({
   scope: z.enum(['user', 'machine']).nullable().describe('Installed for you, or for everyone on this PC'),
   autoUpdate: z.boolean().describe('New versions install by themselves'),
   autoOffText: z.string().nullable().describe('Why automatic updates were turned off, if they were'),
-  previous: z.string().nullable().describe('The version an update replaced (roll back goes there)'),
+  previous: z
+    .string()
+    .nullable()
+    .describe('The version a rollback goes back to (the one an update replaced, or the newest installed below)'),
+  held: z
+    .string()
+    .nullable()
+    .describe('The version this install is held at: automatic updates are off until an update'),
+  rescue: z.boolean().describe('The rescue copy of the installer exists (sandbox-rescue works without any version)'),
   failed: FailedSchema.nullable().describe('The last update that failed'),
   latest: z.string().nullable().optional().describe('A newer version the last check found'),
   npmCommand: z.string().describe('How an npm install is updated'),
@@ -49,15 +58,49 @@ export const updatesStatus = defineQuery({
   },
 });
 
+const VersionRowSchema = z.object({
+  version: z.string(),
+  date: z.string().nullable().describe('The day it was released (yyyy-MM-dd), when GitHub says'),
+  current: z.boolean().describe('The version running now'),
+  installed: z.boolean().describe('Its files are on this PC (it installs without a download)'),
+  previous: z.boolean().describe('A rollback goes back to this one'),
+  newest: z.boolean().describe('The newest release'),
+});
+export type VersionRows = z.output<typeof VersionRowSchema>[];
+
+export const VersionsSchema = z.object({
+  rows: z.array(VersionRowSchema),
+  held: z.string().nullable().describe('The version this install is held at, if it is'),
+  offline: z.boolean().describe('GitHub could not be reached: only the installed versions are listed'),
+  error: z.string().nullable().describe('Why GitHub could not be reached'),
+});
+export type Versions = z.output<typeof VersionsSchema>;
+
+export const updatesVersions = defineQuery({
+  id: 'updates.versions',
+  title: 'Versions',
+  summary: 'the versions you can install, newest first, and which ones are on this PC',
+  input: z.object({}),
+  output: VersionsSchema,
+  access: 'view',
+  cli: { name: 'versions', group: 'Health', json: true },
+});
+
 const LineSchema = z.object({ line: z.string().describe('What happened, in one sentence') });
 
 export const runUpdate = defineOperation({
   id: 'updates.update',
   title: 'Update now',
-  summary: 'install the newest version, or check, go back, or switch automatic updates',
+  summary: 'install the newest version or an exact one, or check, go back, or switch automatic updates',
   input: z.object({
     check: z.boolean().default(false).describe('only look whether a newer version exists'),
     rollback: z.boolean().default(false).describe('go back to the version before the last update'),
+    version: z
+      .string()
+      .regex(/^\d+\.\d+\.\d+$/)
+      .optional()
+      .describe('install this exact version, also an older one'),
+    pick: z.boolean().default(false).describe('choose the version from a list'),
     auto: z
       .enum(['on', 'off'])
       .optional()
@@ -77,11 +120,13 @@ export const runUpdate = defineOperation({
     flags: {
       check: { flag: '--check' },
       rollback: { flag: '--rollback' },
+      version: { flag: '--version', value: 'x.y.z' },
+      pick: { flag: '--pick' },
       auto: { flag: '--auto', value: 'on|off' },
       unattended: { flag: '--unattended', noMenu: true, advanced: true },
       feed: { flag: '--feed', value: 'folder', noMenu: true, advanced: true },
     },
-    yes: '(--rollback) do not ask first',
+    yes: '(--rollback, --version, --pick) do not ask first',
   },
 });
 
@@ -190,6 +235,23 @@ export function updatesPage(s: UpdatesStatus, remembered: string | null): Page {
                   }),
                 ]
               : []),
+            ...(s.held
+              ? [
+                  row('held', 'Held at ' + s.held, {
+                    hint: 'held',
+                    tone: 'warn',
+                    description: 'Automatic updates are off until you update.',
+                    keys: 'Enter updates to the newest version.',
+                    primary: action(runUpdate, {}, { label: 'Update now', verb: 'update' }),
+                  }),
+                ]
+              : []),
+            row('versions', 'Versions', {
+              hint: 'pick one',
+              keys: 'Enter lists them.',
+              description: 'Install any released version, also an older one.',
+              primary: link({ kind: 'view', view: 'versions' }, 'Versions', { verb: 'list' }),
+            }),
             ...(s.previous
               ? [
                   row('previous', 'Previous version', {
@@ -242,6 +304,60 @@ export function updatesPage(s: UpdatesStatus, remembered: string | null): Page {
       : [],
   };
 }
+
+/** The versions page: one row per version, the marks as the hint; Enter installs that one (not the running one). */
+export function versionsPage(v: Versions): Page {
+  const marks = (r: Versions['rows'][number]): string =>
+    [
+      r.current ? 'running' : null,
+      r.installed ? 'installed' : null,
+      r.previous ? 'previous' : null,
+      r.newest ? 'newest' : null,
+    ]
+      .filter((m): m is string => m !== null)
+      .join(', ');
+  const items: Item[] = v.rows.map((r) => {
+    const install = action(runUpdate, { version: r.version }, { label: 'Install ' + r.version, verb: 'install' });
+    return {
+      id: 'versions:' + r.version,
+      label: r.version + (r.date ? '  ' + r.date : ''),
+      hint: marks(r),
+      tone: r.current ? ('ok' as const) : r.newest ? ('warn' as const) : undefined,
+      ...(r.current ? {} : { keys: 'Enter installs it.', primary: install, actions: [install] }),
+    };
+  });
+  return {
+    title: v.offline ? 'Versions (GitHub could not be reached: installed ones only)' : 'Versions',
+    sections: [
+      { id: 'versions', title: '', items },
+      ...(v.held
+        ? [
+            {
+              id: 'held',
+              title: '',
+              items: [
+                {
+                  id: 'versions:held',
+                  label: 'Held at ' + v.held + ': automatic updates are off until you update.',
+                  tone: 'warn' as const,
+                },
+              ],
+            },
+          ]
+        : []),
+    ],
+    actions: [],
+  };
+}
+
+export const versionsView = defineView({
+  id: 'versions',
+  title: 'Versions',
+  summary: 'The versions you can install, also older ones.',
+  queries: { versions: updatesVersions },
+  operations: [runUpdate],
+  build: ({ versions }) => versionsPage(versions),
+});
 
 export const updatesView = defineView({
   id: 'updates',

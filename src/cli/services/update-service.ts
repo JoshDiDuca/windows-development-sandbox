@@ -7,11 +7,21 @@ import path from 'node:path';
 import { z } from 'zod';
 import { errMsg, fail } from '../../core/util/index.js';
 import { packageVersion } from '../../core/package-info.js';
-import { InstallLayout, InstallRecordFile, UpdateTask, compareVersions } from '../../host/install/index.js';
+import {
+  InstallLayout,
+  InstallRecordFile,
+  UpdateTask,
+  compareVersions,
+  hasRescue,
+  type SettingsProblem,
+} from '../../host/install/index.js';
 import { isSandboxRunning } from '../../host/sandbox/index.js';
 import {
   FolderFeed,
   GithubReleases,
+  HoldFile,
+  OLDEST_INSTALLABLE,
+  type Hold,
   UpdateLock,
   Updater,
   UpdateStateFile,
@@ -41,6 +51,31 @@ export interface UpdateStatus {
   readonly state: UpdateState;
   /** Set when a failed update was undone and switched automatic updates off: the sentence to show (menu, CLI). */
   readonly autoOffText?: string | null;
+  /** The install was put on an older version on purpose (hold.json): automatic updates stay off until an update. */
+  readonly held?: Hold | null;
+  /** The rescue copy (<root>\rescue) exists. */
+  readonly rescue?: boolean;
+  /** The version a rollback goes back to: the recorded one, or else the newest installed one below the current. */
+  readonly rollbackTo?: string | null;
+}
+
+/** One line of `sandbox versions`. */
+export interface VersionRow {
+  readonly version: string;
+  readonly date: string | null;
+  /** The version running now (the one the pointers name). */
+  readonly current: boolean;
+  readonly installed: boolean;
+  /** The one a rollback goes back to. */
+  readonly previous: boolean;
+  readonly newest: boolean;
+}
+
+export interface VersionList {
+  readonly rows: VersionRow[];
+  readonly held: string | null;
+  readonly offline: boolean;
+  readonly error: string | null;
 }
 
 export interface CheckResult {
@@ -82,6 +117,8 @@ export class UpdateService {
   private readonly version: string;
   private readonly now: () => Date;
   private readonly task: UpdateTaskPort | null;
+  /** The updater of the last install or rollback: its settings offer is answered through the same instance. */
+  private updater: Updater | null = null;
 
   constructor(
     private readonly layout: InstallLayout | null,
@@ -122,6 +159,9 @@ export class UpdateService {
       scope: layout.scope,
       autoUpdate,
       state,
+      held: new HoldFile(layout.root).read(),
+      rescue: hasRescue(layout),
+      rollbackTo: this.updaterFor(layout).rollbackTarget(version),
       autoOffText: !autoUpdate && state.autoOff ? autoOffText(state.autoOff.version, version) : null,
     };
   }
@@ -164,31 +204,123 @@ export class UpdateService {
     }
   }
 
-  /** Installs the newest version if there is one (a running sandbox keeps its version). null: another update runs. */
-  async run(): Promise<UpdateResult | null> {
+  /**
+   * Installs the newest version if there is one (a running sandbox keeps its version). null: another update runs.
+   * `unattended` (the schedule, the CLI start): a hold is respected; typed by a person it ends the hold.
+   */
+  async run(unattended = false): Promise<UpdateResult | null> {
     const layout = this.managedLayout();
     this.assertCanWrite(layout);
     const release = new UpdateLock(layout.root, this.now).acquire();
     if (!release) return null;
     try {
-      const updater = new Updater(layout, this.source, { now: this.now, task: this.task });
-      return await updater.run({ sandboxRunning: this.sandboxRunning(), force: true });
+      const updater = this.updaterFor(layout);
+      this.updater = updater;
+      return await updater.run({ sandboxRunning: this.sandboxRunning(), force: true, explicit: !unattended });
     } finally {
       release();
     }
   }
 
-  /** Goes back to the version the last update replaced. Returns it. */
-  rollback(): string {
+  /**
+   * Puts this exact version in place, also an older one. Older than the newest release means a hold. Returns what
+   * happened; `settings` may then offer to fix settings the older version refuses (`fixSettings`).
+   */
+  async install(version: string): Promise<UpdateResult> {
+    const layout = this.managedLayout();
+    this.assertCanWrite(layout);
+    if (compareVersions(version, OLDEST_INSTALLABLE) < 0)
+      fail(version + ' is too old to install this way (' + OLDEST_INSTALLABLE + ' or newer).');
+    const release = new UpdateLock(layout.root, this.now).acquire();
+    if (!release) fail('An update is running right now.', 'Try again in a minute.');
+    try {
+      const installed = layout.installedVersions().includes(version);
+      let found: ReleaseInfo | null = null;
+      try {
+        found = await this.source.byVersion(version);
+      } catch (e) {
+        // Offline is fine for a version that is already here (it needs no download); anything else cannot go on.
+        if (!installed) throw e;
+      }
+      if (!found && !installed) fail(version + ' was never released.', 'sandbox versions lists the ones there are.');
+      const info: ReleaseInfo = found ?? { version, tarball: { url: 'file:', sha256: '0'.repeat(64) } };
+      const updater = this.updaterFor(layout);
+      this.updater = updater;
+      return await updater.installVersion(info, this.sandboxRunning(), await this.newestVersion());
+    } finally {
+      release();
+    }
+  }
+
+  /** Goes back to the version the last update replaced (or the newest one installed below this one). Returns it. */
+  async rollback(): Promise<string> {
     const layout = this.managedLayout();
     this.assertCanWrite(layout);
     const release = new UpdateLock(layout.root, this.now).acquire();
     if (!release) fail('An update is running right now.', 'Try again in a minute.');
     try {
-      return new Updater(layout, this.source, { now: this.now }).rollback();
+      const updater = this.updaterFor(layout);
+      this.updater = updater;
+      return updater.rollback(await this.newestVersion());
     } finally {
       release();
     }
+  }
+
+  /** The settings the last install or rollback left refused by the older version, or null. */
+  settingsProblem(): SettingsProblem | null {
+    return this.updater?.settingsProblem() ?? null;
+  }
+
+  /** Does what the settings offer says (use the settings you had with that version, or set yours aside). */
+  fixSettings(problem: SettingsProblem): boolean {
+    return this.updater?.fixSettings(problem) ?? false;
+  }
+
+  /** Every release that can be installed, merged with the versions installed here. Offline: installed ones only. */
+  async versions(): Promise<VersionList> {
+    const layout = this.managedLayout();
+    const installed = layout.installedVersions();
+    const current = layout.activeVersion() ?? this.version;
+    let entries: { version: string; date: string | null }[] = [];
+    let offline = false;
+    let error: string | null = null;
+    try {
+      entries = await this.source.list();
+    } catch (e) {
+      offline = true;
+      error = errMsg(e);
+    }
+    const dates = new Map(entries.map((e) => [e.version, e.date]));
+    const all = [...new Set([...entries.map((e) => e.version), ...installed])].sort((a, b) => compareVersions(b, a));
+    const newest = entries.length ? entries[0].version : null;
+    const previous = this.updaterFor(layout).rollbackTarget(current);
+    return {
+      rows: all.map((version) => ({
+        version,
+        date: dates.get(version) ?? null,
+        current: version === current,
+        installed: installed.includes(version),
+        previous: version === previous,
+        newest: version === newest,
+      })),
+      held: new HoldFile(layout.root).read()?.version ?? null,
+      offline,
+      error,
+    };
+  }
+
+  private async newestVersion(): Promise<string | null> {
+    try {
+      return (await this.source.latest())?.version ?? null;
+    } catch {
+      // Offline: not known, so a version below the current one still counts as a hold.
+      return null;
+    }
+  }
+
+  private updaterFor(layout: InstallLayout): Updater {
+    return new Updater(layout, this.source, { now: this.now, task: this.task, userDir: this.options.userDir });
   }
 
   /**
@@ -217,7 +349,12 @@ export class UpdateService {
     const layout = this.layout;
     if (!layout || layout.scope !== 'user') return false;
     const status = this.status();
-    return status.autoUpdate && !isTooSoon(status.state, this.now(), AUTO_CHECK_HOURS) && !this.sandboxRunning();
+    return (
+      status.autoUpdate &&
+      !status.held &&
+      !isTooSoon(status.state, this.now(), AUTO_CHECK_HOURS) &&
+      !this.sandboxRunning()
+    );
   }
 
   /** What this user has not been told yet about an update that ran without them, or null. */

@@ -150,6 +150,8 @@ function updatesMenu(m: MaintenanceModel): MenuView {
 /** A value the page shows before the first read (the status is read when the page loads). */
 const NO_UPDATES: UpdatesStatus = {
   managed: false,
+  held: null,
+  rescue: false,
   version: '',
   scope: null,
   autoUpdate: false,
@@ -463,6 +465,9 @@ export class MaintenancePage extends ListPage<string> {
    * an install tell the page the newer version they found (or that none is left), the rest leave it alone.
    */
   private runUpdates(action: Action): Promise<Outcome<string>> {
+    // The Versions row: the command line lists them and asks which one (update --pick).
+    if (action.kind === 'link' && action.target.kind === 'view')
+      return Promise.resolve({ exit: { kind: 'run', argv: ['update', '--pick'] } });
     const input = action.kind === 'operation' ? action.input : {};
     const checks = input.check === true;
     const installs = !checks && input.rollback === undefined && input.auto === undefined;

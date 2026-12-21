@@ -124,9 +124,44 @@ A network error before anything was downloaded changes nothing. Your saved data 
 
 ### Rolling back, or installing an older version
 
-`sandbox update --rollback` returns to the version the last update replaced. To go further back, run the installer
-with `-Version x.y.z` (for example `-Version 1.4.0`). Your data folder is pinned in your settings, so an older version
-still finds it.
+- `sandbox versions` lists every release from 1.7.0 on (newest first) and marks the ones on this PC, the running one,
+  the one a rollback goes back to and the newest. Without a connection it lists the installed ones.
+- `sandbox update --version 1.36.0` installs that one; `sandbox update --pick` lists them and asks. A version that is
+  already on this PC needs no download. Anything else is downloaded and its SHA-256 checked; GitHub must list one.
+- `sandbox update --rollback` goes back to the version the last update replaced, or else the newest installed one
+  below the current version.
+- The web UI of the version you left is stopped, so the page you open matches the version that runs.
+
+**The hold.** Installing a version below the newest release turns automatic updates off (the scheduled task of an
+all-users install is removed too) and records it in `hold.json` in the install folder. The schedule and the start of a
+command never end a hold: only `sandbox update` (or installing the newest version) does, and it puts automatic updates
+back as they were. The Updates page and `sandbox versions` show "Held at 1.36.0".
+
+**Your settings.** Before every switch, `config.json` and `migrations.json` are copied to
+`<user folder>\backups\versions\<from>-to-<to>-<time>` (the last 20 are kept). Versions after this one ignore settings
+they do not know and say so. An older version may refuse them; the switch then asks whether to use the settings you
+had with that version, or to set `config.json` aside (as `config.newer.json`) while it runs. Nothing is deleted:
+updating again puts yours back, unless you changed the file meanwhile (then both are kept).
+
+**When nothing starts: `sandbox-rescue`.** Every switch keeps a copy of the installer in `<install folder>\rescue` and a
+`sandbox-rescue` command next to `sandbox`. It runs without any installed version, so a version that does not start
+cannot stop it:
+
+| `sandbox-rescue` | |
+| --- | --- |
+| (no options) | lists the versions and asks which to install |
+| `-List` | lists them and stops |
+| `-Pick` | asks even when `-Version` could be guessed |
+| `-Version x.y.z` | installs that version without asking |
+| `-Rollback` | goes back to the previous version |
+| `-Reinstall` | downloads the version again even if it is on this PC (a damaged copy) |
+| `-Yes` | answers the questions with yes |
+
+It stops the web UI and the watcher of the version it leaves. A rescue for everyone on this PC needs an admin
+terminal, and saves the settings of the admin's own user folder only. Versions up to 1.38.x have no rescue copy; run
+the installer's one-liner with `-Rescue` (or `-List`, `-Version x.y.z`) once, which makes it.
+
+Note: 1.37.0 has the same launch bug as 1.38.0 (a memory limit with vGPU); 1.36.0 and 1.38.1 are the safe targets.
 
 ## Upgrading from an older version
 

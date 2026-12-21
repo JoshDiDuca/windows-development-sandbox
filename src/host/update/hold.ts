@@ -1,6 +1,6 @@
 // <root>\hold.json: this install was put on an older version on purpose (a downgrade or a rollback), so automatic
-// updates stay off until someone updates by hand. A file of its own: versions older than this one never open it, so none
-// of them can erase it (install.json and update-state.json are rewritten without keys they do not know).
+// updates stay off until someone updates by hand. A file of its own: versions older than this one never open it, so
+// none of them can erase it (install.json and update-state.json are rewritten without keys they do not know).
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';

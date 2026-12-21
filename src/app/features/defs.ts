@@ -75,7 +75,14 @@ import {
   setSetting,
   settingsView,
 } from './settings/settings.def.js';
-import { migrateSettings, runUpdate, updatesStatus, updatesView } from './updates/updates.def.js';
+import {
+  migrateSettings,
+  runUpdate,
+  updatesStatus,
+  updatesVersions,
+  updatesView,
+  versionsView,
+} from './updates/updates.def.js';
 import { openWeb, startWeb, stopWeb, webStatus, webView } from './web/web.def.js';
 import {
   accessStatus,
@@ -220,6 +227,7 @@ export const QUERIES = [
   tailLog,
   listAudit,
   updatesStatus,
+  updatesVersions,
   engineStatus,
   checkEngine,
   engineLeftovers,
@@ -249,6 +257,7 @@ export const VIEWS = [
   logsView,
   auditView,
   updatesView,
+  versionsView,
   engineView,
   webView,
   vpnView,
@@ -385,7 +394,7 @@ export const NAV: readonly NavSection[] = [
   {
     label: 'Maintenance',
     children: [
-      { label: 'Updates', view: 'updates' },
+      { label: 'Updates', view: 'updates', embeds: [{ label: 'Versions', view: 'versions' }] },
       { label: 'Data', view: 'data' },
       { label: 'Storage', view: 'storage' },
       { label: 'Build disk', view: 'buildDisk' },

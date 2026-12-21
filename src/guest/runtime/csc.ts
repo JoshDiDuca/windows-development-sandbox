@@ -23,6 +23,7 @@ const SOURCES = {
   openssl: ['OpenSsl.cs'],
   cargoshim: ['CargoShim.cs'],
   linkgate: ['LinkGate.cs'],
+  linkshim: ['LinkShim.cs'],
   pathsync: ['PathSync.cs'],
   memgov: ['MemGov.cs'],
   bindmount: ['BindMount.cs'],

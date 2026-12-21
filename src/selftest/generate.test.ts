@@ -59,6 +59,7 @@ export const generateSuite: Suite = {
       'sandbox/csharp/SandboxTools/PageFile.cs',
       'sandbox/csharp/SandboxTools/MemoryLog.cs',
       'sandbox/csharp/LinkGate.cs',
+      'sandbox/csharp/LinkShim.cs',
     ];
     const missing = expectedFiles.filter((file) => !fs.existsSync(path.join(gen.launchPath, file)));
     t.check(

@@ -20,6 +20,7 @@ import { errMsg } from '../../../core/util/errors.js';
 import { SIGNERS, signedInstaller } from '../installers.js';
 import { assertLocalRoom, freeBytes } from '../persisted.js';
 import { tool, type ToolEnv } from '../tool-env.js';
+import { linkShimStep } from './link-shim.js';
 import { removeTelemetry } from './msvc/environment.js';
 import { vsExitText, type VsRequest } from './vs-request.js';
 import {
@@ -266,11 +267,12 @@ export async function ensureVisualStudio(
   removeLeftovers();
   let marker: VsPersistMarker | null = null;
   const name = BOOTSTRAPPERS[req.product].name;
-  const done = (vs: InstalledVs, how: string): InstalledVs => {
+  const done = async (vs: InstalledVs, how: string): Promise<InstalledVs> => {
     // Its telemetry helper lingers after builds and held Unreal's output pipe open; the saved copy is shared by every
     // sandbox, so it goes from there too (a fresh install has just been saved: the copy still has it).
     removeTelemetry(vs.path);
     if (marker !== null) removeTelemetry(path.join(PERSIST_DIR, productFolder(marker.product)));
+    await linkShimStep(env, vs.path);
     env.append.push(INSTALLER_DIR);
     env.summary.push(
       'visual studio: ' + name + ' ' + vs.version + ' at ' + vs.path + ' (' + how + '; for ' + req.for.join(', ') + ')',
@@ -278,12 +280,12 @@ export async function ensureVisualStudio(
     return vs;
   };
   const have = await installedVs();
-  if (have) return done(have, 'installed');
+  if (have) return await done(have, 'installed');
   const saved = savedCopy(req);
   marker = saved;
   if (saved) {
     try {
-      return done(await restoreSaved(saved), 'kept on the data disk');
+      return await done(await restoreSaved(saved), 'kept on the data disk');
     } catch (e) {
       warn('Visual Studio: putting the saved copy back failed (' + errMsg(e) + '); installing it again');
     }
@@ -299,5 +301,5 @@ export async function ensureVisualStudio(
   const vs = (await installedVs())!;
   await saveInstall(req, vs, o.lowPriority === true);
   marker = readValid(VsPersistMarkerSchema, MARKER);
-  return done(vs, 'installed, saved for later boots');
+  return await done(vs, 'installed, saved for later boots');
 }

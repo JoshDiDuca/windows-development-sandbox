@@ -16,6 +16,7 @@ import { hubName, PROJECTS_GUEST, substDrives } from '../../shared/paths/index.j
 import { hostClaudeDir } from '../profile/index.js';
 import type { BootProjects } from './boot-projects.js';
 import { databaseCatalog } from './database-plan.js';
+import { GUEST } from './wsb-file.js';
 
 /** What generateSandbox has decided or staged before it writes session.json. */
 export interface SessionParts {
@@ -98,6 +99,9 @@ export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSess
     },
     personalization: fs.existsSync(path.join(parts.launchPath, 'personalize', 'personalize.reg')),
     substDrives: substDrives(parts.mappings.map((m) => m.guest)),
+    mappedFolders: parts.mappings
+      .filter((m) => m.guest !== GUEST.launch && !m.guest.toLowerCase().startsWith(GUEST.hostTools.toLowerCase()))
+      .map((m) => ({ guest: m.guest, readOnly: m.readOnly })),
     cpuLimitPercent: config.sandbox.cpuLimit === 'none' ? null : config.sandbox.cpuLimit,
     pageFileMb: config.sandbox.pageFileMb,
     agentBackstop: config.sandbox.agentMemoryHeadroomMb,

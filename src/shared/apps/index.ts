@@ -44,6 +44,7 @@ export {
   headroomEnv,
   headroomGuideLine,
   headroomUrl,
+  type MappedPlace,
   type ManagedSettings,
   type McpServerConfig,
   rtkHookCommand,

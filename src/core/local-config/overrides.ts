@@ -79,6 +79,8 @@ export const OFF_IS_SAFER = [
   'provisioning.copyFromHost',
   // Signing commits as an AI agent is yours to allow, never a repo's.
   'provisioning.git.attribution',
+  // Loosens Claude's auto mode: the owner's choice, never a repo's.
+  'provisioning.claude.autoModeSandboxContext',
 ];
 export const GIT_STRICTNESS: Record<string, number> = { full: 0, readonly: 1, none: 2 };
 export const CLIPBOARD_STRICTNESS: Record<string, number> = { shared: 0, text: 1, off: 2 };

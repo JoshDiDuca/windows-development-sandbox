@@ -666,6 +666,16 @@
           },
           "additionalProperties": false
         },
+        "claude": {
+          "type": "object",
+          "properties": {
+            "autoModeSandboxContext": {
+              "type": "boolean",
+              "description": "Tell Claude Code's auto mode that this is a disposable sandbox, so its safety check stops asking about routine work inside the project: local git merges and branch deletes, worktree removal, deleting what the agent made in the project or in %TEMP%, and ending a process the agent started. Written into the managed settings (autoMode.environment and autoMode.allow). Pushing is never covered. A project file (.sandbox-config.json) cannot turn this on."
+            }
+          },
+          "additionalProperties": false
+        },
         "terminal": {
           "type": "object",
           "properties": {

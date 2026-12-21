@@ -2,12 +2,13 @@
 // have the highest precedence and cannot be overridden by user or project settings, so they carry the hard rules (the
 // git access mode), the sandbox's own hooks (rtk, when it is installed) and the Headroom proxy's address while it runs
 // (env.ANTHROPIC_BASE_URL) and, unless provisioning.git.attribution is on, empty attribution (no Claude trailer in
-// commits or pull requests). Rewritten every boot; removed when there is nothing to write. Your Claude settings from
+// commits or pull requests) and, unless provisioning.claude.autoModeSandboxContext is off, autoMode notes that say
+// this is a disposable sandbox. Rewritten every boot; removed when there is nothing to write. Your Claude settings from
 // this PC are never changed for this.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitAccess } from '../../core/types.js';
-import { claudeManagedSettings } from '../../shared/apps/index.js';
+import { claudeManagedSettings, type MappedPlace } from '../../shared/apps/index.js';
 import { gitDenyRules } from './git-rules.js';
 import { managedClaudeMd } from '../boot/guide.js';
 import { installedRtk } from './agent-addons.js';
@@ -24,10 +25,20 @@ export function writeManagedSettings(
   headroom: string | null = null,
   /** provisioning.git.attribution: false (the default) turns Claude's commit and pull request attribution off. */
   allowAttribution: boolean = session.provisioning.git.attribution === true,
+  /** provisioning.claude.autoModeSandboxContext: tell Claude's auto mode it is in a disposable sandbox. */
+  autoModeContext: boolean = session.provisioning.claude?.autoModeSandboxContext === true,
+  /** The folders session.json says are mapped from this PC (what the environment text names). */
+  folders: readonly MappedPlace[] = session.mappedFolders ?? [],
 ): void {
   const file = managedSettingsFile();
   const rtk = installedRtk();
-  const settings = claudeManagedSettings(gitDenyRules(access), rtk, headroom, !allowAttribution);
+  const settings = claudeManagedSettings(
+    gitDenyRules(access),
+    rtk,
+    headroom,
+    !allowAttribution,
+    autoModeContext ? { gitFull: access === 'full', folders } : null,
+  );
   if (!settings) {
     fs.rmSync(file, { force: true });
     return;

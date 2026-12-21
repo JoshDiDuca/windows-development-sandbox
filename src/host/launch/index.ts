@@ -22,11 +22,23 @@ export { isSandboxSourceRepo, launchHasSandboxSource, stagePcLogs } from './pc-l
 export { acquireLaunchLock } from './launch-lock.js';
 export {
   isStartMemoryFailure,
-  MAX_START_RETRIES,
+  learn,
+  learnRefusal,
   nextRetryMb,
+  ratioOf,
+  ratioSizeMb,
   retryNote,
   startSizeMb,
   StartSizeMemory,
   vgpuCappedMb,
+  type SizeRatios,
 } from './start-retry.js';
+export {
+  launchMemoryLine,
+  measuredFreeMb,
+  parseLaunchMemory,
+  readLaunchMemoryAsync,
+  settleBeforeSizing,
+  type LaunchMemory,
+} from './launch-memory.js';
 export { closeFailedStart, watchStart, type StartOutcome } from './start-guard.js';

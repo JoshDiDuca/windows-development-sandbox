@@ -25,6 +25,7 @@ import {
   cpuPercentBetween,
   KeepAwake,
   LifeRecord,
+  appendHostLine,
   HostMemoryStream,
   readHostMemoryAsync,
   readLoadSettings,
@@ -36,6 +37,7 @@ import {
   SessionLedger,
   type StopCause,
 } from '../host/life/index.js';
+import { launchMemoryLine, readLaunchMemoryAsync } from '../host/launch/index.js';
 import { recordLastVpn } from '../host/vpn/index.js';
 import { SandboxChannel } from '../host/channel/index.js';
 import { ProjectRegistry } from '../host/projects/registry.js';
@@ -380,6 +382,13 @@ export class Watcher {
           path.join(this.storageRoot, 'logs', 'host-memory-' + path.basename(this.dataPath) + '.log'),
           memory,
           cpuPercent,
+        );
+      }
+      // The moment this PC gets low: which programs hold the memory (one line, once per low period).
+      if (memory && step.changed && step.state.low) {
+        const logFile = path.join(this.storageRoot, 'logs', 'host-memory-' + path.basename(this.dataPath) + '.log');
+        void readLaunchMemoryAsync(5).then((reading) =>
+          appendHostLine(logFile, launchMemoryLine('this PC is low', null, reading, memory.availableMb)),
         );
       }
       if (step.changed)

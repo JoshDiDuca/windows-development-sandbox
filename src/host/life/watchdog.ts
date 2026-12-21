@@ -154,6 +154,11 @@ const MAX_LOG_BYTES = 512 * 1024;
 
 /** One line in <storage>\logs\host-memory-<data>.log, which the crash report reads; the file is kept small. */
 export function appendHostMemory(file: string, memory: HostMemory, cpuPercent: number | null): void {
+  appendHostLine(file, hostMemoryLine(memory) + (cpuPercent === null ? '' : ' | CPU ' + cpuPercent + '%'));
+}
+
+/** One line (cut to 1 KB) in the same log: the launch's size and the biggest programs (launch-memory.ts). */
+export function appendHostLine(file: string, line: string): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     try {
@@ -161,7 +166,7 @@ export function appendHostMemory(file: string, memory: HostMemory, cpuPercent: n
     } catch {
       // No log yet.
     }
-    fs.appendFileSync(file, hostMemoryLine(memory) + (cpuPercent === null ? '' : ' | CPU ' + cpuPercent + '%') + '\n');
+    fs.appendFileSync(file, line.replace(/[\r\n]+/g, ' ').slice(0, 1024) + '\n');
   } catch {
     // The log is a courtesy: never a reason to fail.
   }

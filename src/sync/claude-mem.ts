@@ -111,9 +111,13 @@ const recoverPrevious = (store: string): void => {
     }
   };
   let newDatabase = false;
+  let rolledBack = false;
   for (const suffix of ['', '-wal']) {
     const live = path.join(store, 'claude-mem.db' + suffix);
     const previous = live + '.previous';
+    // A -wal.previous belongs to the database that was rolled back in this same call; any other would be replayed
+    // into a database it does not match.
+    if (suffix === '-wal' && !rolledBack) fs.rmSync(previous, { force: true });
     if (isFile(live)) continue;
     if (stagedIsComplete(live)) {
       if (suffix === '') {
@@ -127,6 +131,7 @@ const recoverPrevious = (store: string): void => {
       fs.rmSync(previous, { force: true });
     } else if (isFile(previous) && !newDatabase) {
       fs.renameSync(previous, live);
+      if (suffix === '') rolledBack = true;
     }
     fs.rmSync(live + '.incoming', { force: true });
     fs.rmSync(live + '.incoming.size', { force: true });

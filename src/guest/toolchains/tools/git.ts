@@ -130,10 +130,11 @@ async function cachedMsysRelease(root: string): Promise<{ release: string; probe
   const dll = await fs.promises.stat(path.join(root, 'usr', 'bin', 'msys-2.0.dll')).catch(() => null);
   const cache = new JsonFile(MsysCacheSchema, path.join(toolsDir, 'git.msys.json'));
   const known = cache.read();
-  if (dll && known && known.size === dll.size && known.mtimeMs === dll.mtimeMs)
+  if (dll && known?.release && known.size === dll.size && known.mtimeMs === dll.mtimeMs)
     return { release: known.release, probed: false };
   const release = await msysRelease(root);
-  if (dll) {
+  // An empty answer (uname blocked once, by a scanner or load) is not kept: the next boot asks again.
+  if (dll && release) {
     // Written in place, not by the atomic rename (a mapped folder refuses rename-over); a torn file reads as absent.
     await fs.promises
       .writeFile(cache.file, JSON.stringify({ size: dll.size, mtimeMs: dll.mtimeMs, release }))

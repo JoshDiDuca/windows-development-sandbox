@@ -266,6 +266,17 @@ export const hostileInputSuite: Suite = {
       'a finished .incoming goes in ahead of the older .previous, and the PC sync-in does not wipe it',
     );
 
+    // A -wal.previous from an older version, beside a database that was not rolled back, must not be put back.
+    const lateStore = t.at('late-store');
+    t.write(path.join(lateStore, 'claude-mem.db'), 'current');
+    t.write(path.join(lateStore, 'claude-mem.db-wal.previous'), 'stale-wal');
+    syncClaudeMem(cutHost, lateStore, { ...cutState, memHostStamp: Date.now() + 60000 }, 'in');
+    t.check(
+      !fs.existsSync(path.join(lateStore, 'claude-mem.db-wal')) &&
+        !fs.existsSync(path.join(lateStore, 'claude-mem.db-wal.previous')),
+      'a -wal.previous is put back only when its database was rolled back in the same call',
+    );
+
     t.section('a log that grows for ever (Headroom appends to one on the data disk)');
     const logFile = t.at('rotate', 'proxy.log');
     fs.mkdirSync(path.dirname(logFile), { recursive: true });

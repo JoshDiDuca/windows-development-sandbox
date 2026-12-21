@@ -8,7 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
-- **Claude's auto mode knows it is in a sandbox** (`provisioning.claude.autoModeSandboxContext`, default on): the managed settings carry `autoMode.environment` and `autoMode.allow` so local merges, worktree removal, cleanup in the project and `%TEMP%`, and ending the agent's own processes stop asking. Pushing is not covered; a project file cannot turn it on.
+- **Claude's auto mode knows it is in a sandbox** (`provisioning.claude.autoModeSandboxContext`, default on): the managed settings carry `autoMode.environment` and `autoMode.allow` so local merges, worktree removal, cleanup in the project and `%TEMP%`, and ending the agent's own processes stop asking. The text names the persistent places from the launch's real mappings (project folders, `C:\AgentData`, every mapped PC folder such as `F:\`, `C:\PcInstalls` and `sandbox.folders`, all the owner's real folders); the delete rule covers only what the agent created and build output, never uncommitted or tracked work or `git clean`; branch delete is limited to merged branches. Pushing is not covered; a project file cannot turn it on.
 
 ## 1.38.1 (2026-12-21)
 

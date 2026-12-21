@@ -5,6 +5,7 @@
 // - Headroom is a proxy: Claude Code reaches the API through it (ANTHROPIC_BASE_URL in the managed settings' env).
 // - MCP servers (Playwright, Context7, Perplexity ...) are user-scope servers named sbx-... in the sandbox's
 //   .claude.json, and for the add-ons marked `codex` also [mcp_servers.sbx-...] tables in its Codex config.toml.
+import { sandboxFolder } from '../paths/index.js';
 import type { AddonMcp } from './catalogue.js';
 
 /** One hook command in Claude Code's settings. */
@@ -28,19 +29,48 @@ export interface ManagedSettings {
   readonly autoMode?: { readonly environment: readonly string[]; readonly allow: readonly string[] };
 }
 
-/** What the auto-mode classifier is told about this machine (autoMode.environment). */
-export const AUTO_MODE_ENVIRONMENT =
-  "This machine is a disposable Windows Sandbox that is wiped when it closes. Only the project folders under C:\\Projects and C:\\Workspace and C:\\AgentData persist; everything else is temporary. C:\\Projects\\AgentProjects holds the owner's projects; the agent's own project and its worktrees are its working area.";
+/** A folder mapped into the sandbox from this PC (what session.json lists as mappedFolders). */
+export interface MappedPlace {
+  readonly guest: string;
+  readonly readOnly: boolean;
+}
+
+/** What the auto-mode settings are built from: whether git access is full, and the session's mapped folders. */
+export interface AutoModeContext {
+  readonly gitFull: boolean;
+  readonly folders: readonly MappedPlace[];
+}
+
+/**
+ * What the auto-mode classifier is told about this machine (autoMode.environment), built from the session's real
+ * mappings: the places that persist are the owner's real PC folders, and only the rest of C: is temporary.
+ */
+export function autoModeEnvironment(folders: readonly MappedPlace[]): string {
+  const seen = new Set<string>();
+  const places: string[] = [];
+  for (const f of folders) {
+    const guest = f.guest.replace(/[\\/]+$/, '');
+    if (!guest || seen.has(guest.toLowerCase())) continue;
+    seen.add(guest.toLowerCase());
+    const real = sandboxFolder(guest);
+    places.push(guest + (real !== guest ? ' (also ' + real + ')' : '') + (f.readOnly ? ' (read-only)' : ''));
+  }
+  return (
+    'This machine is a disposable Windows Sandbox that is wiped when it closes. These places are the owner\'s real PC folders, so changes and deletions there are real and kept: the project folders under C:\\Projects and C:\\Workspace, C:\\AgentData' +
+    (places.length ? ', and every mapped folder: ' + places.join('; ') : '') +
+    '. Everything else on C: is temporary. C:\\Projects\\AgentProjects holds the owner\'s projects; the agent\'s own project and its worktrees are its working area.'
+  );
+}
 
 /** Exceptions for routine work (autoMode.allow); the git line is left out unless git access is full. */
 export function autoModeAllow(gitFull: boolean): string[] {
   return [
     ...(gitFull
       ? [
-          'Local git housekeeping in a project folder is allowed: merge, commit, rebase of an unpushed branch, worktree add and remove, and deleting a local branch. Pushing is not covered by this.',
+          'Local git housekeeping in a project folder is allowed: merge, commit, rebase of an unpushed branch, worktree add and remove, and deleting a local branch that is already merged into the current branch or into a pushed branch. Pushing is not covered by this.',
         ]
       : []),
-    "Deleting old, stale or leftover files and folders, recursively, and git worktree remove, are allowed in: the agent's own project folder and its .worktrees folder; any folder that is a git worktree of the agent's own project, wherever it sits under C:\\Projects\\AgentProjects (merged or abandoned ones); node_modules, build output (bin, obj, target, Intermediate, Binaries, dist), extracted downloads and scratch files inside the agent's own project; C:\\nvm build caches; %TEMP%; and the scratchpad. Never allowed: another project's source or work under C:\\Projects\\AgentProjects, C:\\AgentData\\state, C:\\PcInstalls, another Windows user's data, or pushing or force-pushing.",
+    "Deleting files and folders the agent created in this session, and build output (node_modules, bin, obj, target, Intermediate, Binaries, dist), extracted downloads and scratch files, is allowed in the agent's own project folder and its .worktrees folder; also a git worktree that `git worktree list` of the agent's own project shows, wherever it sits (git worktree remove); C:\\nvm build caches; %TEMP%; and the scratchpad. Never allowed: files git tracks or that hold uncommitted changes, untracked files the agent did not create (so no git clean, git checkout -- ., git reset --hard or git stash drop), another project's source or work under C:\\Projects\\AgentProjects, C:\\AgentData\\state, C:\\PcInstalls, any other mapped PC folder, another Windows user's data, or pushing or force-pushing.",
     'Ending a process the agent itself started in this session, by its process id, is allowed.',
   ];
 }
@@ -54,7 +84,7 @@ export function rtkHookCommand(exe: string): string {
  * The managed settings for the git deny rules, rtk's Bash hook when rtk is installed (`rtkExe`) and the Headroom proxy
  * when it runs (`headroomUrl`). With `noAttribution` the keys that turn Claude's commit and pull request attribution
  * off (managed settings win over the user's and the project's; empty strings work in every version, `false` needs
- * 2.1.281), and with `autoModeGitFull` (null = off) the autoMode notes for the classifier.
+ * 2.1.281), and with `autoMode` (null = off) the autoMode notes for the classifier.
  * Null when there is nothing to write (the file is removed then).
  */
 export function claudeManagedSettings(
@@ -62,10 +92,10 @@ export function claudeManagedSettings(
   rtkExe: string | null,
   headroomUrl: string | null = null,
   noAttribution = false,
-  /** Tell auto mode it is in a disposable sandbox: null = off, else whether git access is full. */
-  autoModeGitFull: boolean | null = null,
+  /** Tell auto mode it is in a disposable sandbox: null = off. */
+  autoMode: AutoModeContext | null = null,
 ): ManagedSettings | null {
-  if (!deny.length && !rtkExe && !headroomUrl && !noAttribution && autoModeGitFull === null) return null;
+  if (!deny.length && !rtkExe && !headroomUrl && !noAttribution && autoMode === null) return null;
   return {
     ...(deny.length ? { permissions: { deny } } : {}),
     ...(rtkExe
@@ -73,11 +103,11 @@ export function claudeManagedSettings(
       : {}),
     ...(headroomUrl ? { env: { ANTHROPIC_BASE_URL: headroomUrl } } : {}),
     ...(noAttribution ? { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false } : {}),
-    ...(autoModeGitFull !== null
+    ...(autoMode !== null
       ? {
           autoMode: {
-            environment: ['$defaults', AUTO_MODE_ENVIRONMENT],
-            allow: ['$defaults', ...autoModeAllow(autoModeGitFull)],
+            environment: ['$defaults', autoModeEnvironment(autoMode.folders)],
+            allow: ['$defaults', ...autoModeAllow(autoMode.gitFull)],
           },
         }
       : {}),

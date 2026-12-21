@@ -146,21 +146,41 @@ export const gitAccessSuite: Suite = {
       'the other managed keys (deny rules, env) are untouched',
     );
     t.section('auto mode told it is in a sandbox');
-    const am = claudeManagedSettings([], null, null, false, true);
+    const places = [
+      { guest: 'F:\\SteamLibrary', readOnly: false },
+      { guest: 'C:\\PcInstalls\\unreal', readOnly: true },
+      { guest: 'C:\\PcState\\Game', readOnly: false },
+    ];
+    const am = claudeManagedSettings([], null, null, false, { gitFull: true, folders: places });
+    const env = am?.autoMode?.environment[1] ?? '';
+    t.check(
+      env.includes('F:\\SteamLibrary (also C:\\Mirror\\F\\SteamLibrary)') &&
+        env.includes('C:\\PcInstalls\\unreal (read-only)') &&
+        env.includes('C:\\PcState\\Game') &&
+        env.includes('real PC folders') &&
+        env.includes('Everything else on C: is temporary'),
+      'the environment text names every mapped folder (a drive with its Mirror form, read-only marked)',
+    );
+    t.check(
+      am?.autoMode?.allow.some((r) => r.includes('never') === false && r.includes('merged into the current branch')) ===
+        true &&
+        am.autoMode.allow.some((r) => r.includes('git clean') && r.includes('uncommitted')),
+      'branch delete is limited to merged branches; the delete rule excludes uncommitted work and git clean',
+    );
     t.check(
       am?.autoMode?.environment[0] === '$defaults' &&
         am.autoMode.environment[1]?.includes('disposable Windows Sandbox') === true &&
         am.autoMode.allow[0] === '$defaults' &&
         am.autoMode.allow.some((r) => r.includes('merge') && r.includes('Pushing is not covered')) &&
         am.autoMode.allow.some(
-          (r) => r.includes('%TEMP%') && r.includes('recursively') && r.includes('C:\\AgentData\\state'),
+          (r) => r.includes('%TEMP%') && r.includes('git clean') && r.includes('C:\\AgentData\\state'),
         ) &&
         am.autoMode.allow.some((r) => r.includes('process id')) &&
         am.permissions === undefined,
       'on: environment and allow start with $defaults and hold the sandbox text, the git, cleanup and process rules',
     );
     t.check(
-      !claudeManagedSettings([], null, null, false, false)?.autoMode?.allow.some((r) =>
+      !claudeManagedSettings([], null, null, false, { gitFull: false, folders: [] })?.autoMode?.allow.some((r) =>
         r.includes('Local git housekeeping'),
       ) &&
         claudeManagedSettings(['Bash(git push:*)'], null, null, false, null)?.autoMode === undefined &&

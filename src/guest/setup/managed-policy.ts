@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitAccess } from '../../core/types.js';
-import { claudeManagedSettings } from '../../shared/apps/index.js';
+import { claudeManagedSettings, type MappedPlace } from '../../shared/apps/index.js';
 import { gitDenyRules } from './git-rules.js';
 import { managedClaudeMd } from '../boot/guide.js';
 import { installedRtk } from './agent-addons.js';
@@ -26,7 +26,9 @@ export function writeManagedSettings(
   /** provisioning.git.attribution: false (the default) turns Claude's commit and pull request attribution off. */
   allowAttribution: boolean = session.provisioning.git.attribution === true,
   /** provisioning.claude.autoModeSandboxContext: tell Claude's auto mode it is in a disposable sandbox. */
-  autoModeContext: boolean = session.provisioning.claude.autoModeSandboxContext === true,
+  autoModeContext: boolean = session.provisioning.claude?.autoModeSandboxContext === true,
+  /** The folders session.json says are mapped from this PC (what the environment text names). */
+  folders: readonly MappedPlace[] = session.mappedFolders ?? [],
 ): void {
   const file = managedSettingsFile();
   const rtk = installedRtk();
@@ -35,7 +37,7 @@ export function writeManagedSettings(
     rtk,
     headroom,
     !allowAttribution,
-    autoModeContext ? access === 'full' : null,
+    autoModeContext ? { gitFull: access === 'full', folders } : null,
   );
   if (!settings) {
     fs.rmSync(file, { force: true });

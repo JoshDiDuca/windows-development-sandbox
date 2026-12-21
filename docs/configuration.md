@@ -575,12 +575,17 @@ PC is not touched. A project's `.sandbox-config.json` cannot turn attribution on
 Claude Code's auto mode runs a safety check on each action, and it does not know it is inside a disposable sandbox, so it
 sometimes asked you to approve local merges, worktree removal or cleanup. While `provisioning.claude.autoModeSandboxContext`
 is on (the default), the sandbox writes `autoMode.environment` and `autoMode.allow` into Claude's managed settings. Both
-start with `"$defaults"`, so Claude's built-in rules stay. They say: this is a disposable Windows Sandbox; only the project
-folders and `C:\AgentData` persist; and the following are allowed: local git housekeeping in a project folder (merge,
-rebase of an unpushed branch, worktree add and remove, branch delete), deleting old or leftover files and
-folders (recursively) and `git worktree remove` in the agent's own project and its worktrees (also merged or abandoned
-worktree folders elsewhere under `C:\Projects\AgentProjects`), in `C:\nvm` build caches, `%TEMP%` and the scratchpad
-(never another project's work, `C:\AgentData\state`, `C:\PcInstalls` or another user's data), and ending a process the agent started, by its process id. Pushing is not
+start with `"$defaults"`, so Claude's built-in rules stay. They say: this is a disposable Windows Sandbox; the project
+folders, `C:\AgentData` and every folder mapped from your PC (listed from this launch's real mappings, such as `F:\`
+and its `C:\Mirror\F` form, `C:\PcInstalls` and `sandbox.folders`) are your real PC folders, so changes there are
+real, and only the rest of `C:` is temporary; and the following are allowed: local git housekeeping in a project folder
+(merge, commit, rebase of an unpushed branch, worktree add and remove, and deleting a local branch that is already
+merged into the current branch or into a pushed branch), deleting what the agent created, build output, downloads
+and scratch files (recursively) and `git worktree remove` in the agent's own project and its worktrees (also a
+worktree that `git worktree list` shows, wherever it sits), in `C:\nvm` build caches, `%TEMP%` and the scratchpad
+(never files git tracks or with uncommitted changes, `git clean`, a reset or checkout that discards changes, another
+project's work, `C:\AgentData\state`, `C:\PcInstalls`, other mapped PC folders or another user's data), and ending a
+process the agent started, by its process id. Pushing is not
 covered, and the git sentence is left out when `provisioning.git.access` is `readonly` or `none` (the git deny rules still
 apply in every mode). No shell allow rules are added. Check with `claude auto-mode config`. Turn it off with
 `"provisioning": { "claude": { "autoModeSandboxContext": false } }`. A project's `.sandbox-config.json` cannot turn it on.

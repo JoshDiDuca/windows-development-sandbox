@@ -283,6 +283,8 @@ export interface GuestSession {
    * C:\Mirror\<letter>.
    */
   substDrives?: { letter: string; target: string }[];
+  /** Every folder mapped from this PC at launch (not the launch folder or the host tools): the owner's real folders. */
+  mappedFolders?: { guest: string; readOnly: boolean }[];
   /**
    * sandbox.cpuLimit as a number (null = no cap); sandbox\scripts\set-cpu-cap.ps1 applies it before anything starts.
    */

@@ -37,6 +37,14 @@ export function localStateVars(): Record<string, string> {
   return Object.fromEntries(agentLocalStates().map((s) => [s.env, s.local]));
 }
 
+/**
+ * localStateVars without the XDG_* names: those redirect every program that follows XDG (pnpm's store, caches), so they
+ * are set only for the one agent (its shim), never machine-wide.
+ */
+export function machineLocalStateVars(): Record<string, string> {
+  return Object.fromEntries(Object.entries(localStateVars()).filter(([name]) => !name.startsWith('XDG_')));
+}
+
 const databaseFiles = (dir: string, keep: (name: string) => boolean): string[] => {
   if (!exists(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

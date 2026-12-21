@@ -67,9 +67,14 @@ export function pendingPath(exe: string): string {
 /**
  * The text of `<command>.cmd`: runs the installed agent, or installs it first (`install` = node + installer script).
  * The agent's own arguments pass through %* untouched, after the shim's flags if it has any. A waiting update takes
- * the old program's place first when nothing runs it.
+ * the old program's place first when nothing runs it. OpenCode's XDG_DATA_HOME (its `localState` folder on the
+ * sandbox disk) is set here, for OpenCode alone: no other program sees it.
  */
-export function shimText(shim: AgentShim, install: { node: string; script: string }): string {
+export function shimText(
+  shim: AgentShim,
+  install: { node: string; script: string },
+  localState: Readonly<Record<string, string>> = {},
+): string {
   const sbxAgent = '"' + install.node + '" "' + install.script + '" ';
   const updateWord = SELF_UPDATE[shim.command];
   /** `endlocal & <program> <flags> %*` (opencode keeps its data path out of the ended local environment). */
@@ -85,7 +90,7 @@ export function shimText(shim: AgentShim, install: { node: string; script: strin
     'setlocal',
     'set "SBX_REAL=' + shim.target + '"',
     ...(shim.command === 'opencode'
-      ? ['if not defined XDG_DATA_HOME set "XDG_DATA_HOME=%LOCALAPPDATA%\\opencode-data"']
+      ? ['set "XDG_DATA_HOME=' + (localState.XDG_DATA_HOME ?? '%LOCALAPPDATA%\\opencode-data') + '"']
       : []),
     ...(updateWord ? ['if /i "%~1"=="' + updateWord + '" goto update'] : []),
     'if exist "' +

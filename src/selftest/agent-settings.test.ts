@@ -68,9 +68,18 @@ export const agentSettingsSuite: Suite = {
     );
     const opencodeShim = agentShims('C:\\AgentData\\tools', DEFAULTS.harnesses).find((s) => s.name === 'opencode')!;
     t.includes(
-      shimText(opencodeShim, { node: 'node.exe', script: 'agent.js' }),
-      'if not defined XDG_DATA_HOME set "XDG_DATA_HOME=%LOCALAPPDATA%\\opencode-data"',
-      'opencode has a local-disk data path if no localState path is present',
+      shimText(
+        opencodeShim,
+        { node: 'node.exe', script: 'agent.js' },
+        { XDG_DATA_HOME: 'C:\\nvm\\agent-state\\opencode\\sqlite' },
+      ),
+      'set "XDG_DATA_HOME=C:\\nvm\\agent-state\\opencode\\sqlite"',
+      'the opencode shim sets XDG_DATA_HOME to its local-state folder, for opencode alone',
+    );
+    t.excludes(
+      shimText(codexShim, { node: 'node.exe', script: 'agent.js' }, { XDG_DATA_HOME: 'C:\\x' }),
+      'XDG_DATA_HOME',
+      'other agents are not given XDG_DATA_HOME',
     );
     t.includes(
       shimText(opencodeShim, { node: 'node.exe', script: 'agent.js' }),

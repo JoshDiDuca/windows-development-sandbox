@@ -11,7 +11,7 @@ import { fakeIO } from '../app/kernel/index.js';
 import { UpdateService, runsAsSystem, type UpdateTaskPort } from '../cli/services/index.js';
 import { InstallLayout, InstallRecordFile, UpdateTask, shimText } from '../host/install/index.js';
 import { nativeScript } from '../host/native.js';
-import { FolderFeed, HoldFile, UpdateLock, updateNotice } from '../host/update/index.js';
+import { FolderFeed, HoldFile, UpdateLock, isSameAccount, updateNotice } from '../host/update/index.js';
 import { SYSTEM } from '../shared/system.js';
 import { NODE, installFirst, publish, runShim } from './support/releases.js';
 import type { Harness } from './support/harness.js';
@@ -395,12 +395,47 @@ function script(t: Harness): void {
   );
 }
 
+/** An elevated window of another account must not copy or check the admin's settings on a rollback. */
+async function otherAccount(t: Harness): Promise<void> {
+  t.section('rollback from the window of another account');
+  const feed = t.at('other', 'feed');
+  const layout = await installFirst(t, t.dir('other', 'install'), 'machine', true);
+  publish(t, feed, '1.0.1', 'good');
+  const run = async (mine: boolean, name: string): Promise<{ svc: UpdateService; snapshots: boolean }> => {
+    const userDir = t.dir('other', name);
+    const svc = new UpdateService(layout, {
+      source: new FolderFeed(feed),
+      sandboxRunning: () => false,
+      task: new FakeTask(),
+      version: '1.0.0',
+      userDir,
+      ownsSettings: () => Promise.resolve(mine),
+    });
+    fs.writeFileSync(path.join(userDir, 'config.json'), '{}');
+    if (layout.activeVersion() === '1.0.0') await svc.run();
+    await svc.rollback();
+    const saved = path.join(userDir, 'backups', 'versions');
+    const names = fs.existsSync(saved) ? fs.readdirSync(saved) : [];
+    return { svc, snapshots: names.some((n) => n.startsWith('1.0.1-to-1.0.0-')) };
+  };
+  const other = await run(false, 'admin');
+  t.check(
+    other.svc.settingsSkipped() && !other.snapshots,
+    'another account than the signed-in user: no settings are copied, and the caller is told',
+  );
+  t.check(
+    isSameAccount('PC\\Ann', 'pc', 'ann') && !isSameAccount('PC\\Ann', 'PC', 'admin') && isSameAccount('', 'PC', 'x'),
+    'the console user is compared case-insensitively; nobody signed in counts as the same',
+  );
+}
+
 export const updateServiceSuite: Suite = {
   name: 'update-service',
   title: 'sandbox update, automatic updates, the update notice',
   run: async (t) => {
     await service(t);
     await failedInstall(t);
+    await otherAccount(t);
     pure(t);
     await command(t);
     script(t);

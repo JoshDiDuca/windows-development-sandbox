@@ -14,7 +14,11 @@ const BLOCKING_IMPORTS = [
     message: BLOCKING,
   },
   { regex: String.raw`(^|/)runtime/csc(\.js)?$`, importNames: ['ensureCompiled'], message: BLOCKING },
-  { regex: String.raw`(^|/)(signature|installers)(\.js)?$`, importNames: ['signedBy', 'signatureOf'], message: BLOCKING },
+  {
+    regex: String.raw`(^|/)(signature|installers)(\.js)?$`,
+    importNames: ['signedBy', 'signatureOf'],
+    message: BLOCKING,
+  },
   { regex: String.raw`(^|/)tool-env(\.js)?$`, importNames: ['versionOf'], message: BLOCKING },
   {
     regex: String.raw`(^|/)setup/environment(\.js)?$|^\./environment(\.js)?$`,
@@ -94,6 +98,11 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['scripts/**/*.mjs', '*.mjs'], languageOptions: { globals: NODE_GLOBALS } },
+  {
+    files: ['native/scripts/*.cjs'],
+    languageOptions: { sourceType: 'commonjs', globals: NODE_GLOBALS },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
   {
     files: ['src/**/*.ts'],
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },

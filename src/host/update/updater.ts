@@ -33,6 +33,7 @@ import {
 } from '../install/settings-snapshot.js';
 import { readBins, writeShims } from '../install/shims.js';
 import { decideUpdate, type SkipReason } from './decision.js';
+import { runsAsConsoleUser } from './console-owner.js';
 import { HoldFile, type Hold } from './hold.js';
 import { GithubReleases, type ReleaseInfo, type ReleaseSource } from './release-source.js';
 import { UpdateStateFile } from './update-state.js';
@@ -58,6 +59,8 @@ export interface UpdaterOptions {
    * version. Without it settings are left alone.
    */
   userDir?: string;
+  /** Whether this window runs as the user signed in at the console (default: asks Windows). Tests pass their own. */
+  ownsSettings?: () => Promise<boolean>;
 }
 
 export interface RunOptions {
@@ -115,7 +118,9 @@ export class Updater {
   private readonly downloader: Downloader;
   private readonly task: { remove(): void; register(): void } | null;
   private readonly hold: HoldFile;
-  private readonly userDir: string | null;
+  private userDir: string | null;
+  private readonly ownsSettings: () => Promise<boolean>;
+  private otherAccount = false;
   private newSnapshot: string | null = null;
   private problem: SettingsProblem | null = null;
 
@@ -131,6 +136,7 @@ export class Updater {
     this.downloader = options.downloader ?? new Downloader();
     this.task = options.task ?? null;
     this.userDir = options.userDir ?? null;
+    this.ownsSettings = options.ownsSettings ?? runsAsConsoleUser;
   }
 
   /** Looks for a newer release (unless the time gate says not yet) and installs it if it is verified. */
@@ -221,6 +227,7 @@ export class Updater {
       );
     }
     this.refuseWhileRunning(target, sandboxRunning, force);
+    await this.claimSettings();
     const previousBins = this.binsOf(current);
     const bins = this.binsOf(target);
     let moved = false;
@@ -264,6 +271,7 @@ export class Updater {
     why: SwitchReason,
   ): Promise<UpdateResult> {
     const version = release.version;
+    if (compareVersions(version, current) < 0) await this.claimSettings();
     const archive = path.join(this.layout.root, 'staging', version + '.tgz');
     const work = this.layout.versionDir(version) + '.staging';
     const previousBins = this.binsOf(current);
@@ -472,6 +480,29 @@ export class Updater {
     } catch {
       // Unwritable: it is tried again at the next start.
       return false;
+    }
+  }
+
+  /** An elevated window of another account than the signed-in user: the settings step was skipped. */
+  settingsSkipped(): boolean {
+    return this.otherAccount;
+  }
+
+  /**
+   * Before a switch to an older version: an elevated window of ANOTHER account would copy and check the admin's
+   * settings, not the signed-in user's. Then the settings step is skipped (the user runs sandbox-rescue -Settings).
+   */
+  private async claimSettings(): Promise<void> {
+    if (!this.userDir || this.otherAccount) return;
+    let mine = true;
+    try {
+      mine = await this.ownsSettings();
+    } catch {
+      // Cannot tell: as before, the settings are this account's.
+    }
+    if (!mine) {
+      this.otherAccount = true;
+      this.userDir = null;
     }
   }
 

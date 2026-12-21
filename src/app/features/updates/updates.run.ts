@@ -74,6 +74,14 @@ async function settingsQuestion(service: UpdateService, problem: SettingsProblem
 
 /** An install for everyone moved back: only the one who ran it had the settings checked. */
 function eachUserNote(service: UpdateService, io: OperationIO): void {
+  if (service.settingsSkipped()) {
+    io.log(
+      'Your settings were not copied or checked: this window runs as another account than the one signed in at this PC.',
+      'warn',
+    );
+    io.log('Each user: run sandbox-rescue -Settings once.', 'warn');
+    return;
+  }
   const status = service.status();
   if (status.scope === 'machine' && status.held) io.log('Each user: run sandbox-rescue -Settings once.', 'warn');
 }

@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- Going back to an older version from an elevated window of another account than the one signed in (an admin's over-the-shoulder prompt) no longer copies or checks the admin's settings: that step is skipped with a warning and `Each user: run sandbox-rescue -Settings once.`, as the installer does.
 - Web terminal: no more blinking. A reconnect (and coming back to the page) keeps the old screen up until the new one is complete, the terminal stays alive when you leave its page, the cursor no longer blinks, output is drawn once per frame, WebGL loads after the first output and gives up for good after two context losses, clicking into the terminal no longer resizes the session, and Windows' ConPTY clear-then-repaint no longer flashes. Shift+Enter is a newline in Claude Code's prompt, Ctrl+C is sent like in a local terminal (a selection still copies), and the page takes no key while the terminal has focus. ptyhost tells a viewer when the replay ends, writes queued output in one go (a program printing line by line costs far less CPU), and drops a viewer by queued bytes, not only frames.
 
 ## 1.40.0 (2026-12-21)

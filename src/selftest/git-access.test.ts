@@ -163,8 +163,7 @@ export const gitAccessSuite: Suite = {
     );
     t.check(
       am?.autoMode?.allow.some((r) => r.includes('never') === false && r.includes('merged into the current branch')) ===
-        true &&
-        am.autoMode.allow.some((r) => r.includes('git clean') && r.includes('uncommitted')),
+        true && am.autoMode.allow.some((r) => r.includes('git clean') && r.includes('uncommitted')),
       'branch delete is limited to merged branches; the delete rule excludes uncommitted work and git clean',
     );
     t.check(

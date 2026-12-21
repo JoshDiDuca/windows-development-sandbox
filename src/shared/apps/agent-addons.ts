@@ -56,9 +56,9 @@ export function autoModeEnvironment(folders: readonly MappedPlace[]): string {
     places.push(guest + (real !== guest ? ' (also ' + real + ')' : '') + (f.readOnly ? ' (read-only)' : ''));
   }
   return (
-    'This machine is a disposable Windows Sandbox that is wiped when it closes. These places are the owner\'s real PC folders, so changes and deletions there are real and kept: the project folders under C:\\Projects and C:\\Workspace, C:\\AgentData' +
+    "This machine is a disposable Windows Sandbox that is wiped when it closes. These places are the owner's real PC folders, so changes and deletions there are real and kept: the project folders under C:\\Projects and C:\\Workspace, C:\\AgentData" +
     (places.length ? ', and every mapped folder: ' + places.join('; ') : '') +
-    '. Everything else on C: is temporary. C:\\Projects\\AgentProjects holds the owner\'s projects; the agent\'s own project and its worktrees are its working area.'
+    ". Everything else on C: is temporary. C:\\Projects\\AgentProjects holds the owner's projects; the agent's own project and its worktrees are its working area."
   );
 }
 

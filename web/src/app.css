@@ -45,10 +45,14 @@ body,
 
 html {
   background: var(--app-bg);
+  /* The page scrollbar never appears or disappears: its width would move every right-aligned item. */
+  scrollbar-gutter: stable;
 }
 
 body {
   background: var(--app-bg);
+  /* Digits of equal width: times and counts that change ("9 s" to "10 s") never change the width of a cell. */
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

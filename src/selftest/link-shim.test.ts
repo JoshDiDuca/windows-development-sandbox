@@ -112,6 +112,25 @@ export const linkShimSuite: Suite = {
     t.equal(bad.status, 7, 'the linker exit code is the shim exit code');
     t.equal(read(path.join(broken, 'd.exe')), '<missing>', 'nothing is copied back');
 
+    t.section('called by UnrealBuildTool');
+    const fakeUbt = path.join(bin, 'UnrealBuildTool.exe');
+    t.check(
+      !(await compile(path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'link-shim', 'FakeParent.cs'), fakeUbt)),
+      'the fake UnrealBuildTool compiles',
+    );
+    const ubt = under('ubt');
+    const viaUbt = await runProcess(fakeUbt, [path.join(bin, 'link.exe'), '/OUT:f.exe', 'f.obj'], {
+      cwd: ubt,
+      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '0', ...mappedEnv },
+    });
+    t.equal(viaUbt.status, 0, 'exit code 0');
+    t.includes(
+      recorded().split('--raw--')[1]!,
+      '/OUT:f.exe',
+      'UnrealBuildTool as the caller: the arguments pass through',
+    );
+    t.equal(read(path.join(ubt, 'f.exe')), 'linked OUT', 'the linker wrote straight into the mapped folder');
+
     t.section('turned off');
     const off = under('off');
     const offRun = await run(off, ['/OUT:e.exe'], { ...mappedEnv, AGENT_LINK_SHIM: '0' });

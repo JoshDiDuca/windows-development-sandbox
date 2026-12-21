@@ -38,7 +38,7 @@ static class LinkShim
             try
             {
                 string[] roots = Roots();
-                if (MayBeMapped(rawArgs, roots))
+                if (!CalledByUnrealBuildTool() && MayBeMapped(rawArgs, roots))
                 {
                     plan = MakePlan(Tokenize(rawArgs, false), roots);
                 }
@@ -390,6 +390,60 @@ static class LinkShim
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         return unchecked((int)code);
+    }
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr h, int cls, ref ProcessBasic info, int size, out int returned);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageNameW(IntPtr h, int flags, StringBuilder name, ref int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessBasic
+    {
+        public IntPtr ExitStatus, PebBase, AffinityMask, BasePriority, UniqueProcessId, InheritedFromUniqueProcessId;
+    }
+
+    /// <summary>UnrealBuildTool's links already come out intact on a mapped folder: its own tools call straight through.</summary>
+    public static bool IsUnrealBuildToolName(string imageFile)
+    {
+        string name = Path.GetFileNameWithoutExtension(imageFile ?? "");
+        return name.StartsWith("UnrealBuildTool", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("UbaAgent", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("UbaHost", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool CalledByUnrealBuildTool()
+    {
+        try
+        {
+            ProcessBasic info = new ProcessBasic();
+            int returned;
+            if (NtQueryInformationProcess(Process.GetCurrentProcess().Handle, 0, ref info, Marshal.SizeOf(typeof(ProcessBasic)), out returned) != 0)
+            {
+                return false;
+            }
+            IntPtr parent = OpenProcess(0x1000, false, info.InheritedFromUniqueProcessId.ToInt32()); // QUERY_LIMITED_INFORMATION
+            if (parent == IntPtr.Zero)
+            {
+                return false;
+            }
+            try
+            {
+                StringBuilder name = new StringBuilder(1024);
+                int size = name.Capacity;
+                return QueryFullProcessImageNameW(parent, 0, name, ref size) && IsUnrealBuildToolName(name.ToString());
+            }
+            finally
+            {
+                CloseHandle(parent);
+            }
+        }
+        catch (Exception)
+        {
+            return false; // cannot tell: use the shim
+        }
     }
 
     /// <summary>A cheap look before any parsing: only a mapped working folder, or a mapped root in the arguments or in a response file, needs the full plan.</summary>

@@ -14,5 +14,6 @@ export { type SkipReason, type UpdateDecision, type DecisionInput, decideUpdate,
 export { UpdateStateFile, type UpdateState } from './update-state.js';
 export { updateNotice, autoOffText, type UpdateNotice } from './notice.js';
 export { newerVersionHere } from './newer-here.js';
+export { runsAsConsoleUser, isSameAccount } from './console-owner.js';
 export { UpdateLock } from './update-lock.js';
 export { Updater, type UpdateResult, type RunOptions, type UpdaterOptions } from './updater.js';

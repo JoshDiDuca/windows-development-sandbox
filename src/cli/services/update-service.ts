@@ -100,6 +100,8 @@ export interface UpdateServiceOptions {
   readonly version?: string;
   /** Where this user's "already told you" marker lives. */
   readonly userDir?: string;
+  /** Tests: whether this window runs as the signed-in user (default asks Windows when a switch goes back). */
+  readonly ownsSettings?: () => Promise<boolean>;
   readonly now?: () => Date;
 }
 
@@ -281,6 +283,11 @@ export class UpdateService {
     }
   }
 
+  /** The last downgrade or rollback ran in an elevated window of another account: your settings were not checked. */
+  settingsSkipped(): boolean {
+    return this.updater?.settingsSkipped() ?? false;
+  }
+
   /** The settings the last install or rollback left refused by the older version, or null. */
   settingsProblem(): SettingsProblem | null {
     return this.updater?.settingsProblem() ?? null;
@@ -340,7 +347,12 @@ export class UpdateService {
     // The service account (the scheduled task) has no settings of its own to copy or check, and never decides about
     // a user's: each user runs `sandbox-rescue -Settings`, and a hold it ends leaves a restore for the owner.
     const userDir = runsAsSystem() ? undefined : this.options.userDir;
-    return new Updater(layout, this.source, { now: this.now, task: this.task, userDir });
+    return new Updater(layout, this.source, {
+      now: this.now,
+      task: this.task,
+      userDir,
+      ownsSettings: this.options.ownsSettings,
+    });
   }
 
   /**

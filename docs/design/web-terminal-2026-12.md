@@ -245,3 +245,7 @@ Then the lead compares the before/after videos and numbers and signs off, or sen
 - kitty keyboard protocol / modifyOtherKeys in xterm.js (not supported in 6.0): Shift+Enter is covered by `ESC CR`.
 - Several viewers all answering a program's queries (each viewer's xterm answers `ESC[6n`): ptyhost could forward
   replies only from the size owner. Needs its own small design.
+
+## Owner report 2026-12-21: chat repeats when scrolling up
+
+In the web terminal, scrolling up shows the chat repeated. Suspects: (1) the history replay is written into an xterm that already holds it (page revisit, reconnect, or `ready` before replay), so the scrollback gets a second copy; (2) Claude Code redraws (a clear plus a full repaint, or a resize repaint) land in the scrollback because the server-side buffer keeps every frame; (3) both the ptyhost replay and the bridge outbox resend the same bytes after a reconnect. Acceptance: after 10 reconnects, 5 page revisits and 5 resizes during a long Claude session, the scrollback holds each line of the chat exactly once (compare it against a local Windows Terminal capture of the same session).

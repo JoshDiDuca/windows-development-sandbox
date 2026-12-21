@@ -83,6 +83,8 @@ export async function setupDeno(env: ToolEnv): Promise<void> {
 export function uvVars(): Record<string, string> {
   return {
     UV_CACHE_DIR: tool('uv-cache'),
+    // The cache is on the data disk, the project elsewhere: uv copied anyway, this only silences its hardlink warning.
+    UV_LINK_MODE: 'copy',
     UV_PYTHON_INSTALL_DIR: tool('uv-python'),
     UV_TOOL_DIR: tool('uv-tools'),
     UV_TOOL_BIN_DIR: tool('uv-bin'),

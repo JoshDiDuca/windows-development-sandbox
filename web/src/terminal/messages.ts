@@ -8,7 +8,10 @@ export function parseServerMessage(text: string): ServerMessage | null {
       case 'ready':
         return { t: 'ready', ...(value.readOnly === true ? { readOnly: true } : {}) };
       case 'restarting':
+      case 'replayed':
         return { t: value.t };
+      case 'console':
+        return value.kind === 'conpty' || value.kind === 'windows' ? { t: 'console', kind: value.kind } : null;
       case 'exit':
         return typeof value.code === 'number' ? { t: 'exit', code: value.code } : null;
       case 'error':

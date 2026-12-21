@@ -15,6 +15,8 @@ export const FrameType = {
   Restarting: 19,
   Status: 20,
   Console: 21,
+  /** The replay after CONSOLE is complete (empty payload); old viewers ignore it. */
+  Replayed: 22,
 } as const;
 
 /**

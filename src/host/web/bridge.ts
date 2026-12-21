@@ -26,6 +26,8 @@ const DRAIN_CHECK_MS = 50;
 const RETRY_DIAL_MS = 500;
 /** A browser that cannot keep up for this long is closed. */
 const MAX_STALLED_MS = 60 * 1000;
+/** With Windows' ConPTY the repaint after HELLO is awaited this long, then the page is told the screen is complete. */
+const WINDOWS_REPLAY_MS = 300;
 
 export class TerminalBridge {
   private socket: net.Socket | null = null;
@@ -35,6 +37,9 @@ export class TerminalBridge {
   private done = false;
   private readonly filter = new OutputFilter();
   private readonly reader = new FrameReader();
+  /** Windows' ConPTY has no replay: the program repaints on attach, so the first output ends the resync. */
+  private awaitingFirstOutput = false;
+  private replayTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly ws: WebSocket,
@@ -110,32 +115,69 @@ export class TerminalBridge {
       this.finish(1011, 'bad frame');
       return;
     }
+    // The output frames of one read go out as one WebSocket message; anything else goes after the output before it.
+    const out: Buffer[] = [];
+    const flush = (): void => {
+      if (out.length === 0) return;
+      const joined = out.length === 1 ? out[0]! : Buffer.concat(out);
+      out.length = 0;
+      if (this.ws.readyState === this.ws.OPEN) this.ws.send(joined, { binary: true });
+      if (this.awaitingFirstOutput) this.sessionReplayed();
+    };
     for (const frame of frames) {
       if (this.done) return;
       switch (frame.type) {
         case FrameType.Output: {
           const clean = this.filter.push(frame.payload);
-          if (clean.length) this.ws.send(clean, { binary: true });
+          if (clean.length) out.push(clean);
           break;
         }
+        case FrameType.Console:
+          flush();
+          this.console(frame.payload.toString('utf8'));
+          break;
+        case FrameType.Replayed:
+          flush();
+          this.tell({ t: 'replayed' });
+          break;
         case FrameType.Restarting:
+          flush();
           this.mouseOff();
           this.tell({ t: 'restarting' });
           break;
         case FrameType.Exit:
+          flush();
           this.mouseOff();
           this.tell({ t: 'exit', code: frame.payload.length >= 4 ? frame.payload.readInt32LE(0) : 1 });
           this.finish(1000, 'exit');
           return;
         case FrameType.Error:
+          flush();
           this.tell({ t: 'error', message: safeText(frame.payload.toString('utf8').slice(0, 500)) });
           this.finish(1000, 'error');
           return;
         default:
-          break; // status and console frames are for terminals that draw the screen themselves
+          break; // status frames are for terminals that draw the screen themselves
       }
     }
+    flush();
     if (this.ws.bufferedAmount > MAX_BUFFERED_BYTES) this.hold();
+  }
+
+  /** Tells the page which console the session runs on; with Windows' ConPTY (no replay) it also ends the resync. */
+  private console(name: string): void {
+    const windows = name === 'windows';
+    this.tell({ t: 'console', kind: windows ? 'windows' : 'conpty' });
+    if (!windows) return;
+    this.awaitingFirstOutput = true;
+    this.replayTimer = setTimeout(() => this.sessionReplayed(), WINDOWS_REPLAY_MS);
+  }
+
+  private sessionReplayed(): void {
+    this.awaitingFirstOutput = false;
+    if (this.replayTimer) clearTimeout(this.replayTimer);
+    this.replayTimer = null;
+    this.tell({ t: 'replayed' });
   }
 
   /**
@@ -170,6 +212,7 @@ export class TerminalBridge {
     this.done = true;
     if (this.pinger) clearInterval(this.pinger);
     if (this.drain) clearInterval(this.drain);
+    if (this.replayTimer) clearTimeout(this.replayTimer);
     this.socket?.destroy();
     if (this.ws.readyState === this.ws.OPEN || this.ws.readyState === this.ws.CONNECTING) this.ws.close(code, reason);
   }

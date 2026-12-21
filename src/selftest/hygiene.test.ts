@@ -58,6 +58,7 @@ export const hygieneSuite: Suite = {
   name: 'hygiene',
   title: 'live: the reaper ends only hung orphans, the disk levels, the cleaner leaves source and links alone',
   live: true,
+  covers: ['src/shared/hygiene/index.ts'],
   timeoutMs: 180000,
   run: async (t) => {
     // A lane's suites share one temp folder: everything here lives in a folder of its own.
@@ -160,10 +161,22 @@ export const hygieneSuite: Suite = {
         { pid: 8, parent: 1, name: 'bash.exe', ageMinutes: 200, idleMinutes: 10 },
       ];
       const loop = (rate: number): string[] =>
-        ask('--decide', t.writeJson(at('decide-loop-' + rate + '.json'), { strayMinutes: 60, noticeMinutes: 120, startsPerMinute: rate, processes: polling }))
+        ask(
+          '--decide',
+          t.writeJson(at('decide-loop-' + rate + '.json'), {
+            strayMinutes: 60,
+            noticeMinutes: 120,
+            startsPerMinute: rate,
+            processes: polling,
+          }),
+        )
           .split(/\r?\n/)
           .map((l) => l.split(' ').slice(0, 2).join(' '));
-      t.equal(loop(40), ['loop 2'], 'a long-lived shell that starts programs in a loop is reported, never ended; a young shell and a non-shell are not');
+      t.equal(
+        loop(40),
+        ['loop 2'],
+        'a long-lived shell that starts programs in a loop is reported, never ended; a young shell and a non-shell are not',
+      );
       t.equal(loop(5), [''], 'a quiet session reports no loop');
     }
 
@@ -289,8 +302,7 @@ export const hygieneSuite: Suite = {
         PTYHOST_SESSION_ID: 'hyg-1',
         PTYHOST_SESSION_KIND: 'agent',
       };
-      for (const name of ['h2-idle', 'h2-outside'])
-        fs.copyFileSync(path.join(system32, 'PING.EXE'), at(name + '.exe'));
+      for (const name of ['h2-idle', 'h2-outside']) fs.copyFileSync(path.join(system32, 'PING.EXE'), at(name + '.exe'));
       const pidsFile = at('pids.json');
       const helper = at('helper.js');
       // The helper starts four detached programs and exits at once, so every one of them is an orphan.

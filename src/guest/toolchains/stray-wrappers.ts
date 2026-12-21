@@ -31,7 +31,7 @@ function reason(name: string): string {
   return "it shadowed the sandbox's own " + base;
 }
 
-/** The first of `<name>.disabled`, `<name>.disabled-2`, ... that does not exist yet (mapped folders refuse rename-over). */
+/** The first of `<name>.disabled`, `<name>.disabled-2`, ... that is free (mapped folders refuse rename-over). */
 function freeName(binDir: string, name: string): string {
   let target = name + '.disabled';
   for (let n = 2; fs.existsSync(path.join(binDir, target)); n++) target = name + '.disabled-' + n;

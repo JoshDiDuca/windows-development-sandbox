@@ -4,9 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** What Windows runs when you open it (not source files such as .js or .py: those need a program you choose). */
+/**
+ * What Windows runs when you open it (not source files such as .js or .py: those need a program you choose). Not .dll:
+ * a library is never opened by a double-click, and .NET Framework refuses to load a marked one, so net48 tests found
+ * and ran 0 tests with exit 0.
+ */
 export const RISKY =
-  /\.(exe|dll|com|scr|pif|msi|msix|msp|appx|appxbundle|bat|cmd|ps1|psm1|psd1|vbs|vbe|wsf|wsh|hta|lnk|url|jar|reg|cpl|application|gadget|chm)$/i;
+  /\.(exe|com|scr|pif|msi|msix|msp|appx|appxbundle|bat|cmd|ps1|psm1|psd1|vbs|vbe|wsf|wsh|hta|lnk|url|jar|reg|cpl|application|gadget|chm)$/i;
 const MARK = '[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=about:windows-development-sandbox\r\n';
 /** Folders not worth watching closely (git's own files; dependency and build folders are still marked). */
 const SKIP = /(^|[\\/])\.git([\\/]|$)/i;

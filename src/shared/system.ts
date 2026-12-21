@@ -24,6 +24,7 @@ export const SYSTEM = {
   ipconfig: (): string => system32('ipconfig.exe'),
   robocopy: (): string => system32('Robocopy.exe'),
   shutdown: (): string => system32('shutdown.exe'),
+  chkdsk: (): string => system32('chkdsk.exe'),
   dism: (): string => system32('Dism.exe'),
   msiexec: (): string => system32('msiexec.exe'),
   sc: (): string => system32('sc.exe'),

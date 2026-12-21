@@ -6,6 +6,7 @@ import { saveLocalState } from '../agents/local-state.js';
 import { buildTrim } from './build-trim.js';
 import { execCommand } from './exec.js';
 import { sessions } from './sessions.js';
+import { startBuildDisk } from './build-disk.js';
 import { governor } from '../governor/index.js';
 import { respond, safely } from './state.js';
 import { run } from '../runtime/paths.js';
@@ -31,6 +32,7 @@ export class Daemon {
   start(): void {
     this.watchLag();
     buildTrim.start();
+    startBuildDisk();
     void this.loop();
   }
 

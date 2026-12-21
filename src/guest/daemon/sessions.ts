@@ -47,6 +47,7 @@ import { runningExecs } from './exec.js';
 import { IdleShutdown } from './idle-shutdown.js';
 import { insidePrimary, insideWorkspace, respond, safely, saveStatus } from './state.js';
 import { flushAccounts } from './accounts.js';
+import { buildDiskSessionEnded, buildDiskSessionStarted } from './build-disk.js';
 
 type SessionRequest = Extract<GuestRequest, { kind: 'session' }>;
 
@@ -350,6 +351,7 @@ export class SessionManager {
       saveStatus(status);
     };
     this.starting++;
+    buildDiskSessionStarted();
     // Sessions after the first get their own tab right away (it shows the setup progress until the agent starts).
     if (req.id !== session.launchId && process.env.AGENT_NO_TABS !== '1')
       safely('terminal tab', () => terminalTab(req.id, name + ' ' + path.basename(req.cwd), req.cwd));
@@ -519,6 +521,7 @@ export class SessionManager {
       attach: undefined,
     });
     log('Session ' + running.id + ' ended (exit ' + code + ')');
+    buildDiskSessionEnded();
     // A shell ran no agent: no post-agent hooks, nothing of an agent's to save.
     if (running.kind === 'shell') {
       this.idle.check();

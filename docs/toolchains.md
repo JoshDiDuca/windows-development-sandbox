@@ -339,6 +339,12 @@ VS Code (`toolchains.vscode.enabled: "auto"`: on when VS Code is installed on th
   `toolchains.vscode.extensions`. Only missing ones are downloaded, in the background (`logs\vscode-extensions.log`).
 - Your own VS Code settings are kept. `toolchains.vscode.setup: false` turns this off.
 
+## Build disk
+
+With `storage.buildDisk.enabled`, build outputs of Unreal projects (and any folders listed in
+`storage.buildDisk.folders`) live on a local disk image mounted at `C:\BuildDisk` and shown at their usual paths: see
+[game-engines.md](game-engines.md#the-build-disk-unreal-build-outputs). Rust targets follow in a later change.
+
 ## Also in the sandbox
 
 - Windows Terminal (new tabs open in the project folder) and your desktop look (theme, accent, taskbar, wallpaper,

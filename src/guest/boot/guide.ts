@@ -13,6 +13,8 @@ import { DISK } from '../toolchains/engines/unreal-engines.js';
 import { readValid } from '../../shared/io/json.js';
 import { UNITY_STATUS_FILE, UnityStatusSchema, unityGuideLines } from '../../shared/unity/index.js';
 import { tool } from '../toolchains/tool-env.js';
+import { buildDiskMounted } from '../builddisk/status.js';
+import { buildDiskSettings } from '../builddisk/plan.js';
 import { readUnrealStatus } from '../toolchains/engines/unreal-status.js';
 
 const BEGIN = '<!-- agent-sandbox:begin (generated every boot, do not edit) -->';
@@ -76,6 +78,18 @@ function unityLines(projects: readonly GuideProject[]): string[] {
   );
 }
 
+/** One line when the build disk is attached (the boot writes its status before the guide). */
+function buildDiskLines(): string[] {
+  const settings = buildDiskSettings((session as { buildDisk?: unknown }).buildDisk);
+  if (!settings || !buildDiskMounted()) return [];
+  const copy = settings.copyBinaries;
+  return [
+    '- Build disk: the Intermediate and Binaries folders of Unreal projects are on a local disk (`C:\\BuildDisk`, kept between sandboxes): same paths, fast, but not in the project folder on the PC' +
+      (copy ? ' (finished Binaries are copied back there after a build)' : ' (find them in `C:\\BuildDisk\\p`)') +
+      '. A big folder is copied to the disk once, in the background: before the first build of a big project wait until `C:\\BuildDisk\\.builddisk\\ready` exists. If a build fails oddly after a crash, the owner can run `sandbox build-disk reset` on the PC. Put files the owner must get somewhere else in the project.',
+  ];
+}
+
 /** Deliberately tiny: it is loaded into every conversation. */
 export function sandboxGuide(
   toolSummary: string[],
@@ -104,6 +118,7 @@ export function sandboxGuide(
     ...toolLines(session.project, toolSummary, projects),
     ...unrealLines(projects),
     ...unityLines(projects),
+    ...buildDiskLines(),
     // Agent add-ons that change how the agent works (rtk, Headroom, MCP servers, ccusage).
     ...addons,
     '- Persistent installs: `npm i -g` (per nvm version), `pip`, `cargo install`, `dotnet tool -g`, `uv tool`, `bun add -g`. Real installers must re-run each boot via a hook (ask the user).',

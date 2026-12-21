@@ -54,6 +54,7 @@ export type BootStateKey =
   | 'toolVars'
   | 'summary'
   | 'headroom'
+  | 'buildDisk'
   | 'later';
 
 export interface BootTaskInfo {
@@ -74,6 +75,15 @@ export const BOOT_TASKS = [
     reads: ['ptyHost'],
   },
   { id: 'audit', stage: 1, title: 'Process audit', after: [], critical: false, writes: [], reads: [] },
+  {
+    id: 'buildDisk',
+    stage: 1,
+    title: 'Build disk',
+    after: [],
+    critical: false,
+    writes: ['buildDisk'],
+    reads: [],
+  },
   // Stage 2 - pre-provision hooks and desktop
   {
     id: 'hooksPreProvision',
@@ -95,6 +105,17 @@ export const BOOT_TASKS = [
     critical: true,
     writes: ['tools'],
     reads: [],
+  },
+  // The build folders that need no copy move to the disk now (it needs git from the tools), so no session can build
+  // into the share first. First copies and the check of a dirty disk are the background task buildDiskBind.
+  {
+    id: 'buildDiskFast',
+    stage: 3,
+    title: 'Build folders on the disk',
+    after: ['buildDisk', 'toolchains'],
+    critical: false,
+    writes: [],
+    reads: ['buildDisk'],
   },
   { id: 'dbCommands', stage: 3, title: 'Tool commands', after: [], critical: true, writes: ['dbBin'], reads: [] },
   {
@@ -208,7 +229,7 @@ export const BOOT_TASKS = [
     id: 'guide',
     stage: 6,
     title: 'Sandbox guide for the agent',
-    after: ['bootEnv', 'managedSettings', 'mcpServers', 'network', 'vscode'],
+    after: ['bootEnv', 'managedSettings', 'mcpServers', 'network', 'vscode', 'buildDisk'],
     critical: false,
     writes: [],
     reads: ['summary', 'lan'],
@@ -234,6 +255,7 @@ export const BOOT_TASKS = [
       'ptyhost',
       'network',
       'audit',
+      'buildDiskFast',
       'hooksPreProvision',
       'desktop',
       'browserGpu',
@@ -273,6 +295,16 @@ export const BOOT_TASKS = [
     reads: ['env'],
   },
   // Background: after the first session runs
+  {
+    id: 'buildDiskBind',
+    stage: 1,
+    title: 'First copies to the build disk',
+    after: ['buildDiskFast'],
+    critical: false,
+    background: true,
+    writes: [],
+    reads: ['buildDisk'],
+  },
   {
     id: 'toolchainsLater',
     stage: 3,

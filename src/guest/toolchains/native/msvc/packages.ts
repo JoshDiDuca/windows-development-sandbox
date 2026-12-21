@@ -189,7 +189,7 @@ const placeUcrtDebug = (): void => {
     .filter((d) => /^10\./.test(d))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .pop();
-  if (!sdk) throw new Error('ucrtbased.dll was unpacked but the SDK has no bin\<version> folder');
+  if (!sdk) throw new Error('ucrtbased.dll was unpacked but the SDK has no bin\\<version> folder');
   const to = mkdirp(path.join(bin, sdk, 'x64', 'ucrt'));
   fs.copyFileSync(stray, path.join(to, 'ucrtbased.dll'));
   fs.rmSync(stray, { force: true });

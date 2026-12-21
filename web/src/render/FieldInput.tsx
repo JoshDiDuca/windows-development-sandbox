@@ -3,6 +3,7 @@
 // menu's editors read (app/kernel/fields.ts).
 import {
   ActionIcon,
+  Autocomplete,
   Button,
   Card,
   Group,
@@ -20,7 +21,7 @@ import {
 } from '@mantine/core';
 import { IconFolderOpen, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
-import type { ChoiceValue, Field } from '../../../src/app/kernel/index';
+import { fieldProblem, RULE_TOOLS, type ChoiceValue, type Field } from '../../../src/app/kernel/index';
 import { pickPath } from './FolderPicker';
 
 interface FieldInputProps {
@@ -337,7 +338,30 @@ export function FieldInput(props: FieldInputProps) {
           <BrowseButton field={field} value={typeof value === 'string' ? value : undefined} onPick={onChange} />
         </Group>
       );
+    case 'rules': {
+      const items = Array.isArray(value) ? value.map((v) => String(v)) : [];
+      return (
+        <TagsInput
+          {...common}
+          value={items}
+          data={RULE_TOOLS}
+          placeholder="Bash(git status:*)"
+          onChange={(next) => onChange(next)}
+          error={error ?? fieldProblem(field, items)}
+          clearable
+        />
+      );
+    }
     case 'text':
+      if (field.suggestions?.length)
+        return (
+          <Autocomplete
+            {...common}
+            data={[...field.suggestions]}
+            value={typeof value === 'string' ? value : ''}
+            onChange={onChange}
+          />
+        );
       return (
         <TextInput
           {...common}

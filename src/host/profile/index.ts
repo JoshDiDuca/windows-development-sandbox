@@ -22,3 +22,11 @@ export { AccountStore, accountsDir, type Account, type AccountMeta, type Account
 export { PluginShare, PLUGIN_SETTING_KEYS, MAX_PLUGIN_FILES, MAX_PLUGIN_BYTES } from './plugin-share.js';
 export { AgentAccountStore, type HostFiles } from './agent-accounts.js';
 export { apiKeyProblem, maskApiKey, sandboxClaudeDir, type LoginKind } from './claude-login.js';
+export {
+  mergeIntoRunningSandbox,
+  readSandboxLayer,
+  sandboxLayerFile,
+  stageSandboxLayer,
+  writeSandboxLayer,
+  SANDBOX_LAYER_NAME,
+} from './sandbox-layer.js';

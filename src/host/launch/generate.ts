@@ -10,7 +10,7 @@ import { isServiceKind, type Payloads } from '../../shared/accounts/index.js';
 import { widenForProjects } from '../../core/local-config/index.js';
 import { dirExists, ensureDir, fail, writeJson } from '../../core/util/index.js';
 import { engineFor, realLiveFolders, type EnginePlan, type SandboxEngine } from '../engines/index.js';
-import { capturePersonalization, stageClaudeProfile } from '../profile/index.js';
+import { capturePersonalization, stageClaudeProfile, stageSandboxLayer } from '../profile/index.js';
 import { resolveClipboard } from '../../core/clipboard.js';
 import { saveClipboardSettings } from '../clipboard/index.js';
 import { clearSecrets, writeSecrets } from '../secrets/index.js';
@@ -175,6 +175,7 @@ export function generateSandbox(
           previousLaunchPath(storageRoot, launchId),
         )
       : NO_PROFILE;
+  if (harnessName === 'claude') stageSandboxLayer(storageRoot, launchPath);
   // This PC's Claude login leaves the launch folder for the one-shot file (with the agent environment and VPN login).
   const claudeCredentials = takeStagedCredentials(launchPath);
   stageGitIdentity(launchPath);

@@ -639,6 +639,43 @@ const COMMAND_LIST = [
     options: [],
   },
   {
+    name: 'claude-settings',
+    summary: "Claude Code's settings: the sandbox's own, or one project's (what wins, what is locked)",
+    group: 'Agents',
+    args: [
+      {
+        name: 'action',
+        description: 'what to do (default: show)',
+        required: false,
+        choices: ['show', 'get', 'set', 'unset', 'allow', 'ask', 'deny', 'edit'],
+      },
+      {
+        name: 'key',
+        description:
+          '(show) a group, e.g. Model; (get, set, unset) the setting, e.g. permissions.defaultMode; (allow, ask, deny) the rule, e.g. "Bash(git push:*)"',
+        required: false,
+        when: ['show', 'get', 'set', 'unset', 'allow', 'ask', 'deny'],
+      },
+      { name: 'value', description: '(set) the new value', required: false, when: 'set' },
+    ],
+    options: [
+      text('--project', 'name', "a project's name or folder: its .claude/settings.json instead of the sandbox's"),
+      bool('--local', "(set, unset, allow, ask, deny, edit) the project's own file, .claude/settings.local.json", {
+        when: ['set', 'unset', 'allow', 'ask', 'deny', 'edit'],
+      }),
+      bool('--remove', '(allow, ask, deny) take the rule out of the list', { when: ['allow', 'ask', 'deny'] }),
+      text('--from', 'file', '(edit) the whole file as JSON, read from this file', { when: 'edit' }),
+      bool('--yes', '(edit) write without asking', { short: '-y', when: 'edit', noMenu: true }),
+    ],
+    json: true,
+    examples: [
+      'sandbox claude-settings show model',
+      'sandbox claude-settings get permissions.defaultMode',
+      'sandbox claude-settings set model opus --project mw2-agent',
+      'sandbox claude-settings deny "Bash(git push --force:*)" --project mw2-agent',
+    ],
+  },
+  {
     name: 'vpn',
     summary: 'the VPN for the sandbox: save your login, see whether it is on (NordVPN first)',
     group: 'Advanced',

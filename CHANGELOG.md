@@ -6,6 +6,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- **A hung or forgotten program in a live agent session is ended, and the disk is watched.** `hygiene.exe` (60 s scan, one process snapshot) ends an orphaned program whose whole tree has been idle for 60 minutes (never one with a listening port or a window, a shared server, a console host or a working tree) and logs why in `hygiene.log`; idle-for-2-hours programs are only reported. Below 8 GB free on C: the folders that grow are named; below 4 GB only old temp files, crash dumps and download caches are cleaned. Debuggers (and the programs they debug), watchers and builds are never ended, only reported, and so is a shell that has polled in a loop for 2 hours (more than 20 programs a minute). The agent guide tells agents not to wait in `until ... sleep` loops. A headless sandbox now stays up while an agent runs in a Windows Terminal tab. See docs/troubleshooting.md#hung-or-forgotten-programs-and-the-disk.
+
 ## 1.39.0 (2026-12-21)
 
 - **Builds work in project folders for every language.** link.exe wrote files full of zeros on mapped folders (MSBuild C++ said "succeeded" with an empty exe, CMake + cl failed to configure, pip and uv C extensions failed): a small shim in the sandbox's own MSVC copies links locally and copies the results back (UnrealBuildTool's links pass straight through; `AGENT_LINK_SHIM=0` turns it off).

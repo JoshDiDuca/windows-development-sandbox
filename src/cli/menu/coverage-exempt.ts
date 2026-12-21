@@ -20,6 +20,7 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   account: { place: 'Accounts' },
   data: { place: 'Maintenance > Data' },
   storage: { place: 'Maintenance > Storage' },
+  'build-disk': { place: 'Maintenance > Build disk' },
   engine: { place: 'Maintenance > Engine' },
   unreal: { place: 'Sandbox > Unreal Engine' },
   unity: { place: 'Sandbox > Unity' },

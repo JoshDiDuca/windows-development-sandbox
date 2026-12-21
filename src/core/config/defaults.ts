@@ -42,6 +42,7 @@ export const DEFAULTS: Config = {
     markSandboxFiles: true,
     contained: 'off',
     containedMaxGb: 64,
+    buildDisk: { enabled: false, maxGb: 128, minFreeGb: 30, folders: [], copyBinaries: true },
     warnDataGb: 50,
   },
   network: { blockPrivateRanges: true, allowOnly: [], blockHosts: [], forwardPorts: [], dns: [], proxy: '' },

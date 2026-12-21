@@ -6,7 +6,7 @@ import { cleanData, showData } from '../../app/features/data/index.js';
 import { attach, db, exec } from './sessions/index.js';
 import { agentCommandsStatus } from '../../app/features/agent-commands/index.js';
 import { listAccounts } from '../../app/features/accounts/index.js';
-import { containedStatus, showStorage } from '../../app/features/storage/index.js';
+import { buildDiskStatus, containedStatus, showStorage } from '../../app/features/storage/index.js';
 import { listProjects } from '../../app/features/projects/index.js';
 import { unrealOverview } from '../../app/features/unreal/index.js';
 import { unityOverview } from '../../app/features/unity/index.js';
@@ -43,6 +43,12 @@ export const HANDLERS: Readonly<Partial<Record<string, Handler>>> = {
     ctx.options.positionals[0] === 'remove' ? definitionHandler(cleanData)(ctx) : definitionHandler(showData)(ctx),
   // The bare command and `info` show; `contained` alone shows the beta status (the other actions are the operations'
   // hints in src/app/features/storage).
+  // The bare command and `status` show; `reset` is the operation's hint (src/app/features/storage).
+  'build-disk': (ctx) => {
+    const [action = 'status'] = ctx.options.positionals;
+    if (action === 'status') return definitionHandler(buildDiskStatus)(ctx);
+    return fail('Unknown build-disk action "' + action + '".', 'Use: sandbox build-disk or sandbox build-disk reset');
+  },
   storage: (ctx) => {
     requireOnPc('storage');
     const [action = 'show', mode] = ctx.options.positionals;

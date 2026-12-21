@@ -269,6 +269,29 @@ Off by default ([web-ui.md](web-ui.md#remote-access), [design](design/remote-acc
 - **What the sandbox says about its tunnel** (`run\vpn.json`) is its own word. `sandbox vpn status` compares the address
   it reports with your PC's, but a compromised agent can lie.
 
+## Build disk
+
+`storage.buildDisk` ([configuration](configuration.md#build-disk)) is a disk image written by the sandbox, so it is
+treated as hostile.
+
+- **This PC never attaches, mounts, opens or parses the image.** It only makes one folder, looks at names, the file's
+  size and free space, and deletes on `sandbox build-disk reset`. No elevation, service, driver or scheduled task, and no
+  permission change beyond creating the folder under your storage root. A self-test fails if that code starts a program
+  or opens a file for reading or writing.
+- **Only the sandbox opens it** (virtual disk of Windows, no parent disks allowed, never formatting an image that
+  exists). A crafted image can only ever be read by the sandbox that wrote it.
+- **Checks before each launch:** the folder is a real folder with no link between it and the storage root; it holds
+  nothing except a plain file `build.disk`; the file is not bigger than its limit (+1 % and 1 GiB); the drive has at
+  least `minFreeGb` free. If any fails, the sandbox starts without the disk and says why. The file is **never deleted**
+  by a failed check, an image in use, or a second sandbox: the PC deletes only on `sandbox build-disk reset`, and the
+  sandbox only on proven damage.
+- **Honest growth is capped:** a new file is sized to leave `minFreeGb` free, the sandbox pauses copying when the drive
+  falls under it, and the PC warns at launch and in the status. **Limit, stated plainly:** like the project and data
+  folders, this one is writable by the sandbox, so a hostile sandbox could still fill this PC's drive through it. The
+  feature adds no new capability, only one more such folder.
+- **A project cannot turn it on** or choose its size, folders or location.
+- The image holds no secret and the status file the sandbox writes about it is checked and shown as plain text.
+
 ## Contained storage (Beta)
 
 `storage.contained: "vhdx"` ([configuration](configuration.md#contained-storage-beta)) keeps the sandbox's tools,

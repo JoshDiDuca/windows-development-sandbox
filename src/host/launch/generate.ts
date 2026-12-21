@@ -14,6 +14,7 @@ import { capturePersonalization, stageClaudeProfile } from '../profile/index.js'
 import { resolveClipboard } from '../../core/clipboard.js';
 import { saveClipboardSettings } from '../clipboard/index.js';
 import { clearSecrets, writeSecrets } from '../secrets/index.js';
+import { clearBuildDiskStatus } from '../storage/build-disk/index.js';
 import { clearClipboardFiles } from '../clipboard/index.js';
 import { githubTokenAllowed } from '../github/index.js';
 import { folderAttachment } from '../storage/providers/index.js';
@@ -151,6 +152,7 @@ export function generateSandbox(
   ensureDir(dataPath);
   clearSecrets(storageRoot, dataPath);
   clearClipboardFiles(dataPath);
+  clearBuildDiskStatus(dataPath);
   ensureDir(launchPath);
   const mappingNotes: string[] = [];
   const mappings = collectMappings(o, launchPath, boot, mappingNotes);

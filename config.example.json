@@ -54,6 +54,13 @@
     "markSandboxFiles": true,
     "contained": "off",
     "containedMaxGb": 64,
+    "buildDisk": {
+      "enabled": false,
+      "maxGb": 128,
+      "minFreeGb": 30,
+      "folders": [],
+      "copyBinaries": true
+    },
     "warnDataGb": 50
   },
   "network": {

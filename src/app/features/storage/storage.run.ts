@@ -7,11 +7,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { userConfigPath, userDir } from '../../../core/config/index.js';
 import { humanBytes } from '../../../core/disk.js';
-import { expandPath, fail, failWith } from '../../../core/util/index.js';
+import { expandPath, fail, failWith, safeText } from '../../../core/util/index.js';
 import { requireOnPc, type Context } from '../../../cli/commands/context.js';
 import { StorageService } from '../../../cli/services/index.js';
-import { sandboxRunningOrFail, realContainedDeps } from '../../../host/sandbox/index.js';
+import { isSandboxRunning, sandboxRunningOrFail, realContainedDeps } from '../../../host/sandbox/index.js';
 import {
+  buildDiskImageBytes,
+  buildDiskPaths,
+  currentBuildDiskStatus,
+  freeGbAt,
+  resetBuildDisk,
   assertTargetsFree,
   containedAvailability,
   ContainedStorage,
@@ -37,6 +42,8 @@ import {
 import { implement } from '../../context.js';
 import { cancelled, type OperationIO } from '../../kernel/index.js';
 import {
+  buildDiskReset,
+  buildDiskStatus,
   changeDataFolder,
   containedOff,
   containedOn,
@@ -427,5 +434,50 @@ export const containedOffRun = implement(containedOff, async (ctx, _input, io) =
   } else io.log('The image file is kept: ' + storage.paths.image + ' (delete it yourself when you are sure).');
   return {
     message: 'Contained storage is off: tools, state and logs are plain folders in ' + ctx.dataPath + '.',
+  };
+});
+
+export const buildDiskStatusRun = implement(buildDiskStatus, async (ctx) => {
+  requireOnPc('build-disk');
+  const b = ctx.loaded.config.storage.buildDisk;
+  const { folder, image } = buildDiskPaths(ctx.storageRoot);
+  const running = isSandboxRunning();
+  // The sandbox writes this file: only the running launch's word counts, and only after the schema accepts it.
+  const said = currentBuildDiskStatus(ctx.dataPath, running);
+  return {
+    enabled: b.enabled,
+    maxGb: b.maxGb,
+    minFreeGb: b.minFreeGb,
+    copyBinaries: b.copyBinaries,
+    folders: [...b.folders],
+    folder,
+    image,
+    imageBytes: buildDiskImageBytes(ctx.storageRoot),
+    freeGb: freeGbAt(folder),
+    running,
+    guest: said ? { ...said, message: safeText(said.message) } : null,
+  };
+});
+
+export const buildDiskResetRun = implement(buildDiskReset, async (ctx, _input, io) => {
+  requireOnPc('build-disk');
+  const bytes = buildDiskImageBytes(ctx.storageRoot);
+  const { folder } = buildDiskPaths(ctx.storageRoot);
+  if (!fs.existsSync(folder) || fs.readdirSync(folder).length === 0)
+    return { message: 'There is no build disk file, so there is nothing to delete.', bytes: 0 };
+  const yes = await io.confirm({
+    title:
+      'Delete the build disk' +
+      (bytes === null ? '' : ' (' + humanBytes(bytes) + ')') +
+      '? Everything built on it is lost and the next builds start from scratch. Your project folders are not touched.',
+    yes: 'Delete',
+    danger: true,
+    noTerminal: { message: NO_TERMINAL, fix: 'Add --yes to delete without asking.' },
+  });
+  if (!yes) fail('Nothing was changed.', 'The build disk is kept.');
+  const done = resetBuildDisk(ctx.storageRoot, sandboxRunningOrFail);
+  return {
+    message: 'Deleted the build disk (' + humanBytes(done.bytes) + '). The next sandbox makes a new one.',
+    bytes: done.bytes,
   };
 });

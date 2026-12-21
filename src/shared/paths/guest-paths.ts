@@ -6,7 +6,12 @@ import { win32 } from 'node:path';
 
 /** Guest folders no mapping may use: the OS, the sandbox's own folders and the mirror root. */
 export const RESERVED_GUEST =
-  /^C:\\(?:Windows|Program Files|Program Files \(x86\)|ProgramData|Users|AgentLaunch|AgentData|HostTools|nvm|Mirror|PcInstalls)(?:\\|$)/i;
+  /^C:\\(?:Windows|Program Files|Program Files \(x86\)|ProgramData|Users|AgentLaunch|AgentData|AgentBuildDisk|BuildDisk|HostTools|nvm|Mirror|PcInstalls)(?:\\|$)/i;
+/** The build disk (storage.buildDisk): the PC's image folder is the first; the image is mounted at the second. */
+export const BUILD_DISK_IMAGES_GUEST = 'C:\\AgentBuildDisk';
+export const BUILD_DISK_GUEST = 'C:\\BuildDisk';
+/** The image's file name: no .vhdx, so the PC has no program that opens it by a double click. */
+export const BUILD_DISK_FILE = 'build.disk';
 /** Where folders for other drive letters really live inside the sandbox: C:\Mirror\<letter>. */
 export const MIRROR_ROOT = 'C:\\Mirror';
 /** Letters a mirrored path may use. Never C: (the sandbox's own disk); A:/B: are left alone (floppy-era tools). */

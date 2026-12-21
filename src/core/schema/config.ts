@@ -3,6 +3,7 @@
 import _ from 'lodash';
 import { z } from 'zod';
 import { NameSchema, SchemaRefSchema, StringsSchema, toggle } from './common.js';
+import { BuildDiskSchema } from './build-disk.js';
 import { DatabasesSchema } from './databases.js';
 import { CodexSchema } from './codex.js';
 import { HarnessSchema } from './harness.js';
@@ -109,6 +110,7 @@ export const ConfigSchema = z
         .min(8)
         .max(4096)
         .describe('(beta) Largest size, in GB, the disk image of storage.contained may grow to.'),
+      buildDisk: BuildDiskSchema,
       warnDataGb: z
         .number()
         .min(0)

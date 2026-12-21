@@ -6,3 +6,4 @@ export * from './history.js';
 export * from './offer.js';
 export * from './providers/index.js';
 export * from './contained/index.js';
+export * from './build-disk/index.js';

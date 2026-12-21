@@ -19,6 +19,7 @@ import { dataMapping } from '../storage/providers/index.js';
 import { GUEST } from './wsb-file.js';
 import { guestGitDir, planView } from '../workspace-view/index.js';
 import { insideProject } from '../../core/local-config/index.js';
+import { prepareBuildDisk } from '../storage/build-disk/index.js';
 
 /**
  * Every mapping, placed. An extra folder appears at its `guest` path, or at the same path as on this PC when it has
@@ -38,9 +39,13 @@ export function collectMappings(
   // A launch folder inside a project root is shown by the root, at the place it has whichever project starts the
   // sandbox.
   const inRoot = !view && shownByRoot(boot.roots, workspaceHost, config.guestWorkspace);
+  // The build disk's folder (storage.buildDisk, yours only): one more read-write mapping when the PC's checks pass.
+  const buildDisk = prepareBuildDisk(config.storage.buildDisk, o.run.storageRoot, o.buildDiskProbes);
+  if (buildDisk.note) notes.push(buildDisk.note);
   const mappings: ResolvedMapping[] = [
     { host: launchPath, guest: GUEST.launch, readOnly: true },
     ...(o.dataMappings ?? [dataMapping({ dataPath, guest: GUEST.data })]),
+    ...(buildDisk.mapping ? [buildDisk.mapping] : []),
     ...(inRoot
       ? []
       : [{ host: view ? view.options.view : workspaceHost, guest: config.guestWorkspace, readOnly: config.readOnly }]),
@@ -58,6 +63,7 @@ export function collectMappings(
     { guest: config.guestWorkspace, what: 'the project' },
     ...(view?.hostGit ? [{ guest: guestGitDir(config.guestWorkspace), what: "the project's .git" }] : []),
     { guest: PROJECTS_GUEST, what: 'the other projects' },
+    ...(buildDisk.mapping ? [{ guest: buildDisk.mapping.guest, what: 'the build disk' }] : []),
     ...projects.map((p) => ({ guest: p.guest, what: p.host })),
   ];
   const outside = new Set((o.run.outsideMappings ?? []).map((h) => path.resolve(h).toLowerCase()));

@@ -2,6 +2,8 @@
 // moves the pointers to it. Any failure puts the previous version back (pointers and shims) and deletes what was made.
 // A fault of the release itself (BadRelease) records the version as failed: it is not tried again until a newer one
 // exists. A failed install also turns automatic updates off (`turnAutoUpdateOff`). A rollback moves the pointers back.
+// `installVersion` puts any release in place, also an older one: that is a hold (hold.json, automatic updates off)
+// until the newest release is installed again. A version that is already installed and starts needs no download.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,8 +18,11 @@ import { testWriteRefusal } from '../../shared/test-guard.js';
 import { refuseInSelfTest } from '../test-guard.js';
 import type { InstallLayout } from '../install/layout.js';
 import { InstallRecordFile } from '../install/install-record.js';
+import { compareVersions } from '../install/layout.js';
+import { installRescue } from '../install/rescue.js';
 import { readBins, writeShims } from '../install/shims.js';
 import { decideUpdate, type SkipReason } from './decision.js';
+import { HoldFile } from './hold.js';
 import { GithubReleases, type ReleaseInfo, type ReleaseSource } from './release-source.js';
 import { UpdateStateFile } from './update-state.js';
 
@@ -35,8 +40,8 @@ export interface UpdaterOptions {
   /** How long to wait between two looks at GitHub (not for `force`). */
   minHoursBetweenChecks?: number;
   downloader?: Downloader;
-  /** The scheduled task of an all-users install: removed when a failed install turns automatic updates off. */
-  task?: { remove(): void } | null;
+  /** The scheduled task of an all-users install: removed when a failed install or a hold turns automatic updates off. */
+  task?: { remove(): void; register(): void } | null;
 }
 
 export interface RunOptions {
@@ -44,11 +49,24 @@ export interface RunOptions {
   sandboxRunning: boolean;
   /** Ignores the time gate between checks. */
   force?: boolean;
+  /** A person asked for this (typed `sandbox update`): that ends a hold. The schedule and the CLI start never do. */
+  explicit?: boolean;
 }
+
+/** Why a version is put in place that is not simply the newest one. */
+export type SwitchReason = 'downgrade' | 'rollback';
 
 export type UpdateResult =
   | { kind: 'skipped'; reason: SkipReason; current: string }
-  | { kind: 'installed'; version: string; previous: string | null }
+  | {
+      kind: 'installed';
+      version: string;
+      previous: string | null;
+      /** The install is now held at this older version: automatic updates are off until an update by hand. */
+      held?: true;
+      /** This ended a hold: automatic updates are back on, as they were before it. */
+      endedHold?: true;
+    }
   /** blocked: the version is recorded as failed and not tried again until a newer one exists. */
   | {
       kind: 'failed';
@@ -75,7 +93,8 @@ export class Updater {
   private readonly now: () => Date;
   private readonly minHours: number;
   private readonly downloader: Downloader;
-  private readonly task: { remove(): void } | null;
+  private readonly task: { remove(): void; register(): void } | null;
+  private readonly hold: HoldFile;
 
   constructor(
     private readonly layout: InstallLayout,
@@ -83,6 +102,7 @@ export class Updater {
     options: UpdaterOptions = {},
   ) {
     this.state = new UpdateStateFile(layout.root);
+    this.hold = new HoldFile(layout.root);
     this.now = options.now ?? (() => new Date());
     this.minHours = options.minHoursBetweenChecks ?? 24;
     this.downloader = options.downloader ?? new Downloader();
@@ -95,37 +115,94 @@ export class Updater {
     const current = this.layout.activeVersion();
     const node = this.layout.activeNode();
     if (!current || !node) fail('Nothing is installed in ' + this.layout.root + ' yet.', 'Run the installer first.');
-    const base = { current, state: this.state.read(), now: this.now(), minHoursBetweenChecks: this.minHours };
+    const held = this.hold.read()?.version ?? null;
+    const base = {
+      current,
+      state: this.state.read(),
+      now: this.now(),
+      minHoursBetweenChecks: this.minHours,
+      held,
+      explicit: options.explicit ?? false,
+    };
     const force = options.force ?? false;
     // The gates that need no network run first, so a skipped check costs nothing.
     const early = decideUpdate({ ...base, latest: null, sandboxRunning: options.sandboxRunning, force });
-    if (early.kind === 'skip' && early.reason === 'too-soon') return { kind: 'skipped', reason: early.reason, current };
+    if (early.kind === 'skip' && (early.reason === 'too-soon' || early.reason === 'held'))
+      return { kind: 'skipped', reason: early.reason, current };
 
     const latest = await this.source.latest();
     this.state.update((s) => ({ ...s, lastCheck: this.now().toISOString() }));
     const decision = decideUpdate({ ...base, latest, sandboxRunning: options.sandboxRunning, force });
     if (decision.kind === 'skip') return { kind: 'skipped', reason: decision.reason, current };
-    return this.install(decision.release, current, node, options.sandboxRunning);
+    // The release being installed is the newest one: it ends a hold.
+    return this.install(decision.release, current, node, options.sandboxRunning, decision.release.version, 'downgrade');
   }
 
-  /** Points the shims back at the version the last successful update replaced. Returns that version. */
-  rollback(): string {
+  /**
+   * Puts this exact release in place, also one older than the current version. Older than the newest release (`newest`;
+   * null: not known, then older than the current one) means a hold: automatic updates stay off until the newest is
+   * installed again. A version that is already installed and starts needs no download.
+   */
+  async installVersion(release: ReleaseInfo, sandboxRunning: boolean, newest: string | null): Promise<UpdateResult> {
+    this.refuseOutsideTemp();
+    const current = this.layout.activeVersion();
+    const node = this.layout.activeNode();
+    if (!current || !node) fail('Nothing is installed in ' + this.layout.root + ' yet.', 'Run the installer first.');
+    if (release.version === current) return { kind: 'skipped', reason: 'up-to-date', current };
+    return this.install(release, current, node, sandboxRunning, newest, 'downgrade');
+  }
+
+  /**
+   * Goes back one version: the one the last update replaced, or else the newest installed one below the current
+   * version. It must start, and run through the shim, before it stays. Returns it. `newest` (when known) decides
+   * whether this is a hold.
+   */
+  rollback(newest: string | null = null): string {
     this.refuseOutsideTemp();
     const current = this.layout.activeVersion();
     const node = this.layout.activeNode();
     if (!current || !node) fail('Nothing is installed in ' + this.layout.root + ' yet.');
-    const target = this.state.read().previous;
+    const target = this.rollbackTarget(current);
     if (!target)
-      fail('There is no earlier version to go back to.', 'Only a version an update replaced can be restored.');
-    if (!this.layout.installedVersions().includes(target))
-      fail(target + ' is no longer installed.', 'Install it again with the installer.');
-    // The shims of the target first (it may have other commands), then the pointers.
+      fail(
+        'There is no earlier version to go back to.',
+        'sandbox versions lists the ones you can install; sandbox-rescue works even when nothing starts.',
+      );
+    try {
+      this.checkEntry(target, node);
+    } catch {
+      fail(
+        target + ' in ' + this.layout.versionsDir + ' is damaged.',
+        'sandbox-rescue -Version ' + target + ' -Reinstall downloads it again.',
+      );
+    }
+    const previousBins = this.binsOf(current);
     const bins = this.binsOf(target);
-    if (bins) writeShims(this.layout, bins);
-    this.layout.setActive(target, node);
+    let moved = false;
+    try {
+      // The shims of the target first (it may have other commands), then the pointers.
+      if (bins) writeShims(this.layout, bins);
+      this.layout.setActive(target, node);
+      moved = true;
+      this.checkShim(target);
+    } catch (e) {
+      this.restore(current, node, previousBins, bins ?? {}, moved);
+      if (e instanceof BadRelease) fail(e.message, 'Nothing was changed: you are still on ' + current + '.');
+      throw e;
+    }
     // The version we leave is now the one a second rollback returns to.
     this.state.update((s) => ({ ...s, previous: current }));
+    this.afterSwitch(target, newest, 'rollback');
     return target;
+  }
+
+  /** What a rollback goes back to: the recorded previous version if it is installed, else the newest one below. */
+  rollbackTarget(current: string): string | null {
+    const installed = this.layout.installedVersions();
+    const recorded = this.state.read().previous;
+    if (recorded && recorded !== current && installed.includes(recorded)) return recorded;
+    const below = installed.filter((v) => compareVersions(v, current) < 0);
+    return below.length ? below[below.length - 1] : null;
   }
 
   private async install(
@@ -133,24 +210,42 @@ export class Updater {
     current: string,
     node: string,
     sandboxRunning: boolean,
+    newest: string | null,
+    why: SwitchReason,
   ): Promise<UpdateResult> {
     const version = release.version;
     const archive = path.join(this.layout.root, 'staging', version + '.tgz');
     const work = this.layout.versionDir(version) + '.staging';
     const previousBins = this.binsOf(current);
+    const previousBefore = this.state.read().previous ?? null;
+    // Already here and starting: switched to as it is (no download, so it works offline). A copy that does not start
+    // is replaced, unless it is the version we are leaving or the one a rollback returns to: those are never deleted.
+    const present = this.startsAlready(version, node);
+    if (!present && fs.existsSync(this.layout.versionDir(version)) && [current, previousBefore].includes(version))
+      fail(
+        version + ' in ' + this.layout.versionsDir + ' is damaged.',
+        'sandbox-rescue -Version ' + version + ' -Reinstall downloads it again.',
+      );
     let downloaded = false;
+    let created = false;
     let shimsWritten = false;
     let pointersMoved = false;
     let newBins: Record<string, string> = {};
     try {
-      await this.download(release, archive);
-      downloaded = true;
-      safeRemove(work, this.layout.versionsDir);
-      await extractArchive(archive, work).catch((e: unknown) => {
-        throw new BadRelease('The release archive could not be unpacked: ' + errMsg(e));
-      });
-      newBins = this.checkPackage(work, version);
-      moveIntoPlace(work, this.layout.versionDir(version));
+      if (present) {
+        newBins = this.binsOf(version) ?? {};
+      } else {
+        await this.download(release, archive);
+        downloaded = true;
+        safeRemove(work, this.layout.versionsDir);
+        await extractArchive(archive, work).catch((e: unknown) => {
+          throw new BadRelease('The release archive could not be unpacked: ' + errMsg(e));
+        });
+        newBins = this.checkPackage(work, version);
+        safeRemove(this.layout.versionDir(version), this.layout.versionsDir);
+        moveIntoPlace(work, this.layout.versionDir(version));
+        created = true;
+      }
       shimsWritten = true;
       writeShims(this.layout, newBins);
       this.checkEntry(version, node);
@@ -161,7 +256,7 @@ export class Updater {
       const reason = errMsg(e);
       const changed = pointersMoved || shimsWritten;
       const rolledBack = changed ? this.restore(current, node, previousBins, newBins, pointersMoved) : true;
-      this.discard(work, version);
+      this.discard(work, created ? version : null);
       const blocked = e instanceof BadRelease;
       if (blocked) this.recordFailure(version, reason);
       else this.recordAttempt(version, false);
@@ -177,8 +272,83 @@ export class Updater {
         // A leftover download is replaced by the next one.
       }
     }
-    this.finish(version, current, sandboxRunning);
-    return { kind: 'installed', version, previous: current };
+    this.finish(version, current, sandboxRunning, previousBefore);
+    const outcome = this.afterSwitch(version, newest, why);
+    return { kind: 'installed', version, previous: current, ...outcome };
+  }
+
+  /** Is this version installed and does it start? Then it needs no download. */
+  private startsAlready(version: string, node: string): boolean {
+    if (!fs.existsSync(path.join(this.layout.packageDir(version), 'package.json'))) return false;
+    try {
+      this.checkEntry(version, node);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * After the pointers moved: a version below the newest release is a hold (automatic updates off, in install.json and
+   * for the scheduled task, remembered in hold.json); the newest ends it and puts automatic updates back as they were.
+   * The newest release not being known (`null`) counts a version below the current one as a hold, and anything else
+   * leaves the hold as it is. The rescue copy is brought up to date too. None of this fails the switch.
+   */
+  private afterSwitch(version: string, newest: string | null, why: SwitchReason): { held?: true; endedHold?: true } {
+    const record = new InstallRecordFile(this.layout.root);
+    const existing = this.hold.read();
+    let outcome: { held?: true; endedHold?: true } = {};
+    try {
+      const below = newest ? compareVersions(version, newest) < 0 : this.leftVersionIsNewer(version);
+      if (below) {
+        this.hold.set({
+          version,
+          autoUpdateBefore: existing ? existing.autoUpdateBefore : (record.read()?.autoUpdate ?? false),
+          at: this.now().toISOString(),
+          reason: why,
+          settingsAside: existing?.settingsAside ?? null,
+          settingsPutHash: existing?.settingsPutHash ?? null,
+        });
+        record.setAutoUpdate(false);
+        this.removeTask();
+        outcome = { held: true };
+      } else if (newest && existing) {
+        this.hold.clear();
+        record.setAutoUpdate(existing.autoUpdateBefore);
+        if (existing.autoUpdateBefore) this.registerTask();
+        if (existing.autoUpdateBefore) outcome = { endedHold: true };
+      }
+    } catch {
+      // The version is in place and works; a hold that could not be written only means automatic updates are not held.
+    }
+    try {
+      installRescue(this.layout, version);
+    } catch {
+      // The rescue copy is only a help: the next switch makes it again.
+    }
+    return outcome;
+  }
+
+  /** Version is older than the one that was active before this switch (state.previous is what we just left). */
+  private leftVersionIsNewer(version: string): boolean {
+    const left = this.state.read().previous;
+    return !!left && compareVersions(version, left) < 0;
+  }
+
+  private removeTask(): void {
+    try {
+      this.task?.remove();
+    } catch {
+      // Needs admin: the task runs, sees autoUpdate false in install.json and does nothing.
+    }
+  }
+
+  private registerTask(): void {
+    try {
+      this.task?.register();
+    } catch {
+      // Needs admin: automatic updates are on in install.json; the task is made by the next admin run.
+    }
   }
 
   /** The commands a version's package.json declares, or null when it cannot be read. */
@@ -327,12 +497,13 @@ export class Updater {
    * Records the update, keeps the replaced version for a rollback and removes the rest, but only when no sandbox runs:
    * its helpers on this PC may still run an older version from its folder.
    */
-  private finish(version: string, previous: string, sandboxRunning: boolean): void {
+  private finish(version: string, previous: string, sandboxRunning: boolean, previousBefore: string | null): void {
     const at = this.now().toISOString();
     this.state.update((s) => ({ ...s, previous, lastResult: { version, ok: true, at } }));
     if (sandboxRunning) return;
+    // Kept: the new version, the one left, and the one a rollback went to before this run.
     for (const old of this.layout.installedVersions())
-      if (old !== version && old !== previous) {
+      if (old !== version && old !== previous && old !== previousBefore) {
         try {
           safeRemove(this.layout.versionDir(old), this.layout.versionsDir);
         } catch {
@@ -341,8 +512,9 @@ export class Updater {
       }
   }
 
-  private discard(work: string, version: string): void {
-    for (const dir of [work, this.layout.versionDir(version)])
+  /** Deletes the half-made folders; `version` only when this run made its folder (an installed one is never deleted). */
+  private discard(work: string, version: string | null): void {
+    for (const dir of version ? [work, this.layout.versionDir(version)] : [work])
       try {
         safeRemove(dir, this.layout.versionsDir);
       } catch {

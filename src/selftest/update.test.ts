@@ -1,12 +1,22 @@
 // The managed install layout, the shims, the update decision and the updater (installs, failures, rollback), all in
 // temp folders. The updater runs real packages: a tiny tarball per version whose sandbox.js prints its version, started
 // through the shim with a real cmd.exe. Releases come from a folder feed, never from the network.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractArchive } from '../shared/download/index.js';
 import { InstallLayout, readBins, shimText, writeShims } from '../host/install/index.js';
-import { FolderFeed, Updater, UpdateStateFile, decideUpdate, isTooSoon } from '../host/update/index.js';
-import { NODE, SHA_WRONG, packTarball, publish, runShim } from './support/releases.js';
+import {
+  FolderFeed,
+  HoldFile,
+  Updater,
+  UpdateStateFile,
+  decideUpdate,
+  isTooSoon,
+  parseGithubReleases,
+} from '../host/update/index.js';
+import { NODE, SHA_WRONG, installFirst, packTarball, publish, runShim } from './support/releases.js';
+import type { Harness } from './support/harness.js';
 import type { Suite } from './support/suite.js';
 
 export const updateSuite: Suite = {
@@ -179,8 +189,8 @@ export const updateSuite: Suite = {
     const third = await updater.run({ sandboxRunning: false });
     t.check(
       JSON.stringify(third) === JSON.stringify({ kind: 'installed', version: '1.0.3', previous: '1.0.1' }) &&
-        JSON.stringify(layout.installedVersions()) === JSON.stringify(['1.0.1', '1.0.3']),
-      'a newer good release after a failure installs; only the active and the previous version are kept',
+        JSON.stringify(layout.installedVersions()) === JSON.stringify(['1.0.0', '1.0.1', '1.0.3']),
+      'a newer good release after a failure installs; the active, the previous and the version a rollback pointed at before are kept',
       JSON.stringify(third),
     );
 
@@ -206,8 +216,10 @@ export const updateSuite: Suite = {
       new UpdateStateFile(root).read().previous === '1.0.3';
     publish(t, feed, '1.0.6', 'good');
     t.check(
-      rolledBack && (await updater.run({ sandboxRunning: false })).kind === 'installed' && runShim(layout) === '1.0.6',
-      'rollback moves the pointers back (a second one goes forward again); a newer release after a rollback installs',
+      rolledBack &&
+        (await updater.run({ sandboxRunning: false, explicit: true })).kind === 'installed' &&
+        runShim(layout) === '1.0.6',
+      'rollback moves the pointers back (a second one goes forward again); after a rollback only a typed update installs, and a newer release does',
     );
 
     t.section('updater: a failed download is retried, not blocked');
@@ -217,7 +229,7 @@ export const updateSuite: Suite = {
     const copy = t.at('pack', 'kept-1.0.7.tgz');
     fs.copyFileSync(tarball, copy);
     fs.rmSync(tarball);
-    const missing = await updater.run({ sandboxRunning: false });
+    const missing = await updater.run({ sandboxRunning: false, explicit: true });
     const downloadHeld =
       missing.kind === 'failed' &&
       missing.blocked === false &&
@@ -228,19 +240,182 @@ export const updateSuite: Suite = {
     // A failure on this PC (a read-only shim) must not block the version either.
     const shim = path.join(layout.binDir, 'sandbox.cmd');
     fs.chmodSync(shim, 0o444);
-    const local = await updater.run({ sandboxRunning: false });
+    const local = await updater.run({ sandboxRunning: false, explicit: true });
     fs.chmodSync(shim, 0o666);
     t.check(
       downloadHeld && local.kind === 'failed' && local.blocked === false && layout.activeVersion() === '1.0.6',
       'a failed download or a failure on this PC (a read-only shim) is reported but does not block the version',
       JSON.stringify([missing, local]),
     );
-    const retried = await updater.run({ sandboxRunning: false });
+    const retried = await updater.run({ sandboxRunning: false, explicit: true });
     t.check(
       JSON.stringify(retried) === JSON.stringify({ kind: 'installed', version: '1.0.7', previous: '1.0.6' }) &&
         (await new FolderFeed(t.dir('empty-feed')).latest()) === null,
       'the next run retries the same version and installs it; a folder with no feed.json has no release',
       JSON.stringify(retried),
     );
+
+    await olderVersions(t);
   },
 };
+
+/** Going to an older version (a hold), rollback with no record, and what only a person ends. */
+async function olderVersions(t: Harness): Promise<void> {
+  t.section('updater: older versions, the hold and rollback');
+  const root = t.dir('hold root');
+  const layout = await installFirst(t, root, 'user', true);
+  const feed = t.dir('hold feed');
+  const entries = ['1.0.1', '1.0.2', '1.0.3'].map((version) => {
+    const tgz = packTarball(t, version, 'good');
+    const file = 'windows-development-sandbox-' + version + '.tgz';
+    fs.copyFileSync(tgz, path.join(feed, file));
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(tgz)).digest('hex');
+    return { version, file, sha256, date: '2026-12-0' + version.slice(-1) };
+  });
+  t.writeJson(path.join(feed, 'feed.json'), { ...entries[2], releases: entries });
+  const source = new FolderFeed(feed);
+  const clock = { at: new Date('2026-12-10T12:00:00Z') };
+  const updater = new Updater(layout, source, { now: () => clock.at, minHoursBetweenChecks: 0 });
+  const hold = new HoldFile(root);
+  const record = (): { autoUpdate: boolean } => t.readJson(path.join(root, 'install.json'));
+  const release = async (v: string) => (await source.byVersion(v))!;
+
+  t.equal(
+    (await source.list()).map((e) => e.version),
+    ['1.0.3', '1.0.2', '1.0.1'],
+    'a feed lists the releases it has, newest first',
+  );
+  t.equal(
+    parseGithubReleases([
+      {
+        tag_name: 'v1.8.0',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-01-02T03:04:05Z',
+        assets: [pkg('1.8.0')],
+      },
+      { tag_name: 'v1.9.0', draft: true, prerelease: false, assets: [pkg('1.9.0')] },
+      { tag_name: 'v1.9.1', draft: false, prerelease: true, assets: [pkg('1.9.1')] },
+      { tag_name: 'v1.9.2', draft: false, prerelease: false, assets: [] },
+      { tag_name: 'v1.6.0', draft: false, prerelease: false, assets: [pkg('1.6.0')] },
+      { tag_name: 'v1.7.0', draft: false, prerelease: false, assets: [pkg('1.7.0')] },
+    ]),
+    [
+      { version: '1.8.0', date: '2026-01-02' },
+      { version: '1.7.0', date: null },
+    ],
+    'the GitHub list drops drafts, prereleases, releases with no package and versions below 1.7.0',
+  );
+
+  const now = new Date('2026-12-10T12:00:00Z');
+  const latest = { version: '1.0.3', tarball: { url: 'file:///x.tgz', sha256: SHA_WRONG } };
+  const input = { current: '1.0.2', latest, state: {}, now, sandboxRunning: false, minHoursBetweenChecks: 0 };
+  t.equal(
+    [
+      decideUpdate({ ...input, held: '1.0.2' }),
+      decideUpdate({ ...input, held: '1.0.2', explicit: true }),
+      decideUpdate({ ...input, held: null }),
+    ],
+    [
+      { kind: 'skip', reason: 'held' },
+      { kind: 'install', release: latest },
+      { kind: 'install', release: latest },
+    ],
+    'a hold stops every update nobody typed; typing one ends it',
+  );
+
+  // The newest first, then two steps down: the hold keeps what automatic updates were before it.
+  const first = await updater.run({ sandboxRunning: false });
+  t.check(
+    first.kind === 'installed' && !('held' in first),
+    'the newest release installs with no hold',
+    JSON.stringify(first),
+  );
+  const down = await updater.installVersion(await release('1.0.1'), false, '1.0.3');
+  t.check(
+    down.kind === 'installed' &&
+      down.held === true &&
+      layout.activeVersion() === '1.0.1' &&
+      runShim(layout) === '1.0.1',
+    'an older release installs and runs through the shim, marked as held',
+    JSON.stringify(down),
+  );
+  const held1 = hold.read();
+  t.check(
+    held1?.version === '1.0.1' &&
+      held1.autoUpdateBefore === true &&
+      held1.reason === 'downgrade' &&
+      !record().autoUpdate,
+    'hold.json remembers that automatic updates were on; install.json turns them off',
+    JSON.stringify(held1),
+  );
+  const down2 = await updater.installVersion(await release('1.0.2'), false, '1.0.3');
+  t.check(
+    down2.kind === 'installed' &&
+      hold.read()?.autoUpdateBefore === true &&
+      hold.read()?.version === '1.0.2' &&
+      new UpdateStateFile(root).read().previous === '1.0.1' &&
+      layout.installedVersions().includes('1.0.1') &&
+      layout.installedVersions().includes('1.0.3'),
+    'a second step down keeps the first answer, and the versions around it are kept for a rollback',
+    JSON.stringify([down2, hold.read(), layout.installedVersions()]),
+  );
+  t.equal(
+    [
+      await updater.run({ sandboxRunning: false }),
+      await updater.run({ sandboxRunning: false, force: true, explicit: false }),
+    ],
+    [
+      { kind: 'skipped', reason: 'held', current: '1.0.2' },
+      { kind: 'skipped', reason: 'held', current: '1.0.2' },
+    ],
+    'while held, automatic runs do nothing',
+  );
+
+  // The newest is installed again from the folder, with its package file gone: it is already here, so no download.
+  fs.rmSync(path.join(feed, 'windows-development-sandbox-1.0.3.tgz'));
+  const up = await updater.run({ sandboxRunning: false, force: true, explicit: true });
+  t.check(
+    up.kind === 'installed' &&
+      up.endedHold === true &&
+      !hold.read() &&
+      record().autoUpdate &&
+      layout.activeVersion() === '1.0.3' &&
+      runShim(layout) === '1.0.3',
+    'an installed version needs no download; the newest ends the hold and puts automatic updates back',
+    JSON.stringify(up),
+  );
+
+  // Rollback with no update record: the newest installed version below this one.
+  const state = new UpdateStateFile(root);
+  state.update(({ previous: _gone, ...rest }) => rest);
+  const back = updater.rollback();
+  t.check(
+    back === '1.0.2' &&
+      layout.activeVersion() === '1.0.2' &&
+      runShim(layout) === '1.0.2' &&
+      hold.read()?.reason === 'rollback',
+    'rollback with nothing recorded goes to the newest installed version below, and holds',
+    back + ' ' + JSON.stringify(hold.read()),
+  );
+
+  // A version that does not start is never switched to: the pointers stay.
+  t.write(
+    path.join(layout.packageDir('1.0.1'), 'dist', 'bin', 'sandbox.js'),
+    "console.error('broken'); process.exit(1);\n",
+  );
+  state.update((s) => ({ ...s, previous: '1.0.1' }));
+  const message = await t.thrownMessage(() => updater.rollback());
+  t.check(
+    message.includes('is damaged') && layout.activeVersion() === '1.0.2' && runShim(layout) === '1.0.2',
+    'a rollback target that does not start is refused before anything moves',
+    message,
+  );
+}
+
+function pkg(version: string): { name: string; browser_download_url: string } {
+  return {
+    name: 'windows-development-sandbox-' + version + '.tgz',
+    browser_download_url: 'https://example.invalid/' + version,
+  };
+}

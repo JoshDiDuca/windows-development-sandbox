@@ -85,7 +85,9 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
 - Programs and scripts (`.exe`, `.ps1`, `.bat`, `.cmd`, `.msi`, `.lnk` ...) that appear or change in your project while
   a sandbox runs get Windows' "downloaded from the internet" mark (`storage.markSandboxFiles`, on by default). SmartScreen
   then asks before one runs, and PowerShell's RemoteSigned policy refuses an unsigned marked script. Programs you build
-  on your PC at that time get it too; `Unblock-File` removes it.
+  on your PC at that time get it too; `Unblock-File` removes it. `.dll` files are the one exception: nobody runs a
+  library by double-clicking it, and .NET Framework (net48) refuses to load a marked `.dll`, so its tests silently found
+  and ran 0 tests (exit 0). A planted `.dll` still needs a program that loads it, and those programs stay marked.
 - What the sandbox adds to a project that tools on your PC would run by themselves is moved to
   `agent-sandbox-quarantine`: git hooks and program-running git config (also in submodules and nested repos), hooks in
   a `core.hooksPath` folder (husky), commands planted in the project root under names you type (`node.exe`,

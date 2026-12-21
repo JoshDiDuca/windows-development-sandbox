@@ -243,6 +243,17 @@ export const repoGuardSuite: Suite = {
         fs.readFileSync(path.join(marked, 'setup.ps1'), 'utf8') === 'calc',
       'a script gets the "from the internet" mark (the file itself is never written); source files are left alone',
     );
+    for (const name of ['a.exe', 'a.ps1', 'a.cmd', 'a.msi', 'a.dll', 'a.js'])
+      t.write(path.join(marked, 'kinds', name), 'x');
+    const kinds = ['a.exe', 'a.ps1', 'a.cmd', 'a.msi', 'a.dll', 'a.js'].map((n) => {
+      markFromSandbox(path.join(marked, 'kinds', n));
+      return isMarked(path.join(marked, 'kinds', n));
+    });
+    t.check(
+      kinds.join() === 'true,true,true,true,false,false',
+      '.dll is not marked (.NET Framework would refuse to load it); .exe .ps1 .cmd .msi still are; .js never was',
+      kinds.join(),
+    );
     const notes: string[] = [];
     const stop = watchAndMark([marked], (n) => notes.push(n));
     t.write(path.join(marked, 'bin', 'tool.exe'), 'MZ');

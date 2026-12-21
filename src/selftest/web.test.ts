@@ -23,7 +23,23 @@ import {
   type WebBackend,
 } from '../host/web/index.js';
 import { encodeFrame, FrameReader, FrameType, MOUSE_OFF, type Endpoint } from '../shared/pty/index.js';
-import { CSRF_HEADER, CSRF_VALUE, parseClientMessage, TouchScroll, type WebSession } from '../shared/web/index.js';
+import {
+  ClearJoiner,
+  CSRF_HEADER,
+  CSRF_VALUE,
+  CtrlCDecider,
+  hasOsc52,
+  isTerminalReply,
+  joinChunks,
+  mapKey,
+  OutputBatcher,
+  parseClientMessage,
+  Resync,
+  TouchScroll,
+  type KeyInput,
+  type KeyState,
+  type WebSession,
+} from '../shared/web/index.js';
 import type { Suite } from './support/suite.js';
 
 const TOKEN = 'a'.repeat(64);
@@ -748,6 +764,139 @@ export const webSuite: Suite = {
     touch.start(1, 300);
     touch.end();
     t.equal(touch.move(1, 100, 16), 0, 'a finger that lifted scrolls nothing until the next touch');
+
+    t.section('web terminal: seamless resync, replies, clear joining, keys, batching');
+    {
+      const text = (parts: readonly Uint8Array[]): string =>
+        parts.map((p) => Buffer.from(p).toString('latin1')).join('');
+      const resync = new Resync();
+      t.equal(text(resync.output(Buffer.from('x'), 0)), 'x', 'output outside a resync is untouched');
+      resync.begin(0);
+      const first = text(resync.output(Buffer.from('A'), 5));
+      t.equal(
+        first,
+        '\x1bc\x1b[?2026hA',
+        'the first replay chunk is preceded by a reset and a synchronized-output start',
+      );
+      t.equal(
+        text(resync.output(Buffer.from('B'), 6)),
+        'B',
+        'later replay chunks are untouched (nothing lost or doubled)',
+      );
+      t.equal(text(resync.replayed()), '\x1b[?2026l', 'the end of the replay ends the synchronized output once');
+      t.equal(resync.replayed().length, 0, 'a second end marker does nothing');
+      resync.begin(100);
+      t.equal(resync.wait(100), 60, 'with no output yet the fallback waits the quiet time');
+      resync.output(Buffer.from('A'), 120);
+      t.equal(resync.wait(130), 50, 'the quiet time restarts with each chunk');
+      resync.output(Buffer.from('A'), 880);
+      t.equal(resync.wait(890), 10, 'but the resync ends 800 ms after it began at the latest');
+      t.equal(text(resync.replayed()), '\x1b[?2026l', 'the fallback ends it too');
+      resync.begin(0);
+      t.equal(text(resync.replayed()), '\x1bc\x1b[?2026h\x1b[?2026l', 'an empty replay still clears the old screen');
+      t.check(resync.wait(0) === null, 'no timer is wanted when no resync runs');
+
+      for (const reply of [
+        '\x1b[12;40R',
+        '\x1b[?62;4c',
+        '\x1b[>0;276;0c',
+        '\x1b[?2004;2$y',
+        '\x1bP>|xterm.js(6.0)\x1b\\',
+        '\x1b[I',
+      ]) {
+        t.check(isTerminalReply(reply), 'a terminal reply: ' + JSON.stringify(reply));
+      }
+      for (const typed of ['a', '\x1b[A', 'ls\r', '\x1b[200~paste\x1b[201~', '\x1b[1;5C', '\x1b']) {
+        t.check(!isTerminalReply(typed), 'typed input is not a reply: ' + JSON.stringify(typed));
+      }
+
+      const joiner = new ClearJoiner(true);
+      const clear = Buffer.from('\x1b[2J');
+      t.equal(
+        text([joiner.push(clear)]),
+        '\x1b[2J\x1b[?2026h',
+        'a chunk ending in a clear opens a synchronized output',
+      );
+      t.equal(
+        text([joiner.push(Buffer.from('repaint'))]),
+        'repaint\x1b[?2026l',
+        'the next chunk ends it with the repaint',
+      );
+      t.equal(text([joiner.push(Buffer.from('a\x1b[2Jb'))]), 'a\x1b[2Jb', 'a clear in the middle is untouched');
+      t.equal(
+        text([joiner.push(Buffer.from('\x1b[2J\x1b[H'))]),
+        '\x1b[2J\x1b[H\x1b[?2026h',
+        'a clear followed by cursor home counts',
+      );
+      t.equal(text([joiner.end()]), '\x1b[?2026l', 'a dangling hold is ended by the timer');
+      t.equal(joiner.end().length, 0, 'and only once');
+      t.equal(text([new ClearJoiner(false).push(clear)]), '\x1b[2J', 'with the conpty.dll console nothing is added');
+
+      const decider = new CtrlCDecider(false);
+      const key = (init: Partial<KeyInput>): KeyInput => ({
+        type: 'keydown',
+        key: 'a',
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        metaKey: false,
+        isComposing: false,
+        keyCode: 65,
+        ...init,
+      });
+      const state = (hasSelection: boolean, nowMs: number): KeyState => ({ hasSelection, nowMs, decider });
+      t.equal(
+        JSON.stringify(mapKey(key({ key: 'Enter', shiftKey: true, keyCode: 13 }), state(false, 0))),
+        JSON.stringify({ kind: 'send', text: '\x1b\r' }),
+        'Shift+Enter is a newline (ESC CR), not a submit',
+      );
+      t.equal(mapKey(key({ key: 'ArrowUp', keyCode: 38 }), state(false, 0)).kind, 'xterm', 'arrow keys go to xterm');
+      t.equal(mapKey(key({ key: 'Enter', keyCode: 13 }), state(false, 0)).kind, 'xterm', 'Enter goes to xterm');
+      t.equal(
+        mapKey(key({ key: 'Enter', shiftKey: true, isComposing: true }), state(false, 0)).kind,
+        'xterm',
+        'a composition is never touched',
+      );
+      t.equal(
+        mapKey(key({ key: 'a', keyCode: 229 }), state(false, 0)).kind,
+        'xterm',
+        'keyCode 229 (IME) is never touched',
+      );
+      t.equal(mapKey(key({ key: 'c', ctrlKey: true }), state(false, 1000)).kind, 'xterm', 'a lone Ctrl+C is sent');
+      t.equal(
+        mapKey(key({ key: 'c', ctrlKey: true }), state(false, 1050)).kind,
+        'hint',
+        'a held Ctrl+C (auto-repeat) is not',
+      );
+      t.equal(
+        mapKey(key({ key: 'c', ctrlKey: true }), state(false, 2000)).kind,
+        'xterm',
+        'the second Ctrl+C is sent too',
+      );
+      t.equal(
+        mapKey(key({ key: 'c', ctrlKey: true }), state(true, 3000)).kind,
+        'copy',
+        'Ctrl+C with a selection copies',
+      );
+      t.equal(mapKey(key({ key: 'd', ctrlKey: true }), state(false, 9000)).kind, 'hint', 'Ctrl+D is held back');
+      t.equal(
+        mapKey(key({ key: 'v', ctrlKey: true }), state(false, 0)).kind,
+        'drop',
+        'Ctrl+V is left to the browser paste',
+      );
+
+      const a = Buffer.from('abc');
+      const b = Buffer.from('de');
+      t.equal(Buffer.from(joinChunks([a, b])).toString(), 'abcde', 'chunks are joined in order');
+      t.check(joinChunks([a]) === a, 'one chunk is not copied');
+      const batcher = new OutputBatcher();
+      t.check(batcher.add(a) && !batcher.add(b), 'only the first chunk of a batch asks for a flush');
+      t.equal(Buffer.from(batcher.take() ?? new Uint8Array()).toString(), 'abcde', 'a batch is taken whole');
+      t.check(batcher.take() === null, 'and then it is empty');
+      t.check(hasOsc52(Buffer.from('x\x1b]52;c;aGk=\x07')), 'an OSC 52 clipboard write is found in bytes');
+      t.check(hasOsc52(Buffer.from('\x1b]052;c;aGk=\x07')), 'also with leading zeros');
+      t.check(!hasOsc52(Buffer.from('\x1b]0;title 52;\x07 plain 52;')), 'a title or plain text is not one');
+    }
 
     t.section('the state file');
     const store = new WebStore(t.dir('web-state'), () => undefined);

@@ -141,7 +141,8 @@ export function TerminalPage({ id }: { readonly id: string }) {
     setFontSize(next);
     terminal.current?.setFontSize(next);
   };
-  useHotkeys([['mod+shift+F', () => setSearching(true)]], [], true);
+  // Not while the terminal's own input has focus: every key typed there belongs to the program (the toolbar has a button).
+  useHotkeys([['mod+shift+F', () => setSearching(true)]], undefined, true);
 
   const shown = STATE_TEXT[state];
   // Ends the session and what it started (sessions.close asks first); hidden for a role that may not.

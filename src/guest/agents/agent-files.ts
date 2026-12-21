@@ -114,6 +114,16 @@ export function shimText(shim: AgentShim, install: { node: string; script: strin
   ].join('\r\n');
 }
 
+/**
+ * A local Windows path as Git Bash writes it (`C:\x\y` becomes `/c/x/y`: drive letter lower-cased, backslashes turned
+ * into slashes). Computed here so the sh shim never forks `cygpath` (about 80 ms each) on every start. These paths are
+ * always local `X:\...` ones; anything else just gets its backslashes turned into slashes.
+ */
+export function posixPath(windowsPath: string): string {
+  const m = /^([A-Za-z]):[\\/]*(.*)$/.exec(windowsPath);
+  return m ? '/' + m[1].toLowerCase() + '/' + m[2].replace(/\\/g, '/') : windowsPath.replace(/\\/g, '/');
+}
+
 /** A word for sh: single-quoted. */
 function shellQuote(text: string): string {
   return "'" + text.replace(/'/g, "'\\''") + "'";
@@ -128,17 +138,17 @@ export function shellShimText(shim: AgentShim, cmdFile: string): string {
   const updateWord = SELF_UPDATE[shim.command];
   const flags = (shim.arguments ?? []).map(shellQuote).join(' ');
   const withFlags = (program: string): string => 'exec ' + program + (flags ? ' ' + flags : '') + ' "$@"';
-  const real = '"$(cygpath -u ' + shellQuote(shim.target) + ')"';
+  const real = shellQuote(posixPath(shim.target));
   const lines = [
     '#!/bin/sh',
     '# ' + shim.command + ": the agent through the sandbox's job wrapper (see " + shim.command + '.cmd)',
   ];
   const viaCmd = 'exec cmd //c ' + shellQuote(cmdFile) + ' "$@"';
   if (updateWord) lines.push('[ "$1" = ' + shellQuote(updateWord) + ' ] && ' + viaCmd);
-  const pending = '"$(cygpath -u ' + shellQuote(pendingPath(shim.target)) + ')"';
+  const pending = shellQuote(posixPath(pendingPath(shim.target)));
   lines.push('[ -e ' + real + ' ] || ' + viaCmd, '[ -e ' + pending + ' ] && ' + viaCmd);
   if (shim.jobrun) {
-    const jobrun = '"$(cygpath -u ' + shellQuote(shim.jobrun) + ')"';
+    const jobrun = shellQuote(posixPath(shim.jobrun));
     lines.push(
       'if [ -x ' + jobrun + ' ]; then',
       '  ' + withFlags(jobrun + ' --session ' + shellQuote(shim.target)),

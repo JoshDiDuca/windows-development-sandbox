@@ -159,7 +159,16 @@ PowerShell processes an agent left behind, and anything started detached (`start
 
 - **Dev servers an agent started end with its session.** To keep one, start it from a terminal you keep open, or use
   `sbx-db` for databases: databases (and the web UI of DynamoDB) are started outside every session and keep running.
-  `sccache`'s server ends with the session that started it; the next compile starts it again.
+  `sccache`'s server is started at boot outside every job (`logs\sccache.log`), so every session shares one. A server
+  you start by hand (`redis-server`, `pg_ctl start`, a second `sccache`) ends with your session, and the log says so by name.
+- **A program with a window stays.** If the agent opened an editor or a game (`UnrealEditor`, `code .`, Blender) and
+  that window is still open when the session ends, the end waits for it (up to 60 minutes, `PTYHOST_WINDOW_WAIT_MINUTES`,
+  `0` = no wait) and ends the rest afterwards; a window still open then is left running, never killed. Closing the
+  terminal tab itself ends the rest at once and leaves the window's program running.
+- **Build servers are per session.** MSBuild nodes (`MSBUILDNODEHANDSHAKESALT`) and Gradle daemons (a registry folder
+  under `C:\nvm\gradle-daemons`) are reused inside a session and not shared with other sessions, so one session ending
+  never breaks another's build. The build and dependency caches stay shared. Roslyn's compiler server falls back to
+  compiling in-process when it disappears.
 - Turn it off with `sandbox.endSessionProcesses: false`; the older process-tree cleanup of daemon sessions still runs.
 - Each job is listed in `C:\ProgramData\AgentSandboxDaemon\jobs\<id>.json` while it exists.
 

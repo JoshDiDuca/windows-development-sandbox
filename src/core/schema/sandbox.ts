@@ -101,17 +101,17 @@ export const SandboxSchema = z.strictObject({
   diskWarnGb: z
     .union([z.literal('off'), z.number().int().min(1).max(100)])
     .describe(
-      'Agents are warned when the sandbox\'s own disk (C:) has less than this many GB free. 1-100, or "off". Yours only: a project file cannot change it.',
+      '(From the next update.) Agents are warned when the sandbox\'s own disk (C:) has less than this many GB free. 1-100, or "off". Yours only: a project file cannot change it.',
     ),
   diskCleanGb: z
     .union([z.literal('off'), z.number().int().min(1).max(100)])
     .describe(
-      'Below this many GB free on C:, old temp files, crash dumps and download caches are cleaned (never project or build folders). 1-100, or "off"; at most sandbox.diskWarnGb. Yours only: a project file cannot change it.',
+      '(From the next update.) Below this many GB free on C:, old temp files, crash dumps and download caches are cleaned (never project or build folders). 1-100, or "off"; at most sandbox.diskWarnGb. Yours only: a project file cannot change it.',
     ),
   keepAgentsInProjects: z
     .boolean()
     .describe(
-      "Claude's Write and Edit tools only write in project folders, C:\\AgentData, the temp folder and C:\\nvm\\work (the sandbox's own disk is small and lost when it closes). Yours only: a project file cannot change it.",
+      "(From the next update.) Claude's Write and Edit tools only write in project folders, C:\\AgentData, the temp folder and C:\\nvm\\work (the sandbox's own disk is small and lost when it closes). Yours only: a project file cannot change it.",
     ),
   vGpu: z
     .boolean()

@@ -87,7 +87,7 @@ export class PostgresServer extends DatabaseServer {
     if (await startOutside(path.join(bin, 'pg_ctl.exe'), pgArgs, path.join(logsDir, 'postgres-start.log'), bin)) {
       if (!(await waitForPort(plan.port, 60)))
         throw new Error(
-          'postgres did not start listening on port ' + plan.port + '; see ' + path.join(logsDir, 'postgres.log'),
+          'postgres did not start listening on port ' + plan.port + '; see ' + path.join(logsDir, 'postgres.log') + ' and ' + path.join(logsDir, 'postgres-start.log'),
         );
     } else await execAsync(path.join(bin, 'pg_ctl.exe'), pgArgs, { stdio: 'ignore' });
     Object.assign(env.vars, { PGHOST: 'localhost', PGPORT: String(plan.port), PGUSER: 'postgres' });

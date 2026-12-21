@@ -45,6 +45,15 @@ export function machineLocalStateVars(): Record<string, string> {
   return Object.fromEntries(Object.entries(localStateVars()).filter(([name]) => !name.startsWith('XDG_')));
 }
 
+/** One agent's own local-state variables: for a session the daemon starts without the agent's shim (the real exe). */
+export function agentLocalStateVars(agent: string): Record<string, string> {
+  return Object.fromEntries(
+    agentLocalStates()
+      .filter((s) => s.agent === agent)
+      .map((s) => [s.env, s.local]),
+  );
+}
+
 const databaseFiles = (dir: string, keep: (name: string) => boolean): string[] => {
   if (!exists(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

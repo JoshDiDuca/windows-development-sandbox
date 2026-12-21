@@ -252,6 +252,9 @@ const packageManagers = async (env: ToolEnv, config: Toolchains['node'], version
     YARN_GLOBAL_FOLDER: tool('yarn-berry'),
     // Every pnpm from 9 reads this one, and npm does not (npm_config_node_linker made npm warn on every command).
     pnpm_config_node_linker: 'hoisted',
+    // pnpm 11 links every workspace member into the root node_modules, which needs a symlink: a workspace whose
+    // members do not depend on each other then installs on a mapped folder.
+    pnpm_config_hoist_workspace_packages: 'false',
   });
   pnpmGlobalConfig(env);
   // The shims are shared by every session: a project added later keeps the ones made at boot.

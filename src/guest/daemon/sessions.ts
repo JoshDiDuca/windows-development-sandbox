@@ -29,7 +29,7 @@ import { agents } from '../agents/agent-installer.js';
 import { attributionEnvironment } from '../setup/attribution.js';
 import { agentArguments, agentEnvironment } from '../agents/agent-files.js';
 import { flushClaudeMem } from '../setup/claude-mem.js';
-import { saveLocalState } from '../agents/local-state.js';
+import { agentLocalStateVars, saveLocalState } from '../agents/local-state.js';
 import { projectHooks, runHooksAsync, type HookTarget } from '../setup/hooks.js';
 import { guestAddresses } from '../network/addresses.js';
 import { withRegistryPathAsync } from '../setup/environment.js';
@@ -157,6 +157,7 @@ const agentProgram = async (
     restartCommand: commandLine(launch.file, [...base, ...(harness.resumeArguments ?? [])]),
     // Your own environment wins; attribution is switched off for agents that have an environment switch for it.
     environment: {
+      ...agentLocalStateVars(req.harness),
       ...attributionEnvironment(req.harness, session.provisioning.git.attribution === true),
       ...agentEnvironment(harness.environment),
     },

@@ -138,8 +138,9 @@ Install code: a new `src/guest/toolchains/native/link-shim.ts`.
   `link.exe`.
 - It is called after the persisted VS is put back (`visual-studio.ts`, after `vs-persist` restores) and after the
   portable MSVC is set up (`msvc/index.ts`).
-- **Both call sites are one line, in files perf/boot-speed is changing (`visual-studio.ts`). Write and test the module
-  now, and add the two call lines after perf/boot-speed merges (rebase).**
+- Both call sites are one line. Checked on 2026-12-21 against perf/boot-speed 9dd1104c and every other local branch:
+  none of them touches `visual-studio.ts` or `native/msvc/index.ts`, so package A adds them now. Boot-speed's fix 8
+  (VS in the background) is not built; whoever builds it later keeps the shim call after the put-back.
 - `sandbox doctor` / the boot summary line: `MSVC linking: through the sandbox's link shim (link.exe writes empty
   files into mapped folders)`.
 
@@ -348,7 +349,7 @@ workers: no version bump, no CHANGELOG, put the entry text in the report). No tw
 
 | Pkg | Branch | Owns (only these files) | Waits on |
 | --- | --- | --- | --- |
-| **A** link shim | `fix/msvc-link-shim` | new `sandbox/csharp/LinkShim.cs`; new `src/guest/toolchains/native/link-shim.ts`; new `src/selftest/link-shim.test.ts`; `src/guest/runtime/csc.ts` (only the line that registers the `linkshim` helper, as `cargoshim` is); the selftest index line | the 2 call lines in `visual-studio.ts` / `native/msvc/index.ts`: added after perf/boot-speed merges (rebase) |
+| **A** link shim | `fix/msvc-link-shim` | new `sandbox/csharp/LinkShim.cs`; new `src/guest/toolchains/native/link-shim.ts`; new `src/selftest/link-shim.test.ts`; `src/guest/runtime/csc.ts` (only the line that registers the `linkshim` helper, as `cargoshim` is); the selftest index line | none: it also owns the one call line in `native/visual-studio.ts` and in `native/msvc/index.ts` (no other branch touches them) |
 | **G** debug CRT | `fix/msvc-debug-crt` | `src/guest/toolchains/native/vcruntime.ts` (and the test it needs) | none |
 | **B** persisted rust/python | `fix/persisted-toolchain-env` | `src/guest/setup/path-plan.ts`; `src/guest/toolchains/setup.ts`; new `src/guest/toolchains/stray-wrappers.ts`; the `installedToolPaths` cases in `src/selftest/agent-paths.test.ts` | the `stripBuildCaps` call waits for feat/build-disk-rust-extras |
 | **C** DLLs not marked | `fix/motw-no-dll` | `src/host/guard/mark-of-the-web.ts`; the mark cases in `src/selftest/repo-guard.test.ts`; `docs/security.md` | owner sign-off before merge |

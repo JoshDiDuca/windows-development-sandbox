@@ -149,7 +149,11 @@ other setting (networking, git, clipboard) stays. The whole file is kept as `con
 enough does it ask, as its own question that `-Yes` never answers, whether to run on the built-in defaults, which loosen
 every protection. Nothing is deleted: updating again puts yours back, unless you changed the file meanwhile (then both
 are kept). For an install for everyone, the settings step is skipped when the window runs as another account than the
-one signed in; each user then runs `sandbox-rescue -Settings` (no admin needed).
+one signed in, and the update task (SYSTEM) never touches a user's settings; each user then runs
+`sandbox-rescue -Settings` (no admin needed). A hold that another account ends leaves a `restore-pending.json` beside
+the saved file, and the owner's next start puts the full `config.json` back. A setting inside `mappings` or `harnesses`
+that an older version does not know is not taken out by the offer: `sandbox-rescue -Settings` takes it out. In the
+installer, `config.json` is rewritten without its comments while the hold lasts; they come back when you update.
 
 **When nothing starts: `sandbox-rescue`.** Every switch keeps a copy of the installer in `<install folder>\rescue` and a
 `sandbox-rescue` command next to `sandbox`. It runs without any installed version, so a version that does not start

@@ -331,7 +331,10 @@ export class UpdateService {
   }
 
   private updaterFor(layout: InstallLayout): Updater {
-    return new Updater(layout, this.source, { now: this.now, task: this.task, userDir: this.options.userDir });
+    // The service account (the scheduled task) has no settings of its own to copy or check, and never decides about
+    // a user's: each user runs `sandbox-rescue -Settings`, and a hold it ends leaves a restore for the owner.
+    const userDir = runsAsSystem() ? undefined : this.options.userDir;
+    return new Updater(layout, this.source, { now: this.now, task: this.task, userDir });
   }
 
   /**

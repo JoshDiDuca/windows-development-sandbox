@@ -24,6 +24,9 @@ import {
   applySettingsOffer,
   probeSettings,
   restoreAsideSettings,
+  markRestorePending,
+  completePendingRestores,
+  isInside,
   saveSettingsSnapshot,
   settingsProblem,
   type SettingsProblem,
@@ -436,7 +439,15 @@ export class Updater {
   /** Ends a hold: the settings put aside come back (unless changed since), automatic updates are as they were. */
   private endHold(existing: Hold): { settingsKeptAt: string | null; autoBack: boolean } {
     let settingsKeptAt: string | null = null;
-    if (this.userDir) settingsKeptAt = restoreAsideSettings(this.userDir, existing).keptAt;
+    if (existing.settingsAside) {
+      // Only the owner of the settings puts them back. Another account (the 03:00 task as SYSTEM, another user) leaves
+      // a record that the owner's next start completes: it never decides about a user's settings.
+      if (this.userDir && isInside(this.userDir, existing.settingsAside)) {
+        settingsKeptAt = restoreAsideSettings(this.userDir, existing).keptAt;
+      } else {
+        markRestorePending(existing);
+      }
+    }
     this.hold.clear();
     new InstallRecordFile(this.layout.root).setAutoUpdate(existing.autoUpdateBefore);
     if (existing.autoUpdateBefore) this.registerTask();
@@ -449,6 +460,8 @@ export class Updater {
    * come back and automatic updates are as they were. One read of hold.json; true when a hold ended.
    */
   settleStaleHold(): boolean {
+    // Restores another account left for this user come first (a cheap look at this user's own backups).
+    if (this.userDir) completePendingRestores(this.userDir);
     const existing = this.hold.read();
     const active = this.layout.activeVersion();
     if (!existing || !active || active === existing.version || compareVersions(active, existing.version) < 0)

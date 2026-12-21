@@ -48,14 +48,26 @@ export async function stopOtherWebServer(
   const { running, state } = await control.status();
   if (!state || state.version === version) return null;
   if (state.pid === process.pid) {
-    // This is the server that asked: it answers first, then the new version's `web start` replaces it (that start
-    // stops a server of another version and starts its own on the same port).
+    // This is the server that asked: it hands itself over. A detached waiter (a file of this package, by absolute path)
+    // runs the new version's `web start` once this process has exited; then this server answers, clears its state and
+    // exits. Any version's `web start` works that way, also one that leaves a running server of another version alone.
     if (!newEntry) return null;
     const configFile = ctx.options.config;
-    setTimeout(
-      () => spawnDetached(newEntry, ['web', 'start', ...(configFile ? ['--config', path.resolve(configFile)] : [])]),
-      2000,
-    );
+    spawnDetached(path.join(ctx.packageRoot, 'native', 'scripts', 'wait-then-run.cjs'), [
+      String(process.pid),
+      newEntry,
+      'web',
+      'start',
+      ...(configFile ? ['--config', path.resolve(configFile)] : []),
+    ]);
+    const timer = setTimeout(() => {
+      try {
+        control.clear();
+      } finally {
+        process.exit(0);
+      }
+    }, 2000);
+    timer.unref();
     return { ran: state.version ?? 'an older version', restarting: true };
   }
   if (running) {

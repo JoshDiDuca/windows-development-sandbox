@@ -546,6 +546,35 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
     'and the settings put aside come back, and automatic updates are as they were before the hold',
   );
   t.check(!updater.settleStaleHold(), 'with no hold there is nothing to settle');
+
+  // R1: another account (the scheduled task as SYSTEM) ends the hold: it must not decide about this user's settings.
+  layout.setActive('1.0.1', NODE);
+  t.write(config, mine);
+  tick();
+  await updater.rollback();
+  const other = updater.settingsProblem();
+  t.check(other !== null && (await updater.fixSettings(other)), 'held again, the refused setting taken out');
+  const strippedText = fs.readFileSync(config, 'utf8');
+  layout.setActive('1.0.1', NODE);
+  const stranger = new Updater(layout, new FolderFeed(feed), {
+    now: () => clock.at,
+    minHoursBetweenChecks: 0,
+    userDir: t.dir('other account'),
+  });
+  t.check(
+    stranger.settleStaleHold() && !new HoldFile(root).read() && fs.readFileSync(config, 'utf8') === strippedText,
+    'a hold ended by another account clears the hold but leaves this user config.json alone',
+  );
+  t.check(
+    updater.settleStaleHold() === false && fs.readFileSync(config, 'utf8') === mine,
+    'the owner next start restores the full config.json from the pending record',
+  );
+  t.check(
+    !fs
+      .readdirSync(path.join(user, 'backups', 'versions'))
+      .some((n) => fs.existsSync(path.join(user, 'backups', 'versions', n, 'restore-pending.json'))),
+    'and the pending record is gone',
+  );
 }
 
 /** The hold is written before the pointers move and undone when the switch fails; a running sandbox refuses. */

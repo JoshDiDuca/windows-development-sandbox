@@ -38,7 +38,7 @@
 # A switch to a version below the newest release turns automatic updates off (a hold, kept in <root>\hold.json) until
 # you update; installing the newest ends the hold and puts automatic updates back as they were. Before every switch
 # config.json and migrations.json are copied to <user folder>\backups\versions\.
-# rescue-generation: 2
+# rescue-generation: 3
 # If an upgrade fails after it started changing the install, the previous version is put back (pointers and commands),
 # automatic updates are switched off (and the scheduled task removed for AllUsers) and the message says so.
 # Other environment variables: WDS_PACKAGE (install this tgz or URL instead of the latest release), WDS_SHA256 (its
@@ -475,9 +475,18 @@ param(
   function Restore-AsideSettings($hold) {
     # Ending a hold: settings put aside for the old version come back, unless you changed them meanwhile. Never deleted.
     if (-not $hold -or -not $hold.settingsAside) { return }
-    $config = Join-Path (Get-UserFolder) 'config.json'
+    $userFolder = Get-UserFolder
+    $config = Join-Path $userFolder 'config.json'
     $aside = $hold.settingsAside
     if (-not (Test-Path -LiteralPath $aside -PathType Leaf)) { return }
+    # Only the owner of the settings puts them back. Another account (SYSTEM, another user) leaves a record that the
+    # owner's next start (here, or in the program) completes.
+    $prefix = ([IO.Path]::GetFullPath($userFolder)).TrimEnd('\') + '\'
+    if (-not ([IO.Path]::GetFullPath($aside)).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      Write-JsonAtomic (Join-Path (Split-Path -Parent $aside) 'restore-pending.json') ([ordered]@{ settingsPutHash = $hold.settingsPutHash })
+      Write-Host "   Your settings from before the downgrade are kept in $aside; their owner gets them back at the next start." -ForegroundColor Yellow
+      return
+    }
     $unchanged = $hold.settingsPutHash -and (Test-Path -LiteralPath $config -PathType Leaf) -and ((Get-FileSha $config) -ieq $hold.settingsPutHash)
     $absent = $hold.settingsPutHash -eq 'none' -and -not (Test-Path -LiteralPath $config)
     if ($unchanged -or $absent) {
@@ -485,6 +494,23 @@ param(
       Ok 'your settings from before the downgrade are back in config.json'
     } else {
       Write-Host "   Your settings from before the downgrade are in $aside; config.json has the ones you changed since." -ForegroundColor Yellow
+    }
+  }
+  function Complete-PendingRestores {
+    # Restores another account left for this user folder (see Restore-AsideSettings).
+    $versionsRoot = Join-Path (Get-UserFolder) 'backups\versions'
+    if (-not (Test-Path -LiteralPath $versionsRoot -PathType Container)) { return }
+    foreach ($folder in @(Get-ChildItem -LiteralPath $versionsRoot -Directory -ErrorAction SilentlyContinue)) {
+      if (Test-IsLink $folder.FullName) { continue }
+      $marker = Join-Path $folder.FullName 'restore-pending.json'
+      if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or (Test-IsLink $marker)) { continue }
+      try {
+        $pending = Read-JsonFile $marker
+        if ($pending) {
+          Restore-AsideSettings @{ settingsAside = (Join-Path $folder.FullName 'config.newer.json'); settingsPutHash = $(if ($pending.settingsPutHash) { [string]$pending.settingsPutHash } else { $null }) }
+        }
+        Remove-Item -LiteralPath $marker -Force -ErrorAction Stop
+      } catch { Warn "Could not finish restoring your settings from ${folder}: $_" }
     }
   }
   function Get-RefusedKeys($text) {
@@ -568,7 +594,7 @@ param(
     $verified = $false
     if ($keys.Count -and (Test-Path -LiteralPath $config -PathType Leaf)) {
       # Only the settings it refuses come out; every other setting (networking, git, clipboard ...) stays.
-      if (Ask-Yes "Take $($keys -join ', ') out of config.json while $target runs? Every other setting, your protections included, stays. Yours are kept whole and come back when you update.") {
+      if (Ask-Yes "Take $($keys -join ', ') out of config.json while $target runs? Every other setting, your protections included, stays. Yours are kept whole (comments too) and come back when you update.") {
         New-Item -ItemType Directory -Force $holder | Out-Null
         $newer = Join-Path $holder 'config.newer.json'
         Copy-Item -LiteralPath $config -Destination $newer -Force
@@ -809,6 +835,7 @@ param(
   }
 
   # A hold the active version has outgrown ends here, before anything reads it.
+  if (Test-SettingsOwner) { Complete-PendingRestores }
   if (-not $Settings) { Stop-StaleHold }
 
   # -Settings: your settings only, for the version that runs (no admin; for an all-users install, each user runs it).

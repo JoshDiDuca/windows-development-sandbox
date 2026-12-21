@@ -195,7 +195,9 @@ export function withoutKeys(text: string, keys: readonly string[]): string {
   let out = text;
   for (const key of keys) {
     try {
-      out = applyEdits(out, modify(out, key.split('.'), undefined, format));
+      // An array index ("mappings.0.x") must be a number for jsonc-parser.
+      const path = key.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+      out = applyEdits(out, modify(out, path, undefined, format));
     } catch {
       // A key that is not in the file (jsonc-parser throws on removing it) needs no removal.
     }
@@ -297,6 +299,60 @@ export function restoreAsideSettings(
   if (!unchanged) return { restored: false, keptAt: from };
   fs.copyFileSync(from, config);
   return { restored: true, keptAt: null };
+}
+
+const PendingSchema = z.object({ settingsPutHash: z.string().nullable() });
+
+/** True when `file` lies inside `dir` (compared as resolved, case-insensitive paths). */
+export function isInside(dir: string, file: string): boolean {
+  const base = path.resolve(dir).toLowerCase();
+  const target = path.resolve(file).toLowerCase();
+  return target.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+}
+
+/**
+ * A hold that another account ended (the scheduled task as SYSTEM, another user) must not decide about your settings:
+ * it leaves `restore-pending.json` beside the saved file, and your next start completes the restore.
+ */
+export function markRestorePending(aside: AsideRecord): void {
+  if (!aside.settingsAside) return;
+  writeJsonAtomic(path.join(path.dirname(aside.settingsAside), 'restore-pending.json'), {
+    settingsPutHash: aside.settingsPutHash,
+  });
+}
+
+/**
+ * Completes the restores other accounts left for this user folder. Returns the file that was kept because config.json
+ * changed meanwhile, or null. Only the folders under this user's own backups are looked at.
+ */
+export function completePendingRestores(userDir: string): string | null {
+  const root = snapshotsDir(userDir);
+  let kept: string | null = null;
+  let names: string[];
+  try {
+    names = fs.readdirSync(root);
+  } catch {
+    return null; // No snapshots yet: nothing is pending.
+  }
+  for (const name of names) {
+    const dir = path.join(root, name);
+    const marker = path.join(dir, 'restore-pending.json');
+    if (!fs.existsSync(marker) || isLink(dir) || isLink(marker)) continue;
+    try {
+      const pending = new JsonFile(PendingSchema, marker).read();
+      if (pending) {
+        const result = restoreAsideSettings(userDir, {
+          settingsAside: path.join(dir, 'config.newer.json'),
+          settingsPutHash: pending.settingsPutHash,
+        });
+        if (result.keptAt) kept = result.keptAt;
+      }
+      fs.rmSync(marker, { force: true });
+    } catch {
+      // Unreadable or unwritable: left in place, tried again at the next start.
+    }
+  }
+  return kept;
 }
 
 /** The manifest of a snapshot folder, or null. */

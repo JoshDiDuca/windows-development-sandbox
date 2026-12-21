@@ -191,7 +191,7 @@ export function config(ctx: Context): number | Promise<number> {
     default:
       fail(
         'Unknown config action "' + action + '".',
-        'Use one of: sandbox config show | list | get | set | reset | path | init | schema | check | export | import',
+        'Use one of: sandbox config show | list | get | set | reset | path | init | schema | check | export | import | recommend | recommendations | defaults',
       );
   }
 }

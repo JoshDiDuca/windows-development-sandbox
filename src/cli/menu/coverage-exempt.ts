@@ -69,6 +69,7 @@ export const MENU_EXEMPT: Readonly<Record<string, string>> = {
   'engine.check': 'the Engine category shows every engine and its check with the fixes (engine.status)',
   'files.browse': 'the menu asks for a path as text and checks it',
   'settings.get': 'Settings shows every value',
+  'settings.recommendations': 'Recommended settings in Settings shows the list before it asks',
 };
 
 /** Setting keys (or key prefixes ending in a dot) the menu's Settings page does not list as a row. */

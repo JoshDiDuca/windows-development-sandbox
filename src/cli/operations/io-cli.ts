@@ -57,6 +57,7 @@ async function ask(q: Question, options: CliOptions): Promise<Answer> {
         promptText(q),
         q.choices.map((ch) => ({ name: ch.label, value: ch.value, description: ch.description })),
         NO_TERMINAL_FIX,
+        q.checked,
       );
     case 'secret':
       return askSecret(promptText(q), NO_TERMINAL_FIX);

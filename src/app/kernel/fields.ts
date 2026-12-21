@@ -51,6 +51,8 @@ export interface Field {
   readonly max?: number;
   readonly integer?: boolean;
   readonly range?: string;
+  /** number (or a choice with an open number): typing auto puts the default back. */
+  readonly autoResets?: boolean;
   /** path: a folder or a file; `literals` are words allowed instead of a path ("auto"). */
   readonly pathKind?: PathKind;
   readonly literals?: readonly string[];
@@ -78,6 +80,7 @@ export const FieldSchema: z.ZodType<Field> = z.lazy(() =>
     max: z.number().optional(),
     integer: z.boolean().optional(),
     range: z.string().optional(),
+    autoResets: z.boolean().optional(),
     pathKind: z.enum(['dir', 'file']).optional(),
     literals: z.array(z.string()).optional(),
     element: FieldSchema.optional(),
@@ -118,6 +121,22 @@ export function choiceLabel(v: unknown): string {
   return v === true ? 'On' : v === false ? 'Off' : String(v);
 }
 
+/** What typing "auto" does for a setting: store it, put the default back, or nothing special. */
+export type AutoMeaning = 'value' | 'default' | 'none';
+
+export function autoMeaning(node: SchemaNode): AutoMeaning {
+  // Text is stored as typed, so a text setting that happens to accept "auto" needs no special handling.
+  if (node.editor !== 'string' && node.check('auto') === true) return 'value';
+  if (node.editor === 'number') return 'default';
+  if (node.editor === 'union' && node.openOption?.type === 'number') return 'default';
+  return 'none';
+}
+
+/** Is this text the word auto (any case, spaces around)? */
+export function isAutoWord(text: unknown): boolean {
+  return typeof text === 'string' && text.trim().toLowerCase() === 'auto';
+}
+
 /** The schema's default, if it has one. */
 function defaultOf(node: SchemaNode): unknown {
   const def = node.schema._zod.def;
@@ -151,7 +170,8 @@ export function fieldOf(schema: z.ZodType | SchemaNode, key: readonly string[] =
         choices: node.choiceValues
           .filter((v): v is ChoiceValue => ['string', 'number', 'boolean'].includes(typeof v))
           .map((v) => ({ value: v, label: choiceLabel(v) })),
-        ...(open ? { open: fieldOf(open, key, base.label) } : {}),
+        ...(open ? { open: withoutAuto(fieldOf(open, key, base.label)) } : {}),
+        ...(autoMeaning(node) === 'default' ? { autoResets: true } : {}),
       };
     }
     case 'number': {
@@ -164,6 +184,7 @@ export function fieldOf(schema: z.ZodType | SchemaNode, key: readonly string[] =
         ...(node.max !== undefined ? { max: node.max } : {}),
         ...(node.integer ? { integer: true } : {}),
         ...(range ? { range } : {}),
+        ...(autoMeaning(node) === 'default' ? { autoResets: true } : {}),
       };
     }
     case 'string': {
@@ -184,6 +205,12 @@ export function fieldOf(schema: z.ZodType | SchemaNode, key: readonly string[] =
     default:
       return { ...base, kind: 'json', ...withDefault(false) };
   }
+}
+
+/** The open number of a choice: whether auto resets belongs to the choice itself, not to the number inside it. */
+function withoutAuto(field: Field): Field {
+  const { autoResets: _ignored, ...rest } = field;
+  return rest;
 }
 
 /** A map's entry: named by its key, so it is not a path or secret by the map's own name alone. */
@@ -263,7 +290,8 @@ export function allowedText(node: SchemaNode): string {
   const open = node.openOption ?? (node.type === 'number' ? node : undefined);
   const range = (n: SchemaNode): string => (n.rangeText() ? ' (' + n.rangeText() + ')' : '');
   const more = open ? (open.type === 'number' ? 'a number' + range(open) : 'text') : '';
-  const parts = [...values, ...(more ? [more] : [])];
+  const auto = autoMeaning(node) === 'default' ? 'auto for the default' : '';
+  const parts = [...values, ...(more ? [more] : []), ...(auto ? [auto] : [])];
   return parts.length ? 'Allowed: ' + parts.join(', or ') + '.' : 'Check the value.';
 }
 
@@ -273,6 +301,7 @@ export function allowedText(node: SchemaNode): string {
  */
 export function fieldProblem(field: Field, value: unknown): string | undefined {
   if (value === undefined || value === '') return field.optional || field.kind === 'text' ? undefined : 'Required.';
+  if (field.autoResets && isAutoWord(value)) return undefined;
   if (field.kind === 'number') {
     const n = typeof value === 'number' ? value : Number(value);
     if (!Number.isFinite(n)) return 'Enter a number.';

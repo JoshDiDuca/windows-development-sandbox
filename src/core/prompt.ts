@@ -45,10 +45,15 @@ export async function askChoice<T>(message: string, choices: readonly PromptChoi
   return select({ message, choices: [...choices] });
 }
 
-/** Tick any number of entries from a list; `fix` says what to type instead. */
-export async function askChoices<T>(message: string, choices: readonly PromptChoice<T>[], fix: string): Promise<T[]> {
+/** Tick any number of entries from a list (`ticked` start ticked); `fix` says what to type instead. */
+export async function askChoices<T>(
+  message: string,
+  choices: readonly PromptChoice<T>[],
+  fix: string,
+  ticked: readonly T[] = [],
+): Promise<T[]> {
   requireTerminal(fix);
-  return checkbox({ message, choices: [...choices] });
+  return checkbox({ message, choices: choices.map((c) => ({ ...c, checked: ticked.includes(c.value) })) });
 }
 
 /** Type a name or a path. `validate` returns true, or the problem to show. */

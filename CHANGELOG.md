@@ -28,6 +28,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Build disk, second review:** the cleanup after an unclean end runs in the background (the boot no longer waits for it); a folder is never moved to the disk, and Binaries never copied back, while a build program runs; one `git ls-files` answers all folders of a repository and is remembered while its index is unchanged. If you made the build disk file before this release, reset it once (`sandbox build-disk reset`) so it gets the new size limit.
 - **Build disk, reviewed:** binds happen before the first session can build; recovery runs beside the toolchains and a dirty disk is checked in the background; the disk is flushed only after a write, with a state record that is never ahead of the data; copy back never overwrites newer files, copies each Binaries folder whole and only after a build; a slow or offline disk is never deleted; a new file is sized to leave minFreeGb free and copying pauses when the PC drive is nearly full.
 - **Small fixes:** old download leftovers are swept, jobrun never guesses the program to run, a failed viewer drop no longer ends ptyhost, and the web server honours `br;q=0`.
+- Type `auto` for any number setting, in the menu, on the command line and in the web. Where the setting takes it, `"auto"` is stored; otherwise (`sandbox.maxMemoryMb` ...) the default is put back. Unset numbers read `auto (default: 128 GB)`.
+- Recommended settings: `sandbox config recommend` (and Settings > General) looks at this PC, lists what to change and why, and applies what you pick.
+- Reset to defaults: `sandbox config defaults` (and Settings) puts one setting, a category or everything back, after showing the list. Both keep your old file as `config.json.bak-<time>` (5 kept).
 
 ## 1.38.2 (2026-12-21)
 

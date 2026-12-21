@@ -295,15 +295,23 @@ export function FieldInput(props: FieldInputProps) {
       return <EnumInput {...props} />;
     case 'number':
       return (
-        <NumberInput
-          {...common}
-          value={typeof value === 'number' ? value : ''}
-          min={field.min}
-          max={field.max}
-          allowDecimal={!field.integer}
-          placeholder={field.range}
-          onChange={(n) => onChange(typeof n === 'number' ? n : undefined)}
-        />
+        <Group gap="xs" align="flex-end" wrap="nowrap">
+          <NumberInput
+            {...common}
+            style={{ flex: 1 }}
+            value={typeof value === 'number' ? value : ''}
+            min={field.min}
+            max={field.max}
+            allowDecimal={!field.integer}
+            placeholder={field.range}
+            onChange={(n) => onChange(typeof n === 'number' ? n : undefined)}
+          />
+          {field.autoResets && (
+            <Button variant="subtle" size="xs" onClick={() => onChange('auto')}>
+              Auto
+            </Button>
+          )}
+        </Group>
       );
     case 'secret':
       return (

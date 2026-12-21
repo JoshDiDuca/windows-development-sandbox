@@ -595,12 +595,15 @@ export const menuSuite: Suite = {
     t.check(
       typedDays?.value === 30 &&
         numberOptions.accept?.test('7') === true &&
-        numberOptions.accept?.test('a') === false &&
+        numberOptions.accept?.test('x') === false &&
+        numberOptions.accept?.test('a') === true &&
+        numberOptions.hint?.includes('or auto for the default') === true &&
+        numberOptions.validate?.('AUTO') === true &&
         numberOptions.hint?.includes('1 to 365') === true &&
         numberOptions.validate?.('400') === 'Use 1 to 365.' &&
         numberOptions.validate?.('30') === true &&
         numberOptions.initial === '7',
-      'a number setting takes digits only, shows its range, and refuses a value outside it as you type',
+      'a number setting takes digits and the letters of auto, shows its range, and refuses a value outside it as you type',
     );
     t.equal(
       [

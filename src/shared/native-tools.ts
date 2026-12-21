@@ -52,7 +52,7 @@ export function parseAdapters(text: string): GpuAdapter[] {
   return out;
 }
 
-const VIRTUAL_ADAPTER = /^Microsoft (Remote Display|Basic (Render|Display))/i;
+export const VIRTUAL_ADAPTER = /^Microsoft (Remote Display|Basic (Render|Display))/i;
 const INTEGRATED_ADAPTER = /Radeon\(TM\) Graphics$|UHD|Iris|Intel\(R\) Graphics/i;
 
 /**

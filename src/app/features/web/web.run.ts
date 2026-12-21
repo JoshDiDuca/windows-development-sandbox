@@ -35,20 +35,36 @@ export async function currentServer(control: WebControl): Promise<WebState | nul
 
 /**
  * After an update, rollback or downgrade: the web server of another version than `version` keeps its old files open and
- * serves the old page, so it is stopped. Never the process that asks (a web page that runs the update). Returns the
- * version it ran ('an older version' when it did not say), or null when nothing was stopped.
+ * serves the old page, so it is stopped. The server that asked (a web page that runs the switch) is replaced after it
+ * has answered. Returns the version it ran ('an older version' when it did not say), and whether the asker is
+ * restarted, or null when nothing needed to change.
  */
-export async function stopOtherWebServer(ctx: AppContext, version: string): Promise<string | null> {
+export async function stopOtherWebServer(
+  ctx: AppContext,
+  version: string,
+  newEntry: string | null = null,
+): Promise<{ ran: string; restarting: boolean } | null> {
   const control = controlOf(ctx);
   const { running, state } = await control.status();
-  if (!state || state.version === version || state.pid === process.pid) return null;
+  if (!state || state.version === version) return null;
+  if (state.pid === process.pid) {
+    // This is the server that asked: it answers first, then the new version's `web start` replaces it (that start
+    // stops a server of another version and starts its own on the same port).
+    if (!newEntry) return null;
+    const configFile = ctx.options.config;
+    setTimeout(
+      () => spawnDetached(newEntry, ['web', 'start', ...(configFile ? ['--config', path.resolve(configFile)] : [])]),
+      2000,
+    );
+    return { ran: state.version ?? 'an older version', restarting: true };
+  }
   if (running) {
     await control.stop(state);
     for (const started = Date.now(); Date.now() - started < START_WAIT_MS; await sleep(300))
       if (!(await control.status()).running) break;
   }
   control.clear();
-  return state.version ?? 'an older version';
+  return { ran: state.version ?? 'an older version', restarting: false };
 }
 
 interface Started {

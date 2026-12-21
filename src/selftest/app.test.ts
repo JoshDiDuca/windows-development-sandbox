@@ -1342,6 +1342,11 @@ export const appSuite: Suite = {
           ['--rollback', '', 'go back to the version before the last update'],
           ['--version', '', 'install this exact version, also an older one'],
           ['--pick', '', 'choose the version from a list'],
+          [
+            '--force',
+            '',
+            'go back to an older version even while a sandbox runs (an older version may misread its files)',
+          ],
           ['--auto', '', 'install new versions by themselves (for everyone on this PC: needs an admin terminal)'],
           ['--unattended', '', 'used by automatic updates: no questions, short output'],
           ['--feed', '', 'take the release from this folder (a feed.json and the package) instead of GitHub'],

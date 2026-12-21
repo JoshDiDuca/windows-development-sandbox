@@ -30,7 +30,7 @@ import {
 } from '../install/settings-snapshot.js';
 import { readBins, writeShims } from '../install/shims.js';
 import { decideUpdate, type SkipReason } from './decision.js';
-import { HoldFile } from './hold.js';
+import { HoldFile, type Hold } from './hold.js';
 import { GithubReleases, type ReleaseInfo, type ReleaseSource } from './release-source.js';
 import { UpdateStateFile } from './update-state.js';
 
@@ -164,13 +164,33 @@ export class Updater {
    * null: not known, then older than the current one) means a hold: automatic updates stay off until the newest is
    * installed again. A version that is already installed and starts needs no download.
    */
-  async installVersion(release: ReleaseInfo, sandboxRunning: boolean, newest: string | null): Promise<UpdateResult> {
+  async installVersion(
+    release: ReleaseInfo,
+    sandboxRunning: boolean,
+    newest: string | null,
+    force = false,
+  ): Promise<UpdateResult> {
     this.refuseOutsideTemp();
     const current = this.layout.activeVersion();
     const node = this.layout.activeNode();
     if (!current || !node) fail('Nothing is installed in ' + this.layout.root + ' yet.', 'Run the installer first.');
     if (release.version === current) return { kind: 'skipped', reason: 'up-to-date', current };
+    if (compareVersions(release.version, current) < 0) this.refuseWhileRunning(release.version, sandboxRunning, force);
     return this.install(release, current, node, sandboxRunning, newest, 'downgrade');
+  }
+
+  /**
+   * An older version reads the files a running sandbox's newer version wrote (run, launch, sessions) with strict
+   * checks, and can take it for a stranger. Upgrades were built for a running sandbox; going back was not.
+   */
+  private refuseWhileRunning(version: string, sandboxRunning: boolean, force: boolean): void {
+    if (!sandboxRunning || force) return;
+    fail(
+      'A sandbox is running, so ' +
+        version +
+        ' is not installed: an older version may not read what the running one wrote.',
+      'Close the running sandbox first (its window, or sandbox stop), then try again. --force goes on anyway.',
+    );
   }
 
   /**
@@ -178,7 +198,7 @@ export class Updater {
    * version. It must start, and run through the shim, before it stays. Returns it. `newest` (when known) decides
    * whether this is a hold.
    */
-  rollback(newest: string | null = null): string {
+  async rollback(newest: string | null = null, sandboxRunning = false, force = false): Promise<string> {
     this.refuseOutsideTemp();
     const current = this.layout.activeVersion();
     const node = this.layout.activeNode();
@@ -197,10 +217,14 @@ export class Updater {
         'sandbox-rescue -Version ' + target + ' -Reinstall downloads it again.',
       );
     }
+    this.refuseWhileRunning(target, sandboxRunning, force);
     const previousBins = this.binsOf(current);
     const bins = this.binsOf(target);
     let moved = false;
+    let undoHold: (() => void) | null = null;
     try {
+      // The hold first: if power is lost half-way, the install is held, not one an old version updates back.
+      undoHold = this.holdBefore(target, current, newest, 'rollback');
       this.snapshot(current, target);
       // The shims of the target first (it may have other commands), then the pointers.
       if (bins) writeShims(this.layout, bins);
@@ -209,12 +233,13 @@ export class Updater {
       this.checkShim(target);
     } catch (e) {
       this.restore(current, node, previousBins, bins ?? {}, moved);
+      undoHold?.();
       if (e instanceof BadRelease) fail(e.message, 'Nothing was changed: you are still on ' + current + '.');
       throw e;
     }
     // The version we leave is now the one a second rollback returns to.
     this.state.update((s) => ({ ...s, previous: current }));
-    this.afterSwitch(target, current, newest, 'rollback');
+    await this.afterSwitch(target, current, newest);
     return target;
   }
 
@@ -252,6 +277,7 @@ export class Updater {
     let created = false;
     let shimsWritten = false;
     let pointersMoved = false;
+    let undoHold: (() => void) | null = null;
     let newBins: Record<string, string> = {};
     try {
       if (present) {
@@ -268,6 +294,8 @@ export class Updater {
         moveIntoPlace(work, this.layout.versionDir(version));
         created = true;
       }
+      // A switch below the newest release is held BEFORE anything moves (see rollback).
+      undoHold = this.holdBefore(version, current, newest, why);
       this.snapshot(current, version);
       shimsWritten = true;
       writeShims(this.layout, newBins);
@@ -279,6 +307,7 @@ export class Updater {
       const reason = errMsg(e);
       const changed = pointersMoved || shimsWritten;
       const rolledBack = changed ? this.restore(current, node, previousBins, newBins, pointersMoved) : true;
+      undoHold?.();
       this.discard(work, created ? version : null);
       const blocked = e instanceof BadRelease;
       if (blocked) this.recordFailure(version, reason);
@@ -296,7 +325,7 @@ export class Updater {
       }
     }
     this.finish(version, current, sandboxRunning, previousBefore);
-    const outcome = this.afterSwitch(version, current, newest, why);
+    const outcome = await this.afterSwitch(version, current, newest);
     return { kind: 'installed', version, previous: current, ...outcome };
   }
 
@@ -323,13 +352,11 @@ export class Updater {
    * left as a hold, and anything else leaves the hold as it is. A version older than the one left is asked whether it
    * accepts your settings. The rescue copy is brought up to date too. None of this fails the switch.
    */
-  private afterSwitch(
+  private async afterSwitch(
     version: string,
     left: string,
     newest: string | null,
-    why: SwitchReason,
-  ): Pick<Extract<UpdateResult, { kind: 'installed' }>, 'held' | 'endedHold' | 'settings' | 'settingsKeptAt'> {
-    const record = new InstallRecordFile(this.layout.root);
+  ): Promise<Pick<Extract<UpdateResult, { kind: 'installed' }>, 'held' | 'endedHold' | 'settings' | 'settingsKeptAt'>> {
     const existing = this.hold.read();
     const outcome: Pick<
       Extract<UpdateResult, { kind: 'installed' }>,
@@ -338,36 +365,19 @@ export class Updater {
     this.problem = null;
     try {
       const below = newest ? compareVersions(version, newest) < 0 : compareVersions(version, left) < 0;
-      if (below) {
-        this.hold.set({
-          version,
-          autoUpdateBefore: existing ? existing.autoUpdateBefore : (record.read()?.autoUpdate ?? false),
-          at: this.now().toISOString(),
-          reason: why,
-          settingsAside: existing?.settingsAside ?? null,
-          settingsPutHash: existing?.settingsPutHash ?? null,
-        });
-        record.setAutoUpdate(false);
-        this.removeTask();
-        outcome.held = true;
-      } else if (newest && existing) {
-        if (this.userDir) {
-          const back = restoreAsideSettings(this.userDir, existing);
-          if (back.keptAt) outcome.settingsKeptAt = back.keptAt;
-        }
-        this.hold.clear();
-        record.setAutoUpdate(existing.autoUpdateBefore);
-        if (existing.autoUpdateBefore) {
-          this.registerTask();
-          outcome.endedHold = true;
-        }
+      // A hold is written before the pointers move (holdBefore); here it is only reported, or ended.
+      if (below) outcome.held = true;
+      else if (newest && existing) {
+        const ended = this.endHold(existing);
+        if (ended.settingsKeptAt) outcome.settingsKeptAt = ended.settingsKeptAt;
+        if (ended.autoBack) outcome.endedHold = true;
       }
     } catch {
-      // The version is in place and works; a hold that could not be written only means automatic updates are not held.
+      // The version is in place and works; a hold that could not be ended stays and is ended by the next start.
     }
     if (this.userDir && compareVersions(version, left) < 0) {
       try {
-        const probe = probeSettings(
+        const probe = await probeSettings(
           this.layout.nodeExe(this.layout.activeNode() ?? ''),
           this.entryOf(version),
           this.userDir,
@@ -388,27 +398,94 @@ export class Updater {
     return outcome;
   }
 
+  /**
+   * Before anything moves: a switch to a version below the newest release writes hold.json, turns automatic updates
+   * off and removes the scheduled task FIRST. If power is lost half-way the install is held, not one that an old
+   * version (which honours install.json) updates straight back at the next check. Returns what undoes it when the
+   * switch then fails, or null when this switch is no hold. Throws when the hold cannot be written: a downgrade nothing
+   * holds would not stay.
+   */
+  private holdBefore(version: string, left: string, newest: string | null, why: SwitchReason): (() => void) | null {
+    const below = newest ? compareVersions(version, newest) < 0 : compareVersions(version, left) < 0;
+    if (!below) return null;
+    const record = new InstallRecordFile(this.layout.root);
+    const existing = this.hold.read();
+    const wasOn = record.read()?.autoUpdate ?? false;
+    this.hold.set({
+      version,
+      autoUpdateBefore: existing ? existing.autoUpdateBefore : wasOn,
+      at: this.now().toISOString(),
+      reason: why,
+      settingsAside: existing?.settingsAside ?? null,
+      settingsPutHash: existing?.settingsPutHash ?? null,
+    });
+    record.setAutoUpdate(false);
+    this.removeTask();
+    return () => {
+      try {
+        if (existing) this.hold.set(existing);
+        else this.hold.clear();
+        record.setAutoUpdate(wasOn);
+        if (wasOn) this.registerTask();
+      } catch {
+        // The switch failed and the hold could not be put back: the next start sees a hold that matches the version.
+      }
+    };
+  }
+
+  /** Ends a hold: the settings put aside come back (unless changed since), automatic updates are as they were. */
+  private endHold(existing: Hold): { settingsKeptAt: string | null; autoBack: boolean } {
+    let settingsKeptAt: string | null = null;
+    if (this.userDir) settingsKeptAt = restoreAsideSettings(this.userDir, existing).keptAt;
+    this.hold.clear();
+    new InstallRecordFile(this.layout.root).setAutoUpdate(existing.autoUpdateBefore);
+    if (existing.autoUpdateBefore) this.registerTask();
+    return { settingsKeptAt, autoBack: existing.autoUpdateBefore };
+  }
+
+  /**
+   * A hold that is over without us: something else moved the active version above it (the older version's own update
+   * or rollback, an installer of another release), and that version does not know hold.json. The settings put aside
+   * come back and automatic updates are as they were. One read of hold.json; true when a hold ended.
+   */
+  settleStaleHold(): boolean {
+    const existing = this.hold.read();
+    const active = this.layout.activeVersion();
+    if (!existing || !active || active === existing.version || compareVersions(active, existing.version) < 0)
+      return false;
+    try {
+      this.endHold(existing);
+      return true;
+    } catch {
+      // Unwritable: it is tried again at the next start.
+      return false;
+    }
+  }
+
   /** The settings the last switch left refused by the older version, or null. */
   settingsProblem(): SettingsProblem | null {
     return this.problem;
   }
 
   /**
-   * Does what `settings` offers: the settings you had with that version are put in place (yours saved beside them), or
-   * config.json is set aside. The older version must accept them, else everything goes back. True when it worked.
+   * Does what `settings` offers: only the settings that version refuses are taken out of config.json (yours are saved
+   * whole beside it), or the settings you had with that version are put in place. `defaults` moves config.json away so
+   * that version runs on its built-in defaults: every protection falls back, so ask for it outright. The older version
+   * must accept the result, else everything goes back. True when it worked.
    */
-  fixSettings(problem: SettingsProblem): boolean {
+  async fixSettings(problem: SettingsProblem, defaults = false): Promise<boolean> {
     const userDir = this.userDir;
     const node = this.layout.activeNode();
     if (!userDir || !node || this.layout.activeVersion() !== problem.version) return false;
     const entry = this.entryOf(problem.version);
     const hold = this.hold.read();
-    const aside = applySettingsOffer(
+    const aside = await applySettingsOffer(
       userDir,
       problem,
       this.newSnapshot,
       () => probeSettings(this.layout.nodeExe(node), entry, userDir),
       hold,
+      defaults,
     );
     if (!aside) return false;
     if (hold) this.hold.set({ ...hold, ...aside });

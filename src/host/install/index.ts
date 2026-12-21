@@ -14,12 +14,14 @@ export {
 export {
   saveSettingsSnapshot,
   probeSettings,
+  withoutKeys,
   refusedKeys,
   findOwnSnapshot,
   settingsProblem,
   applySettingsOffer,
   restoreAsideSettings,
   snapshotsDir,
+  readManifest,
   type ProbeResult,
   type SettingsProblem,
 } from './settings-snapshot.js';

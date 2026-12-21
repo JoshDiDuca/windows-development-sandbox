@@ -100,6 +100,10 @@ export const runUpdate = defineOperation({
       .optional()
       .describe('install this exact version, also an older one'),
     pick: z.boolean().default(false).describe('choose the version from a list'),
+    force: z
+      .boolean()
+      .default(false)
+      .describe('go back to an older version even while a sandbox runs (an older version may misread its files)'),
     auto: z
       .enum(['on', 'off'])
       .optional()
@@ -121,6 +125,7 @@ export const runUpdate = defineOperation({
       rollback: { flag: '--rollback' },
       version: { flag: '--version', value: 'x.y.z' },
       pick: { flag: '--pick' },
+      force: { flag: '--force', advanced: true },
       auto: { flag: '--auto', value: 'on|off' },
       unattended: { flag: '--unattended', noMenu: true, advanced: true },
       feed: { flag: '--feed', value: 'folder', noMenu: true, advanced: true },

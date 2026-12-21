@@ -81,9 +81,16 @@ export function validateConfig(config: unknown, source: string): Config {
  * other problem leaves the config as it is (and fails as always). Newer versions add settings; an older version must
  * still start with a file that has them, so it ignores them instead of refusing the whole file.
  */
-export function withoutUnknownKeys(config: unknown): { config: unknown; ignored: string[] } {
-  const parsed = ConfigSchema.safeParse(config);
-  if (parsed.success || !parsed.error.issues.every((issue) => issue.code === 'unrecognized_keys'))
+export function withoutUnknownKeys(
+  config: unknown,
+  parsedBefore: ReturnType<typeof ConfigSchema.safeParse> = ConfigSchema.safeParse(config),
+): { config: unknown; ignored: string[] } {
+  const parsed = parsedBefore;
+  if (
+    parsed.success ||
+    !parsed.error.issues.every((issue) => issue.code === 'unrecognized_keys') ||
+    !newerVersionHere()
+  )
     return { config, ignored: [] };
   const copy = _.cloneDeep(config);
   const ignored: string[] = [];
@@ -100,12 +107,35 @@ export function withoutUnknownKeys(config: unknown): { config: unknown; ignored:
 
 /** validateConfig, except that settings this version does not know are ignored and listed (never rewritten). */
 export function validateConfigLenient(config: unknown, source: string): { config: Config; ignored: string[] } {
-  const { config: known, ignored } = withoutUnknownKeys(config);
-  // A file with other problems too reports all of them, the unknown keys included.
-  return {
-    config: validateConfig(ignored.length && !ConfigSchema.safeParse(known).success ? config : known, source),
-    ignored,
-  };
+  const parsed = ConfigSchema.safeParse(config);
+  // The happy path parses once.
+  if (parsed.success) return { config: parsed.data, ignored: [] };
+  const { config: known, ignored } = withoutUnknownKeys(config, parsed);
+  if (ignored.length) {
+    const again = ConfigSchema.safeParse(known);
+    if (again.success) return { config: again.data, ignored };
+  }
+  // Anything else (or a file with other problems too) reports all of them, the unknown keys included.
+  return { config: validateConfig(config, source), ignored: [] };
+}
+
+let newerCheck: () => boolean = () => false;
+let newerAnswer: boolean | null = null;
+
+/**
+ * Whether a NEWER version has been on this PC (the CLI sets it from the install record and the settings snapshots;
+ * core does not read the install). Only then are settings this version does not know ignored: they are the newer
+ * version's. Otherwise an unknown setting is a typo and the file is refused, as before. Asked once, and only when a
+ * file has an unknown key.
+ */
+export function setNewerVersionCheck(check: () => boolean): void {
+  newerCheck = check;
+  newerAnswer = null;
+}
+
+function newerVersionHere(): boolean {
+  newerAnswer ??= newerCheck();
+  return newerAnswer;
 }
 
 /**

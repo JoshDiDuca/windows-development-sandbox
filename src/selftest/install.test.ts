@@ -269,8 +269,10 @@ async function rescueEndToEnd(t: Harness, script: string): Promise<void> {
       hold.autoUpdateBefore === true &&
       !!hold.settingsAside &&
       fs.existsSync(hold.settingsAside) &&
-      !fs.existsSync(config),
-    'the old version refused the settings: config.json is set aside, not deleted, and the hold remembers it',
+      fs.readFileSync(hold.settingsAside, 'utf8') === refused &&
+      fs.existsSync(config) &&
+      !fs.readFileSync(config, 'utf8').includes('attribution'),
+    'the old version refused the settings: only the refused key is taken out, the whole file is kept and the hold remembers it',
     JSON.stringify(hold) + down.out,
   );
 
@@ -302,9 +304,9 @@ async function rescueEndToEnd(t: Harness, script: string): Promise<void> {
     again.out + again.err,
   );
   t.check(
-    fs.readFileSync(config, 'utf8').includes('changed') &&
+    !fs.readFileSync(config, 'utf8').includes('attribution') &&
       fs.readdirSync(snapshots).some((n) => fs.existsSync(path.join(snapshots, n, 'config.newer.json'))),
-    'the settings you had with that version are put in place and the newer ones saved beside the snapshot',
+    'the refused key is taken out again and the whole file is saved beside the snapshot',
     again.out,
   );
   const back = await run('-Version', '9.0.2');

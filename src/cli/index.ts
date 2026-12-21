@@ -4,7 +4,8 @@ import { COMMANDS, commandSpec } from './manifest.js';
 import { historyArgv, recordHistory } from './history.js';
 import { menu } from './menu/index.js';
 import { closest, validateOptions } from './validate.js';
-import { loadConfig } from '../core/config/index.js';
+import { loadConfig, setNewerVersionCheck, userDir } from '../core/config/index.js';
+import { newerVersionHere } from '../host/update/index.js';
 import * as commands from './commands/index.js';
 import { fail } from '../core/util/index.js';
 import { PACKAGE_ROOT, packageVersion } from '../core/package-info.js';
@@ -58,6 +59,8 @@ const runFromMenu =
  * arguments opens the menu; `sandbox <agent> [agent args]` starts that agent.
  */
 export async function main(rawArgv: string[], preset: Preset = {}): Promise<number> {
+  // Settings this version does not know are ignored only when a newer version has been here (they are its settings).
+  setNewerVersionCheck(() => newerVersionHere(PACKAGE_ROOT, userDir(), packageVersion()));
   const argv = preset.command || preset.harness ? rawArgv : hoistConfig(rawArgv);
   const isAgent = (name: string | undefined): name is string => {
     if (!name || name.startsWith('-') || commandSpec(name)) return false;
@@ -149,8 +152,10 @@ function noteIgnoredSettings(ctx: Context, command: string): void {
   const ignored = ctx.loaded.ignoredKeys ?? [];
   if (!ignored.length || SILENT_COMMANDS.has(command)) return;
   console.error(
-    c.dim(
-      'config.json has settings this version does not know (' + ignored.join(', ') + '); they are kept and ignored.',
+    c.yellow(
+      'Warning: config.json has settings this version does not know (' +
+        ignored.join(', ') +
+        '); a newer version wrote them. They are kept and ignored.',
     ),
   );
 }

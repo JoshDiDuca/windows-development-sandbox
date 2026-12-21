@@ -150,6 +150,8 @@ export class UpdateService {
     const layout = this.layout;
     if (!layout)
       return { managed: false, version: this.version, scope: null, autoUpdate: false, state: {}, autoOffText: null };
+    // A hold the active version has outgrown (an older version updated itself, or its own installer ran) is over.
+    this.updaterFor(layout).settleStaleHold();
     const version = layout.activeVersion() ?? this.version;
     const autoUpdate = new InstallRecordFile(layout.root).read()?.autoUpdate ?? false;
     const state = new UpdateStateFile(layout.root).read();
@@ -164,6 +166,12 @@ export class UpdateService {
       rollbackTo: this.updaterFor(layout).rollbackTarget(version),
       autoOffText: !autoUpdate && state.autoOff ? autoOffText(state.autoOff.version, version) : null,
     };
+  }
+
+  /** The CLI entry of the version the pointers name now (what a new terminal runs), or null when not managed. */
+  activeEntry(): string | null {
+    const version = this.layout?.activeVersion();
+    return this.layout && version ? path.join(this.layout.packageDir(version), 'dist', 'bin', 'sandbox.js') : null;
   }
 
   /** Asks the source what is newest and remembers a newer version for the Updates page (nothing else changes). */
@@ -226,7 +234,7 @@ export class UpdateService {
    * Puts this exact version in place, also an older one. Older than the newest release means a hold. Returns what
    * happened; `settings` may then offer to fix settings the older version refuses (`fixSettings`).
    */
-  async install(version: string): Promise<UpdateResult> {
+  async install(version: string, force = false): Promise<UpdateResult> {
     const layout = this.managedLayout();
     this.assertCanWrite(layout);
     if (compareVersions(version, OLDEST_INSTALLABLE) < 0)
@@ -246,14 +254,14 @@ export class UpdateService {
       const info: ReleaseInfo = found ?? { version, tarball: { url: 'file:', sha256: '0'.repeat(64) } };
       const updater = this.updaterFor(layout);
       this.updater = updater;
-      return await updater.installVersion(info, this.sandboxRunning(), await this.newestVersion());
+      return await updater.installVersion(info, this.sandboxRunning(), await this.newestVersion(), force);
     } finally {
       release();
     }
   }
 
   /** Goes back to the version the last update replaced (or the newest one installed below this one). Returns it. */
-  async rollback(): Promise<string> {
+  async rollback(force = false): Promise<string> {
     const layout = this.managedLayout();
     this.assertCanWrite(layout);
     const release = new UpdateLock(layout.root, this.now).acquire();
@@ -261,7 +269,7 @@ export class UpdateService {
     try {
       const updater = this.updaterFor(layout);
       this.updater = updater;
-      return updater.rollback(await this.newestVersion());
+      return await updater.rollback(await this.newestVersion(), this.sandboxRunning(), force);
     } finally {
       release();
     }
@@ -272,9 +280,12 @@ export class UpdateService {
     return this.updater?.settingsProblem() ?? null;
   }
 
-  /** Does what the settings offer says (use the settings you had with that version, or set yours aside). */
-  fixSettings(problem: SettingsProblem): boolean {
-    return this.updater?.fixSettings(problem) ?? false;
+  /**
+   * Does what the settings offer says: take out only the refused settings, or use the settings you had with that
+   * version. `defaults`: move config.json away so that version runs on its built-in defaults (protections fall back).
+   */
+  async fixSettings(problem: SettingsProblem, defaults = false): Promise<boolean> {
+    return (await this.updater?.fixSettings(problem, defaults)) ?? false;
   }
 
   /** Every release that can be installed, merged with the versions installed here. Offline: installed ones only. */
@@ -330,6 +341,15 @@ export class UpdateService {
   setAuto(on: boolean): void {
     const layout = this.managedLayout();
     this.assertCanWrite(layout);
+    // Held at an older version: turning updates on would leave them skipped (the hold wins) while the page said "on".
+    // Ending the hold here would put settings back while the older version runs, which may refuse them.
+    this.updaterFor(layout).settleStaleHold();
+    const held = on ? new HoldFile(layout.root).read() : null;
+    if (held)
+      fail(
+        'Automatic updates are held at ' + held.version + ': they stay off until you update.',
+        'sandbox update installs the newest version, ends the hold and turns them back on.',
+      );
     if (this.task) {
       if (on) this.task.register();
       else this.task.remove();

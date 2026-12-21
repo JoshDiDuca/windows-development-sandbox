@@ -7,7 +7,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { applyEdits, modify } from 'jsonc-parser';
 import { assertNoLinks, isLink } from '../../core/util/index.js';
 import { JsonFile, safeRemove, writeJsonAtomic } from '../../shared/io/index.js';
 import { z } from 'zod';
@@ -114,16 +115,29 @@ export function refusedKeys(text: string): string[] {
   return keys;
 }
 
-/** Runs `config path` of that version against this user folder: exit 0 means its settings load. */
-export function probeSettings(nodeExe: string, entry: string, userDir: string): ProbeResult {
-  const run = spawnSync(nodeExe, [entry, 'config', 'path'], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: PROBE_MS,
-    env: { ...process.env, AGENT_SANDBOX_HOME: userDir },
+/**
+ * Runs `config path` of that version against this user folder: exit 0 means its settings load. Asynchronous: the web
+ * server calls this, and an old version's cold start must not freeze its event loop.
+ */
+export function probeSettings(nodeExe: string, entry: string, userDir: string): Promise<ProbeResult> {
+  return new Promise((resolve) => {
+    execFile(
+      nodeExe,
+      [entry, 'config', 'path'],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: PROBE_MS,
+        env: { ...process.env, AGENT_SANDBOX_HOME: userDir },
+      },
+      (error, stdout, stderr) => resolve(probeResult(error, stdout, stderr)),
+    );
   });
-  if (!run.error && run.status === 0) return { ok: true, refused: false, keys: [], lines: [] };
-  const text = (run.stderr ?? '') + '\n' + (run.stdout ?? '');
+}
+
+function probeResult(error: Error | null, stdout: string, stderr: string): ProbeResult {
+  if (!error) return { ok: true, refused: false, keys: [], lines: [] };
+  const text = stderr + '\n' + stdout;
   const refused = text.includes('is not valid');
   return {
     ok: false,
@@ -159,16 +173,34 @@ export interface SettingsProblem {
   readonly version: string;
   readonly keys: string[];
   readonly lines: string[];
-  /** snapshot: use the settings you had with it; aside: set config.json aside; none: no config.json to move. */
-  readonly offer: 'snapshot' | 'aside' | 'none';
+  /**
+   * strip: take out only the settings it refuses (every other setting, protections included, stays); snapshot: use the
+   * settings you had with it (when its refusal names no setting to take out); none: nothing to change.
+   */
+  readonly offer: 'strip' | 'snapshot' | 'none';
   /** The day of the snapshot (yyyy-MM-dd), for `offer: 'snapshot'`. */
   readonly savedOn: string | null;
 }
 
 export function settingsProblem(userDir: string, version: string, probe: ProbeResult): SettingsProblem {
   const own = findOwnSnapshot(userDir, version);
-  const offer = own ? 'snapshot' : fs.existsSync(path.join(userDir, 'config.json')) ? 'aside' : 'none';
+  const hasConfig = fs.existsSync(path.join(userDir, 'config.json'));
+  const offer = hasConfig && probe.keys.length ? 'strip' : own ? 'snapshot' : 'none';
   return { version, keys: probe.keys, lines: probe.lines, offer, savedOn: own?.savedOn ?? null };
+}
+
+/** config.json's text without these settings (`git.attribution`), comments and layout of the rest kept. Pure. */
+export function withoutKeys(text: string, keys: readonly string[]): string {
+  const format = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' } };
+  let out = text;
+  for (const key of keys) {
+    try {
+      out = applyEdits(out, modify(out, key.split('.'), undefined, format));
+    } catch {
+      // A key that is not in the file (jsonc-parser throws on removing it) needs no removal.
+    }
+  }
+  return out;
 }
 
 const sha256 = (file: string): string => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -180,36 +212,63 @@ export interface AsideRecord {
 }
 
 /**
- * Carries out the offer: the settings you had with that version are put in place and the current ones saved beside the
- * snapshot, or config.json is moved into the new snapshot. `probeAgain` must then accept them, else everything goes
- * back.
+ * Carries out the offer. strip: your whole config.json is saved as config.newer.json, and config.json loses only the
+ * settings the older version refuses (comments and every protection you set stay); more are taken out when it names
+ * more. snapshot: the settings you had with that version are put in place. `defaults` (only when the person said so
+ * outright, never from a blanket yes): config.json is moved away, so that version runs on its built-in defaults.
+ * `probeAgain` must accept the result, else everything goes back.
  * Returns what the hold should remember (null: nothing was changed).
  */
-export function applySettingsOffer(
+export async function applySettingsOffer(
   userDir: string,
   problem: SettingsProblem,
   newSnapshot: string | null,
-  probeAgain: () => ProbeResult,
+  probeAgain: () => Promise<ProbeResult>,
   existing: AsideRecord | null,
-): AsideRecord | null {
+  defaults = false,
+): Promise<AsideRecord | null> {
   const config = path.join(userDir, 'config.json');
   let newer: string;
   let undo: () => void;
-  if (problem.offer === 'snapshot') {
+  // The strip branch probes after each removal, so its last probe is the proof.
+  let verified = false;
+  if (defaults && fs.existsSync(config)) {
+    const holder = newSnapshot ?? path.join(snapshotsDir(userDir), 'aside-' + stamp(new Date()));
+    fs.mkdirSync(holder, { recursive: true });
+    // Not config.newer.json: a strip made earlier saved yours whole there, and a second copy must not replace it.
+    newer = path.join(holder, 'config.defaults-aside.json');
+    fs.renameSync(config, newer);
+    undo = () => fs.renameSync(newer, config);
+  } else if (problem.offer === 'strip' && fs.existsSync(config)) {
+    const holder = newSnapshot ?? path.join(snapshotsDir(userDir), 'aside-' + stamp(new Date()));
+    fs.mkdirSync(holder, { recursive: true });
+    newer = path.join(holder, 'config.newer.json');
+    fs.copyFileSync(config, newer);
+    undo = () => fs.copyFileSync(newer, config);
+    let keys = problem.keys;
+    for (let round = 0; !verified; round++) {
+      fs.writeFileSync(config, withoutKeys(fs.readFileSync(newer, 'utf8'), keys));
+      const probe = await probeAgain();
+      if (probe.ok) {
+        verified = true;
+        break;
+      }
+      const more = probe.keys.filter((k) => !keys.includes(k));
+      if (!probe.refused || !more.length || round >= 4) {
+        undo();
+        return null;
+      }
+      keys = [...keys, ...more];
+    }
+  } else if (problem.offer === 'snapshot') {
     const own = findOwnSnapshot(userDir, problem.version);
     if (!own) return null;
     newer = path.join(own.dir, 'config.newer.json');
     fs.copyFileSync(config, newer);
     fs.copyFileSync(path.join(own.dir, 'config.json'), config);
     undo = () => fs.copyFileSync(newer, config);
-  } else if (problem.offer === 'aside') {
-    const holder = newSnapshot ?? path.join(snapshotsDir(userDir), 'aside-' + stamp(new Date()));
-    fs.mkdirSync(holder, { recursive: true });
-    newer = path.join(holder, 'config.newer.json');
-    fs.renameSync(config, newer);
-    undo = () => fs.renameSync(newer, config);
   } else return null;
-  if (!probeAgain().ok) {
+  if (!verified && !(await probeAgain()).ok) {
     undo();
     return null;
   }

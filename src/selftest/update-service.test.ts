@@ -246,8 +246,13 @@ async function failedInstall(t: Harness): Promise<void> {
     bad2?.kind === 'failed' &&
       bad2.autoUpdateOff &&
       new InstallRecordFile(root2).read()?.autoUpdate === false &&
-      (await updateWith(svc2, { check: false, rollback: false, pick: false, unattended: true }, fakeIO().io)).line ===
-        '' &&
+      (
+        await updateWith(
+          svc2,
+          { check: false, rollback: false, pick: false, force: false, unattended: true },
+          fakeIO().io,
+        )
+      ).line === '' &&
       layout2.activeVersion() === '1.0.0',
     'a task that cannot be removed does not stop the rollback; an unattended run with updates off does nothing',
   );
@@ -302,7 +307,7 @@ async function command(t: Harness): Promise<void> {
     const auto = input.auto ? { auto: input.auto } : {};
     const out = await updateWith(
       svc,
-      { check: input.check ?? false, rollback: false, pick: false, unattended: false, ...auto },
+      { check: input.check ?? false, rollback: false, pick: false, force: false, unattended: false, ...auto },
       fakeIO([true]).io,
     );
     lines.push(out.line);

@@ -135,13 +135,21 @@ A network error before anything was downloaded changes nothing. Your saved data 
 **The hold.** Installing a version below the newest release turns automatic updates off (the scheduled task of an
 all-users install is removed too) and records it in `hold.json` in the install folder. The schedule and the start of a
 command never end a hold: only `sandbox update` (or installing the newest version) does, and it puts automatic updates
-back as they were. The Updates page and `sandbox versions` show "Held at 1.36.0".
+back as they were. The Updates page and `sandbox versions` show "Held at 1.36.0". The hold is written before anything
+moves, and undone if the switch fails. If a newer version than the held one ends up running anyway (an old version
+updated itself), the hold ends by itself on the next start and your settings come back. While a hold lasts,
+`sandbox update --auto on` says why it cannot turn them on. Going back to an older version while a sandbox runs is
+refused (it may misread what the running one wrote); `--force` (`-Force` in the installer) goes on anyway.
 
 **Your settings.** Before every switch, `config.json` and `migrations.json` are copied to
 `<user folder>\backups\versions\<from>-to-<to>-<time>` (the last 20 are kept). Versions after this one ignore settings
-they do not know and say so. An older version may refuse them; the switch then asks whether to use the settings you
-had with that version, or to set `config.json` aside (as `config.newer.json`) while it runs. Nothing is deleted:
-updating again puts yours back, unless you changed the file meanwhile (then both are kept).
+they do not know and say so, but only on a PC where a newer version has been; elsewhere a typo in a setting is still an
+error. An older version may refuse them; the switch then offers to take out only the settings it refuses, so every
+other setting (networking, git, clipboard) stays. The whole file is kept as `config.newer.json`. Only if that is not
+enough does it ask, as its own question that `-Yes` never answers, whether to run on the built-in defaults, which loosen
+every protection. Nothing is deleted: updating again puts yours back, unless you changed the file meanwhile (then both
+are kept). For an install for everyone, the settings step is skipped when the window runs as another account than the
+one signed in; each user then runs `sandbox-rescue -Settings` (no admin needed).
 
 **When nothing starts: `sandbox-rescue`.** Every switch keeps a copy of the installer in `<install folder>\rescue` and a
 `sandbox-rescue` command next to `sandbox`. It runs without any installed version, so a version that does not start
@@ -155,7 +163,9 @@ cannot stop it:
 | `-Version x.y.z` | installs that version without asking |
 | `-Rollback` | goes back to the previous version |
 | `-Reinstall` | downloads the version again even if it is on this PC (a damaged copy) |
-| `-Yes` | answers the questions with yes |
+| `-Yes` | answers the questions with yes (never the "built-in defaults" question) |
+| `-Force` | goes back even while a sandbox runs |
+| `-Settings` | only your settings: copy, check and fix them for the version that runs (no admin) |
 
 It stops the web UI and the watcher of the version it leaves. A rescue for everyone on this PC needs an admin
 terminal, and saves the settings of the admin's own user folder only. Versions up to 1.38.x have no rescue copy; run

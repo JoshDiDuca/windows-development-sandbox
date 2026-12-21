@@ -30,22 +30,45 @@ async function settingsQuestion(service: UpdateService, problem: SettingsProblem
   const refused = problem.version + ' will refuse your settings until you remove: ' + keys + '.';
   io.log(safeText(problem.version + ' does not know a setting in config.json: ' + keys + '.'), 'warn');
   if (problem.offer === 'none') return io.log(safeText(refused), 'warn');
-  const title =
-    problem.offer === 'snapshot'
-      ? 'Use the settings you had with ' + problem.version + ' (saved ' + (problem.savedOn ?? 'earlier') + ')?'
-      : 'Set config.json aside while ' + problem.version + ' runs?';
-  let yes = false;
-  try {
-    yes = await io.confirm({
-      title,
-      lines: ['Yours are kept for when you update.'],
-      yes: problem.offer === 'snapshot' ? 'Use them' : 'Set aside',
+  const strip = problem.offer === 'strip';
+  const ask = async (question: Parameters<OperationIO['confirm']>[0]): Promise<boolean> => {
+    try {
+      return await io.confirm(question);
+    } catch {
+      // No terminal to ask on: the version is installed; the sentence below says what is left.
+      return false;
+    }
+  };
+  const yes = await ask({
+    title: strip
+      ? 'Take ' + keys + ' out of config.json while ' + problem.version + ' runs?'
+      : 'Use the settings you had with ' + problem.version + ' (saved ' + (problem.savedOn ?? 'earlier') + ')?',
+    lines: strip
+      ? [
+          'Every other setting stays, your protections included.',
+          'Yours are saved whole and come back when you update.',
+        ]
+      : ['Yours are kept for when you update.'],
+    yes: strip ? 'Take out' : 'Use them',
+    implied: false,
+  });
+  if (yes && (await service.fixSettings(problem))) return io.log(problem.version + ' accepts your settings now.');
+  // Last resort, asked on its own and never answered by a blanket --yes: the built-in defaults loosen protections.
+  if (strip && yes) {
+    const defaults = await ask({
+      title: 'Run ' + problem.version + ' on its built-in defaults instead?',
+      lines: [
+        'Taking the settings out was not enough. The defaults replace every setting you made: networking, git access, clipboard and the rest fall back to them.',
+        'Yours are saved whole and come back when you update.',
+      ],
+      yes: 'Use the defaults',
+      danger: true,
+      skipWithYes: true,
       implied: false,
     });
-  } catch {
-    // No terminal to ask on: the version is installed; the sentence below says what is left.
+    if (defaults && (await service.fixSettings(problem, true)))
+      return io.log(problem.version + ' runs on its defaults; yours come back when you update.', 'warn');
   }
-  if (yes && service.fixSettings(problem)) return io.log(problem.version + ' accepts your settings now.');
   io.log(safeText(refused), 'warn');
 }
 
@@ -114,7 +137,7 @@ async function installExact(
   });
   if (!yes) cancelled('Nothing was changed.');
   io.progress('Installing ' + version);
-  const result = await service.install(version);
+  const result = await service.install(version, input.force);
   const line = installedLine(result);
   const problem = result.kind === 'installed' ? (result.settings ?? service.settingsProblem()) : null;
   if (result.kind === 'installed' && result.settingsKeptAt)
@@ -150,7 +173,7 @@ export async function updateWith(
       noTerminal: { message: 'Cannot ask here (no terminal).', fix: 'Add --yes to go back without asking.' },
     });
     if (!yes) cancelled('Nothing was changed.');
-    const back = await service.rollback();
+    const back = await service.rollback(input.force);
     const problem = service.settingsProblem();
     if (problem) await settingsQuestion(service, problem, io);
     return {
@@ -206,8 +229,10 @@ export const runUpdateRun = implement(runUpdate, async (ctx, input, io) => {
   // The web UI server of the version just left would keep running its old files: stop it (never the one asking).
   if (service.managed && !input.check && !input.auto && !input.unattended) {
     try {
-      const was = await stopOtherWebServer(ctx, service.status().version);
-      if (was) io.log('Stopped the web UI (it ran ' + was + ').');
+      const now = service.status().version;
+      const was = await stopOtherWebServer(ctx, now, service.activeEntry());
+      if (was?.restarting) io.log('The web UI restarts on ' + now + ' in a moment (it ran ' + was.ran + ').');
+      else if (was) io.log('Stopped the web UI (it ran ' + was.ran + ').');
     } catch {
       // The update worked; a web server that did not stop is found by the next 'web start'.
     }

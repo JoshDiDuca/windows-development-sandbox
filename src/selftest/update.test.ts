@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractArchive } from '../shared/download/index.js';
-import { InstallLayout, readBins, shimText, writeShims } from '../host/install/index.js';
+import { InstallLayout, InstallRecordFile, readBins, shimText, writeShims } from '../host/install/index.js';
 import {
   FolderFeed,
   HoldFile,
@@ -210,7 +210,7 @@ export const updateSuite: Suite = {
     );
 
     const rolledBack =
-      updater.rollback() === '1.0.1' &&
+      (await updater.rollback()) === '1.0.1' &&
       layout.activeVersion() === '1.0.1' &&
       runShim(layout) === '1.0.1' &&
       new UpdateStateFile(root).read().previous === '1.0.3';
@@ -257,6 +257,7 @@ export const updateSuite: Suite = {
 
     await olderVersions(t);
     await settingsAcrossVersions(t);
+    await holdOrdering(t);
   },
 };
 
@@ -390,7 +391,7 @@ async function olderVersions(t: Harness): Promise<void> {
   // Rollback with no update record: the newest installed version below this one.
   const state = new UpdateStateFile(root);
   state.update(({ previous: _gone, ...rest }) => rest);
-  const back = updater.rollback();
+  const back = await updater.rollback();
   t.check(
     back === '1.0.2' &&
       layout.activeVersion() === '1.0.2' &&
@@ -450,7 +451,6 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
     userDir: user,
   });
   const config = path.join(user, 'config.json');
-  const refused = JSON.stringify({ git: { attribution: true } });
   const typed = { sandboxRunning: false, force: true, explicit: true };
 
   t.write(config, JSON.stringify({ ok: 1 }));
@@ -466,23 +466,38 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
     JSON.stringify(up) + snapshots.join(),
   );
 
-  t.write(config, refused);
+  // B2: the older version refuses ONE setting. Only that one is taken out; the protections stay.
+  const mine = JSON.stringify({ sandbox: { networking: false }, git: { attribution: true }, clipboard: 'off' });
+  t.write(config, mine);
   tick();
-  t.equal(updater.rollback(), '1.0.0', 'rollback goes back to 1.0.0');
+  t.equal(await updater.rollback(), '1.0.0', 'rollback goes back to 1.0.0');
   const problem = updater.settingsProblem();
   t.check(
-    problem?.offer === 'snapshot' && problem.keys.join() === 'git.attribution' && problem.savedOn !== null,
-    'the older version refused the settings: it names the key and offers the settings it had',
+    problem?.offer === 'strip' && problem.keys.join() === 'git.attribution',
+    'the older version refused the settings: it names the key and offers to take out only that',
     JSON.stringify(problem),
   );
+  const stripped = problem !== null && (await updater.fixSettings(problem));
+  const left = JSON.parse(fs.readFileSync(config, 'utf8')) as Record<string, unknown>;
+  const aside = new HoldFile(root).read()?.settingsAside;
   t.check(
-    problem !== null &&
-      updater.fixSettings(problem) &&
-      fs.readFileSync(config, 'utf8') === '{"ok":1}' &&
-      fs.readFileSync(path.join(user, 'backups', 'versions', snapshots[0], 'config.newer.json'), 'utf8') === refused &&
-      !!new HoldFile(root).read()?.settingsAside,
-    'the settings it had are put in place, yours are saved beside the snapshot, and the hold remembers where',
+    stripped &&
+      !('git' in left && 'attribution' in (left.git as object)) &&
+      JSON.stringify(left.sandbox) === '{"networking":false}' &&
+      left.clipboard === 'off' &&
+      !!aside &&
+      fs.readFileSync(aside, 'utf8') === mine,
+    'only the refused setting is removed: networking, clipboard and every other protection stay; yours are saved whole',
+    fs.readFileSync(config, 'utf8'),
   );
+  // The built-in defaults are a separate, explicit step: config.json moves away entirely.
+  t.write(config, mine);
+  const defaulted = problem !== null && (await updater.fixSettings({ ...problem, offer: 'none' }, true));
+  t.check(
+    defaulted && !fs.existsSync(config),
+    'running on the defaults is only done when asked for outright (defaults = true)',
+  );
+  t.write(config, JSON.stringify({ sandbox: { networking: false }, clipboard: 'off' }));
 
   // Changed while on the old version: updating keeps both.
   t.write(config, JSON.stringify({ mine: 2 }));
@@ -498,19 +513,109 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
   );
 
   // Untouched while on the old version: updating puts the newer settings back.
-  t.write(config, refused);
+  t.write(config, mine);
   tick();
-  updater.rollback();
+  await updater.rollback();
   const again = updater.settingsProblem();
   t.check(
-    again !== null && updater.fixSettings(again),
-    'the second time the newest snapshot of that version is offered',
+    again !== null && (await updater.fixSettings(again)),
+    'the second time the refused setting is taken out again',
   );
   tick();
   const back = await updater.run(typed);
   t.check(
-    back.kind === 'installed' && back.settingsKeptAt === undefined && fs.readFileSync(config, 'utf8') === refused,
+    back.kind === 'installed' && back.settingsKeptAt === undefined && fs.readFileSync(config, 'utf8') === mine,
     'untouched since, the newer settings come back when you update',
     JSON.stringify(back),
+  );
+
+  // B1: the hold is over once something else moved the active version above it (an older version's own update).
+  t.write(config, mine);
+  tick();
+  await updater.rollback();
+  const stale = updater.settingsProblem();
+  t.check(stale !== null && (await updater.fixSettings(stale)), 'held again, with the refused setting taken out');
+  layout.setActive('1.0.1', NODE);
+  const holdBefore = new HoldFile(root).read();
+  t.check(
+    holdBefore !== null && updater.settleStaleHold() && !new HoldFile(root).read(),
+    'a hold the active version has outgrown ends by itself',
+  );
+  t.check(
+    fs.readFileSync(config, 'utf8') === mine && new InstallRecordFile(root).read()?.autoUpdate === true,
+    'and the settings put aside come back, and automatic updates are as they were before the hold',
+  );
+  t.check(!updater.settleStaleHold(), 'with no hold there is nothing to settle');
+}
+
+/** The hold is written before the pointers move and undone when the switch fails; a running sandbox refuses. */
+async function holdOrdering(t: Harness): Promise<void> {
+  t.section('updater: the hold is written before anything moves');
+  const root = t.dir('order root');
+  const layout = await installFirst(t, root, 'user', true);
+  const feed = t.at('order feed');
+  publish(t, feed, '1.0.1', 'good');
+  const seen: { active: string | null; hold: string | null; autoUpdate: boolean | undefined }[] = [];
+  const task = {
+    register: (): void => undefined,
+    remove: (): void => {
+      // Called while the hold is written: the pointers must still name the version we are leaving.
+      seen.push({
+        active: layout.activeVersion(),
+        hold: new HoldFile(root).read()?.version ?? null,
+        autoUpdate: new InstallRecordFile(root).read()?.autoUpdate,
+      });
+    },
+  };
+  const updater = new Updater(layout, new FolderFeed(feed), { task, minHoursBetweenChecks: 0 });
+  const typed = { sandboxRunning: false, force: true, explicit: true };
+  await updater.run(typed);
+  publish(t, feed, '1.0.2', 'good');
+  await updater.run(typed);
+  const release = (version: string): { version: string; tarball: { url: string; sha256: string } } => ({
+    version,
+    tarball: { url: 'file:', sha256: '0'.repeat(64) },
+  });
+  seen.length = 0;
+  const down = await updater.installVersion(release('1.0.1'), false, '1.0.2');
+  t.check(
+    down.kind === 'installed' &&
+      seen.length === 1 &&
+      seen[0].active === '1.0.2' &&
+      seen[0].hold === '1.0.1' &&
+      seen[0].autoUpdate === false &&
+      layout.activeVersion() === '1.0.1',
+    'when the hold is written and the task removed, the pointers have not moved yet',
+    JSON.stringify(seen),
+  );
+
+  // A switch that fails puts the hold and automatic updates back.
+  new HoldFile(root).clear();
+  new InstallRecordFile(root).setAutoUpdate(true);
+  // It starts for the checks before the switch and answers wrongly through the shim after it (the third call).
+  t.write(
+    path.join(layout.packageDir('1.0.2'), 'dist', 'bin', 'sandbox.js'),
+    [
+      "const fs = require('fs'); const path = require('path');",
+      "const f = path.join(__dirname, 'count.txt'); let n = 0;",
+      "try { n = Number(fs.readFileSync(f, 'utf8')); } catch (e) { n = 0; }",
+      'fs.writeFileSync(f, String(n + 1));',
+      "console.log(n >= 2 ? '9.9.9' : '1.0.2');",
+      '',
+    ].join('\n'),
+  );
+  const failed = await updater.installVersion(release('1.0.2'), false, '1.0.3');
+  t.check(
+    failed.kind === 'failed' && layout.activeVersion() === '1.0.1' && !new HoldFile(root).read() && failed.rolledBack,
+    'a downgrade that fails undoes the hold (automatic updates go off through the usual failure rule)',
+    JSON.stringify(failed),
+  );
+
+  // I3: no downgrade while a sandbox runs, unless forced.
+  const refusedMessage = await t.thrownMessage(() => updater.installVersion(release('1.0.0'), true, '1.0.2'));
+  t.check(
+    refusedMessage.includes('A sandbox is running') && layout.activeVersion() === '1.0.1',
+    'a downgrade is refused while a sandbox runs',
+    refusedMessage,
   );
 }

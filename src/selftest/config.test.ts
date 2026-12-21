@@ -2,7 +2,7 @@
 import path from 'node:path';
 import _ from 'lodash';
 import fs from 'node:fs';
-import { DEFAULTS, loadConfig, mergeConfig, validateConfig } from '../core/config/index.js';
+import { DEFAULTS, loadConfig, mergeConfig, setNewerVersionCheck, validateConfig } from '../core/config/index.js';
 import { diffText, exportSettings, loosening, planImport } from '../app/features/settings/settings-share.js';
 import type { Config } from '../core/types.js';
 import type { AppContext } from '../app/context.js';
@@ -51,6 +51,15 @@ export const configSuite: Suite = {
     );
 
     t.section('settings a newer version wrote');
+    // I2: with no newer version ever on this PC an unknown setting is a typo, and it fails (a protection included).
+    const typoFile = t.writeJson(t.at('typo.json'), { sandbox: { networkng: false } });
+    const typo = await t.thrownMessage(() => loadConfig(typoFile));
+    t.check(
+      typo.includes('networkng') && typo.includes('is not valid'),
+      'a misspelled setting is refused when no newer version has been here',
+      typo,
+    );
+    setNewerVersionCheck(() => true);
     const newerFile = t.writeJson(t.at('newer.json'), {
       sandbox: { headless: true, fromTheFuture: 1 },
       tomorrow: { x: 2 },
@@ -87,6 +96,7 @@ export const configSuite: Suite = {
       !LocalOverridesSchema.safeParse({ tomorrow: 1 }).success,
       'a project file (.sandbox-config.json) stays strict: it is untrusted and may only tighten',
     );
+    setNewerVersionCheck(() => false);
 
     t.section('a user config file');
     const customFile = t.writeJson(t.at('cfg.json'), {

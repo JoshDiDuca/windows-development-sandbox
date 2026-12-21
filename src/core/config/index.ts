@@ -9,6 +9,7 @@ export {
   mergeConfig,
   validateConfig,
   validateConfigLenient,
+  setNewerVersionCheck,
   withoutUnknownKeys,
   loadConfig,
   assertNoGuestOverlap,

@@ -139,8 +139,8 @@ export const toolchainsSuite: Suite = {
     const gb = 1024 ** 3;
     t.equal(trimLimits(100 * gb, false), { below: 8 * gb, target: 12 * gb }, 'C: trims under 8 GB free, to 12 GB');
     t.equal(
-      trimLimits(128 * gb, true),
-      { below: 128 * gb * 0.06, target: 128 * gb * 0.1 },
+      trimLimits(256 * gb, true),
+      { below: 256 * gb * 0.06, target: 256 * gb * 0.1 },
       'the build disk trims against its own size: 6 % free, down to 10 %',
     );
     t.equal(trimLimits(16 * gb, true), { below: 8 * gb, target: 8 * gb }, 'a small build disk asks for at most half');

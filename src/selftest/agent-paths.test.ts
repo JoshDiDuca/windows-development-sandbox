@@ -36,6 +36,7 @@ import {
   sessionPath,
   splitPath,
 } from '../guest/setup/path-plan.js';
+import { findStrayWrappers } from '../guest/toolchains/stray-wrappers.js';
 import { ensureClaudeKeybindings, withUnboundChords } from '../guest/setup/claude-keybindings.js';
 import { withClipboardKeys, withCopyOnSelect, withReloadEnvironment } from '../host/tools/index.js';
 import { HarnessSchema } from '../core/schema/index.js';
@@ -365,6 +366,38 @@ export const agentPathsSuite: Suite = {
       installedToolPaths('C:\\Empty', { exists: () => false, list: () => [] }).append,
       [],
       'nothing installed: nothing added',
+    );
+
+    const rustTree = new Set([
+      'c:\\t\\rust\\cargo\\bin\\rustup.exe',
+      'c:\\t\\rust\\cargo\\bin\\cargo.exe',
+      'c:\\t\\shims\\lld-link.exe',
+      'c:\\t\\shims\\cargo\\cargo.exe',
+    ]);
+    const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
+    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
+    t.check(
+      wired.vars.AGENT_REAL_CARGO === 'C:\\T\\rust\\cargo\\bin\\cargo.exe' &&
+        wired.vars.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER === 'C:\\T\\shims\\lld-link.exe',
+      'persisted rust gets lld and the real cargo path',
+    );
+    rustTree.delete('c:\\t\\shims\\lld-link.exe');
+    rustTree.delete('c:\\t\\shims\\cargo\\cargo.exe');
+    const bare = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    t.check(!bare.prepend.length && !bare.vars.AGENT_REAL_CARGO, 'without the shim files nothing is wired');
+    t.equal(
+      findStrayWrappers('C:\\bin', () => [
+        'cargo.cmd',
+        'Python.exe',
+        'pnpm.cmd',
+        'yarn',
+        'npm.cmd',
+        'pip3.cmd',
+        'x.exe',
+      ]),
+      ['Python.exe', 'cargo.cmd', 'npm.cmd', 'pip3.cmd'],
+      'hand-made cargo/python/npm wrappers are found, the sandbox’s own pnpm/yarn are not',
     );
 
     t.section('Windows Terminal reloads the environment');

@@ -10,6 +10,7 @@ import { installedToolPaths } from '../setup/path-plan.js';
 import { mkdirp } from '../runtime/fs.js';
 import { tool, type ToolEnv } from './tool-env.js';
 import { plan } from './plan.js';
+import { findStrayWrappers, strayWrapperLine } from './stray-wrappers.js';
 import type { ToolchainOptions } from './step.js';
 import { scheduler, type RunOptions } from './scheduler.js';
 import { mergeParts, nodeHeapVars, runSplit } from './split.js';
@@ -71,6 +72,9 @@ export async function setupToolchains(
     new Set([...(have.has('Python') ? ['python' as const] : []), ...(have.has('Rust') ? ['rust' as const] : [])]),
   );
   result.append.push(...installed.append);
+  result.prepend.unshift(...installed.prepend);
+  const stray = strayWrapperLine(tool('bin'), findStrayWrappers(tool('bin')));
+  if (stray) result.summary.push(stray);
   result.summary.push(...installed.summary);
   for (const [name, value] of Object.entries(installed.vars)) result.vars[name] ??= value;
   log(

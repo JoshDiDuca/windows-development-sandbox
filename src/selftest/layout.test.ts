@@ -27,6 +27,7 @@ const PORTABLE_CORE = [
 const PURE_GUEST = [
   'guest/git/decision.js',
   'guest/setup/git-rules.js',
+  'guest/toolchains/stray-wrappers.js',
   'guest/setup/attribution.js',
   'guest/setup/save-schedule.js',
   'guest/setup/claude-keybindings.js',

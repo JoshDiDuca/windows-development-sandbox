@@ -243,7 +243,8 @@ export const repoGuardSuite: Suite = {
         fs.readFileSync(path.join(marked, 'setup.ps1'), 'utf8') === 'calc',
       'a script gets the "from the internet" mark (the file itself is never written); source files are left alone',
     );
-    for (const name of ['a.exe', 'a.ps1', 'a.cmd', 'a.msi', 'a.dll', 'a.js']) t.write(path.join(marked, 'kinds', name), 'x');
+    for (const name of ['a.exe', 'a.ps1', 'a.cmd', 'a.msi', 'a.dll', 'a.js'])
+      t.write(path.join(marked, 'kinds', name), 'x');
     const kinds = ['a.exe', 'a.ps1', 'a.cmd', 'a.msi', 'a.dll', 'a.js'].map((n) => {
       markFromSandbox(path.join(marked, 'kinds', n));
       return isMarked(path.join(marked, 'kinds', n));

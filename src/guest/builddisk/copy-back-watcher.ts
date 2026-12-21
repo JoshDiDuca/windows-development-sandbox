@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { errMsg } from '../../core/util/errors.js';
 import { heavy } from '../runtime/pools.js';
 import { copyBack, copyBackSummary } from './copy-back.js';
-import { copyBackDelayMs } from './build-running.js';
+import { RECENT_WRITE_MS, copyBackDelayMs } from './build-running.js';
 
 /** No write for this long: the build is taken as finished (and a file younger than this is still being written). */
 const QUIET_MS = 15_000;
@@ -165,7 +165,7 @@ export class CopyBackWatcher {
     w.timer = null;
     try {
       const r = await copyBack(w.target.from, w.target.to, {
-        quietMs: QUIET_MS,
+        quietMs: RECENT_WRITE_MS, // a file written in the last 60 s may still belong to a build: its folder waits
         maxFiles: MAX_FILES,
         maxCopies: MAX_COPIES,
         memo: w.memo,

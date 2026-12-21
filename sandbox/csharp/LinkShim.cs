@@ -414,6 +414,61 @@ static class LinkShim
             || name.StartsWith("UbaHost", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>UE 5.x runs UnrealBuildTool as "dotnet UnrealBuildTool.dll" (Build.bat): the parent is then dotnet.exe.</summary>
+    public static bool IsDotnetHostName(string imageFile)
+    {
+        return string.Equals(Path.GetFileNameWithoutExtension(imageFile ?? ""), "dotnet", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether a dotnet.exe command line runs UnrealBuildTool.dll.</summary>
+    public static bool RunsUnrealBuildToolDll(string commandLine)
+    {
+        return (commandLine ?? "").IndexOf("UnrealBuildTool.dll", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    [DllImport("kernel32.dll")]
+    static extern bool ReadProcessMemory(IntPtr h, IntPtr address, byte[] buffer, int size, out IntPtr read);
+
+    /// <summary>The command line of a 64-bit process from its PEB (the handle needs QUERY_INFORMATION and VM_READ); null when it cannot be read.</summary>
+    static string ReadCommandLine(IntPtr process)
+    {
+        if (IntPtr.Size != 8)
+        {
+            return null;
+        }
+        ProcessBasic info = new ProcessBasic();
+        int returned;
+        if (NtQueryInformationProcess(process, 0, ref info, Marshal.SizeOf(typeof(ProcessBasic)), out returned) != 0 || info.PebBase == IntPtr.Zero)
+        {
+            return null;
+        }
+        byte[] pointer = new byte[8];
+        IntPtr read;
+        // PEB.ProcessParameters at +0x20; RTL_USER_PROCESS_PARAMETERS.CommandLine (a UNICODE_STRING) at +0x70.
+        if (!ReadProcessMemory(process, new IntPtr(info.PebBase.ToInt64() + 0x20), pointer, 8, out read))
+        {
+            return null;
+        }
+        long parameters = BitConverter.ToInt64(pointer, 0);
+        byte[] unicode = new byte[16];
+        if (parameters == 0 || !ReadProcessMemory(process, new IntPtr(parameters + 0x70), unicode, 16, out read))
+        {
+            return null;
+        }
+        int length = BitConverter.ToUInt16(unicode, 0);
+        long buffer = BitConverter.ToInt64(unicode, 8);
+        if (length == 0 || length > 32768 || buffer == 0)
+        {
+            return null;
+        }
+        byte[] text = new byte[length];
+        if (!ReadProcessMemory(process, new IntPtr(buffer), text, length, out read))
+        {
+            return null;
+        }
+        return Encoding.Unicode.GetString(text, 0, length);
+    }
+
     static bool CalledByUnrealBuildTool()
     {
         try
@@ -424,20 +479,47 @@ static class LinkShim
             {
                 return false;
             }
-            IntPtr parent = OpenProcess(0x1000, false, info.InheritedFromUniqueProcessId.ToInt32()); // QUERY_LIMITED_INFORMATION
+            int parentId = info.InheritedFromUniqueProcessId.ToInt32();
+            IntPtr parent = OpenProcess(0x1000, false, parentId); // QUERY_LIMITED_INFORMATION
             if (parent == IntPtr.Zero)
+            {
+                return false;
+            }
+            string image;
+            try
+            {
+                StringBuilder name = new StringBuilder(1024);
+                int size = name.Capacity;
+                if (!QueryFullProcessImageNameW(parent, 0, name, ref size))
+                {
+                    return false;
+                }
+                image = name.ToString();
+            }
+            finally
+            {
+                CloseHandle(parent);
+            }
+            if (IsUnrealBuildToolName(image))
+            {
+                return true;
+            }
+            if (!IsDotnetHostName(image))
+            {
+                return false; // any other parent: no command line is read
+            }
+            IntPtr reader = OpenProcess(0x0410, false, parentId); // QUERY_INFORMATION | VM_READ
+            if (reader == IntPtr.Zero)
             {
                 return false;
             }
             try
             {
-                StringBuilder name = new StringBuilder(1024);
-                int size = name.Capacity;
-                return QueryFullProcessImageNameW(parent, 0, name, ref size) && IsUnrealBuildToolName(name.ToString());
+                return RunsUnrealBuildToolDll(ReadCommandLine(reader));
             }
             finally
             {
-                CloseHandle(parent);
+                CloseHandle(reader);
             }
         }
         catch (Exception)

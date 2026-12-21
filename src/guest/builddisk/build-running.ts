@@ -41,6 +41,51 @@ export function buildProcesses(tasklistCsv: string): string[] {
   return [...found].sort();
 }
 
+/** Whether `tasklist /NH /FO CSV` output lists a dotnet.exe (then its command lines are worth reading). */
+export function hasDotnet(tasklistCsv: string): boolean {
+  return /^"dotnet\.exe"/im.test(tasklistCsv);
+}
+
+/**
+ * Whether one dotnet.exe command line is a build. UE 5.x runs `dotnet UnrealBuildTool.dll` (Build.bat), and tasklist
+ * shows only `dotnet`, so the command line decides: UnrealBuildTool, MSBuild (not an idle `/nodemode` worker that the
+ * main process left behind: a real build has its main process too) or the verbs build, test and publish. Language
+ * servers, `dotnet build-server`, `dotnet tool` and the like are no build.
+ */
+export function dotnetCommandIsBuild(commandLine: string): boolean {
+  const line = commandLine.trim().toLowerCase();
+  if (line.includes('unrealbuildtool')) return true;
+  const tokens = (line.match(/"[^"]*"|\S+/g) ?? []).map((t) => t.replace(/"/g, ''));
+  const args = tokens.slice(1); // the first token is dotnet.exe itself
+  if (args.some((a) => /^[-/]+nodemode/.test(a))) return false;
+  if (args.some((a) => /(^|[\\/])msbuild(\.dll|\.exe)?$/.test(a))) return true;
+  const verb = args.find((a) => !a.startsWith('-') && !a.startsWith('/'));
+  return verb === 'build' || verb === 'test' || verb === 'publish' || verb === 'msbuild';
+}
+
+/** The build-like dotnet command lines among the lines the script printed. */
+export function dotnetBuilds(commandLines: string): string[] {
+  return commandLines
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== '' && dotnetCommandIsBuild(l))
+    .map(() => 'dotnet');
+}
+
+/** A file or folder written less than this long ago may belong to a build in a gap between two programs. */
+export const RECENT_WRITE_MS = 60_000;
+
+/** The newest modification time (ms) of the given entries; 0 when there are none. */
+export function newestMtimeMs(stats: readonly { readonly mtimeMs: number }[]): number {
+  let newest = 0;
+  for (const s of stats) if (s.mtimeMs > newest) newest = s.mtimeMs;
+  return newest;
+}
+
+/** Whether something was written within `windowMs` before `now` (a clock set back counts as recent: fail closed). */
+export function writtenRecently(newestMs: number, now: number, windowMs: number = RECENT_WRITE_MS): boolean {
+  return newestMs > 0 && now - newestMs < windowMs;
+}
+
 /**
  * When the next copy-back pass for a folder may run: 0 = now; otherwise wait this many ms and look again. A pass needs
  * the folder to be quiet for `quietMs` AND no build process running (a link in a gap between two DLLs is not the end of

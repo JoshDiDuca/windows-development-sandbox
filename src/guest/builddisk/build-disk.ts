@@ -47,7 +47,8 @@ import {
 } from './recover.js';
 import { buildDiskMounted, readBuildDiskStatus, writeBuildDiskStatus } from './status.js';
 import { trackedFolders } from './git-tracked.js';
-import { buildProcesses } from './build-running.js';
+import { scriptArgs } from '../../shared/scripts.js';
+import { buildProcesses, dotnetBuilds, hasDotnet, newestMtimeMs, writtenRecently } from './build-running.js';
 import { CopyBackWatcher } from './copy-back-watcher.js';
 
 const GIB = 1024 ** 3;
@@ -645,13 +646,29 @@ export class BuildDisk {
   private busyAt = 0;
   private busyNow: string[] = [];
 
-  /** The build programs running now (one process list, remembered for a few seconds); empty when it cannot be told. */
+  /** The build programs running now (one process list, kept 3 s); an unreadable list counts as a build. */
   async buildBusy(): Promise<string[]> {
     if (Date.now() - this.busyAt < 3000) return this.busyNow;
     const r = await capture(SYSTEM.tasklist(), ['/NH', '/FO', 'CSV'], 20_000);
-    this.busyNow = r.code === 0 ? buildProcesses(r.out) : [];
+    // Fail closed: "cannot tell" is "a build may be running" (the next tick looks again).
+    const found = r.code === 0 ? buildProcesses(r.out) : ['tasklist unavailable'];
+    // A dotnet.exe may be UnrealBuildTool (UE 5.x) or a build, or an idle language server: its command line says. One
+    // CIM query, only when a dotnet process exists. A query that fails counts as a build (fail closed).
+    if (r.code === 0 && hasDotnet(r.out)) {
+      const q = await capture(SYSTEM.powershell(), scriptArgs('get-dotnet-commands.ps1'), 30_000);
+      if (q.code !== 0) found.push('dotnet (command line unreadable)');
+      else found.push(...new Set(dotnetBuilds(q.out)));
+    }
+    this.busyNow = found;
     this.busyAt = Date.now();
     return this.busyNow;
+  }
+
+  /** Whether the folder or one of its first entries was written in the last 60 s. */
+  private async writtenRecently(folder: string, entries: readonly DirEntry[]): Promise<boolean> {
+    const names = [folder, ...entries.slice(0, 200).map((e) => path.join(folder, e.name))];
+    const stats = await Promise.all(names.map((n) => fs.promises.stat(n).catch(() => null)));
+    return writtenRecently(newestMtimeMs(stats.filter((s): s is fs.Stats => s !== null)), Date.now());
   }
 
   /** Copies a folder of the share to the disk (heavy pool); `onlyMissing` adds what the disk lacks, changes nothing. */
@@ -704,6 +721,9 @@ export class BuildDisk {
     }
     const shareEntries = await listDir(share);
     const hasContent = (shareEntries?.length ?? 0) > 0;
+    // A folder written in the last 60 s may have a build between two programs: it waits (one stat per entry, capped).
+    if (hasContent && !(await exists(target)) && (await this.writtenRecently(share, shareEntries ?? [])))
+      return 'later';
     let copied = false;
     if (!(await exists(target))) {
       if (hasContent) {

@@ -129,6 +129,9 @@ export const hygieneSuite: Suite = {
           idleMinutes: 250,
           ageMinutes: 300,
         },
+        // everything below a program with a window (an editor's helpers, a game's workers) belongs to that program
+        { pid: 84, parent: 71, name: 'python.exe', ...idle, ageMinutes: 200 },
+        { pid: 85, parent: 84, name: 'node.exe', ...idle, ageMinutes: 100 },
         // the program a debugger is attached to (it is not below the debugger)
         { pid: 83, parent: 91, name: 'UnrealEditor.exe', orphan: true, debugged: true, ...idle },
       ];

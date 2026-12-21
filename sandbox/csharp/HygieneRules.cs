@@ -25,6 +25,8 @@ sealed class Proc
     public double IdleMinutes;
     public bool Listener;
     public bool Window;
+    /// <summary>Somewhere above it is a program with a window (an editor, a game): its whole tree belongs to that program.</summary>
+    public bool UnderWindow;
     public bool IsRoot;
     public List<Proc> Children = new List<Proc>();
 }
@@ -155,7 +157,7 @@ static class Reaper
     private static bool SparedSelf(Proc p, Func<Proc, string> commandOf, Func<Proc, bool> isDebugged)
     {
         string name = Lower(p.Name);
-        if (p.IsRoot || p.Listener || p.Window || Array.IndexOf(SharedNames, name) >= 0 || Array.IndexOf(HelperNames, name) >= 0)
+        if (p.IsRoot || p.Listener || p.Window || p.UnderWindow || Array.IndexOf(SharedNames, name) >= 0 || Array.IndexOf(HelperNames, name) >= 0)
         {
             return true;
         }
@@ -240,6 +242,18 @@ static class Reaper
         return result;
     }
 
+    private static void MarkUnderWindow(Proc owner)
+    {
+        foreach (Proc child in owner.Children)
+        {
+            if (!child.UnderWindow)
+            {
+                child.UnderWindow = true;
+                MarkUnderWindow(child);
+            }
+        }
+    }
+
     /// <summary>Links each process to its parent when the parent is in the list and started before it (not a reused id).</summary>
     public static void Link(List<Proc> procs)
     {
@@ -267,6 +281,13 @@ static class Reaper
     {
         List<Verdict> verdicts = new List<Verdict>();
         Link(procs);
+        foreach (Proc p in procs)
+        {
+            if (p.Window)
+            {
+                MarkUnderWindow(p);
+            }
+        }
         Dictionary<Proc, bool> spared = new Dictionary<Proc, bool>();
         Dictionary<Proc, double> idle = new Dictionary<Proc, double>();
         Dictionary<Proc, bool> builds = new Dictionary<Proc, bool>();

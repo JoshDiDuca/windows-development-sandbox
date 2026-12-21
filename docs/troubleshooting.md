@@ -200,8 +200,8 @@ two counters per program: it costs next to nothing.
 - **Builds are never ended.** A tree holding a build driver (UnrealBuildTool, MSBuild, dotnet, cargo, cmake, ninja,
   `npm run`, ShaderCompileWorker ...) is only reported after the notice time: such builds wait on locks and on other
   sessions' builds (`-WaitMutex`), which idle CPU cannot tell from hung. The program a debugger is attached to is spared.
-- **Limits.** A finished agent's strays live until its window closes (a program with a window holds the session's job
-  open, see above); the end of the session then ends them. Servers on named pipes (build servers, turbo) are not
+- **A window owner's whole tree is spared**, like at the end of a session: nothing below a program with a visible
+  window is ended. **Limits.** Servers on named pipes (build servers, turbo) are not
   "listening" in this sense: when orphaned and idle for the stray time they are ended, and start again when needed.
 - **Only told (rule 2):** a program idle for `sandbox.idleProcessNoticeMinutes` (120) whose parent is alive is listed in
   `C:\ProgramData\AgentSandboxDaemon\hygiene\status.json`; it is never ended (an idle `cargo watch` looks the same).

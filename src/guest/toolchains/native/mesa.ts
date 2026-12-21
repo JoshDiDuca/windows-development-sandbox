@@ -46,10 +46,8 @@ export async function setupMesa(env: ToolEnv, config: Toolchains['mesa']): Promi
   env.summary.push(
     "mesa (software OpenGL 4.5): copy opengl32.dll + libgallium_wgl.dll from %MESA_DIR% next to a game's .exe",
   );
-  // The adapter query is a PowerShell start (~1 s): only Vulkan needs it, and only its summary line shows the result.
-  if (!config.vulkan) return;
   const gpu = await pickedGpu();
-  await setupLavapipe(env, dir, gpu !== null);
+  if (config.vulkan) await setupLavapipe(env, dir, gpu !== null);
   env.summary.push(
     gpu
       ? 'gpu: ' +
@@ -133,7 +131,29 @@ const setupLavapipe = async (env: ToolEnv, mesaDir: string, gpu: boolean): Promi
  * 2026-12-20 (RTX 4080 SUPER + the CPU's AMD iGPU): Dozen already lists the RTX first, and neither vulkan_dzn.dll nor
  * libgallium_wgl.dll know MESA_D3D12_DEFAULT_ADAPTER_NAME, so nothing is set to steer them.
  */
-const pickedGpu = async (): Promise<string | null> =>
-  pickAdapter(
-    parseAdapters(await execOutputAsync(SYSTEM.powershell(), scriptArgs('get-gpu-names.ps1', []), { timeout: 30000 })),
+const pickedGpu = async (): Promise<string | null> => pickAdapter(parseAdapters(await adapterLines()));
+
+const VIDEO_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video';
+
+/**
+ * The adapter list (a PowerShell CIM query, ~1 s) is kept in `tools\mesa\gpu.json`, keyed by the adapter ids under
+ * the Video registry key (`reg query`, ~20 ms), which change when the PC's adapters or the sandbox's vGPU do. A boot
+ * with the same adapters starts no PowerShell.
+ */
+async function adapterLines(): Promise<string> {
+  const file = path.join(tool('mesa'), 'gpu.json');
+  const key = await execOutputAsync(SYSTEM.reg(), ['query', VIDEO_KEY, '/s', '/v', 'Device Description']).catch(
+    () => '',
   );
+  if (key) {
+    try {
+      const cached = JSON.parse(await fs.promises.readFile(file, 'utf8')) as { key?: unknown; lines?: unknown };
+      if (cached.key === key && typeof cached.lines === 'string') return cached.lines;
+    } catch {
+      // no cache yet, or unreadable: ask
+    }
+  }
+  const lines = await execOutputAsync(SYSTEM.powershell(), scriptArgs('get-gpu-names.ps1', []), { timeout: 30000 });
+  if (key) await fs.promises.writeFile(file, JSON.stringify({ key, lines })).catch(() => undefined); // in place: no rename-over on a mapped folder
+  return lines;
+}

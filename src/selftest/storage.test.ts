@@ -555,12 +555,25 @@ export const storageSuite: Suite = {
   name: 'storage',
   title: 'data folder: pin migration, move engine, offer, path picker',
   run: async (t) => {
-    await pinMigration(t);
-    await moveEngine(t);
-    await privateRoot(t);
-    estimates(t);
-    await offers(t);
-    pickerHelpers(t);
-    await pickerScreen(t);
+    // Never the real folders: the checks below delete and write %LOCALAPPDATA%\AgentSandbox and the machine config.
+    const names = ['LOCALAPPDATA', 'ProgramData', 'AGENT_SANDBOX_MACHINE_HOME'] as const;
+    const saved = names.map((n) => process.env[n]);
+    process.env.LOCALAPPDATA = t.dir('storage-env', 'local');
+    process.env.ProgramData = t.dir('storage-env', 'programdata');
+    process.env.AGENT_SANDBOX_MACHINE_HOME = t.dir('storage-env', 'machine');
+    try {
+      await pinMigration(t);
+      await moveEngine(t);
+      await privateRoot(t);
+      estimates(t);
+      await offers(t);
+      pickerHelpers(t);
+      await pickerScreen(t);
+    } finally {
+      names.forEach((n, i) => {
+        if (saved[i] === undefined) delete process.env[n];
+        else process.env[n] = saved[i];
+      });
+    }
   },
 };

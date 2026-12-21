@@ -10,7 +10,8 @@ import { fail, safeText, writeJson } from '../../../core/util/index.js';
 import { hereDir } from '../../../cli/commands/projects/here.js';
 import { AgentCommandsService } from '../../../cli/services/agent-commands-service.js';
 import { implement, type AppContext } from '../../context.js';
-import { allowedText, cancelled, plural, valueFromText } from '../../kernel/index.js';
+import { allowedText, autoMeaning, cancelled, isAutoWord, plural, valueFromText } from '../../kernel/index.js';
+import { sizeText } from './auto-values.js';
 import { CATEGORIES } from './categories.def.js';
 import { ConfigFile } from './settings-file.js';
 import { diffText, exportSettings, loosening, planImport, skippedLine, type ImportPlan } from './settings-share.js';
@@ -108,13 +109,10 @@ export const setSettingRun = implement(setSetting, (ctx, input) => {
     fail('"' + input.key + '" is a group of settings.', 'Set one of them, e.g. ' + node.leaves(key)[0]?.key.join('.'));
   // A value that comes back with *** where a secret was shown (the web edits a whole map of secrets) keeps what is
   // saved there: *** is how secrets are shown, never a value to save.
+  // "auto" for a number the schema does not allow it for means its default: the setting is reset.
+  if (isAutoWord(input.value) && autoMeaning(node) === 'default') return resetTo(ctx, input.scope, input.key, true);
   const value = keepShownSecrets(file.valueInFile(key), valueFor(node, input.value));
   const problem = node.check(value);
-  if (problem !== true && typeof value === 'string' && value.toLowerCase() === 'auto' && /\.max\w*Mb$/.test(input.key))
-    fail(
-      'auto only works for sandbox.memoryMb. ' + input.key + ' is its upper limit in MB.',
-      'Reset ' + input.key + ' to restore the default.',
-    );
   if (problem !== true) {
     const typed = typeof input.value === 'string' ? input.value : JSON.stringify(masked(key, input.value));
     fail('"' + typed + '" does not work for ' + input.key + ': ' + problem, allowedText(node));
@@ -135,23 +133,45 @@ export const setSettingRun = implement(setSetting, (ctx, input) => {
   };
 });
 
-export const resetSettingRun = implement(resetSetting, (ctx, input) => {
-  const { key, file } = target(ctx, input.scope, input.key);
+/** Puts one setting back to its default (a project file: removes it). `typedAuto`: the word auto asked for it. */
+function resetTo(
+  ctx: AppContext,
+  scope: Scope,
+  name: string,
+  typedAuto: boolean,
+): { key: string; changed: boolean; message: string } {
+  const { key, file } = target(ctx, scope, name);
   const outcome = file.set(key, undefined);
   if (typeof outcome === 'object')
-    fail('Could not reset ' + input.key + ': ' + outcome.problems.join('; '), 'Nothing was written.');
-  applyAgentCommandsChange(ctx, input.scope, input.key);
+    fail('Could not reset ' + name + ': ' + outcome.problems.join('; '), 'Nothing was written.');
+  applyAgentCommandsChange(ctx, scope, name);
+  const gone = 'not set in ' + file.file + ' any more';
+  const dflt = file.defaultOf(key);
   return {
-    key: input.key,
+    key: name,
     changed: outcome === 'saved',
-    message: file.isProject
-      ? input.key + ' is not set in ' + file.file + ' any more.'
-      : input.key + ' is back to its default: ' + JSON.stringify(masked(key, file.defaultOf(key))) + '.',
+    message: typedAuto
+      ? name +
+        ' is auto: ' +
+        (file.isProject ? gone + ', so your own setting applies' : 'its default, ' + defaultShown(key, dflt)) +
+        '.'
+      : file.isProject
+        ? name + ' is ' + gone + '.'
+        : name + ' is back to its default: ' + JSON.stringify(masked(key, dflt)) + '.',
   };
-});
+}
+
+/** A default as the message says it: a size for MB settings ("128 GB (131072)"), else its JSON. */
+function defaultShown(key: readonly string[], value: unknown): string {
+  return typeof value === 'number' && /Mb$/.test(key[key.length - 1] ?? '')
+    ? sizeText(key, value) + ' (' + value + ')'
+    : JSON.stringify(masked([...key], value));
+}
+
+export const resetSettingRun = implement(resetSetting, (ctx, input) => resetTo(ctx, input.scope, input.key, false));
 
 /** Your settings as they are on disk now (the menu may have saved changes since it started). */
-function freshConfig(ctx: AppContext): Config {
+export function freshConfig(ctx: AppContext): Config {
   return loadConfig(ctx.loaded.configPath ?? undefined).config;
 }
 

@@ -75,6 +75,7 @@ import {
   setSetting,
   settingsView,
 } from './settings/settings.def.js';
+import { applyRecommendations, listRecommendations, resetToDefaults } from './settings/recommend.def.js';
 import {
   migrateSettings,
   runUpdate,
@@ -149,6 +150,8 @@ export const OPERATIONS = [
   resetSetting,
   exportConfig,
   importConfig,
+  applyRecommendations,
+  resetToDefaults,
   saveAccount,
   useAccount,
   defaultAccount,
@@ -213,6 +216,7 @@ export const QUERIES = [
   listAgents,
   agentEnv,
   listSettings,
+  listRecommendations,
   getSetting,
   browseFolder,
   listAccounts,

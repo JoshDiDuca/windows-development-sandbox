@@ -811,12 +811,12 @@ export const appSuite: Suite = {
     const theirs = settingsPage({ ...(listed as Parameters<typeof settingsPage>[0]), scope: 'project' });
     const pageOps = (p: Page): string[] => (p.actions ?? []).flatMap((a) => (a.kind === 'operation' ? [a.op] : []));
     t.check(
-      pageOps(own).join() === 'settings.export,settings.import' &&
-        (own.actions ?? []).every(
-          (a) => a.kind === 'operation' && a.fields?.length === 1 && a.fields[0]?.kind === 'path',
-        ) &&
-        pageOps(theirs).length === 0,
-      'the settings page offers export and import only for your own settings, each asking one file path',
+      pageOps(own).join() === 'settings.export,settings.import,settings.recommend,settings.defaults' &&
+        (own.actions ?? [])
+          .slice(0, 2)
+          .every((a) => a.kind === 'operation' && a.fields?.length === 1 && a.fields[0]?.kind === 'path') &&
+        pageOps(theirs).join() === 'settings.defaults',
+      'the settings page offers export, import and recommended settings only for your own settings, and reset on both',
     );
     t.section('apps, run against a config file');
     const appsConfig = t.writeJson(t.at('app-apps', 'config.json'), {

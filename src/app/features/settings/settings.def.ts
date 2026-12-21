@@ -17,18 +17,11 @@ import {
   type Section,
 } from '../../kernel/index.js';
 import { browseFolder } from '../files/files.def.js';
+import { KeySchema, ScopeSchema, type Scope } from './settings-keys.def.js';
+import { applyRecommendations, resetToDefaults } from './recommend.def.js';
 import { changeDataFolder } from '../storage/storage.def.js';
 
-export const ScopeSchema = z
-  .enum(['user', 'project'])
-  .describe("Your own settings (all projects) or this folder's .sandbox-config.json (this project)");
-export type Scope = z.output<typeof ScopeSchema>;
-
-const KeySchema = z
-  .string()
-  .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/)
-  .max(200)
-  .describe('The setting, e.g. sandbox.memoryMb');
+export { ScopeSchema, KeySchema, type Scope };
 
 /** One setting as every surface shows it. Values are what the file or the merged settings say, secrets as ***. */
 export const SettingRowSchema = z.object({
@@ -52,6 +45,10 @@ export const SettingRowSchema = z.object({
   default: z.unknown().optional(),
   /** A project can only make this stricter than your own setting. */
   locked: z.boolean(),
+  /** How the value reads where auto is involved, e.g. "auto (default: 128 GB)". */
+  auto: z.string().optional(),
+  /** The default as text where a size reads better ("128 GB (131072)"). */
+  defaultText: z.string().optional(),
 });
 export type SettingRow = z.output<typeof SettingRowSchema>;
 
@@ -206,7 +203,7 @@ function details(row: SettingRow, scope: Scope): string[] {
     'Setting       ' + row.id,
     'All projects  ' + text(row.yours) + (row.yoursSet ? '  (your file)' : '  (built-in default)'),
     'This project  ' + (row.inProject === undefined ? 'not set' : text(row.inProject)),
-    ...(scope === 'user' ? ['Default       ' + text(row.default)] : []),
+    ...(scope === 'user' ? ['Default       ' + (row.defaultText ?? text(row.default))] : []),
     ...(scope === 'project' && row.locked ? ['A project can only make this stricter than your own setting.'] : []),
   ];
 }
@@ -217,7 +214,7 @@ function webDetails(row: SettingRow, scope: Scope) {
     { label: 'Setting', value: row.id, code: true },
     { label: 'All projects', value: text(row.yours) + (row.yoursSet ? ' (your file)' : ' (built-in default)') },
     { label: 'This project', value: row.inProject === undefined ? 'not set' : text(row.inProject) },
-    ...(scope === 'user' ? [{ label: 'Default', value: text(row.default) }] : []),
+    ...(scope === 'user' ? [{ label: 'Default', value: row.defaultText ?? text(row.default) }] : []),
     ...(scope === 'project' && row.locked
       ? [{ label: '', value: 'A project can only make this stricter than your own setting.' }]
       : []),
@@ -228,7 +225,7 @@ function settingItem(row: SettingRow, scope: Scope): Item {
   const shown =
     scope === 'project' && !row.set
       ? 'all projects: ' + valueText(row.yours, row.field, 40).text
-      : valueText(row.value, row.field).text;
+      : (row.auto ?? valueText(row.value, row.field).text);
   const editable = row.field.kind === 'secret' ? '' : row.value;
   return {
     id: row.id,
@@ -307,9 +304,9 @@ export function settingsPage(o: SettingsList): Page {
       file: o.file,
     },
     sections,
-    // Export and import are for your own settings only (never on the project tab).
-    actions:
-      o.scope === 'user'
+    // Export, import and Recommended settings are for your own settings only (never on the project tab).
+    actions: [
+      ...(o.scope === 'user'
         ? [
             action(
               exportConfig,
@@ -332,8 +329,36 @@ export function settingsPage(o: SettingsList): Page {
                   'Read a settings file someone shared, see what it would change, and apply it once you say yes. Secrets, the data folder and paths in it are never taken.',
               },
             ),
+            action(applyRecommendations, {}, { verb: 'recommend', description: RECOMMEND_TEXT }),
           ]
-        : [],
+        : []),
+      action(
+        resetToDefaults,
+        { scope: o.scope },
+        {
+          verb: 'reset',
+          description: 'Put a category or every setting back to its default. Your old file is kept.',
+          fields: [categoryField(o)],
+        },
+      ),
+    ],
+  };
+}
+
+/** What Recommended settings does (the menu row and the web action say the same). */
+export const RECOMMEND_TEXT =
+  'Looks at this PC (memory, processors, graphics card, disks) and lists the settings worth changing, each with the reason. You pick which to apply; your old file is kept.';
+
+/** Which category to reset: one of the page's, or empty for every setting. */
+function categoryField(o: SettingsList): Field {
+  return {
+    name: 'category',
+    key: ['category'],
+    kind: 'enum',
+    label: 'Category',
+    help: 'Leave empty for every setting.',
+    optional: true,
+    choices: o.categories.map((c) => ({ value: c.id, label: c.label })),
   };
 }
 
@@ -342,7 +367,15 @@ export const settingsView = defineView({
   title: 'Settings',
   summary: 'Every setting, for all projects or just this project, with its value, default and description.',
   queries: { settings: listSettings },
-  operations: [setSetting, resetSetting, exportConfig, importConfig, changeDataFolder],
+  operations: [
+    setSetting,
+    resetSetting,
+    exportConfig,
+    importConfig,
+    applyRecommendations,
+    resetToDefaults,
+    changeDataFolder,
+  ],
   pickers: [browseFolder],
   tabs: {
     param: 'scope',

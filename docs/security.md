@@ -112,6 +112,11 @@ never off. The installer checks its own package the same way ([install](install.
 - claude-mem's database does **not** come back by default: it is loaded into every Claude session on your PC, so a
   compromised agent could plant instructions there. `claudeProfile.syncClaudeMemBack: true` brings it back (the database
   files only). Its settings (API keys), `.env` files and backups are never copied in.
+- Settings backups (made before Recommended settings or Reset to defaults change a file): your own file's backups sit
+  next to it in your user folder (`config.json.bak-<time>`, they hold agent environment values such as API keys, so they
+  keep that folder's permissions); a project file's backups go to `<user folder>\backups\project-config\<hash>\`, never
+  into the repository. The newest 5 of each stay. A reset that would loosen a protection (networking, git access,
+  clipboard and the like) asks that on its own, and `--yes` never answers it.
 - Git hooks, dangerous git config and planted commands are quarantined before your own git or shell can run them (see
   above).
 

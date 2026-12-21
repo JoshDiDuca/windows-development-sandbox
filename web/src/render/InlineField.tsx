@@ -142,13 +142,31 @@ export function InlineField({ action, summary }: InlineFieldProps) {
             }}
           />
           {custom && field.open && (
-            <OpenValue field={field.open} value={draft} error={error} busy={busy} onChange={setDraft} onSave={save} />
+            <OpenValue
+              field={field.open}
+              auto={field.autoResets}
+              value={draft}
+              error={error}
+              busy={busy}
+              onChange={setDraft}
+              onSave={save}
+            />
           )}
         </Stack>
       );
     }
     case 'number':
-      return <OpenValue field={field} value={draft} error={error} onChange={setDraft} onSave={save} busy={busy} />;
+      return (
+        <OpenValue
+          field={field}
+          auto={field.autoResets}
+          value={draft}
+          error={error}
+          onChange={setDraft}
+          onSave={save}
+          busy={busy}
+        />
+      );
     case 'path':
       return (
         <Group gap="xs" wrap="nowrap" align="flex-start">
@@ -245,32 +263,41 @@ interface OpenValueProps {
   readonly value: unknown;
   readonly error?: string;
   readonly busy?: boolean;
+  /** Typing auto puts the default back: shows the Auto button. */
+  readonly auto?: boolean;
   readonly onChange: (value: unknown) => void;
   readonly onSave: (value: unknown) => Promise<void>;
 }
 
 /** A number or a text of your own (a "Custom…" choice, or a plain number setting). */
-function OpenValue({ field, value, error, busy, onChange, onSave }: OpenValueProps) {
+function OpenValue({ field, value, error, busy, auto, onChange, onSave }: OpenValueProps) {
   const keys = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === 'Enter') void onSave(value);
   };
   if (field.kind === 'number')
     return (
-      <NumberInput
-        aria-label={field.label}
-        value={typeof value === 'number' ? value : ''}
-        min={field.min}
-        max={field.max}
-        allowDecimal={!field.integer}
-        thousandSeparator=","
-        placeholder={field.range}
-        rightSection={busy ? <Loader size={14} /> : undefined}
-        error={error}
-        disabled={busy}
-        onChange={(n) => onChange(typeof n === 'number' ? n : undefined)}
-        onBlur={() => void onSave(value)}
-        onKeyDown={keys}
-      />
+      <Group gap="xs" wrap="nowrap" align="flex-start" justify="flex-end">
+        <NumberInput
+          aria-label={field.label}
+          value={typeof value === 'number' ? value : ''}
+          min={field.min}
+          max={field.max}
+          allowDecimal={!field.integer}
+          thousandSeparator=","
+          placeholder={field.range}
+          rightSection={busy ? <Loader size={14} /> : undefined}
+          error={error}
+          disabled={busy}
+          onChange={(n) => onChange(typeof n === 'number' ? n : undefined)}
+          onBlur={() => void onSave(value)}
+          onKeyDown={keys}
+        />
+        {auto && (
+          <Button variant="subtle" size="xs" disabled={busy} onClick={() => void onSave('auto')}>
+            Auto
+          </Button>
+        )}
+      </Group>
     );
   return (
     <TextInput

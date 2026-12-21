@@ -4,10 +4,13 @@
 // (marked *) and written with Ctrl+S; Enter edits, r resets to the default, z undoes an unsaved change.
 import _ from 'lodash';
 import {
+  applyRecommendations,
   CATEGORIES,
   labelOf,
   listSettings,
   nameOf,
+  RECOMMEND_TEXT,
+  resetToDefaults,
   settingRow,
   settingsOf,
   settingsPage,
@@ -51,6 +54,9 @@ export { settingsOf, type Setting };
 /** The rows in General that export and import your settings (the page's actions of the settings feature). */
 export const EXPORT_SETTINGS = '@export-settings';
 export const IMPORT_SETTINGS = '@import-settings';
+/** The rows in General that look at this PC and put settings back to their defaults. */
+export const RECOMMEND_SETTINGS = '@recommend-settings';
+export const RESET_DEFAULTS = '@reset-defaults';
 
 export function shareSettingsRows(): { value: string; label: string; hint: string; description: string }[] {
   return [
@@ -67,6 +73,19 @@ export function shareSettingsRows(): { value: string; label: string; hint: strin
       hint: '.json',
       description:
         'Read a settings file someone shared, see what it would change, and apply it once you say yes. Secrets, the data folder and paths in it are never taken.',
+    },
+    {
+      value: RECOMMEND_SETTINGS,
+      label: 'Recommended settings…',
+      hint: 'for this PC',
+      description: RECOMMEND_TEXT,
+    },
+    {
+      value: RESET_DEFAULTS,
+      label: 'Reset to defaults…',
+      hint: 'one category or everything',
+      description:
+        'Put the settings of one category, or every setting, back to their defaults. You see the list first; your old file is kept.',
     },
   ];
 }
@@ -96,7 +115,9 @@ function item(row: SettingRow, file: ConfigFile, draft: Draft): ListItem<string>
   const unsaved = draft.has(file, row.key);
   const paint = file.isProject ? Theme.project : Theme.changed;
   const value =
-    file.isProject && !row.set ? Theme.muted('all projects: ') + shown(row, row.yours, 40) : shown(row, row.value);
+    file.isProject && !row.set
+      ? Theme.muted('all projects: ') + shown(row, row.yours, 40)
+      : (row.auto ?? shown(row, row.value));
   const details = [
     Theme.muted('Setting       ') + row.id,
     Theme.muted('All projects  ') +
@@ -104,7 +125,7 @@ function item(row: SettingRow, file: ConfigFile, draft: Draft): ListItem<string>
       Theme.muted(row.yoursSet ? '  (your file)' : '  (built-in default)'),
     Theme.muted('This project  ') +
       (row.inProject === undefined ? Theme.muted('not set') : Theme.project(Text.strip(shown(row, row.inProject, 40)))),
-    ...(!file.isProject ? [Theme.muted('Default       ') + shown(row, row.default, 40)] : []),
+    ...(!file.isProject ? [Theme.muted('Default       ') + (row.defaultText ?? shown(row, row.default, 40))] : []),
     ...(unsaved ? [Theme.warn('Unsaved: Ctrl+S saves, z undoes this change.')] : []),
     ...(file.isProject && row.locked
       ? [Theme.warn(Theme.glyph.lock + ' A project can only make this stricter than your own setting.')]
@@ -181,7 +202,11 @@ export function settingsOptions(
     path: [],
     status: scopeStatus(file),
     tabs: { items: SCOPES.map((x) => x.tab), active: SCOPES.findIndex((x) => x.scope === scope) },
-    items: [...rows.map((r) => item(r, file, draft)), ...(file.isProject ? [] : extra)],
+    // The project tab has no Data folder, VPN or export rows; Reset to defaults is on both tabs.
+    items: [
+      ...rows.map((r) => item(r, file, draft)),
+      ...(file.isProject ? extra.filter((e) => e.value === RESET_DEFAULTS) : extra),
+    ],
     categories,
     actions: [
       { key: 'r', label: file.isProject ? 'remove' : 'reset to default', applies: (id) => set.has(id) },
@@ -191,7 +216,7 @@ export function settingsOptions(
     enterLabel: (_category, id) =>
       id === DATA_FOLDER || id === VPN_LOGIN || id === GITHUB_TOKEN
         ? 'change'
-        : id === EXPORT_SETTINGS || id === IMPORT_SETTINGS
+        : id === EXPORT_SETTINGS || id === IMPORT_SETTINGS || id === RECOMMEND_SETTINGS || id === RESET_DEFAULTS
           ? 'open'
           : 'edit',
   };
@@ -290,6 +315,30 @@ export class SettingsPage extends ListPage<string> {
     else this.draft.stage(file, key, value);
   }
 
+  /** Reset to defaults: which category (or everything), then the operation lists the changes and asks. */
+  private async resetDefaults(): Promise<Outcome<string>> {
+    const everything = '@everything';
+    const present = new Set(settingsOf(this.file).map((s) => s.category));
+    const picked = await this.app.choose<string>(
+      ['Settings', 'Reset to defaults'],
+      'Which settings go back to their defaults?',
+      [
+        ...CATEGORIES.filter((c) => present.has(c.id)).map((c) => ({
+          value: c.id,
+          label: c.label,
+          description: c.description,
+        })),
+        { value: everything, label: 'Everything', description: 'Every setting in this tab.' },
+      ],
+    );
+    if (picked === undefined) return {};
+    return this.operations.perform(
+      action(resetToDefaults, { scope: this.scope, ...(picked === everything ? {} : { category: picked }) }),
+      ['Settings', 'Reset to defaults'],
+      (t) => this.busy(t),
+    );
+  }
+
   protected async act(result: ListResult<string>): Promise<Outcome<string>> {
     if (result.kind === 'tab') {
       this.scope = SCOPES[result.index].scope;
@@ -311,6 +360,15 @@ export class SettingsPage extends ListPage<string> {
       const act = page.actions?.find((a) => a.kind === 'operation' && a.op === wanted);
       if (!act) return {};
       return this.operations.perform(act, ['Settings', exporting ? 'Export settings' : 'Import settings']);
+    }
+    if (result.value === RECOMMEND_SETTINGS || result.value === RESET_DEFAULTS) {
+      if (result.kind !== 'pick') return {};
+      if (this.draft.count(this.file)) return { notice: Theme.warn('Save or undo your unsaved changes first.') };
+      if (result.value === RECOMMEND_SETTINGS)
+        return this.operations.perform(action(applyRecommendations, {}), ['Settings', 'Recommended settings'], (t) =>
+          this.busy(t),
+        );
+      return this.resetDefaults();
     }
     if (result.value === VPN_LOGIN) {
       if (result.kind === 'action' && result.key === 'x')
@@ -337,7 +395,8 @@ export class SettingsPage extends ListPage<string> {
     try {
       const now = current(this.file, this.draft, setting.key, this.file.userConfig());
       const path = ['Settings', ...setting.key.slice(0, -1).map(nameOf), labelOf(setting.key)];
-      const edited = await this.editor.edit(path, setting.key, setting.node, now);
+      const written = this.draft.value(this.file, setting.key);
+      const edited = await this.editor.edit(path, setting.key, setting.node, now, written !== undefined);
       if (edited) this.stage(setting.key, edited.value);
     } catch (e) {
       return { notice: Theme.error(Theme.glyph.cross + ' ' + errMsg(e)) };

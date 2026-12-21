@@ -1,11 +1,13 @@
 // One config file being edited: your own settings, or a project's .sandbox-config.json. One setting is changed at a
 // time through jsonc-parser, so comments and formatting stay, and nothing is written unless the whole file is still
 // valid.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import _ from 'lodash';
 import { updateTextFile } from '../../../core/util/index.js';
+import { writeFileAtomic } from '../../../shared/io/json.js';
 import { DEFAULTS, loadConfig, mergeConfig, userConfigPath, withoutUnknownKeys } from '../../../core/config/index.js';
 import { LOCAL_CONFIG_NAME } from '../../../core/local-config/index.js';
 import { ConfigSchema, describeIssues, LocalOverridesSchema } from '../../../core/schema/index.js';
@@ -56,7 +58,45 @@ export interface SettingChange {
   readonly value: unknown;
 }
 
-type SettingsOutcome = 'unchanged' | 'saved' | { problems: string[] };
+export type SettingsOutcome = 'unchanged' | 'saved' | { problems: string[] };
+
+/** How many timestamped backups of a settings file are kept. */
+export const BACKUPS_KEPT = 5;
+
+/** Local time as YYYYMMDD-HHMMSS (a backup's name). */
+function stamp(now: Date = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return (
+    now.getFullYear() +
+    p(now.getMonth() + 1) +
+    p(now.getDate()) +
+    '-' +
+    p(now.getHours()) +
+    p(now.getMinutes()) +
+    p(now.getSeconds())
+  );
+}
+
+/** A backup name for `file` that is not taken yet: <file>.bak-<stamp>, then -2, -3 ... */
+function backupName(file: string): string {
+  const base = file + '.bak-' + stamp();
+  if (!fs.existsSync(base)) return base;
+  for (let n = 2; ; n++) if (!fs.existsSync(base + '-' + n)) return base + '-' + n;
+}
+
+/** Keeps the newest `keep` backups made by backupName; other files (config.json.bak-1.38) are never touched. */
+function pruneBackups(file: string, keep: number): void {
+  const dir = path.dirname(file);
+  const own = new RegExp('^' + _.escapeRegExp(path.basename(file)) + '\\.bak-\\d{8}-\\d{6}(-\\d+)?$');
+  try {
+    const names = fs.readdirSync(dir).filter((n) => own.test(n));
+    // The stamp sorts by time; -2, -3 come after the same second's first.
+    names.sort((a, b) => (a.length === b.length ? a.localeCompare(b) : a.localeCompare(b, 'en', { numeric: true })));
+    for (const old of names.slice(0, Math.max(0, names.length - keep))) fs.rmSync(path.join(dir, old), { force: true });
+  } catch {
+    // A backup that cannot be listed or removed is left alone: the change itself already succeeded.
+  }
+}
 
 export class ConfigFile {
   readonly schema: SchemaNode;
@@ -66,6 +106,8 @@ export class ConfigFile {
   constructor(
     readonly target: SettingsTarget,
     readonly file: string,
+    /** The user folder a project file's backups go to (tests pass their own). */
+    private readonly userFolder: string = path.dirname(userConfigPath()),
   ) {
     this.schema = new SchemaNode(target === 'project' ? LocalOverridesSchema : ConfigSchema);
   }
@@ -73,8 +115,8 @@ export class ConfigFile {
   static user(configPath: string | null): ConfigFile {
     return new ConfigFile('user', configPath ?? userConfigPath());
   }
-  static project(dir: string): ConfigFile {
-    return new ConfigFile('project', path.join(dir, LOCAL_CONFIG_NAME));
+  static project(dir: string, userFolder?: string): ConfigFile {
+    return new ConfigFile('project', path.join(dir, LOCAL_CONFIG_NAME), userFolder);
   }
 
   get isProject(): boolean {
@@ -136,6 +178,33 @@ export class ConfigFile {
 
   /** Saves several settings with one write, keeping comments; nothing is written unless every change is valid. */
   setMany(changes: readonly SettingChange[]): 'unchanged' | 'saved' | { problems: string[] } {
+    return this.write(changes, false).outcome;
+  }
+
+  /**
+   * Like setMany, and when the file changes its old text is first kept as <file>.bak-<time> (the newest 5 stay).
+   * No backup when nothing changes or a change is invalid. If the backup cannot be written the file is not touched.
+   */
+  setManyWithBackup(changes: readonly SettingChange[]): { outcome: SettingsOutcome; backup: string | null } {
+    return this.write(changes, true);
+  }
+
+  /**
+   * Where backups of this file are named from: next to your own file (in your user folder, with its permissions), and
+   * for a project file in <user folder>\\backups\\project-config\\<hash of its path>, never inside the repository
+   * where `git add -A` would commit them.
+   */
+  private backupBase(): string {
+    if (!this.isProject) return this.file;
+    const hash = crypto.createHash('sha1').update(path.resolve(this.file).toLowerCase()).digest('hex').slice(0, 12);
+    return path.join(this.userFolder, 'backups', 'project-config', hash, path.basename(this.file));
+  }
+
+  private write(
+    changes: readonly SettingChange[],
+    backup: boolean,
+  ): { outcome: SettingsOutcome; backup: string | null } {
+    const made: { backup: string | null } = { backup: null };
     const config = this.isProject ? undefined : this.userConfig();
     this.snapshot = undefined;
     const outcome = updateTextFile<SettingsOutcome>(this.file, (original) => {
@@ -149,9 +218,18 @@ export class ConfigFile {
         if ('problems' in result) return { text: null, result };
         text = result.text;
       }
-      return { text, result: text === original ? ('unchanged' as const) : ('saved' as const) };
+      if (text === original) return { text, result: 'unchanged' as const };
+      if (backup && original !== '') {
+        const kept = this.backupBase();
+        const name = backupName(kept);
+        fs.mkdirSync(path.dirname(name), { recursive: true });
+        writeFileAtomic(name, original);
+        made.backup = name;
+      }
+      return { text, result: 'saved' as const };
     });
     this.snapshot = undefined;
-    return outcome;
+    if (made.backup) pruneBackups(this.backupBase(), BACKUPS_KEPT);
+    return { outcome, backup: made.backup };
   }
 }

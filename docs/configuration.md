@@ -22,6 +22,26 @@ may only tighten, other users' access) is listed apart and asked about on its ow
 (`--with-paths` exports the folders and files). Both commands say what they skipped. The menu has the same under
 Settings > General.
 
+**`auto`.** Type `auto` for any number setting. Where the setting takes it (`sandbox.memoryMb`, `pageFileMb`,
+`agentMemoryHeadroomMb`) `"auto"` is stored; for the others (`sandbox.maxMemoryMb`, `reserveHostMb`, `cpuLimit`, ports ...)
+it puts the default back, which removes the line from your file (in a project file: not set, so your own setting
+applies). `sandbox config set sandbox.maxMemoryMb auto`, the menu and the web all do the same. The menu shows an unset
+number as `auto (default: 128 GB)`.
+
+**Recommended settings.** `sandbox config recommend` looks at this PC (memory, processors, graphics card, disks), lists
+the settings worth changing with the reason for each, and asks which to apply (`--apply` applies all, or name the ones
+you want). `sandbox config recommendations` only shows the list (`--json` for scripts). It looks at your own settings
+only, and never turns on or loosens a protection.
+
+**Reset to defaults.** `sandbox config defaults [setting or group] [--category <id>] [--scope project]` puts one setting,
+a group, a category or every setting back to its default. It shows the list and asks first (`--yes` answers it). The data
+folder and secrets are kept. Settings that would loosen a protection (networking, git access, clipboard ...) are asked in
+a second question that `--yes` never answers; without that answer they stay, and naming one setting resets just it.
+
+Both keep your old file next to it as `config.json.bak-<date>-<time>`; the newest 5 stay (a project file's backups go
+to `<user folder>\backups\project-config\`, outside the repository). The menu has them under
+Settings > General (Reset to defaults is also on the "This project" tab); the web has them as Settings actions.
+
 ## Common settings
 
 | Setting                                        |                                                                                                                                                                         |

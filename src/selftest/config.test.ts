@@ -6,7 +6,8 @@ import { DEFAULTS, loadConfig, mergeConfig, setNewerVersionCheck, validateConfig
 import { diffText, exportSettings, loosening, planImport } from '../app/features/settings/settings-share.js';
 import type { Config } from '../core/types.js';
 import type { AppContext } from '../app/context.js';
-import { fakeIO } from '../app/kernel/index.js';
+import { autoMeaning, fakeIO, SchemaNode } from '../app/kernel/index.js';
+import { ConfigSchema } from '../core/schema/index.js';
 import { runDefinition } from '../app/registry.js';
 import { editConfigText } from '../app/features/settings/index.js';
 import { LocalOverridesSchema } from '../core/schema/index.js';
@@ -306,6 +307,68 @@ export const configSuite: Suite = {
         after.mappings === undefined,
       'sandbox config import --yes applies the settings and never the data folder or paths',
       imported.out,
+    );
+
+    t.section('typing auto for a setting');
+    const autoSchema = new SchemaNode(ConfigSchema);
+    const meaning = (key: string): string => autoMeaning(key.split('.').reduce((n, k) => n.child(k)!, autoSchema));
+    t.equal(
+      [
+        'sandbox.memoryMb',
+        'sandbox.pageFileMb',
+        'sandbox.agentMemoryHeadroomMb',
+        'sandbox.maxMemoryMb',
+        'sandbox.reserveHostMb',
+        'sandbox.maxMemoryPercent',
+        'sandbox.cpuLimit',
+        'sandbox.vGpu',
+        'storage.root',
+      ].map(meaning),
+      ['value', 'value', 'value', 'default', 'default', 'default', 'default', 'none', 'none'],
+      'auto is stored where the setting takes it, puts the default back for other numbers, and does nothing for the rest',
+    );
+    const autoText = '{\n  // my machine\n  "sandbox": { "maxMemoryMb": 43008, "cpuLimit": 50, "memoryMb": 8192 }\n}\n';
+    const autoFile = t.at('auto', 'config.json');
+    fs.mkdirSync(path.dirname(autoFile), { recursive: true });
+    fs.writeFileSync(autoFile, autoText);
+    const autoWork = t.dir('auto', 'project');
+    const autoCtx = {
+      loaded: { configPath: autoFile },
+      options: { workspace: autoWork },
+      storageRoot: t.dir('auto', 'storage'),
+    } as unknown as AppContext;
+    const autoSet = async (key: string, value: string, scope = 'user'): Promise<string> =>
+      ((await runDefinition('settings.set', autoCtx, { scope, key, value }, fakeIO().io)) as { message: string })
+        .message;
+    const said = await autoSet('sandbox.maxMemoryMb', 'auto');
+    const afterMax = fs.readFileSync(autoFile, 'utf8');
+    t.check(
+      said === 'sandbox.maxMemoryMb is auto: its default, 128 GB (131072).' &&
+        !afterMax.includes('maxMemoryMb') &&
+        afterMax.includes('// my machine') &&
+        afterMax.includes('"cpuLimit": 50'),
+      'auto for maxMemoryMb removes the line, keeps the rest and the comment, and names the default',
+      said + afterMax,
+    );
+    await autoSet('sandbox.cpuLimit', ' AUTO ');
+    t.check(!fs.readFileSync(autoFile, 'utf8').includes('cpuLimit'), 'AUTO with spaces around it works too');
+    await autoSet('sandbox.memoryMb', 'auto');
+    t.check(
+      !/"memoryMb": 8192/.test(fs.readFileSync(autoFile, 'utf8')),
+      'auto for memoryMb is stored as the value auto (which is its default)',
+    );
+    await t.throws(
+      () => autoSet('sandbox.vGpu', 'auto'),
+      'does not work for sandbox.vGpu',
+      'auto for an on/off setting is refused, nothing is reset',
+    );
+    const projectFile = path.join(autoWork, '.sandbox-config.json');
+    fs.writeFileSync(projectFile, '{ "toolchains": { "node": { "maxHeapMb": 8192 } } }\n');
+    const projectSaid = await autoSet('toolchains.node.maxHeapMb', 'auto', 'project');
+    t.check(
+      !fs.readFileSync(projectFile, 'utf8').includes('maxHeapMb') && projectSaid.includes('your own setting applies'),
+      'auto in a project file removes the line so your own setting applies',
+      projectSaid,
     );
 
     t.section('config.example.json');

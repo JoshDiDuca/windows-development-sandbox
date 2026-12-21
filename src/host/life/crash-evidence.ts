@@ -1,7 +1,7 @@
 // Evidence for the crash report that comes from this PC: what the dump of vmwp.exe shows (read by HostTools minidump,
 // no debugger needed), the graphics adapter and driver, and when to offer keeping the dump. The dump is on the PC side
 // and is only ever parsed, never run; its text goes through safeText.
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -148,6 +148,24 @@ export function readGraphicsAdapters(): GraphicsAdapter[] {
     timeout: GRAPHICS_TIMEOUT_MS,
   });
   return result.status === 0 ? parseAdapters(result.stdout ?? '') : [];
+}
+
+/** The same without blocking: for a page that draws while the web server and its terminals keep running. */
+export function readGraphicsAdaptersAsync(): Promise<GraphicsAdapter[]> {
+  if (!isWin || selfTestRunning()) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        SYSTEM.powershell(),
+        nativeScript('get-video-controllers.ps1'),
+        { encoding: 'utf8', windowsHide: true, timeout: GRAPHICS_TIMEOUT_MS },
+        (error, stdout) => resolve(error ? [] : parseAdapters(stdout)),
+      );
+    } catch {
+      // Could not even start it: no answer this time.
+      resolve([]);
+    }
+  });
 }
 
 /** Whether this stop was the program that runs the VM (vmwp.exe) crashing. */

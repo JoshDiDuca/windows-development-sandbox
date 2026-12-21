@@ -8,6 +8,7 @@ import type { Config } from '../../../core/types.js';
 import { fail } from '../../../core/util/index.js';
 import { closest } from '../../../cli/validate.js';
 import { fieldOf, type SchemaNode } from '../../kernel/index.js';
+import { autoText, memoryNow, sizeText, type MemoryNow } from './auto-values.js';
 import { categoryOf, labelOf, nameOf } from './categories.def.js';
 import type { Scope, SettingRow } from './settings.def.js';
 import type { ConfigFile } from './settings-file.js';
@@ -92,9 +93,14 @@ export function settingRow(
   source: SettingsSource = SAVED,
   config: Config = files.user.userConfig(),
   inProject: ReadonlySet<string> = projectKeys(files),
+  mem: MemoryNow = memoryNow(),
 ): SettingRow {
   const file = files[scope];
   const id = s.key.join('.');
+  const value = masked(s.key, source.effective(file, s.key, config));
+  const set = source.written(file, s.key) !== undefined;
+  const auto = file.isProject ? undefined : autoText(s, value, set, config, mem);
+  const dflt = file.isProject ? undefined : file.defaultOf(s.key);
   return {
     id,
     key: s.key,
@@ -102,13 +108,15 @@ export function settingRow(
     category: s.category,
     ...(s.section ? { section: s.section } : {}),
     field: fieldOf(s.node, s.key, labelOf(s.key)),
-    value: masked(s.key, source.effective(file, s.key, config)),
-    set: source.written(file, s.key) !== undefined,
+    value,
+    set,
     yours: masked(s.key, source.effective(files.user, s.key, config)),
     yoursSet: source.written(files.user, s.key) !== undefined,
     inProject: inProject.has(id) ? masked(s.key, source.written(files.project, s.key)) : undefined,
     ...(file.isProject ? {} : { default: masked(s.key, file.defaultOf(s.key)) }),
     locked: NEVER_LOOSER.includes(id),
+    ...(auto ? { auto } : {}),
+    ...(typeof dflt === 'number' && /Mb$/.test(id) ? { defaultText: sizeText(s.key, dflt) + ' (' + dflt + ')' } : {}),
   };
 }
 
@@ -116,7 +124,8 @@ export function settingRow(
 export function settingRows(files: SettingsFiles, scope: Scope, source: SettingsSource = SAVED): SettingRow[] {
   const config = files.user.userConfig();
   const inProject = projectKeys(files);
-  return settingsOf(files[scope]).map((s) => settingRow(s, files, scope, source, config, inProject));
+  const mem = memoryNow();
+  return settingsOf(files[scope]).map((s) => settingRow(s, files, scope, source, config, inProject, mem));
 }
 
 /** The setting a key names in a file's schema; an unknown key says what is close. */

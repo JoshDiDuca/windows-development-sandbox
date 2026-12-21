@@ -43,6 +43,7 @@ import { agentPathsSuite } from './agent-paths.test.js';
 import { agentSettingsSuite } from './agent-settings.test.js';
 import { cmdlineSuite } from './cmdline.test.js';
 import { configSuite } from './config.test.js';
+import { recommendSuite } from './recommend.test.js';
 import { clipboardSuite } from './clipboard.test.js';
 import { migrateSuite } from './migrate.test.js';
 import { storageSuite } from './storage.test.js';
@@ -108,6 +109,7 @@ import { testRunnerSuite } from './test-runner.test.js';
 export const SUITES: Suite[] = [
   // settings and project files
   configSuite,
+  recommendSuite,
   clipboardSuite,
   migrateSuite,
   storageSuite,

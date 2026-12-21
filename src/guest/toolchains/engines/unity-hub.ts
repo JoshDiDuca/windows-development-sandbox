@@ -14,7 +14,7 @@ const HUB_URL = 'https://public-cdn.cloud.unity3d.com/hub/prod/UnityHubSetup-x64
 const HUB_MARKER = 'Unity Hub.exe';
 const GB = 1024 ** 3;
 
-/** A 404 for the download is remembered by its URL: no retry on every boot until the URL (a release of this tool) changes. */
+/** A 404 for the download is remembered by its URL: no retry each boot until the URL (a new release) changes. */
 const GONE = path.join(UNITY_DIR, '.hub-download-404');
 
 function knownGone(): boolean {

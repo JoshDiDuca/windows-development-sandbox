@@ -34,7 +34,7 @@ export function writeManagedSettings(
     return;
   }
   const text = JSON.stringify(settings, null, 2) + '\n';
-  // Same content: nothing to write. Otherwise write aside and rename, so a session starting now never reads half a file.
+  // Same content: nothing to write. Otherwise write aside and rename: a session starting now never reads half a file.
   if (!(fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text)) writeFileAtomic(file, text);
   if (rtk) log("rtk: Claude Code's Bash commands go through it (hook in " + file + ')');
 }

@@ -53,8 +53,9 @@ export const DISK_CARGO_TARGETS = 'C:\\BuildDisk\\cargo-target';
 /**
  * Where "local" Rust targets go for a NEW shell: on the build disk once it is attached for this launch and not paused
  * for space (`diskUsable`), else on the sandbox's own disk. Targets are plain folders on the disk, so they do not wait
- * for the project binds. `markerPresent` is the disk's own `.builddisk\ready` file (recovery finished), so a stale status never sends builds to
- * a missing folder. A shell already running keeps the base it started with (the environment is fixed per shell).
+ * for the project binds. `markerPresent` is the disk's `.builddisk\ready` file (written when recovery has finished),
+ * so a stale status never sends builds to a missing or half-recovered disk. A shell already running keeps the base it
+ * started with (the environment is fixed per shell).
  */
 export function chooseLocalBase(
   diskUsable: boolean,

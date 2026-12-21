@@ -82,7 +82,6 @@ export const updatesVersions = defineQuery({
   summary: 'the versions you can install, newest first, and which ones are on this PC',
   input: z.object({}),
   output: VersionsSchema,
-  access: 'view',
   cli: { name: 'versions', group: 'Health', json: true },
 });
 

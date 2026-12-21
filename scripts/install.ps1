@@ -83,24 +83,24 @@ param(
   $OldestInstallable = '1.7.0'
   # Rescue mode only switches versions. Its exit code is read after this block (a script run by file only).
   $isRescue = [bool]($Rescue -or $List -or $Pick -or $Rollback)
-  $global:WdsRescue = $isRescue
-  $global:WdsExit = 0
+  $script:WdsRescue = $isRescue
+  $script:WdsExit = 0
 
   function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
   function Ok($text) { Write-Host "   OK      $text" -ForegroundColor Green }
   function Warn($text) { Write-Host "   WARNING $text" -ForegroundColor Yellow }
-  function Problem($text) { Write-Host "   PROBLEM $text" -ForegroundColor Red; $problems.Add([string]$text); if ($isRescue -and $global:WdsExit -eq 0) { $global:WdsExit = 1 } }
+  function Problem($text) { Write-Host "   PROBLEM $text" -ForegroundColor Red; $problems.Add([string]$text); if ($isRescue -and $script:WdsExit -eq 0) { $script:WdsExit = 1 } }
   function Ask($question) {
     if (-not $interactive) { return $false }
-    $answer = Read-Host "   $question [y/N]"
-    return $answer -match '^(y|yes)$'
+    $reply = Read-Host "   $question [y/N]"
+    return $reply -match '^(y|yes)$'
   }
   function Ask-Yes($question) {
     # Default yes: -Yes takes it without asking; with no terminal the answer is no.
     if ($Yes) { return $true }
     if (-not $interactive) { return $false }
-    $answer = Read-Host "   $question [Y/n]"
-    return $answer -notmatch '^(n|no)$'
+    $reply = Read-Host "   $question [Y/n]"
+    return $reply -notmatch '^(n|no)$'
   }
   function Test-Admin {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -345,8 +345,8 @@ param(
     # What -Rollback goes back to: the version update-state.json says an update replaced, else the newest installed one
     # below the current one. Only an installed version counts.
     $installed = Get-InstalledVersions
-    $state = Read-JsonFile (Join-Path $toolFolder 'update-state.json')
-    if ($state -and "$($state.previous)" -match '^\d+\.\d+\.\d+$' -and $installed -contains "$($state.previous)" -and "$($state.previous)" -ne $current) { return "$($state.previous)" }
+    $updState = Read-JsonFile (Join-Path $toolFolder 'update-state.json')
+    if ($updState -and "$($updState.previous)" -match '^\d+\.\d+\.\d+$' -and $installed -contains "$($updState.previous)" -and "$($updState.previous)" -ne $current) { return "$($updState.previous)" }
     if (-not $current) { return $null }
     $below = @($installed | Where-Object { ([version]$_) -lt ([version]$current) })
     if ($below.Count) { return $below[-1] }
@@ -361,7 +361,7 @@ param(
     $dates = @{}
     foreach ($release in @($releases)) { $dates[$release.version] = $release.date }
     $all = @(@($releases | ForEach-Object { $_.version }) + $installed | Where-Object { $_ -and ([version]$_) -ge ([version]$OldestInstallable) } | Select-Object -Unique | Sort-Object { [version]$_ } -Descending)
-    $rows = foreach ($v in $all) {
+    $built = foreach ($v in $all) {
       $marks = @()
       if ($installed -contains $v) { $marks += 'installed' }
       if ($v -eq $current) { $marks += 'running' }
@@ -370,7 +370,7 @@ param(
       $priority = if ($v -eq $previous) { 0 } elseif ($v -eq $newest) { 1 } elseif ($v -eq $current) { 2 } else { 3 }
       [pscustomobject]@{ Version = $v; Date = $(if ($dates.ContainsKey($v)) { [string]$dates[$v] } else { '' }); Marks = ($marks -join ', '); Priority = $priority }
     }
-    $ordered = @($rows | Sort-Object @{ Expression = { $_.Priority } }, @{ Expression = { [version]$_.Version }; Descending = $true })
+    $ordered = @($built | Sort-Object @{ Expression = { $_.Priority } }, @{ Expression = { [version]$_.Version }; Descending = $true })
     return $ordered
   }
   function Write-VersionRows($rows, $limit) {
@@ -386,11 +386,11 @@ param(
   function Enter-UpdateLock {
     # The same file and format as update-lock.ts: { pid, at }. A lock younger than 15 minutes whose process lives stops us.
     $file = Get-LockFile
-    $held = Read-JsonFile $file
-    if ($held) {
+    $lockInfo = Read-JsonFile $file
+    if ($lockInfo) {
       $age = $null
-      try { $age = ((Get-Date).ToUniversalTime() - [datetime]::Parse([string]$held.at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)).TotalMinutes } catch { }
-      $alive = [bool](Get-Process -Id ([int]$held.pid) -ErrorAction SilentlyContinue)
+      try { $age = ((Get-Date).ToUniversalTime() - [datetime]::Parse([string]$lockInfo.at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)).TotalMinutes } catch { }
+      $alive = [bool](Get-Process -Id ([int]$lockInfo.pid) -ErrorAction SilentlyContinue)
       if ($alive -and $null -ne $age -and $age -lt 15) { return $false }
     }
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
@@ -403,8 +403,8 @@ param(
     return $true
   }
   function Exit-UpdateLock {
-    $held = Read-JsonFile (Get-LockFile)
-    if ($held -and [int]$held.pid -eq $PID) { Remove-Item -LiteralPath (Get-LockFile) -Force -ErrorAction SilentlyContinue }
+    $lockInfo = Read-JsonFile (Get-LockFile)
+    if ($lockInfo -and [int]$lockInfo.pid -eq $PID) { Remove-Item -LiteralPath (Get-LockFile) -Force -ErrorAction SilentlyContinue }
   }
   function Get-UserFolder {
     if ($UserDir) { return [IO.Path]::GetFullPath($UserDir) }
@@ -425,19 +425,19 @@ param(
       foreach ($part in @((Join-Path $user 'backups'), $versionsBackups)) { if (Test-IsLink $part) { Warn "$part is a link; your settings were not copied."; return $null } }
       $stamp = (Get-Date).ToString('yyyyMMddHHmmss')
       $fromName = if ($from) { $from } else { 'none' }
-      $snapshot = Join-Path $versionsBackups "$fromName-to-$to-$stamp"
-      New-Item -ItemType Directory -Force $snapshot | Out-Null
+      $snapDir = Join-Path $versionsBackups "$fromName-to-$to-$stamp"
+      New-Item -ItemType Directory -Force $snapDir | Out-Null
       $copied = @()
       foreach ($name in 'config.json', 'migrations.json') {
         $source = Join-Path $user $name
-        if ((Test-Path -LiteralPath $source -PathType Leaf) -and -not (Test-IsLink $source)) { Copy-Item -LiteralPath $source -Destination (Join-Path $snapshot $name) -Force; $copied += $name }
+        if ((Test-Path -LiteralPath $source -PathType Leaf) -and -not (Test-IsLink $source)) { Copy-Item -LiteralPath $source -Destination (Join-Path $snapDir $name) -Force; $copied += $name }
       }
       $manifest = [ordered]@{ from = $fromName; to = $to; at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); files = @($copied) }
-      Write-JsonAtomic (Join-Path $snapshot 'manifest.json') $manifest
+      Write-JsonAtomic (Join-Path $snapDir 'manifest.json') $manifest
       $old = @(Get-ChildItem -LiteralPath $versionsBackups -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -Skip 20)
       foreach ($folder in $old) { if (-not (Test-IsLink $folder.FullName)) { Remove-Inside $folder.FullName $versionsBackups } }
-      Ok "your settings are copied to $snapshot"
-      return $snapshot
+      Ok "your settings are copied to $snapDir"
+      return $snapDir
     } catch { Warn "Could not copy your settings first: $_"; return $null }
   }
   function Get-HoldFile { return (Join-Path $toolFolder 'hold.json') }
@@ -497,7 +497,7 @@ param(
     if (Test-Path -LiteralPath $versionsBackups) {
       $own = @(Get-ChildItem -LiteralPath $versionsBackups -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$target-to-*" -and (Test-Path -LiteralPath (Join-Path $_.FullName 'config.json')) } | Sort-Object Name -Descending)[0]
     }
-    $hold = Read-Hold
+    $holdNow = Read-Hold
     $backup = $null
     if ($own) {
       $when = $own.Name.Substring($own.Name.Length - 14)
@@ -524,10 +524,10 @@ param(
       Warn $refusal
       return
     }
-    if ($hold) {
-      $hold.settingsAside = $backup.newer
-      $hold.settingsPutHash = if (Test-Path -LiteralPath $config -PathType Leaf) { Get-FileSha $config } else { 'none' }
-      Save-Hold $hold
+    if ($holdNow) {
+      $holdNow.settingsAside = $backup.newer
+      $holdNow.settingsPutHash = if (Test-Path -LiteralPath $config -PathType Leaf) { Get-FileSha $config } else { 'none' }
+      Save-Hold $holdNow
     }
     Ok "$target runs with $(if ($backup.kind -eq 'aside') { 'the default settings' } else { 'the settings you had with it' }); yours are kept in $($backup.newer)"
   }
@@ -562,10 +562,10 @@ param(
     # update-state.json "previous" is what --rollback returns to. Read and written back whole, so other keys stay.
     try {
       $file = Join-Path $toolFolder 'update-state.json'
-      $state = Read-JsonFile $file
-      if (-not $state) { $state = [pscustomobject]@{} }
-      $state | Add-Member -NotePropertyName previous -NotePropertyValue $previousVersion -Force
-      Write-JsonAtomic $file $state
+      $stateObj = Read-JsonFile $file
+      if (-not $stateObj) { $stateObj = [pscustomobject]@{} }
+      $stateObj | Add-Member -NotePropertyName previous -NotePropertyValue $previousVersion -Force
+      Write-JsonAtomic $file $stateObj
     } catch { Warn "Could not record the earlier version in update-state.json: $_" }
   }
 
@@ -596,7 +596,7 @@ param(
       Write-Host '     1) The install for just me'
       Write-Host '     2) The install for everyone on this PC (needs admin)'
       $choice = Read-Host '   Choose 1 or 2'
-      if ($choice -match '^\s*1') { $scopeName = 'CurrentUser' } elseif ($choice -match '^\s*2') { $scopeName = 'AllUsers' } else { Write-Host '   Nothing changed.'; $global:WdsExit = 1; return }
+      if ($choice -match '^\s*1') { $scopeName = 'CurrentUser' } elseif ($choice -match '^\s*2') { $scopeName = 'AllUsers' } else { Write-Host '   Nothing changed.'; $script:WdsExit = 1; return }
     } elseif ($hasMachine) { $scopeName = 'AllUsers' }
     else { $scopeName = 'CurrentUser' }
   }
@@ -629,7 +629,7 @@ param(
   $shortcutFolder = [Environment]::GetFolderPath($(if ($machine) { 'CommonPrograms' } else { 'Programs' }))
   $shortcutFile = Join-Path $shortcutFolder 'Windows Development Sandbox.lnk'
   if ($machine -and -not $List -and -not (Test-Admin)) {
-    if ($isRescue) { $global:WdsExit = 2 }
+    if ($isRescue) { $script:WdsExit = 2 }
     Problem 'Installing for everyone needs admin rights.'
     Write-Host '   Run this in an admin PowerShell (right-click Start > Terminal (Admin)), or install for just you with -Scope CurrentUser.'
     return
@@ -707,7 +707,7 @@ param(
     if ($releases.Count -eq 0) { Write-Host '   GitHub could not be reached: only the installed versions are listed.' -ForegroundColor Yellow }
     if ($List -or $Pick -or (-not $Version -and -not $Rollback -and $interactive)) {
       Write-Host "sandbox-rescue ($(if ($machine) { 'everyone' } else { 'just you' }), $toolFolder)"
-      Write-Host "Running $(if ($rescueCurrent) { $rescueCurrent } else { 'nothing' }). Held: $(if ($heldNow) { 'at ' + $heldNow.version } else { 'no' })."
+      Write-Host "Running $(if ($rescueCurrent) { $rescueCurrent } else { 'nothing' }). $(if ($heldNow) { 'Held at ' + $heldNow.version + ': automatic updates are off until you update.' } else { 'Not held.' })"
       Write-Host ''
       Write-VersionRows $rows 30
     }
@@ -723,10 +723,10 @@ param(
       if (-not $answer) { $answer = '1' }
       if ($answer -match '^\d{1,3}$' -and [int]$answer -ge 1 -and [int]$answer -le $rows.Count) { $Version = $rows[[int]$answer - 1].Version }
       elseif ($answer -match '^\d+\.\d+\.\d+$') { $Version = $answer }
-      else { Write-Host '   Nothing chosen.'; $global:WdsExit = 1; return }
+      else { Write-Host '   Nothing chosen.'; $script:WdsExit = 1; return }
     } elseif (-not $Version) {
       Write-Host '   Say which version with -Version x.y.z, or -List.'
-      $global:WdsExit = 1
+      $script:WdsExit = 1
       return
     }
   }
@@ -1179,12 +1179,12 @@ param(
         $item = Get-Item -LiteralPath $path -Force
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "refusing a link: $path" }
         $acl = Get-Acl -LiteralPath $path
-        $before = $acl.GetSecurityDescriptorSddlForm('Access')
+        $sddlBefore = $acl.GetSecurityDescriptorSddlForm('Access')
         $acl.SetAccessRuleProtection($true, $false)
         foreach ($existing in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($existing) }
         foreach ($rule in $rules) { $acl.AddAccessRule($rule) }
         # Set-Acl re-walks everything below (every user's storage: minutes), so only a folder that differs is written.
-        if ($acl.GetSecurityDescriptorSddlForm('Access') -eq $before) { return }
+        if ($acl.GetSecurityDescriptorSddlForm('Access') -eq $sddlBefore) { return }
         Set-Acl -LiteralPath $path -AclObject $acl
       }
       $both = 'ContainerInherit, ObjectInherit'
@@ -1432,4 +1432,4 @@ param(
 }
 # A rescue run as a file ends with its exit code (0 done, 1 failed, 2 needs admin). Run as a script block (the
 # one-liner) it never closes your window.
-if ($global:WdsRescue -and $PSCommandPath -and $global:WdsExit) { exit $global:WdsExit }
+if ($script:WdsRescue -and $PSCommandPath -and $script:WdsExit) { exit $script:WdsExit }

@@ -171,3 +171,66 @@ export async function setupVcRuntime(env: ToolEnv, summary = true): Promise<bool
   }
   return ran;
 }
+
+/** The folder name with the highest dotted version (`10.0.22621.0` over `10.0.19041.0`); null for an empty list. */
+export function newestVersionDir(names: readonly string[]): string | null {
+  const key = (n: string): number[] => n.split('.').map((p) => Number.parseInt(p, 10) || 0);
+  let best: string | null = null;
+  for (const name of names) {
+    if (!/^\d+(\.\d+)*$/.test(name)) continue;
+    if (best === null) best = name;
+    else {
+      const a = key(name);
+      const b = key(best);
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const d = (a[i] ?? 0) - (b[i] ?? 0);
+        if (d !== 0) {
+          if (d > 0) best = name;
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function newestSubdir(dir: string): string | null {
+  try {
+    return newestVersionDir(fs.readdirSync(dir));
+  } catch {
+    return null; // folder missing
+  }
+}
+
+/**
+ * Debug programs (`/MDd`) import ucrtbased.dll and VCRUNTIME140D.dll, which Visual Studio's installer put on the
+ * system. A Visual Studio put back from the data disk does not, so both folders go on PATH (nothing is copied).
+ * `visualStudioDir` is the install folder (`...\Community`); the Windows SDK is beside it in the data disk copy, or at
+ * its normal place for a fresh install.
+ */
+export function addDebugRuntime(env: ToolEnv, visualStudioDir: string): void {
+  const found: string[] = [];
+  const redist = path.join(visualStudioDir, 'VC', 'Redist', 'MSVC');
+  const ver = newestSubdir(redist);
+  const crt = ver && path.join(redist, ver, 'debug_nonredist', 'x64', 'Microsoft.VC143.DebugCRT');
+  if (crt && exists(path.join(crt, 'vcruntime140d.dll'))) found.push(crt);
+  const kits = [
+    path.join(path.dirname(visualStudioDir), 'WindowsKits10'),
+    path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Windows Kits', '10'),
+  ];
+  for (const kit of kits) {
+    const sdk = newestSubdir(path.join(kit, 'bin'));
+    const ucrt = sdk && path.join(kit, 'bin', sdk, 'x64', 'ucrt');
+    if (ucrt && exists(path.join(ucrt, 'ucrtbased.dll'))) {
+      found.push(ucrt);
+      break;
+    }
+  }
+  if (found.length === 0) return;
+  env.append.push(...found);
+  env.summary.push(
+    'MSVC debug runtime: on PATH (' +
+      (found.length === 2 ? 'ucrtbased.dll, VCRUNTIME140D.dll' : path.basename(found[0]!)) +
+      ')',
+  );
+}

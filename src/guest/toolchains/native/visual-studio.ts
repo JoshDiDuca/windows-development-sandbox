@@ -18,6 +18,7 @@ import { duringSession } from '../../runtime/project-context.js';
 import { backgroundRunning } from '../../runtime/status.js';
 import { errMsg } from '../../../core/util/errors.js';
 import { SIGNERS, signedInstaller } from '../installers.js';
+import { addDebugRuntime } from './vcruntime.js';
 import { assertLocalRoom, freeBytes } from '../persisted.js';
 import { tool, type ToolEnv } from '../tool-env.js';
 import { linkShimStep } from './link-shim.js';
@@ -274,6 +275,7 @@ export async function ensureVisualStudio(
     if (marker !== null) removeTelemetry(path.join(PERSIST_DIR, productFolder(marker.product)));
     await linkShimStep(env, vs.path);
     env.append.push(INSTALLER_DIR);
+    addDebugRuntime(env, vs.path);
     env.summary.push(
       'visual studio: ' + name + ' ' + vs.version + ' at ' + vs.path + ' (' + how + '; for ' + req.for.join(', ') + ')',
     );

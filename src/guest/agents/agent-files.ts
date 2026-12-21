@@ -131,7 +131,7 @@ export function posixPath(windowsPath: string): string {
  * Null for agents that need the .cmd's own setup (opencode sets its data path).
  */
 export function exeShimText(shim: AgentShim, cmdFile: string): string | null {
-  // opencode sets its data path in the .cmd; an npm agent's target is itself a .cmd (CreateProcess would run cmd again).
+  // opencode sets its data path in the .cmd; an npm agent's target is a .cmd (CreateProcess would run cmd again).
   if (shim.command === 'opencode' || /\.(cmd|bat)$/i.test(shim.target)) return null;
   return [shim.target, cmdFile, SELF_UPDATE[shim.command] ?? '', (shim.arguments ?? []).join(' '), ''].join('\r\n');
 }

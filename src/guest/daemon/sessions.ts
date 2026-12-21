@@ -45,6 +45,7 @@ import type { SessionRoot } from '../audit/parse.js';
 import { provisioner } from './project-provisioner.js';
 import { runningExecs } from './exec.js';
 import { IdleShutdown } from './idle-shutdown.js';
+import { agentOutsideDaemon } from '../hygiene/service.js';
 import { insidePrimary, insideWorkspace, respond, safely, saveStatus } from './state.js';
 import { flushAccounts } from './accounts.js';
 import { buildDiskSessionEnded, buildDiskSessionStarted } from './build-disk.js';
@@ -271,7 +272,14 @@ export class SessionManager {
   private readonly live = new Map<string, { status: SessionStatus; child: ChildProcess }>();
   /** Sessions and projects being set up right now (a headless sandbox must not shut down under them). */
   private starting = 0;
-  private readonly idle = new IdleShutdown(() => this.live.size > 0 || this.starting > 0 || runningExecs() > 0);
+  private readonly idle = new IdleShutdown(
+    async () =>
+      this.live.size > 0 ||
+      this.starting > 0 ||
+      runningExecs() > 0 ||
+      // An agent in a Windows Terminal tab (not started by this daemon) keeps a headless sandbox up.
+      (await agentOutsideDaemon(new Set(this.live.keys()))),
+  );
   /** Each session's ptyhost (process id and when it ran), for linking the programs it starts to it (audit). */
   private readonly ptyHosts = new Map<string, SessionRoot>();
 

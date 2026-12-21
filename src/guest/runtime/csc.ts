@@ -28,6 +28,7 @@ const SOURCES = {
   bindmount: ['BindMount.cs'],
   builddisk: ['BuildDisk.cs'],
   jobrun: ['JobRun.cs'],
+  hygiene: ['Hygiene.cs', 'HygieneOs.cs', 'HygieneRules.cs', 'HygieneDisk.cs'],
   clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs', 'ClipboardEvents.cs'],
 } as const satisfies Record<string, readonly string[]>;
 

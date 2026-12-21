@@ -183,6 +183,27 @@ PowerShell processes an agent left behind, and anything started detached (`start
 4. `sandbox exec` commands: in the agents' job, not a session job; they end on exec's own timeout.
 5. Starting `claude.exe` by its full path skips the wrapper (only the names `claude`, `codex` ... use it).
 
+### Hung or forgotten programs, and the disk
+
+`hygiene.exe` (started by the daemon, log `C:\AgentData\logs\hygiene.log`) looks every 60 seconds at the programs in the
+jobs of **agent** sessions only (never your own shell tabs, never programs outside a session). One process snapshot and
+two counters per program: it costs next to nothing.
+
+- **Ended (rule 1):** a program whose parent is gone, whose whole tree has done almost nothing (under 0.3 s of CPU and
+  256 KB of I/O per minute) for `sandbox.strayProcessMinutes` (60) and that is that old. One line per end, with the
+  reason: `ended stray python.exe (pid 1234, session x, idle 64 min, parent gone): <command>`.
+- **Never ended:** the agent itself, anything with a listening TCP port or a visible window, shared servers (postgres,
+  mysql, mariadb, redis, mongod, sccache, DynamoDB Local), console hosts (`conhost.exe`), anything whose tree has a
+  working or listening program in it, and anything not measured for a full minute yet. When the sandbox cannot list
+  sockets or windows, nothing is ended.
+- **Only told (rule 2):** a program idle for `sandbox.idleProcessNoticeMinutes` (120) whose parent is alive is listed in
+  `C:\ProgramData\AgentSandboxDaemon\hygiene\status.json`; it is never ended (an idle `cargo watch` looks the same).
+- **Disk:** below `sandbox.diskWarnGb` (8) free on C: the status names the fastest-growing folders and one line goes to
+  the terminals. Below `sandbox.diskCleanGb` (4) only a short list is cleaned, each item logged: `%TEMP%` and
+  `C:\Windows\Temp` entries untouched for 12 h (not `claude`, `agent-sandbox`, working copies with a `.git`), crash
+  dumps and error reports older than 1 h, and download caches (pip, NuGet, Yarn, npm, INetCache) untouched for 1 h.
+  Links are never followed; project, mapped, build (`C:\nvm`), `.cargo` and `.nuget\packages` folders are never touched.
+
 ## The sandbox was gone in the morning
 
 The next launch says why, from Windows' own logs. A crash report (what Windows logged, blue screens, the last memory

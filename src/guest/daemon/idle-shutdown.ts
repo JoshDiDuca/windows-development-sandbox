@@ -24,7 +24,7 @@ const DISK_LIMIT_MS = 10000;
 
 export class IdleShutdown {
   /** `busy`: a session runs or is starting. */
-  constructor(private readonly busy: () => boolean) {}
+  constructor(private readonly busy: () => boolean | Promise<boolean>) {}
 
   /** After a session ended or failed: shuts a headless sandbox down if it stays idle for a moment. */
   check(): void {
@@ -62,7 +62,7 @@ export class IdleShutdown {
 
   /** Nothing runs, nothing is requested, and the boot's background installs (Visual Studio, Unity, Unreal) are done. */
   private async idle(): Promise<boolean> {
-    if (this.busy()) return false;
+    if (await this.busy()) return false;
     const status = await run.readSandboxStatusAsync();
     if ((status?.background ?? []).some((w) => w.state === 'running')) return false;
     return (await run.scanRequestsAsync()).valid.length === 0;

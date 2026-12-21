@@ -1,0 +1,294 @@
+// Live: the hygiene watch (sandbox\csharp\Hygiene*.cs), only its critical rules: which programs it may end (a hung
+// tree, never a busy build, a server, a window or a console host), the disk thresholds, and that cleaning never
+// touches source or what a link points at. Every process here is a throwaway this test starts.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { HygieneStatusSchema } from '../shared/hygiene/status.js';
+import { SYSTEM } from '../shared/system.js';
+import { CSC, WAIT } from './support/live.js';
+import type { Suite } from './support/suite.js';
+
+const SOURCES = ['Hygiene.cs', 'HygieneOs.cs', 'HygieneRules.cs', 'HygieneDisk.cs'];
+
+const compile = (sources: string[], exe: string): string => {
+  const result = spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, ...sources], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  return result.status === 0
+    ? ''
+    : ((result.stdout ?? '') + (result.stderr ?? '')).trim().slice(0, 1500) || 'csc failed';
+};
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const stop = (pid: number): void => {
+  try {
+    process.kill(pid);
+  } catch {
+    /* gone already */
+  }
+};
+
+interface Row {
+  pid: number;
+  parent?: number;
+  name: string;
+  ageMinutes: number;
+  idleMinutes?: number;
+  idleNow?: boolean;
+  known?: boolean;
+  orphan?: boolean;
+  listener?: boolean;
+  window?: boolean;
+  root?: boolean;
+  command?: string;
+}
+
+export const hygieneSuite: Suite = {
+  name: 'hygiene',
+  title: 'live: the reaper ends only hung orphans, the disk levels, the cleaner leaves source and links alone',
+  live: true,
+  timeoutMs: 180000,
+  run: async (t) => {
+    const hygiene = t.at('hygiene.exe');
+    const root = path.join(t.packageRoot, 'sandbox', 'csharp');
+    const errors = compile(
+      SOURCES.map((f) => path.join(root, f)),
+      hygiene,
+    );
+    t.check(!errors, 'hygiene compiles', errors);
+    if (errors) return;
+    const ask = (...args: string[]): string =>
+      spawnSync(hygiene, args, { encoding: 'utf8', windowsHide: true }).stdout.trim();
+
+    t.section('the kill decision');
+    {
+      // Agent 1 owns everything. All of these have been idle for 130 minutes unless the row says otherwise.
+      const idle = { idleMinutes: 130, ageMinutes: 300 };
+      const rows: Row[] = [
+        { pid: 1, name: 'claude.exe', ageMinutes: 500, root: true },
+        { pid: 2, parent: 1, name: 'bash.exe', ageMinutes: 400, idleMinutes: 300 },
+        // a hung tree: its parent is gone, nothing below it works -> ended (rule 1)
+        { pid: 10, parent: 99, name: 'python.exe', orphan: true, ...idle },
+        // a busy build: the orphan cmd waits for cargo, which waits for a working rustc -> left alone
+        { pid: 20, parent: 98, name: 'cmd.exe', orphan: true, ...idle },
+        { pid: 21, parent: 20, name: 'cargo.exe', ...idle, ageMinutes: 299 },
+        { pid: 22, parent: 21, name: 'rustc.exe', idleNow: false, idleMinutes: 0, ageMinutes: 298 },
+        // servers: a listener, the wrapper above a listener, shared servers, a window, a console host
+        { pid: 30, parent: 97, name: 'node.exe', orphan: true, listener: true, ...idle },
+        { pid: 40, parent: 96, name: 'cmd.exe', orphan: true, ...idle },
+        { pid: 41, parent: 40, name: 'node.exe', listener: true, ...idle, ageMinutes: 299 },
+        { pid: 50, parent: 95, name: 'postgres.exe', orphan: true, ...idle },
+        { pid: 51, parent: 95, name: 'java.exe', orphan: true, command: 'java -jar DynamoDBLocal.jar', ...idle },
+        { pid: 52, parent: 95, name: 'conhost.exe', orphan: true, ...idle },
+        { pid: 71, parent: 94, name: 'gimp.exe', orphan: true, window: true, ...idle },
+        // too young, or not measured yet
+        { pid: 53, parent: 95, name: 'python.exe', orphan: true, idleMinutes: 30, ageMinutes: 30 },
+        { pid: 70, parent: 94, name: 'python.exe', orphan: true, known: false, ageMinutes: 300 },
+        // its parent is alive (the agent's bash): idle for 130 min is only reported, 50 min is not
+        { pid: 60, parent: 2, name: 'python.exe', idleMinutes: 130, ageMinutes: 200 },
+        { pid: 61, parent: 2, name: 'python.exe', idleMinutes: 50, ageMinutes: 200 },
+      ];
+      const fixture = t.writeJson(t.at('decide.json'), { strayMinutes: 60, noticeMinutes: 120, processes: rows });
+      const lines = ask('--decide', fixture).split(/\r?\n/);
+      t.equal(
+        lines.map((l) => l.split(' ').slice(0, 2).join(' ')),
+        ['kill 10', 'tell 60'],
+        'only the hung orphan is ended; busy trees, servers, windows, console hosts and young or unmeasured programs are not',
+      );
+      const off = t.writeJson(t.at('decide-off.json'), { strayMinutes: null, noticeMinutes: null, processes: rows });
+      t.equal(ask('--decide', off), '', 'with both rules off nothing is ended or reported');
+    }
+
+    t.section('the disk levels');
+    t.equal(
+      [
+        ask('--disk-level', '9', '8', '4'),
+        ask('--disk-level', '8', '8', '4'),
+        ask('--disk-level', '7.9', '8', '4'),
+        ask('--disk-level', '4', '8', '4'),
+        ask('--disk-level', '3.9', '8', '4'),
+        ask('--disk-level', '3.9', 'off', '4'),
+        ask('--disk-level', '3.9', '8', 'off'),
+        ask('--disk-level', '0.1', 'off', 'off'),
+      ],
+      ['ok', 'ok', 'warn', 'warn', 'low', 'low', 'warn', 'ok'],
+      'free space maps to ok / warn / low at the thresholds, and an "off" threshold never fires',
+    );
+
+    t.section('cleaning never touches source');
+    {
+      t.equal(
+        [
+          ask('--protected', 'C:\\Projects\\AgentProjects\\game\\src'),
+          ask('--protected', 'C:\\AgentData\\tools'),
+          ask('--protected', 'C:\\nvm\\cargo-target\\x'),
+          ask('--protected', 'C:\\Workspace\\app'),
+          ask('--protected', 'C:\\ProjectsX\\a'),
+        ],
+        ['protected', 'protected', 'protected', 'protected', 'allowed'],
+        'project, data, build and workspace folders are protected; a lookalike name is not',
+      );
+      const temp = t.at('clean-root');
+      const source = t.at('clean-source');
+      fs.mkdirSync(temp);
+      fs.mkdirSync(source);
+      fs.writeFileSync(path.join(temp, 'hygiene-test-root.txt'), 'test');
+      fs.writeFileSync(path.join(source, 'main.rs'), 'fn main() {}');
+      const old = new Date(Date.now() - 13 * 3600 * 1000);
+      const age = (dir: string): void => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) age(full);
+          else fs.utimesSync(full, old, old);
+        }
+        fs.utimesSync(dir, old, old);
+      };
+      const make = (name: string, files: Record<string, string>): string => {
+        const dir = path.join(temp, name);
+        for (const [file, text] of Object.entries(files)) {
+          fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+          fs.writeFileSync(path.join(dir, file), text);
+        }
+        return dir;
+      };
+      make('old-dir', { 'a.tmp': 'x', 'deep\\b.tmp': 'y' });
+      make('fresh-dir', { 'a.tmp': 'x' });
+      make('claude', { 'scratch.txt': 'x' });
+      make('old-repo', { '.git\\HEAD': 'ref', 'main.c': 'int main(){}' });
+      const link = spawnSync(SYSTEM.cmd(), ['/c', 'mklink', '/J', path.join(temp, 'old-dir', 'to-source'), source], {
+        windowsHide: true,
+      });
+      const link2 = spawnSync(SYSTEM.cmd(), ['/c', 'mklink', '/J', path.join(temp, 'old-link'), source], {
+        windowsHide: true,
+      });
+      for (const name of ['old-dir', 'claude', 'old-repo']) age(path.join(temp, name));
+      fs.utimesSync(source, old, old);
+      fs.utimesSync(path.join(source, 'main.rs'), old, old);
+      const out = ask('--clean-test', temp);
+      t.includes(out, 'CLEANED old-dir', 'an entry untouched for 13 hours is cleaned');
+      t.check(!fs.existsSync(path.join(temp, 'old-dir')), 'and is gone');
+      t.check(fs.existsSync(path.join(temp, 'fresh-dir')), 'a fresh entry stays');
+      t.check(fs.existsSync(path.join(temp, 'claude')), "Claude's own folder stays however old");
+      t.check(fs.existsSync(path.join(temp, 'old-repo', 'main.c')), 'an old working copy (a .git folder) stays');
+      t.check(
+        fs.readFileSync(path.join(source, 'main.rs'), 'utf8') === 'fn main() {}',
+        'a link inside a cleaned folder removes the link, never what it points at' +
+          (link.status === 0 ? '' : ' (junctions could not be made here)'),
+      );
+      if (link2.status === 0) t.check(fs.existsSync(path.join(temp, 'old-link')), 'a link at the top is left alone');
+    }
+
+    t.section('a session: only the hung orphan ends');
+    {
+      const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+      const jobsDir = t.at('jobs');
+      fs.mkdirSync(jobsDir);
+      const jobName = 'Local\\AgentSandboxAgentsJobTest' + process.pid + '-h' + Date.now();
+      const env = {
+        ...process.env,
+        PTYHOST_JOB_NAME: jobName,
+        PTYHOST_JOBS_DIR: jobsDir,
+        PTYHOST_SESSION_ID: 'hyg-1',
+        PTYHOST_SESSION_KIND: 'agent',
+      };
+      for (const name of ['h2-idle', 'h2-outside'])
+        fs.copyFileSync(path.join(system32, 'PING.EXE'), t.at(name + '.exe'));
+      const pidsFile = t.at('pids.json');
+      const helper = t.at('helper.js');
+      // The helper starts four detached programs and exits at once, so every one of them is an orphan.
+      fs.writeFileSync(
+        helper,
+        'const cp = require("child_process"); const o = { detached: true, stdio: "ignore", windowsHide: true };\n' +
+          'const idle = cp.spawn(' +
+          JSON.stringify(t.at('h2-idle.exe')) +
+          ', ["-n", "600", "127.0.0.1"], o);\n' +
+          'const server = cp.spawn(process.execPath, ["-e", "require(\'net\').createServer().listen(0); setInterval(() => {}, 1000)"], o);\n' +
+          'const busy = cp.spawn(process.execPath, ["-e", "for (;;) {}"], o);\n' +
+          'for (const c of [idle, server, busy]) c.unref();\n' +
+          'require("fs").writeFileSync(' +
+          JSON.stringify(pidsFile) +
+          ', JSON.stringify({ helper: process.pid, idle: idle.pid, server: server.pid, busy: busy.pid }));\n',
+      );
+      const rootJs = t.at('root.js');
+      fs.writeFileSync(
+        rootJs,
+        'require("child_process").spawn(process.execPath, [' +
+          JSON.stringify(helper) +
+          '], { stdio: "ignore", windowsHide: true });\n' +
+          'setInterval(() => {}, 1000);\n',
+      );
+      const jobrun = t.at('jobrun.exe');
+      const jobrunErrors = compile([path.join(root, 'JobRun.cs')], jobrun);
+      t.check(!jobrunErrors, 'jobrun compiles', jobrunErrors);
+      if (jobrunErrors) return;
+      const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + rootJs + '"'], {
+        env,
+        stdio: 'ignore',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+      const outside = spawn(t.at('h2-outside.exe'), ['-n', '600', '127.0.0.1'], { stdio: 'ignore', windowsHide: true });
+      let pids: { helper: number; idle: number; server: number; busy: number } | null = null;
+      try {
+        pids = await t.waitFor(() => {
+          try {
+            return JSON.parse(fs.readFileSync(pidsFile, 'utf8'));
+          } catch {
+            return null;
+          }
+        }, WAIT.screen);
+        const marker = await t.waitFor(() => fs.readdirSync(jobsDir).find((n) => n.endsWith('.json')), WAIT.screen);
+        const parentGone = pids ? await t.waitFor(() => !alive(pids!.helper), WAIT.screen) : null;
+        t.check(
+          pids !== null && Boolean(marker) && parentGone !== null,
+          'the session lists its job and leaves four orphans',
+        );
+        if (!pids || !marker) return;
+        t.writeJson(t.at('config.json'), {
+          jobsDir,
+          statusFile: t.at('status.json'),
+          logFile: t.at('hygiene.log'),
+          noticeFile: t.at('notice.txt'),
+          strayMinutes: 0,
+          noticeMinutes: null,
+          diskWarnGb: null,
+          diskCleanGb: null,
+          scanSeconds: 2,
+          testNoWindowCheck: true,
+        });
+        const watch = spawn(hygiene, ['--config', t.at('config.json'), '--scans', '8', '--interval-seconds', '2'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        const ended = await t.waitFor(() => !alive(pids!.idle), 30000, 250);
+        t.check(ended !== null, 'the idle orphan is ended');
+        await t.waitFor(() => watch.exitCode !== null, 60000, 250);
+        if (watch.exitCode === null) watch.kill();
+        t.check(alive(pids.server), 'a listening orphan survives');
+        t.check(alive(pids.busy), 'a working orphan survives');
+        t.check(alive(outside.pid as number), 'a program outside every session survives');
+        t.check(alive(wrapper.pid as number), "the agent itself (the session's root) survives");
+        const log = fs.existsSync(t.at('hygiene.log')) ? fs.readFileSync(t.at('hygiene.log'), 'utf8') : '';
+        t.includes(log, 'ended stray', 'the end is logged with its reason');
+        t.includes(log, 'parent gone', 'and says why');
+        const status = HygieneStatusSchema.safeParse(JSON.parse(fs.readFileSync(t.at('status.json'), 'utf8')));
+        t.check(status.success && status.data.sessions[0]?.kind === 'agent', 'the status file is valid');
+      } finally {
+        // Ending JobRun closes the session job: the kernel ends everything the session started.
+        spawnSync(path.join(system32, 'taskkill.exe'), ['/F', '/PID', String(wrapper.pid)], { stdio: 'ignore' });
+        if (pids) for (const pid of [pids.idle, pids.server, pids.busy]) stop(pid);
+        stop(outside.pid as number);
+      }
+    }
+  },
+};

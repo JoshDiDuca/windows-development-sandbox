@@ -11,6 +11,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { encodeFrame, FrameType, HelloFlag, resizeFrame } from '../shared/pty/index.js';
 import { SYSTEM } from '../shared/system.js';
+import { exeShimText, shimText } from '../guest/agents/agent-files.js';
 import { GateEventSchema, type GateEvent } from '../guest/governor/core.js';
 import { CSC, openViewer, tail, WAIT, type Viewer } from './support/live.js';
 import type { Suite } from './support/suite.js';
@@ -95,6 +96,9 @@ export const liveTerminalSuite: Suite = {
   live: true,
   timeoutMs: 300000,
   run: async (t) => {
+    // Session markers of every ptyhost these tests start go to a folder of the test's own.
+    const savedJobsDir = process.env.PTYHOST_JOBS_DIR;
+    process.env.PTYHOST_JOBS_DIR = t.at('jobs');
     const ptyhost = t.at('ptyhost.exe');
     const agent = t.at('mouse-agent.exe');
     fs.writeFileSync(t.at('mouse-agent.cs'), AGENT_CS);
@@ -153,7 +157,8 @@ export const liveTerminalSuite: Suite = {
       const ping = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE');
       const holder = '"' + SYSTEM.cmd() + '" /c "' + ping + '" -n 120 127.0.0.1 >nul';
       const host = spawn(ptyhost, [String(await freePort()), 'tok', '80', '24', t.at('tree.log'), holder], {
-        env: { ...process.env, PTYHOST_BIND: 'loopback', PTYHOST_TREE_FILE: record },
+        // The job would end the program itself when ptyhost dies: this checks the process-tree fallback.
+        env: { ...process.env, PTYHOST_BIND: 'loopback', PTYHOST_TREE_FILE: record, PTYHOST_END_PROCESSES: '0' },
         stdio: 'ignore',
         windowsHide: true,
       });
@@ -223,6 +228,377 @@ export const liveTerminalSuite: Suite = {
         if (host.exitCode === null) host.kill();
       } catch {
         /* it ended between the check and the kill: nothing left to stop */
+      }
+    }
+
+    t.section("a session's job: what it started ends when the session does, whatever hid it from the process tree");
+    {
+      // Jobs and markers of the test's own (PTYHOST_JOB_NAME, PTYHOST_JOBS_DIR), never the agents' real ones.
+      const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+      const jobsDir = t.at('session-jobs');
+      const jobName = 'Local\\AgentSandboxAgentsJobTest' + process.pid + '-s' + Date.now();
+      const sessionEnv = (id: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+        ...process.env,
+        PTYHOST_BIND: 'loopback',
+        PTYHOST_JOB_NAME: jobName,
+        PTYHOST_JOBS_DIR: jobsDir,
+        PTYHOST_SESSION_ID: id,
+        PTYHOST_SESSION_KIND: 'agent',
+        ...extra,
+      });
+      const alive = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const pidsOf = (image: string): number[] =>
+        spawnSync(SYSTEM.tasklist(), ['/FI', 'IMAGENAME eq ' + image, '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
+          .stdout.split(/\r?\n/)
+          .flatMap((line) => {
+            const m = /^"[^"]+","(\d+)"/.exec(line.trim());
+            return m ? [Number(m[1])] : [];
+          });
+      // `start /b` hands the PING to a console of its own and the cmd that started it ends at once: ptyhost's process
+      // tree (it looks every 3 seconds) never sees the PING, only the job holds it.
+      const hideAndSeek = (name: string): { probe: string; spawner: string } => {
+        const probe = t.at(name + '.exe');
+        fs.copyFileSync(path.join(system32, 'PING.EXE'), probe);
+        fs.writeFileSync(t.at(name + '.cmd'), '@start "" /b "' + probe + '" -n 600 127.0.0.1 >nul\r\n');
+        const spawner = t.at(name + '.js');
+        fs.writeFileSync(
+          spawner,
+          'const cp = require("child_process");\n' +
+            'cp.spawn(process.env.ComSpec, ["/c", ' +
+            JSON.stringify(t.at(name + '.cmd')) +
+            '], { stdio: "ignore", windowsHide: true }).unref();\n' +
+            'setTimeout(() => {}, ' +
+            (name.startsWith('jr') ? 600000 : 2500) +
+            ');\n',
+        );
+        return { probe, spawner };
+      };
+      const stop = (pid: number): void => {
+        try {
+          process.kill(pid);
+        } catch {
+          /* gone already */
+        }
+      };
+      /** JobRun names its job after itself (t<pid>-<start>): find the marker its process wrote. */
+      const markerOwnedBy = (pid: number): { root: { pid: number } } | null => {
+        try {
+          for (const file of fs.readdirSync(jobsDir).filter((n) => n.endsWith('.json'))) {
+            const m = JSON.parse(fs.readFileSync(path.join(jobsDir, file), 'utf8')) as {
+              owner: { pid: number };
+              root: { pid: number };
+            };
+            if (m.owner.pid === pid) return m;
+          }
+        } catch {
+          /* not written yet */
+        }
+        return null;
+      };
+      /** The marker of a session: named after its run (<session id>-<run number>), so look the session id up. */
+      const marker = (id: string): { job: string; kind: string; root: { pid: number } } | null => {
+        try {
+          for (const file of fs.readdirSync(jobsDir).filter((n) => n.endsWith('.json'))) {
+            const m = JSON.parse(fs.readFileSync(path.join(jobsDir, file), 'utf8')) as {
+              job: string;
+              kind: string;
+              session: string;
+              root: { pid: number };
+            };
+            if (m.session === id) return m;
+          }
+        } catch {
+          /* not written yet */
+        }
+        return null;
+      };
+
+      for (const off of [false, true]) {
+        const id = off ? 'job-off' : 'job-on';
+        const name = off ? 'probe-off' : 'probe-on';
+        const { spawner } = hideAndSeek(name);
+        const command = '"' + process.execPath + '" "' + spawner + '"';
+        const host = spawn(ptyhost, [String(await freePort()), 'tok', '80', '24', t.at(id + '.log'), command], {
+          env: sessionEnv(id, off ? { PTYHOST_END_PROCESSES: '0' } : {}),
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        const ping = await t.waitFor(() => pidsOf(name + '.exe')[0] ?? null, WAIT.screen);
+        t.check(ping !== null, 'the program leaves a program running that the process tree cannot see (' + id + ')');
+        if (!off) {
+          const m = await t.waitFor(() => marker(id), WAIT.screen);
+          t.check(
+            m !== null && m.kind === 'agent' && m.job.startsWith(jobName + '-Session-'),
+            'the running session is listed with its job and kind',
+            JSON.stringify(m),
+          );
+        }
+        await t.waitFor(() => host.exitCode !== null, 30000);
+        if (ping !== null) {
+          if (off) {
+            // Control: without the job (PTYHOST_END_PROCESSES=0) the same program survives its session.
+            await new Promise((r) => setTimeout(r, 1500));
+            t.check(alive(ping), 'with endSessionProcesses off, it survives (the job is what ends it)');
+            stop(ping);
+          } else {
+            const gone = await t.waitFor(() => !alive(ping), 10000);
+            t.check(gone !== null, 'when the session ends, its job ends what the program started', 'pid ' + ping);
+            stop(ping);
+            t.check(marker(id) === null, "and the session's marker is deleted");
+            const log = fs.readFileSync(t.at(id + '.log'), 'utf8');
+            t.includes(log, 'session job closed', 'ptyhost logs that it closed the session job');
+          }
+        }
+      }
+
+      // The agent shim's wrapper: JobRun --session, ended by force (a closed terminal tab, Task Manager).
+      const jobrun = t.at('jobrun.exe');
+      const jobrunErrors = compile(path.join(t.packageRoot, 'sandbox', 'csharp', 'JobRun.cs'), jobrun);
+      t.check(!jobrunErrors, 'jobrun compiles', jobrunErrors);
+      if (!jobrunErrors) {
+        const { spawner } = hideAndSeek('jr-probe');
+        const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + spawner + '"'], {
+          env: sessionEnv('jr-1'),
+          stdio: 'ignore',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        });
+        const ping = await t.waitFor(() => pidsOf('jr-probe.exe')[0] ?? null, WAIT.screen);
+        const m = await t.waitFor(() => (wrapper.pid ? markerOwnedBy(wrapper.pid) : null), WAIT.screen);
+        t.check(ping !== null && m !== null, 'JobRun --session runs the program and lists its job', JSON.stringify(m));
+        if (wrapper.pid && ping !== null && m) {
+          spawnSync(path.join(system32, 'taskkill.exe'), ['/F', '/PID', String(wrapper.pid)], { stdio: 'ignore' });
+          const gone = await t.waitFor(() => !alive(ping) && !alive(m.root.pid), 10000);
+          t.check(gone !== null, 'killing JobRun ends the program and everything it started', 'pid ' + ping);
+          stop(ping);
+          stop(m.root.pid);
+        }
+        // Whatever happened above, nothing of this part is left running.
+        if (wrapper.exitCode === null) wrapper.kill();
+        if (ping !== null) stop(ping);
+
+        // JobRun --outside: the server it starts belongs to no job, not even the one it is called from.
+        const result = t.at('outside-result.txt');
+        const outsideLog = t.at('outside.log');
+        fs.writeFileSync(
+          t.at('outside.js'),
+          'const cp = require("child_process");\n' +
+            'const J = ' +
+            JSON.stringify(jobrun) +
+            ';\n' +
+            'const inside = cp.execSync(\'"\' + J + \'" --in-job\', { encoding: "utf8" }).trim();\n' +
+            "const started = cp.execSync('\"' + J + '\" --outside \"' + " +
+            JSON.stringify(outsideLog) +
+            ' + \'" "\' + J + \'" --in-job\', { encoding: "utf8" }).trim();\n' +
+            'require("fs").writeFileSync(' +
+            JSON.stringify(result) +
+            ', inside + " " + started);\n',
+        );
+        const outer = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + t.at('outside.js') + '"'], {
+          env: sessionEnv('jr-2'),
+          stdio: 'ignore',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        });
+        const answered = await t.waitFor(
+          () => (fs.existsSync(result) ? fs.readFileSync(result, 'utf8') : null),
+          WAIT.screen,
+        );
+        const outsideAnswer = await t.waitFor(
+          () =>
+            fs.existsSync(outsideLog) && fs.readFileSync(outsideLog, 'utf8').trim()
+              ? fs.readFileSync(outsideLog, 'utf8').trim()
+              : null,
+          WAIT.screen,
+        );
+        t.check(
+          answered !== null && /^yes \d+$/.test(answered) && outsideAnswer === 'no',
+          'a program started with --outside is in no job, though its caller is in the session job',
+          JSON.stringify({ answered, outsideAnswer }),
+        );
+        await t.waitFor(() => outer.exitCode !== null, 30000);
+        if (outer.exitCode === null) outer.kill();
+
+        // A program with a visible window (an editor the agent opened) is spared with its whole process tree (VS Code's
+        // renderer and extension host hold the unsaved work); the rest ends at once and nothing waits for the window.
+        {
+          const form = t.at('window-probe.exe');
+          const child = t.at('window-child.exe');
+          fs.copyFileSync(path.join(system32, 'PING.EXE'), child);
+          fs.writeFileSync(
+            t.at('window-probe.cs'),
+            'using System.Diagnostics;\nusing System.Windows.Forms;\nstatic class P { static void Main() {\n' +
+              '  Process.Start(new ProcessStartInfo(' +
+              JSON.stringify(child) +
+              ', "-n 600 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false });\n' +
+              '  Form f = new Form(); f.Text = "window-probe"; Application.Run(f); } }\n',
+          );
+          const built = spawnSync(
+            CSC,
+            ['/nologo', '/target:winexe', '/r:System.Windows.Forms.dll', '/out:' + form, t.at('window-probe.cs')],
+            { encoding: 'utf8', windowsHide: true },
+          );
+          t.check(built.status === 0, 'the window stand-in compiles', (built.stdout ?? '') + (built.stderr ?? ''));
+          hideAndSeek('jr-win');
+          fs.writeFileSync(
+            t.at('jr-win-run.js'),
+            'const cp = require("child_process");\n' +
+              'cp.spawn(' +
+              JSON.stringify(form) +
+              ', [], { stdio: "ignore", detached: true }).unref();\n' +
+              'cp.spawn(process.env.ComSpec, ["/c", ' +
+              JSON.stringify(t.at('jr-win.cmd')) +
+              '], { stdio: "ignore", windowsHide: true }).unref();\n' +
+              'setTimeout(() => {}, 3000);\n',
+          );
+          if (built.status === 0) {
+            let notice = '';
+            const started = Date.now();
+            const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + t.at('jr-win-run.js') + '"'], {
+              env: sessionEnv('jr-3'),
+              stdio: ['ignore', 'ignore', 'pipe'],
+              windowsHide: false,
+              windowsVerbatimArguments: true,
+            });
+            wrapper.stderr?.on('data', (d: Buffer) => (notice += d.toString()));
+            const ping = await t.waitFor(() => pidsOf('jr-win.exe')[0] ?? null, WAIT.screen);
+            const returned = await t.waitFor(() => wrapper.exitCode !== null, 30000);
+            if (!notice.includes('has a window open')) {
+              // No desktop to show a window on (a build machine): nothing is spared there.
+              t.check(returned !== null, 'no visible window here (no desktop): the window spare is not exercised');
+            } else {
+              const window = pidsOf('window-probe.exe')[0];
+              const kept = pidsOf('window-child.exe')[0];
+              t.check(
+                returned !== null && Date.now() - started < 20000,
+                'the prompt comes back at once, whatever window is open (jobrun never waits for it)',
+              );
+              t.check(
+                window !== undefined && kept !== undefined && alive(window) && alive(kept),
+                'the window program and its child (its whole tree) keep running',
+              );
+              const ended = ping !== null ? await t.waitFor(() => !alive(ping), 15000) : null;
+              t.check(ended !== null, 'the rest of the session (the hidden program) ended', 'pid ' + String(ping));
+            }
+            if (wrapper.exitCode === null) wrapper.kill();
+            for (const name of ['window-probe.exe', 'window-child.exe', 'jr-win.exe'])
+              for (const pid of pidsOf(name)) stop(pid);
+          }
+        }
+
+        // Ctrl+C behind the agent's .cmd shim: the agent sees every press, and it exits once. cmd must not turn a press
+        // into "Terminate batch job (Y/N)?" (a prompt that repeats while the key is held).
+        const agentJs = t.at('ctrlc-agent.js');
+        fs.writeFileSync(
+          agentJs,
+          'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("AGENT-EXIT"); process.exit(0); }\n' +
+            '  console.log("AGENT-HINT");\n});\nconsole.log("AGENT-READY");\nsetInterval(() => {}, 1000);\n',
+        );
+        const shim = {
+          name: 'ctrlc',
+          command: 'ctrlc',
+          target: process.execPath,
+          arguments: ['"' + agentJs + '"'],
+          jobrun,
+        };
+        const shimFile = t.at('ctrlc.cmd');
+        fs.writeFileSync(shimFile, shimText(shim, { node: process.execPath, script: t.at('unused.js') }));
+        // What the boot writes beside the .cmd: a copy of jobrun named ctrlc.exe and its .shim file. Typed without an
+        // extension, cmd takes the .exe before the .cmd, so no batch file is running while the agent is.
+        fs.copyFileSync(jobrun, t.at('ctrlc.exe'));
+        fs.writeFileSync(t.at('ctrlc.shim'), exeShimText(shim, shimFile) ?? '');
+        // The runner may have been started with Ctrl+C ignored (children inherit that): a launcher turns it back
+        // on, as it is in a real terminal, before it starts the shell.
+        fs.writeFileSync(
+          t.at('ctrlc-on.cs'),
+          'using System;\nusing System.Diagnostics;\nusing System.Runtime.InteropServices;\nstatic class P {\n' +
+            '  [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);\n' +
+            '  static int Main(string[] a) {\n    SetConsoleCtrlHandler(IntPtr.Zero, false);\n' +
+            '    Console.CancelKeyPress += delegate(object s, ConsoleCancelEventArgs e) { e.Cancel = true; };\n' +
+            '    Process p = Process.Start(new ProcessStartInfo(a[0]) { UseShellExecute = false });\n    p.WaitForExit();\n    return p.ExitCode;\n  }\n}\n',
+        );
+        const launcher = t.at('ctrlc-on.exe');
+        const launcherErrors = compile(t.at('ctrlc-on.cs'), launcher);
+        t.check(!launcherErrors, 'the Ctrl+C launcher compiles', launcherErrors);
+        const ctrlPort = await freePort();
+        const shell = spawn(
+          ptyhost,
+          [String(ctrlPort), 'tok', '100', '30', t.at('ctrlc-host.log'), '"' + launcher + '" "' + SYSTEM.cmd() + '"'],
+          {
+            env: sessionEnv('ctrlc'),
+            stdio: 'ignore',
+            windowsHide: true,
+          },
+        );
+        let viewer: Viewer | null = null;
+        try {
+          viewer = await openViewer({ addresses: ['127.0.0.1'], port: ctrlPort, token: 'tok' });
+          await t.waitFor(() => /[A-Za-z]>\s*$/.test(viewer!.output()), WAIT.screen);
+          viewer.type('"' + t.at('ctrlc') + '"');
+          const ready = await t.waitFor(() => viewer!.output().includes('AGENT-READY'), WAIT.screen);
+          t.check(Boolean(ready), 'the agent behind the shim starts', tail(viewer.output()));
+          if (ready) {
+            // Held or spammed: five presses in a second.
+            for (let i = 0; i < 5; i++) {
+              viewer.socket.write(encodeFrame(FrameType.Input, Buffer.from('\x03')));
+              await new Promise((r) => setTimeout(r, 200));
+            }
+            await t.waitFor(() => viewer!.output().includes('AGENT-EXIT'), WAIT.screen);
+            await new Promise((r) => setTimeout(r, 1500));
+            const screen = viewer.output();
+            const exits = screen.split('AGENT-EXIT').length - 1;
+            t.check(
+              exits === 1 && !/Terminate batch job/i.test(screen),
+              'Ctrl+C spammed behind the shim: the agent exits once and cmd asks no "Terminate batch job" question',
+              tail(screen, 800),
+            );
+            // The same on the first-use install path (also a waiting update, `claude update`): the .exe runs the .cmd,
+            // which runs the installer. Ctrl+C must reach it and the .exe must wait for it, so the prompt only comes
+            // back once the installer ended (not while cmd still runs behind it).
+            const installJs = t.at('ctrlu-install.js');
+            fs.writeFileSync(
+              installJs,
+              'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("INSTALL-EXIT"); process.exit(1); }\n' +
+                '  console.log("INSTALL-HINT");\n});\nconsole.log("INSTALL-READY");\nsetInterval(() => {}, 1000);\n',
+            );
+            const first = { ...shim, name: 'ctrlu', command: 'ctrlu', target: t.at('ctrlu-not-installed.exe') };
+            const firstCmd = t.at('ctrlu.cmd');
+            fs.writeFileSync(firstCmd, shimText(first, { node: process.execPath, script: installJs }));
+            fs.copyFileSync(jobrun, t.at('ctrlu.exe'));
+            fs.writeFileSync(t.at('ctrlu.shim'), exeShimText(first, firstCmd) ?? '');
+            const from = viewer.output().length;
+            viewer.type('"' + t.at('ctrlu') + '"');
+            const installing = await t.waitFor(() => viewer!.output().includes('INSTALL-READY'), WAIT.screen);
+            t.check(Boolean(installing), 'the first-use install behind the shim starts', tail(viewer.output()));
+            if (installing) {
+              for (let i = 0; i < 5; i++) {
+                viewer.socket.write(encodeFrame(FrameType.Input, Buffer.from('\x03')));
+                await new Promise((r) => setTimeout(r, 200));
+              }
+              await t.waitFor(() => viewer!.output().includes('INSTALL-EXIT'), WAIT.screen);
+              await new Promise((r) => setTimeout(r, 1500));
+              const text = viewer.output().slice(from);
+              const running = text.slice(text.indexOf('INSTALL-READY'), text.indexOf('INSTALL-EXIT'));
+              t.check(
+                text.split('INSTALL-EXIT').length - 1 === 1 &&
+                  !/[A-Za-z]>\s*\r?\n/.test(running) &&
+                  (text.match(/Terminate batch job/gi) ?? []).length <= 1,
+                'Ctrl+C on the first-use install path: the installer gets it, the prompt waits for it, no repeated question',
+                tail(text, 800),
+              );
+            }
+          }
+        } finally {
+          viewer?.close();
+          if (shell.exitCode === null) shell.kill();
+        }
       }
     }
 
@@ -671,5 +1047,7 @@ export const liveTerminalSuite: Suite = {
         }
       }
     }
+    if (savedJobsDir === undefined) delete process.env.PTYHOST_JOBS_DIR;
+    else process.env.PTYHOST_JOBS_DIR = savedJobsDir;
   },
 };

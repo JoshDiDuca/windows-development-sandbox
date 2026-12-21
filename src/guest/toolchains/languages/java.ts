@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Toolchains } from '../../../core/types.js';
 import { downloader, fetchJson, fetchText } from '../../../shared/download/index.js';
-import { dryRun } from '../../runtime/paths.js';
+import { dryRun, localDir } from '../../runtime/paths.js';
 import { exists } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
 import { errMsg } from '../../../core/util/errors.js';
@@ -133,6 +133,9 @@ const setupGradle = async (env: ToolEnv): Promise<void> => {
     GRADLE_HOME: home,
     GRADLE_USER_HOME: userHome,
     GRADLE_OPTS: '-Dorg.gradle.vfs.watch=false',
+    // Each session keeps its own Gradle daemons (ptyhost and jobrun add the session's folder to GRADLE_OPTS), so one
+    // session ending never ends the daemon another session's build is using. The caches stay shared.
+    SBX_GRADLE_DAEMONS: path.join(localDir, 'gradle-daemons'),
   });
   env.prepend.push(path.join(home, 'bin'));
   env.summary.push('gradle: ' + version);

@@ -78,7 +78,11 @@ export const ConfigSchema = z
     workspaceFilter: WorkspaceFilterSchema,
     audit: AuditSchema,
     mappings: z.array(MappingSchema).describe('Extra folders from this PC.'),
-    sandbox: SandboxSchema,
+    sandbox: SandboxSchema.refine(
+      (sandbox) =>
+        sandbox.diskCleanGb === 'off' || sandbox.diskWarnGb === 'off' || sandbox.diskCleanGb <= sandbox.diskWarnGb,
+      { message: 'sandbox.diskCleanGb must not be larger than sandbox.diskWarnGb', path: ['diskCleanGb'] },
+    ),
     sharing: SharingSchema,
     storage: z.strictObject({
       root: z
@@ -174,6 +178,12 @@ export const LocalOverridesSchema = z
       engine: true,
       agentMemoryHeadroomMb: true,
       pressureResponse: true,
+      endSessionProcesses: true,
+      strayProcessMinutes: true,
+      idleProcessNoticeMinutes: true,
+      diskWarnGb: true,
+      diskCleanGb: true,
+      keepAgentsInProjects: true,
     }).partial(),
     // A project may block more (the LAN, hosts); it never opens hosts, ports, DNS or a proxy.
     network: NetworkSchema.pick({ blockPrivateRanges: true, blockHosts: true }).partial(),

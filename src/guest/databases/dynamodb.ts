@@ -11,6 +11,7 @@ import { logsDir } from '../runtime/paths.js';
 import { ensureJdk } from '../toolchains/languages/java.js';
 import { tool, type ToolEnv } from '../toolchains/tool-env.js';
 import { portOpen, waitForPort } from '../runtime/ports.js';
+import { startOutside } from '../hygiene/outside.js';
 import { dataFor, startServer } from './server.js';
 import { DatabaseServer } from './database-server.js';
 
@@ -87,13 +88,27 @@ export class DynamoServer extends DatabaseServer {
       );
       return;
     }
-    const out = fs.openSync(path.join(logsDir, 'dynamodb-admin.log'), 'a');
-    spawn(
-      process.execPath,
-      [script, '--port', String(plan.adminPort), '--dynamo-endpoint', endpoint, '--skip-default-credentials'],
-      { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, ...aws } },
-    ).unref();
-    fs.closeSync(out);
+    const adminLog = path.join(logsDir, 'dynamodb-admin.log');
+    const adminArgs = [
+      script,
+      '--port',
+      String(plan.adminPort),
+      '--dynamo-endpoint',
+      endpoint,
+      '--skip-default-credentials',
+    ];
+    const adminEnv = { ...process.env, ...aws };
+    // Outside every session's job, like the database it browses.
+    if (!(await startOutside(process.execPath, adminArgs, adminLog, prefix, adminEnv))) {
+      const out = fs.openSync(adminLog, 'a');
+      spawn(process.execPath, adminArgs, {
+        detached: true,
+        stdio: ['ignore', out, out],
+        windowsHide: true,
+        env: adminEnv,
+      }).unref();
+      fs.closeSync(out);
+    }
     if (!(await waitForPort(plan.adminPort, 30)))
       throw new Error('dynamodb-admin did not start; see ' + path.join(logsDir, 'dynamodb-admin.log'));
     env.summary.push(

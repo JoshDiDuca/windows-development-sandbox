@@ -16,6 +16,7 @@ import {
   localStateEntries,
   npmSpec,
   pendingPath,
+  shellShimText,
   shimText,
   versionOf,
 } from '../guest/agents/agent-files.js';
@@ -76,6 +77,30 @@ export const agentPathsSuite: Suite = {
       'a waiting update takes over once no claude runs',
     );
     t.check(claudeShim.endsWith('%*\r\n'), 'claude itself still runs last');
+    const claudeEntry = shims.find((s) => s.name === 'claude')!;
+    const wrapped = shimText({ ...claudeEntry, jobrun: 'C:\\t\\jobrun.exe' }, { node: 'n.exe', script: 'agent.js' });
+    t.includes(
+      wrapped,
+      ':run\r\nif not exist "C:\\t\\jobrun.exe" goto direct\r\nendlocal & "C:\\t\\jobrun.exe" --session "%SBX_REAL%" %*\r\nexit /b %errorlevel%\r\n:direct\r\nendlocal & "%SBX_REAL%" %*\r\n',
+      'with jobrun, the shim runs the agent through it and falls back to the program itself',
+    );
+    t.equal(
+      shimText(claudeEntry, { node: 'n.exe', script: 'agent.js' }),
+      claudeShim,
+      'a shim without jobrun is the text it always was',
+    );
+    const sh = shellShimText({ ...claudeEntry, jobrun: 'C:\\t\\jobrun.exe' }, 'C:\\nvm\\bin\\claude.cmd');
+    t.check(
+      sh.startsWith('#!/bin/sh\n') &&
+        !sh.includes('\r') &&
+        sh.includes("--session 'C:\\AgentData\\tools\\agents\\claude\\claude.exe'"),
+      'Git Bash gets an extensionless shim (LF) that starts the agent through jobrun',
+    );
+    t.includes(
+      sh,
+      '[ "$1" = \'update\' ] && exec cmd //c \'C:\\nvm\\bin\\claude.cmd\' "$@"',
+      'and leaves `update` to the .cmd',
+    );
 
     t.section('agent updates');
     t.equal(versionOf('2.1.325 (Claude Code)'), '2.1.325', 'the version in `claude --version`');

@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Toolchains } from '../../../core/types.js';
-import { dataDir, localDir } from '../../runtime/paths.js';
+import { dataDir, localDir, logsDir } from '../../runtime/paths.js';
+import { startOutside } from '../../hygiene/outside.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { execOutputAsync } from '../../runtime/process.js';
 import { ensureCompiledAsync } from '../../runtime/csc.js';
@@ -105,6 +106,31 @@ export async function lldLink(env: ToolEnv, rust: Toolchains['rust'], host: stri
   fs.copyFileSync(lld, shim);
   env.vars[variable] = shim;
   env.summary.push('rust linking: lld (link.exe writes empty files into mapped folders)');
+}
+
+/**
+ * sccache's server, started at boot outside every session's job (and never idle-stopped), so every session's compiles
+ * find one that does not end with the session that would otherwise have started it. Skipped when sccache is not
+ * installed; a server that already runs just answers "already running".
+ */
+export async function startSccacheServer(env: ToolEnv): Promise<void> {
+  const exe = path.join(tool('rust', 'cargo', 'bin'), 'sccache.exe');
+  if (!exists(exe)) return;
+  env.vars.SCCACHE_IDLE_TIMEOUT = '0';
+  // The server reads its settings (cache folder, size ...) from its own environment: give it the toolchain's too, so a
+  // server started by a session's compile would have been set up the same way.
+  const started = await startOutside(exe, ['--start-server'], path.join(logsDir, 'sccache.log'), localDir, {
+    ...process.env,
+    SCCACHE_DIR: path.join(dataDir, 'cache', 'sccache'),
+    ...env.vars,
+    SCCACHE_IDLE_TIMEOUT: '0',
+  });
+  if (started)
+    log(
+      'sccache: one server for every session, outside the session jobs (log: ' +
+        path.join(logsDir, 'sccache.log') +
+        ')',
+    );
 }
 
 /** Once per config.toml: writes the backup (never over an existing one), then the text without the caps. */

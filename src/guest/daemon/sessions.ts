@@ -201,6 +201,7 @@ const launchPtyHost = async (
     cols: 120,
     rows: 32,
     id: req.id,
+    kind: req.shell ? 'shell' : 'agent',
     cwd: req.cwd,
     env: sessionEnv,
     remote,

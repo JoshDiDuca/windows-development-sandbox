@@ -47,6 +47,11 @@ export function hostToolsOf(probe: HostProbe): GuestSession['hostTools'] {
   };
 }
 
+/** A setting that is a number or "off", as the guest reads it (null = off). */
+function offAsNull(value: number | 'off'): number | null {
+  return value === 'off' ? null : value;
+}
+
 /** session.json. The key order is the file's byte order: keep it. */
 export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSession {
   const { config, workspaceHost, harnessName } = o.run;
@@ -105,6 +110,14 @@ export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSess
     cpuLimitPercent: config.sandbox.cpuLimit === 'none' ? null : config.sandbox.cpuLimit,
     pageFileMb: config.sandbox.pageFileMb,
     agentBackstop: config.sandbox.agentMemoryHeadroomMb,
+    hygiene: {
+      endSessionProcesses: config.sandbox.endSessionProcesses,
+      strayMinutes: offAsNull(config.sandbox.strayProcessMinutes),
+      noticeMinutes: offAsNull(config.sandbox.idleProcessNoticeMinutes),
+      diskWarnGb: offAsNull(config.sandbox.diskWarnGb),
+      diskCleanGb: offAsNull(config.sandbox.diskCleanGb),
+      keepInProjects: config.sandbox.keepAgentsInProjects,
+    },
     codex: config.codex,
     pressureResponse: config.sandbox.pressureResponse,
     apps: config.apps,

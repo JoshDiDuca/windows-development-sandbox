@@ -142,6 +142,47 @@ sandbox unbinds Ctrl+X Ctrl+K ("stop all subagents"). `attach.confirmCtrlC` off 
 | "Not shared: sharing.otherUsers is on, but no all-users install was found"               | Sharing needs the install for everyone. Install with `-Scope AllUsers`                                                 |
 | "Could not change the folder permissions ... ETIMEDOUT" (every launch fails, sharing on) | A bug in 1.5.0: run `sandbox update`. The first update afterwards may take a few minutes once                          |
 
+## Programs an agent leaves running
+
+Every session (an agent or a shell tab of the sandbox's terminal) and every agent started by name in a terminal of its
+own (`claude`, `codex` ... in Windows Terminal, PowerShell or Git Bash) gets a **job of its own**: a Windows job object
+that the kernel closes when the session ends. Closing it ends every program still in it, so the bash, python and
+PowerShell processes an agent left behind, and anything started detached (`start`, `Start-Process`, Node's
+`detached: true`), end with their session. Nothing is polled and no program is picked by name.
+
+| It happens | What ends |
+| --- | --- |
+| The agent exits or the session is closed (daemon sessions) | everything the agent started, when ptyhost closes the job (`ptyhost-<id>.log` says `session job closed`) |
+| You close the Windows Terminal tab of a `claude` you started there, or kill it | everything it started, within a second or two |
+| You close only a viewer (`sandbox attach`, the menu's terminal) | nothing: the session goes on and can be opened again |
+| Ctrl+C inside the agent | nothing new: it behaves as before (the wrapper ignores it itself; the agent still sees it). `claude` is a small `claude.exe` beside `claude.cmd`, so no batch file runs and cmd never asks "Terminate batch job (Y/N)?" |
+
+- **Dev servers an agent started end with its session.** To keep one, start it from a terminal you keep open, or use
+  `sbx-db` for databases: databases (and the web UI of DynamoDB) are started outside every session and keep running.
+  `sccache`'s server is started at boot outside every job (`logs\sccache.log`), so every session shares one. A server
+  you start by hand (`redis-server`, `pg_ctl start`, a second `sccache`) ends with your session, and the log says so by name.
+- **A program with a window stays, with everything it started.** If the agent opened an editor or a game
+  (`UnrealEditor`, `code .`, Blender) and its window is still open when the session ends, that program and its whole
+  process tree (VS Code's renderer, extension host and language servers hold the unsaved work) keep running; the rest
+  of the session ends at once and nothing waits for the window.
+- **Build servers are per session.** MSBuild nodes (`MSBUILDNODEHANDSHAKESALT`) and Gradle daemons (a registry folder
+  under `C:\nvm\gradle-daemons`) are reused inside a session and not shared with other sessions, so one session ending
+  never breaks another's build. The build and dependency caches stay shared. Roslyn's compiler server falls back to
+  compiling in-process when it disappears.
+- Turn it off with `sandbox.endSessionProcesses: false`; the older process-tree cleanup of daemon sessions still runs.
+- Each job is listed in `C:\ProgramData\AgentSandboxDaemon\jobs\<id>.json` while it exists.
+
+**What can still escape** (it is not part of the session's process tree, so no job holds it):
+
+1. Programs created on the agent's behalf by another service: WMI (`Win32_Process.Create`, `Invoke-CimMethod`), Task
+   Scheduler (`schtasks`), services (`sc create`), COM servers, and what the running `explorer.exe` opens (`start
+   https://...`, `explorer x`, file associations, `wt`).
+2. A program that asks to break away from its job (`CREATE_BREAKAWAY_FROM_JOB`) fails to start ("Access is denied")
+   instead of escaping.
+3. Shared servers (`sbx-db` databases): outside on purpose.
+4. `sandbox exec` commands: in the agents' job, not a session job; they end on exec's own timeout.
+5. Starting `claude.exe` by its full path skips the wrapper (only the names `claude`, `codex` ... use it).
+
 ## The sandbox was gone in the morning
 
 The next launch says why, from Windows' own logs. A crash report (what Windows logged, blue screens, the last memory

@@ -3,7 +3,7 @@
 // the file of the level asked for. Secrets never go into a settings file. Talks only through io.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isSandboxRunning } from '../../../host/sandbox/index.js';
+import { insideSandbox, isSandboxRunning } from '../../../host/sandbox/index.js';
 import {
   hostClaudeDir,
   isSecretName,
@@ -418,7 +418,8 @@ function sandboxLayerWrite(ctx: AppContext, layer: Json, applied: boolean): stri
   writeSandboxLayer(ctx.storageRoot, layer);
   if (!applied) return '';
   try {
-    return isSandboxRunning() && mergeIntoRunningSandbox(ctx.dataPath, layer)
+    // Only from the PC: inside a sandbox the data folder is the live one, which a PC command must be the one to touch.
+    return !insideSandbox() && isSandboxRunning() && mergeIntoRunningSandbox(ctx.dataPath, layer)
       ? ' Applied to the running sandbox too.'
       : '';
   } catch {

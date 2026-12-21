@@ -360,6 +360,58 @@ export const gitSuite: Suite = {
         'an existing lock means an agent is using git',
       );
       fs.rmSync(path.join(gd, ref + '.lock'));
+      // A ref the sandbox's git holds open: a few tries, then BUSY, lock removed, nothing changed.
+      const held = (): Promise<void> => Promise.reject(Object.assign(new Error('held'), { code: 'EPERM' }));
+      let tries = 0;
+      await t.throws(
+        () =>
+          updateBranchRef(repo, ref, tip, tip, { name: 'N', email: 'n@x.test' }, 's', () => {
+            tries++;
+            return held();
+          }),
+        'agent is using git',
+        'a ref held open ends as "busy", not a raw error',
+      );
+      t.check(tries > 1 && !fs.existsSync(path.join(gd, ref + '.lock')), 'after a few tries, and its lock is removed');
+      let flaky = 0;
+      await updateBranchRef(repo, ref, tip, tip, { name: 'N\nX<y>', email: 'a\n@b.test' }, 's', (a, b) => {
+        if (++flaky < 3) return held();
+        return fs.promises.rename(a, b);
+      });
+      t.check(flaky === 3, 'a ref that is free on the third try is updated');
+      const lines = fs
+        .readFileSync(path.join(gd, 'logs', 'HEAD'), 'utf8')
+        .trimEnd()
+        .split('\n');
+      t.check(
+        / NXy <a@b\.test> \d+ [+-]\d{4}\tcommit: s$/.test(lines[lines.length - 1]),
+        'reflog name and email lose control characters and <>',
+      );
+      fs.writeFileSync(path.join(gd, 'index.lock'), '');
+      await service.stage(['a.txt']).then(
+        () => t.check(false, 'an index.lock means busy'),
+        (e: Error) =>
+          t.check(/agent is using git/.test(e.message), 'an index.lock means an agent is using git, nothing changes'),
+      );
+      fs.rmSync(path.join(gd, 'index.lock'));
+      const planted = t.dir('git-suite', 'planted');
+      fs.writeFileSync(path.join(planted, 'git.exe'), '');
+      const pathBefore = process.env.PATH;
+      process.env.PATH = planted;
+      try {
+        let used = '';
+        try {
+          used = new GitRunner({ storage, refuseInside: () => [planted] }).gitPath();
+        } catch {
+          // no other git on this PC: refused is the right answer too
+        }
+        t.check(
+          path.dirname(used).toLowerCase() !== planted.toLowerCase(),
+          'a git.exe inside a project or data folder is never used',
+        );
+      } finally {
+        process.env.PATH = pathBefore;
+      }
 
       t.section('limits');
       t.check(

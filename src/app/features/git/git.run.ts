@@ -52,7 +52,15 @@ export function gitServiceFor(ctx: AppContext, given: string | undefined): GitSe
   const storage = path.join(ctx.storageRoot, 'git');
   let runner = runners.get(storage);
   if (!runner) {
-    runner = new GitRunner({ storage });
+    runner = new GitRunner({
+      storage,
+      // A git.exe the sandbox could have written is never the one this PC runs.
+      refuseInside: () => [
+        ...new ProjectsService(ctx).rows().map((r) => r.folder),
+        ctx.dataPath,
+        ...ctx.loaded.config.projects.roots,
+      ],
+    });
     runners.set(storage, runner);
   }
   const folder = projectFolder(ctx, given);

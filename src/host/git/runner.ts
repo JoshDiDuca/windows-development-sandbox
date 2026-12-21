@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fail, findOnPath, plainText } from '../../core/util/index.js';
+import { fail, isInsideOrEqual, plainText } from '../../core/util/index.js';
 import { SYSTEM } from '../../shared/system.js';
 
 export const GIT_TIMEOUT_MS = 10_000;
@@ -93,8 +93,10 @@ const STRIPPED = [
 export interface RunnerOptions {
   /** The folder git keeps its host-owned files in (shadow dirs, empty config, no-hooks folder). */
   storage: string;
-  /** Test hook: the git program (default: found on PATH). */
+  /** Test hook: the git program (default: Git for Windows' install folder, then PATH). */
   gitPath?: string;
+  /** Folders a git.exe must not come from (your projects, the data folder): the sandbox can write there. */
+  refuseInside?: () => readonly string[];
 }
 
 export interface RunOptions {
@@ -149,11 +151,26 @@ export class GitRunner {
     return file;
   }
 
+  /** Git for Windows' own install first, then PATH; a git.exe inside a project or data folder is never used. */
   gitPath(): string {
     if (this.options.gitPath) return this.options.gitPath;
-    this.cachedPath ??= findOnPath(['git.exe']);
-    if (!this.cachedPath) fail("Git isn't installed on this PC.", 'Install Git for Windows, then try again.');
-    return this.cachedPath;
+    if (this.cachedPath) return this.cachedPath;
+    const pf = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramW6432].filter(
+      (p): p is string => !!p,
+    );
+    const installs = [
+      ...pf.map((p) => path.join(p, 'Git', 'cmd', 'git.exe')),
+      ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'cmd', 'git.exe')] : []),
+    ];
+    const onPath = (process.env.PATH ?? process.env.Path ?? '')
+      .split(path.delimiter)
+      .filter((d) => d !== '')
+      .map((d) => path.join(d, 'git.exe'));
+    const refused = this.options.refuseInside?.() ?? [];
+    const found = [...installs, ...onPath].find((c) => fs.existsSync(c) && !refused.some((r) => isInsideOrEqual(r, c)));
+    if (!found) fail("Git isn't installed on this PC.", 'Install Git for Windows, then try again.');
+    this.cachedPath = found;
+    return found;
   }
 
   /** The environment: `read` has no system or global config; `pc` keeps the owner's own (never the repo's). */

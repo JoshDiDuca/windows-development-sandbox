@@ -48,6 +48,8 @@ export function treeArgs(ctx: WriteContext): { args: string[]; config: string[];
     env: {
       GIT_INDEX_FILE: path.join(ctx.paths.gitDir, 'index'),
       GIT_OBJECT_DIRECTORY: ctx.paths.objects[0],
+      // Cleared from the environment only: git still follows the project's own objects/info/alternates, which
+      // locateRepo has already checked to name folders inside the project.
       GIT_ALTERNATE_OBJECT_DIRECTORIES: '',
     },
   };
@@ -153,14 +155,47 @@ function readRefValue(commonDir: string, ref: string): string | null {
 }
 
 /** Moves a branch from `expectedOld` to `next` under git's own lock file, and writes the reflog lines. */
-export function updateBranchRef(
+/** A name or email as one reflog field: no control characters, no angle brackets. */
+export function reflogField(text: string): string {
+  return text
+    .replace(/[\x00-\x1f\x7f<>]/g, '')
+    .trim()
+    .slice(0, 200);
+}
+
+const RENAME_TRIES = 4;
+const RENAME_WAIT_MS = 50;
+
+/** Renames the lock over the ref; Windows refuses while the sandbox's git or an editor holds the ref open. */
+async function renameOverRef(
+  lock: string,
+  file: string,
+  rename: (from: string, to: string) => Promise<void>,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rename(lock, file);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') || attempt >= RENAME_TRIES) {
+        fs.rmSync(lock, { force: true });
+        return fail(BUSY);
+      }
+      await new Promise((resolve) => setTimeout(resolve, RENAME_WAIT_MS));
+    }
+  }
+}
+
+export async function updateBranchRef(
   paths: RepoPaths,
   ref: string,
   expectedOld: string | null,
   next: string,
   who: { name: string; email: string },
   subject: string,
-): void {
+  rename: (from: string, to: string) => Promise<void> = fs.promises.rename,
+): Promise<void> {
   if (!ref.startsWith('refs/heads/') || !validRefName(ref)) fail('That branch cannot be updated.');
   assertRev(next);
   const file = path.join(paths.commonDir, ref);
@@ -185,7 +220,7 @@ export function updateBranchRef(
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = -1;
-    fs.renameSync(lock, file);
+    await renameOverRef(lock, file, rename);
   } finally {
     if (fd !== -1) {
       fs.closeSync(fd);
@@ -199,9 +234,9 @@ export function updateBranchRef(
     ' ' +
     next +
     ' ' +
-    who.name +
+    reflogField(who.name) +
     ' <' +
-    who.email +
+    reflogField(who.email) +
     '> ' +
     Math.floor(now.getTime() / 1000) +
     ' ' +
@@ -260,7 +295,7 @@ export async function commitStaged(ctx: WriteContext, input: CommitInput): Promi
     );
   const oid = assertRev(r.stdout.toString('utf8').trim());
   const subject = message.split('\n')[0];
-  updateBranchRef(ctx.paths, input.ref, input.headOid, oid, input.author, subject);
+  await updateBranchRef(ctx.paths, input.ref, input.headOid, oid, input.author, subject);
   if (merging)
     for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE']) {
       const f = path.join(ctx.paths.gitDir, name);

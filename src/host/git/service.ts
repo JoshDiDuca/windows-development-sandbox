@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertNoLinks, fail } from '../../core/util/index.js';
 import { MAX_CODE_LINES, MAX_DIFF_LINES, type CodeBlock, type DiffFile } from '../../app/kernel/code.js';
+import { GitCache } from './cache.js';
 import { PcGit, type PcIdentity, type SigningSetup } from './identity.js';
 import { locateRepo, type RepoPaths } from './locate.js';
 import { prefillMessage, type Prefill } from './message.js';
@@ -110,11 +111,61 @@ export class GitService {
     this.pc = new PcGit(runner);
   }
 
-  /** The repository and its mirrored refs (the shadow is brought up to date first). */
-  async open(): Promise<{ paths: RepoPaths; refs: MirroredRefs; ctx: WriteContext }> {
+  readonly cache = new GitCache();
+  private opened: { stamp: string; paths: RepoPaths; refs: MirroredRefs; ctx: WriteContext } | null = null;
+  /** Changed-file counts of the last status (what state shows without running git again). */
+  private lastCounts: { changed: number; conflicted: number } | null = null;
+
+  /**
+   * A cheap fingerprint of the repository from stats only: HEAD, packed-refs, the ref folders' times, the index and
+   * the config. Same stamp, same answers, and no git process.
+   */
+  private stampOf(paths: RepoPaths): string {
+    const parts: string[] = [];
+    const stat = (file: string): string => {
+      try {
+        const st = fs.statSync(file);
+        return st.size + ':' + st.mtimeMs;
+      } catch {
+        return '-';
+      }
+    };
+    try {
+      parts.push(fs.readFileSync(path.join(paths.gitDir, 'HEAD'), 'utf8').slice(0, 300));
+    } catch {
+      parts.push('-');
+    }
+    parts.push(stat(path.join(paths.commonDir, 'packed-refs')), stat(path.join(paths.gitDir, 'index')));
+    parts.push(stat(path.join(paths.commonDir, 'config')), stat(path.join(paths.commonDir, 'shallow')));
+    parts.push(stat(path.join(paths.gitDir, 'MERGE_HEAD')));
+    let dirs = 0;
+    const walk = (dir: string): void => {
+      if (dirs >= 20_000) return;
+      dirs++;
+      let entries: fs.Dirent[];
+      try {
+        parts.push(dir.length + ':' + fs.statSync(dir).mtimeMs);
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return; // not there (no tags yet)
+      }
+      for (const e of entries) if (e.isDirectory()) walk(path.join(dir, e.name));
+    };
+    for (const root of ['heads', 'remotes', 'tags']) walk(path.join(paths.commonDir, 'refs', root));
+    return crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16);
+  }
+
+  /** The repository and its mirrored refs; unchanged since the last call (same stamp) costs a few stats. */
+  async open(): Promise<{ paths: RepoPaths; refs: MirroredRefs; ctx: WriteContext; stamp: string }> {
+    if (this.opened) {
+      const stamp = this.stampOf(this.opened.paths);
+      if (stamp === this.opened.stamp && fs.existsSync(path.join(this.projectDir, '.git'))) return this.opened;
+    }
     const paths = locateRepo(this.projectDir);
+    const stamp = this.stampOf(paths);
     const refs = await this.shadow.sync(this.runner, paths);
-    return { paths, refs, ctx: { runner: this.runner, paths, shadowDir: this.shadow.dir } };
+    this.opened = { stamp, paths, refs, ctx: { runner: this.runner, paths, shadowDir: this.shadow.dir } };
+    return this.opened;
   }
 
   private gitDirArgs(): string[] {
@@ -206,6 +257,10 @@ export class GitService {
     const staged = await withCounts(true, parsed.staged);
     const unstaged = await withCounts(false, parsed.unstaged);
     void paths;
+    this.lastCounts = {
+      changed: staged.length + unstaged.length + parsed.untracked.length,
+      conflicted: parsed.conflicted.length,
+    };
     const up = this.upstreamOf(paths, refs);
     return {
       staged,
@@ -223,8 +278,13 @@ export class GitService {
   }
 
   async state(): Promise<StateResult> {
-    const { paths, refs } = await this.open();
-    const status = await this.status('all');
+    const { paths, refs, stamp } = await this.open();
+    const key =
+      'state:' + stamp + ':' + (this.lastCounts ? this.lastCounts.changed + ',' + this.lastCounts.conflicted : '?');
+    const hit = this.cache.get<StateResult>(key);
+    if (hit) return hit;
+    if (!this.lastCounts) await this.status('all');
+    const counts = this.lastCounts ?? { changed: 0, conflicted: 0 };
     const up = this.upstreamOf(paths, refs);
     let ahead = 0;
     let behind = 0;
@@ -241,33 +301,28 @@ export class GitService {
     const problems: string[] = [];
     if (refs.truncated) problems.push('This repository has more than 20000 branches and tags; some are not shown.');
     if (fs.existsSync(path.join(paths.gitDir, 'index.lock'))) problems.push('An agent is using git here right now.');
-    let indexStamp = '';
-    try {
-      const st = fs.statSync(path.join(paths.gitDir, 'index'));
-      indexStamp = st.size + ':' + st.mtimeMs;
-    } catch {
-      // no index yet
-    }
-    const stamp = crypto
-      .createHash('sha1')
-      .update([refs.head.ref, refs.head.oid, refs.refs.size, indexStamp].join('|'))
-      .digest('hex')
-      .slice(0, 16);
-    return {
+    const result: StateResult = {
       branch: refs.head.ref?.replace(/^refs\/heads\//, '') ?? null,
       head: refs.head.oid,
       upstream: up ? up.name.replace(/^refs\/remotes\//, '') : null,
       ahead,
       behind,
-      changed: status.staged.length + status.unstaged.length + status.untracked.length,
-      conflicted: status.conflicted.length,
+      changed: counts.changed,
+      conflicted: counts.conflicted,
       merging: fs.existsSync(path.join(paths.gitDir, 'MERGE_HEAD')),
       problems,
       stamp,
     };
+    this.cache.set('state:' + stamp + ':' + counts.changed + ',' + counts.conflicted, result);
+    return result;
   }
 
   async log(q: LogQuery): Promise<LogResult> {
+    const { stamp } = await this.open();
+    return this.cache.through('log:' + stamp + ':' + JSON.stringify(q), () => this.logUncached(q));
+  }
+
+  private async logUncached(q: LogQuery): Promise<LogResult> {
     const { paths, refs } = await this.open();
     const limit = Math.min(Math.max(q.limit ?? 200, 1), 500);
     const cursor = Math.max(q.cursor ?? 0, 0);
@@ -287,14 +342,17 @@ export class GitService {
     if (q.text) args.push('--fixed-strings', '-i', '--grep=' + q.text.slice(0, 200));
     if (q.path) args.push('--follow');
     if (q.path) args.push('--', assertRelPath(q.path));
-    const entries = parseLog(await this.gitOut(args, { timeoutMs: 10_000 }), limit + 1);
     const up = this.upstreamOf(paths, refs);
-    // Everything git can reach that the remote does not have yet.
+    // Everything git can reach that the remote does not have yet (asked at the same time as the page).
     const unpushed = new Set<string>();
-    const notPushed = await this.runner.run(
-      [...this.gitDirArgs(), 'rev-list', '--max-count=10000', '--all', '--not', ...(up ? [up.oid] : ['--remotes'])],
-      { timeoutMs: 10_000 },
-    );
+    const [logOut, notPushed] = await Promise.all([
+      this.gitOut(args, { timeoutMs: 10_000 }),
+      this.runner.run(
+        [...this.gitDirArgs(), 'rev-list', '--max-count=10000', '--all', '--not', ...(up ? [up.oid] : ['--remotes'])],
+        { timeoutMs: 10_000 },
+      ),
+    ]);
+    const entries = parseLog(logOut, limit + 1);
     if (notPushed.code === 0)
       for (const l of notPushed.stdout.toString('utf8').split('\n')) if (isOid(l)) unpushed.add(l);
     const page = entries.slice(0, limit).map((e) => ({ ...e, pushed: !unpushed.has(e.oid) }));
@@ -304,32 +362,10 @@ export class GitService {
   async commit(oidIn: string): Promise<CommitView> {
     const { refs } = await this.open();
     const oid = this.resolveRev(refs, assertRevOrName(oidIn));
-    const header = (
-      await this.gitOut([
-        'show',
-        '-s',
-        '-z',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%B',
-        oid,
-      ])
-    ).split('\0');
-    if (header.length < 8 || !isOid(header[0])) fail('That commit was not found.');
-    const numstat = parseNumstat(
-      await this.gitOut(['show', '--format=', '--numstat', '-z', '-M', '-m', '--first-parent', oid]),
-      2000,
-    );
-    const body = header[7].replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
-    const lines = numstat.reduce((n, e) => n + e.additions + e.deletions, 0);
-    const files = numstat.map((e) => ({
-      path: e.path,
-      ...(e.oldPath ? { oldPath: e.oldPath } : {}),
-      status: numstatKind(e),
-      additions: e.additions,
-      deletions: e.deletions,
-    }));
-    // All files when the change is small, else the first one only.
+    return this.cache.through('commit:' + oid, () => this.commitUncached(oid));
+  }
+
+  private async commitUncached(oid: string): Promise<CommitView> {
     const patchArgs = [
       'show',
       '--format=',
@@ -343,8 +379,34 @@ export class GitService {
       '--no-color',
       oid,
     ];
-    if (lines > 2000 && files.length) patchArgs.push('--', assertRelPath(files[0].path));
-    const diff = parseUnifiedDiff(await this.gitOut(patchArgs, { timeoutMs: 10_000 }));
+    // The three questions do not depend on each other: asked together.
+    const [headerOut, numstatOut, patchOut] = await Promise.all([
+      this.gitOut([
+        'show',
+        '-s',
+        '-z',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%B',
+        oid,
+      ]),
+      this.gitOut(['show', '--format=', '--numstat', '-z', '-M', '-m', '--first-parent', oid]),
+      this.gitOut(patchArgs, { timeoutMs: 10_000 }),
+    ]);
+    const header = headerOut.split('\0');
+    if (header.length < 8 || !isOid(header[0])) fail('That commit was not found.');
+    const numstat = parseNumstat(numstatOut, 2000);
+    const body = header[7].replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+    const lines = numstat.reduce((n, e) => n + e.additions + e.deletions, 0);
+    const files = numstat.map((e) => ({
+      path: e.path,
+      ...(e.oldPath ? { oldPath: e.oldPath } : {}),
+      status: numstatKind(e),
+      additions: e.additions,
+      deletions: e.deletions,
+    }));
+    // All files when the change is small, else the first one only.
+    const diff = parseUnifiedDiff(patchOut, lines > 2000 ? 1 : 300);
     return {
       oid,
       parents: header[1].split(' ').filter(isOid).slice(0, 8),
@@ -417,9 +479,11 @@ export class GitService {
     const rel = assertRelPath(relPath);
     const { refs } = await this.open();
     const oid = this.resolveRev(refs, assertRevOrName(at));
-    const raw = await this.gitOut(['blame', '--porcelain', '-w', oid, '--', rel], { timeoutMs: 10_000 });
-    const { lines, blame } = parseBlamePorcelain(raw);
-    return { path: rel, at, binary: false, lines, truncated: lines.length >= MAX_CODE_LINES, blame };
+    return this.cache.through('blame:' + oid + ':' + rel, async () => {
+      const raw = await this.gitOut(['blame', '--porcelain', '-w', oid, '--', rel], { timeoutMs: 10_000 });
+      const { lines, blame } = parseBlamePorcelain(raw);
+      return { path: rel, at, binary: false, lines, truncated: lines.length >= MAX_CODE_LINES, blame };
+    });
   }
 
   async tree(at: string, folder = ''): Promise<TreeEntry[]> {
@@ -428,7 +492,7 @@ export class GitService {
     const oid = this.resolveRev(refs, assertRevOrName(at));
     const args = ['ls-tree', '-z', '-l', oid];
     if (rel) args.push('--', rel + '/');
-    return parseLsTree(await this.gitOut(args));
+    return this.cache.through('tree:' + oid + ':' + rel, async () => parseLsTree(await this.gitOut(args)));
   }
 
   private async headInfo(refs: MirroredRefs): Promise<{ committedAt: number; message: string } | null> {

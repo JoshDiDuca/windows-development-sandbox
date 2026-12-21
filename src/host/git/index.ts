@@ -7,3 +7,4 @@ export * from './runner.js';
 export * from './service.js';
 export * from './shadow.js';
 export * from './write.js';
+export * from './cache.js';

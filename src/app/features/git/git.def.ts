@@ -11,7 +11,7 @@ import {
   type DiffFile,
 } from '../../kernel/index.js';
 
-const NOT_YET = 'the menu and web pages for git come with their own packages; the command line is complete';
+const NOT_YET = 'package G2 (menu) or W4 (web) adds this page and removes the exemption; the command line is complete';
 const OTHER_SURFACES = { except: { menu: NOT_YET, web: NOT_YET } } as const;
 
 const Project = z

@@ -19,6 +19,8 @@ import { projectWorkspace } from '../../runtime/project-context.js';
 import { downloadFile } from '../install.js';
 import { installOnce } from '../package-ledger.js';
 import { tool, type ToolEnv } from '../tool-env.js';
+import { installedVs } from './visual-studio.js';
+import { hookDotnet, startVsSdkBand } from './vs-sdk-band.js';
 
 /** tools\dotnet\.agent-sandbox-installed.json: which install keys (channel:8.0, global.json:...) already ran. */
 const DotnetMarkerSchema = z.record(z.string(), z.boolean());
@@ -101,6 +103,13 @@ export async function setupDotnet(env: ToolEnv, config: Toolchains['dotnet'], re
   );
   await setupFrameworkReferences(env, config.frameworkTargets);
   if (config.netfx35) await setupNetFx35(env);
+  // A Visual Studio that is already there (or comes back from the data disk) gets the SDK resolver; one that
+  // installs later does the same itself. The SDK band for it installs in the background.
+  const vs = await installedVs();
+  if (vs) {
+    await hookDotnet(vs.path);
+    void startVsSdkBand(vs.path); // in the background; hooks again when it is done
+  }
 }
 
 /**

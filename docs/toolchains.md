@@ -149,6 +149,10 @@ every processor and builds incrementally, as on your PC. A config.toml that stil
 original is kept as `config.toml.before-parity` and a note says so. Environment variables such as `CARGO_BUILD_JOBS`
 still override.
 
+### Visual Studio's MSBuild and SDK-style projects
+
+Visual Studio 2022's own `MSBuild.exe` has no .NET SDK resolver, so it stops with MSB4276 on an SDK-style project (a net48 exe, for example), and the newest .NET SDK needs MSBuild 18 where Visual Studio 2022 has 17.14. When Visual Studio and the .NET toolchain are both on, the sandbox (1) installs the SDK band `9.0.3xx` once, in the background (~250 MB, next to the other SDKs; `dotnet build` still uses the newest unless a `global.json` says otherwise) and (2) gives Visual Studio's MSBuild a resolver of its own, `tools\shims\msbuild-sdk-resolver\SandboxSdkResolver.dll`, loaded through a new folder under `MSBuild\Current\Bin\SdkResolvers` (no Visual Studio file is changed, no environment variable is set). It uses an installed SDK that works with that MSBuild, follows `global.json` (`version`, `rollForward`, `allowPrerelease`), and fails with a clear message when none fits, for example "SDK 10.0.401 needs MSBuild 18.0 and this is MSBuild 17.14: use dotnet build, or pin an SDK that works". Without a .NET SDK the resolver folder is removed again.
+
 ### Build folders on the sandbox disk
 
 Build output is many small files, which are slow through the mapped folders and can stall the share. So Rust's target

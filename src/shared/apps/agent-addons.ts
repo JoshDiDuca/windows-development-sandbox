@@ -97,16 +97,34 @@ export function noticeHookCommand(exe: string, mode: NoticeMode): string {
   return '"' + exe.replace(/\\/g, '/') + '" ' + mode;
 }
 
+/**
+ * The post-tool command: the program starts only while the watch's flag file exists (it has something to say), so a
+ * Bash call without news costs no .NET start. Otherwise the builtin `read` drains stdin (no broken pipe for Claude
+ * Code) and the command ends with status 0. A stale flag is harmless: the program checks the status age itself.
+ */
+export function noticeGatedCommand(exe: string, mode: NoticeMode, flag: string): string {
+  return (
+    'if [ -e "' +
+    flag.replace(/\\/g, '/') +
+    '" ]; then exec ' +
+    noticeHookCommand(exe, mode) +
+    "; else read -r -d '' _ || true; fi"
+  );
+}
+
 /** The tools whose file path the fence checks (NotebookEdit and MultiEdit may not exist in every version: harmless). */
 export const FILE_FENCE_MATCHER = 'Write|Edit|MultiEdit|NotebookEdit';
 
 /** AgentNotice's hooks: disk numbers at session and subagent start, warnings after shell tools, the file fence. */
-function noticeHooks(exe: string, fence: boolean): NonNullable<ManagedSettings['hooks']> {
+function noticeHooks(exe: string, fence: boolean, dueFlag: string | null): NonNullable<ManagedSettings['hooks']> {
   const one = (mode: NoticeMode): readonly ClaudeHook[] => [{ type: 'command', command: noticeHookCommand(exe, mode) }];
+  const post: readonly ClaudeHook[] = dueFlag
+    ? [{ type: 'command', command: noticeGatedCommand(exe, 'post-tool', dueFlag) }]
+    : one('post-tool');
   return {
     SessionStart: [{ hooks: one('session-start') }],
     SubagentStart: [{ hooks: one('subagent-start') }],
-    PostToolUse: [{ matcher: 'Bash|PowerShell', hooks: one('post-tool') }],
+    PostToolUse: [{ matcher: 'Bash|PowerShell', hooks: post }],
     ...(fence ? { PreToolUse: [{ matcher: FILE_FENCE_MATCHER, hooks: one('pre-file') }] } : {}),
   };
 }
@@ -126,13 +144,13 @@ export function claudeManagedSettings(
   /** Tell auto mode it is in a disposable sandbox: null = off. */
   autoMode: AutoModeContext | null = null,
   /** AgentNotice.exe (null = no notice hooks) and whether its file fence (sandbox.keepAgentsInProjects) is on. */
-  notice: { readonly exe: string; readonly fence: boolean } | null = null,
+  notice: { readonly exe: string; readonly fence: boolean; readonly dueFlag?: string } | null = null,
 ): ManagedSettings | null {
   if (!deny.length && !rtkExe && !headroomUrl && !noAttribution && autoMode === null && !notice) return null;
   const rtkEntries: readonly HookEntry[] = rtkExe
     ? [{ matcher: 'Bash', hooks: [{ type: 'command', command: rtkHookCommand(rtkExe) }] }]
     : [];
-  const noticeSet = notice ? noticeHooks(notice.exe, notice.fence) : {};
+  const noticeSet = notice ? noticeHooks(notice.exe, notice.fence, notice.dueFlag ?? null) : {};
   const preToolUse = [...rtkEntries, ...(noticeSet.PreToolUse ?? [])];
   const hooks = { ...noticeSet, ...(preToolUse.length ? { PreToolUse: preToolUse } : {}) };
   return {

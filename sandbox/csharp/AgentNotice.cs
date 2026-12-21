@@ -23,6 +23,24 @@ sealed class MiniJson
         this.text = text;
     }
 
+    /// <summary>The string value after a key found at `index` (past the key's closing quote): skips `:` and spaces; null if none.</summary>
+    public static string StringAfterKey(string text, int index)
+    {
+        try
+        {
+            MiniJson json = new MiniJson(text);
+            json.at = index;
+            json.Space();
+            json.Expect(':');
+            json.Space();
+            return json.Str();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public object Read()
     {
         object value = Value(0);
@@ -205,9 +223,10 @@ sealed class MiniJson
 static class AgentNotice
 {
     private const int MaxInput = 1024 * 1024;
+    /// <summary>A Write's content travels on stdin: pre-file reads that much, then judges the path from the start.</summary>
+    private const int PreFileMaxInput = 64 * 1024 * 1024;
     private const int MaxFile = 256 * 1024;
-    private const uint JobObjectQuery = 0x0004;
-    private const long StatusMaxAgeMs = 5L * 60 * 1000;
+    private const uint JobObjectQuery = 0x0004;    private const long StatusMaxAgeMs = 5L * 60 * 1000;
     private const long DiskEveryMs = 10L * 60 * 1000;
     private const long IdleAgainMs = 6L * 60 * 60 * 1000;
 
@@ -226,8 +245,7 @@ static class AgentNotice
         public static extern IntPtr GetCurrentProcess();
 
         [DllImport("kernel32.dll")]
-        public static extern bool CloseHandle(IntPtr handle);
-    }
+        public static extern bool CloseHandle(IntPtr handle);    }
 
     public static int Main(string[] args)
     {
@@ -249,7 +267,7 @@ static class AgentNotice
             }
             else if (mode == "pre-file")
             {
-                output = PreFile(ReadInput());
+                output = PreFile();
             }
             if (!string.IsNullOrEmpty(output))
             {
@@ -271,23 +289,45 @@ static class AgentNotice
 
     private static Dictionary<string, object> ReadInput()
     {
+        bool truncated;
+        string text = ReadText(MaxInput, out truncated);
+        return truncated ? null : Parse(text);
+    }
+
+    /// <summary>
+    /// Stdin as text, at most `max` bytes; `truncated` is true when there was more (the text is then only the start).
+    /// Unreadable stdin gives an empty text.
+    /// </summary>
+    private static string ReadText(int max, out bool truncated)
+    {
+        truncated = false;
         try
         {
             using (Stream stdin = Console.OpenStandardInput())
+            using (MemoryStream all = new MemoryStream())
             {
-                byte[] buffer = new byte[MaxInput];
-                int total = 0;
+                byte[] buffer = new byte[64 * 1024];
                 int n;
-                while (total < MaxInput && (n = stdin.Read(buffer, total, MaxInput - total)) > 0)
+                while ((n = stdin.Read(buffer, 0, buffer.Length)) > 0)
                 {
-                    total += n;
+                    if (all.Length + n > max)
+                    {
+                        all.Write(buffer, 0, (int)(max - all.Length));
+                        truncated = true;
+                        // Read the rest and drop it: the sender must not meet a closed pipe.
+                        while (stdin.Read(buffer, 0, buffer.Length) > 0)
+                        {
+                        }
+                        break;
+                    }
+                    all.Write(buffer, 0, n);
                 }
-                return Parse(Encoding.UTF8.GetString(buffer, 0, total));
+                return Encoding.UTF8.GetString(all.GetBuffer(), 0, (int)all.Length);
             }
         }
         catch (Exception)
         {
-            return null;
+            return "";
         }
     }
 
@@ -306,6 +346,11 @@ static class AgentNotice
 
     private static Dictionary<string, object> ReadJsonFile(string file)
     {
+        // File.Exists first: a missing file must not throw (the first exception thrown costs about 50 ms).
+        if (!File.Exists(file))
+        {
+            return null;
+        }
         try
         {
             using (FileStream stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -346,7 +391,7 @@ static class AgentNotice
     {
         string fake = Environment.GetEnvironmentVariable("AGENTNOTICE_NOW");
         long value;
-        if (!string.IsNullOrEmpty(fake) && long.TryParse(fake, NumberStyles.None, CultureInfo.InvariantCulture, out value))
+        if (!string.IsNullOrEmpty(fake) && Environment.GetEnvironmentVariable("AGENTNOTICE_TEST") == "1" && long.TryParse(fake, NumberStyles.None, CultureInfo.InvariantCulture, out value))
         {
             return value;
         }
@@ -524,7 +569,69 @@ static class AgentNotice
 
     // ---- post-tool ------------------------------------------------------------------------------------------
 
+    /// <summary>Unix ms of "yyyy-MM-ddTHH:mm:ssZ" (what the watch writes), by hand: DateTime.TryParse costs about 70 ms on a cold start; -1 when it is not that.</summary>
+    private static long IsoMs(string text)
+    {
+        if (text == null || text.Length < 19 || text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' || text[16] != ':')
+        {
+            return -1;
+        }
+        int[] v = new int[6];
+        int[] starts = new int[] { 0, 5, 8, 11, 14, 17 };
+        int[] lengths = new int[] { 4, 2, 2, 2, 2, 2 };
+        for (int i = 0; i < 6; i++)
+        {
+            int value = 0;
+            for (int j = starts[i]; j < starts[i] + lengths[i]; j++)
+            {
+                if (text[j] < '0' || text[j] > '9')
+                {
+                    return -1;
+                }
+                value = value * 10 + (text[j] - '0');
+            }
+            v[i] = value;
+        }
+        if (v[1] < 1 || v[1] > 12 || v[2] < 1 || v[2] > 31 || v[3] > 23 || v[4] > 59 || v[5] > 60)
+        {
+            return -1;
+        }
+        // Days since 1970-01-01 (proleptic Gregorian, civil-from-days inverse).
+        long y = v[1] <= 2 ? v[0] - 1 : v[0];
+        long era = (y >= 0 ? y : y - 399) / 400;
+        long yoe = y - era * 400;
+        long doy = (153 * (v[1] + (v[1] > 2 ? -3 : 9)) + 2) / 5 + v[2] - 1;
+        long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        long days = era * 146097 + doe - 719468;
+        return ((days * 24 + v[3]) * 60 + v[4]) * 60000 + v[5] * 1000L;
+    }
+
+    /// <summary>The flag the watch keeps while there is something to say: gone once this run has looked at it.</summary>
+    private static void ClearDue()
+    {
+        try
+        {
+            string flag = Path.Combine(HygieneDir(), "notice.due");
+            if (File.Exists(flag))
+            {
+                File.Delete(flag);
+            }
+        }
+        catch (Exception)
+        {
+            // A flag that stays only costs another start of this program.
+        }
+    }
+
     private static string PostTool(Dictionary<string, object> input)
+    {
+        string output = PostToolMessages(input);
+        // Shown, or nothing new: either way the watch sets the flag again when it finds something at its next scan.
+        ClearDue();
+        return output;
+    }
+
+    private static string PostToolMessages(Dictionary<string, object> input)
     {
         Dictionary<string, object> status = ReadJsonFile(Path.Combine(HygieneDir(), "status.json"));
         if (status == null)
@@ -532,14 +639,10 @@ static class AgentNotice
             return null;
         }
         long now = NowMs();
-        DateTime updated;
-        if (!DateTime.TryParse(Str(status, "updatedAt"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out updated))
+        long updatedMs = IsoMs(Str(status, "updatedAt"));
+        if (updatedMs < 0 || now - updatedMs > StatusMaxAgeMs)
         {
-            return null;
-        }
-        long updatedMs = (long)(updated - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
-        if (now - updatedMs > StatusMaxAgeMs)
-        {
+            ClearDue();
             return null;
         }
         string sessionId = Str(input, "session_id");
@@ -759,11 +862,16 @@ static class AgentNotice
 
     // ---- pre-file -------------------------------------------------------------------------------------------
 
-    private static string PreFile(Dictionary<string, object> input)
+    private static string PreFile()
     {
+        bool truncated;
+        string text = ReadText(PreFileMaxInput, out truncated);
+        Dictionary<string, object> input = truncated ? null : Parse(text);
         if (input == null)
         {
-            return null;
+            // Not Claude Code's JSON: nothing to judge. But a Write too big to read whole still has its path near
+            // the start or the end: judge that, and refuse when it cannot be found. Never let a big file through.
+            return truncated ? PreFileTruncated(text) : null;
         }
         Dictionary<string, object> toolInput = Map(input, "tool_input");
         string raw = Str(toolInput, "file_path");
@@ -775,6 +883,64 @@ static class AgentNotice
         {
             return null;
         }
+        return Decide(raw, Str(input, "cwd"));
+    }
+
+    /// <summary>The input was longer than the cap: look for the paths in its first and last 64 KB; deny when none is found.</summary>
+    private static string PreFileTruncated(string text)
+    {
+        string cwd = null;
+        List<string> paths = new List<string>();
+        int window = Math.Min(text.Length, 64 * 1024);
+        string[] parts = new string[] { text.Substring(0, window), text.Substring(text.Length - window) };
+        foreach (string part in parts)
+        {
+            foreach (string key in new string[] { "\"file_path\"", "\"notebook_path\"", "\"cwd\"" })
+            {
+                int from = 0;
+                int at;
+                while ((at = part.IndexOf(key, from, StringComparison.Ordinal)) >= 0)
+                {
+                    from = at + key.Length;
+                    string value = MiniJson.StringAfterKey(part, from);
+                    if (value == null)
+                    {
+                        continue;
+                    }
+                    if (key == "\"cwd\"")
+                    {
+                        if (cwd == null)
+                        {
+                            cwd = value;
+                        }
+                    }
+                    else
+                    {
+                        paths.Add(value);
+                    }
+                }
+            }
+        }
+        string first = null;
+        foreach (string p in paths)
+        {
+            string verdict = Decide(p, cwd);
+            if (verdict != null)
+            {
+                return verdict;
+            }
+            first = p;
+        }
+        if (first != null)
+        {
+            return null;
+        }
+        return Deny("This write is too large for the sandbox to check where it goes, and no file path was found in it. Write smaller pieces, inside your project folder.");
+    }
+
+    /// <summary>The verdict for one path: null = allowed, otherwise the deny JSON.</summary>
+    private static string Decide(string raw, string cwd)
+    {
         Dictionary<string, object> locations = ReadJsonFile(Path.Combine(HygieneDir(), "locations.json"));
         if (locations == null)
         {
@@ -790,7 +956,13 @@ static class AgentNotice
                 subst[letter.Substring(0, 1)] = target;
             }
         }
-        string full = Resolve(raw, Str(input, "cwd"), subst);
+        bool unsafePath;
+        string full = Resolve(raw, cwd, subst, out unsafePath);
+        if (unsafePath)
+        {
+            // A device path (\\.\, \\?\GLOBALROOT ...) or one that cannot be normalised: never let it through.
+            return Deny((raw.Length > 200 ? raw.Substring(0, 200) + "..." : raw) + " is a path the sandbox cannot check, so it is refused. " + Advice(locations));
+        }
         if (full == null)
         {
             return null;
@@ -802,7 +974,7 @@ static class AgentNotice
         }
         foreach (string denied in Strings(locations, "denied"))
         {
-            string d = Resolve(denied, null, subst);
+            string d = ResolveRoot(denied, subst);
             if (d != null && Inside(full, d))
             {
                 return Deny(Reason(full, locations));
@@ -819,7 +991,7 @@ static class AgentNotice
         if (!string.IsNullOrEmpty(claudeConfig)) allowed.Add(claudeConfig);
         foreach (string a in allowed)
         {
-            string root = Resolve(a, null, subst);
+            string root = ResolveRoot(a, subst);
             if (root != null && Inside(full, root))
             {
                 return null;
@@ -829,45 +1001,125 @@ static class AgentNotice
     }
 
     /// <summary>Absolute, normalised path (a subst letter replaced by its target); null when it cannot be told.</summary>
-    private static string Resolve(string raw, string cwd, Dictionary<string, string> subst)
+    private static string ResolveRoot(string raw, Dictionary<string, string> subst)
     {
+        bool unsafePath;
+        string full = Resolve(raw, null, subst, out unsafePath);
+        return unsafePath ? null : full;
+    }
+
+    /// <summary>
+    /// Absolute, normalised path (a subst letter replaced by its target), by hand: no length limit, `..` and `.` folded,
+    /// trailing dots and spaces cut per segment (Win32 does), an NTFS stream (`:name`, `::$DATA`) cut off. A UNC path
+    /// comes back as `\\server\...` (not this hook's business). `unsafePath` is true for a device path (`\\.\`,
+    /// `\\?\GLOBALROOT`, `\\?\Volume{...}`) and for anything that cannot be told: the caller refuses it.
+    /// </summary>
+    private static string Resolve(string raw, string cwd, Dictionary<string, string> subst, out bool unsafePath)
+    {
+        unsafePath = false;
         try
         {
-            string p = raw.Trim();
-            if (p.StartsWith("\\\\?\\", StringComparison.Ordinal) && p.Length > 4 && !p.StartsWith("\\\\?\\UNC\\", StringComparison.OrdinalIgnoreCase))
+            string p = raw.Trim().Replace('/', '\\');
+            // Git Bash form /c/dir -> C:\dir (raw had forward slashes)
+            string original = raw.Trim();
+            if (original.Length >= 2 && original[0] == '/' && char.IsLetter(original[1]) && (original.Length == 2 || original[2] == '/'))
             {
-                p = p.Substring(4);
+                p = char.ToUpperInvariant(original[1]) + ":" + (original.Length > 2 ? p.Substring(2) : "\\");
             }
-            // Git Bash form /c/dir -> C:\dir
-            if (p.Length >= 2 && p[0] == '/' && char.IsLetter(p[1]) && (p.Length == 2 || p[2] == '/'))
+            if (p.StartsWith("\\\\?\\", StringComparison.Ordinal) || p.StartsWith("\\\\.\\", StringComparison.Ordinal))
             {
-                p = char.ToUpperInvariant(p[1]) + ":" + (p.Length > 2 ? p.Substring(2) : "\\");
-            }
-            p = p.Replace('/', '\\');
-            if (!Path.IsPathRooted(p) || (p.Length >= 1 && p[0] == '\\' && !(p.Length > 1 && p[1] == '\\')))
-            {
-                string baseDir = !string.IsNullOrEmpty(cwd) ? cwd : Environment.CurrentDirectory;
-                if (p.Length >= 1 && p[0] == '\\' && !(p.Length > 1 && p[1] == '\\'))
+                string rest = p.Substring(4);
+                if (rest.StartsWith("UNC\\", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Rooted on the current drive.
-                    string drive = Path.GetPathRoot(Path.GetFullPath(baseDir));
-                    p = drive.TrimEnd('\\') + p;
+                    return "\\\\" + rest.Substring(4);
+                }
+                if (rest.Length >= 2 && rest[1] == ':' && char.IsLetter(rest[0]) && (rest.Length == 2 || rest[2] == '\\'))
+                {
+                    p = rest;
                 }
                 else
                 {
-                    p = Path.Combine(baseDir, p);
+                    unsafePath = true;
+                    return null;
                 }
             }
-            p = Path.GetFullPath(p);
-            string target;
-            if (p.Length >= 2 && p[1] == ':' && subst.TryGetValue(p.Substring(0, 1), out target))
+            if (p.StartsWith("\\\\", StringComparison.Ordinal))
             {
-                p = Path.GetFullPath(Path.Combine(target, p.Length > 3 ? p.Substring(3) : ""));
+                return p;
             }
-            return p;
+            // The drive, then everything after it with a stream suffix cut off.
+            string drive = null;
+            string tail = p;
+            if (p.Length >= 2 && p[1] == ':' && char.IsLetter(p[0]))
+            {
+                drive = char.ToUpperInvariant(p[0]).ToString();
+                tail = p.Substring(2);
+            }
+            int colon = tail.IndexOf(':');
+            if (colon >= 0)
+            {
+                tail = tail.Substring(0, colon);
+            }
+            string baseDir = !string.IsNullOrEmpty(cwd) ? cwd : Environment.CurrentDirectory;
+            string baseDrive = null;
+            string baseTail = baseDir.Replace('/', '\\');
+            if (baseTail.Length >= 2 && baseTail[1] == ':' && char.IsLetter(baseTail[0]))
+            {
+                baseDrive = char.ToUpperInvariant(baseTail[0]).ToString();
+                baseTail = baseTail.Substring(2);
+            }
+            if (drive == null)
+            {
+                drive = baseDrive;
+            }
+            if (drive == null)
+            {
+                unsafePath = true;
+                return null;
+            }
+            // Relative to the current folder (also "C:foo" on the current drive); a rooted path starts at the drive root.
+            string joined = tail.StartsWith("\\", StringComparison.Ordinal) ? tail : (baseDrive == drive ? baseTail + "\\" + tail : "\\" + tail);
+            List<string> parts = new List<string>();
+            foreach (string segment in joined.Split('\\'))
+            {
+                string s = segment;
+                if (s.Length == 0 || s == ".")
+                {
+                    continue;
+                }
+                if (s == "..")
+                {
+                    if (parts.Count > 0)
+                    {
+                        parts.RemoveAt(parts.Count - 1);
+                    }
+                    continue;
+                }
+                s = s.TrimEnd('.', ' ');
+                if (s.Length == 0)
+                {
+                    continue;
+                }
+                parts.Add(s);
+            }
+            string target;
+            string result;
+            if (subst.TryGetValue(drive, out target))
+            {
+                // A subst drive stands for a folder: its target (C:\Mirror\F) followed by the rest.
+                string rootPath = target.Replace('/', '\\').TrimEnd('\\');
+                result = rootPath + (parts.Count > 0 ? "\\" + string.Join("\\", parts.ToArray()) : "");
+            }
+            else
+            {
+                result = drive + ":\\" + string.Join("\\", parts.ToArray());
+            }
+            return result;
         }
         catch (Exception)
         {
+            // Cannot be told: refuse (the caller denies).
+            unsafePath = true;
             return null;
         }
     }
@@ -883,11 +1135,16 @@ static class AgentNotice
         return path.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string Reason(string full, Dictionary<string, object> locations)
+    private static string Advice(Dictionary<string, object> locations)
     {
         string workspace = Str(locations, "workspace") ?? "your project folder";
         string project = Str(locations, "project") ?? "<project>";
-        string advice = "Write inside your project folder (" + workspace + "), C:\\nvm\\work\\" + project + " for what cannot live on a mapped folder, or %TEMP%.";
+        return "Write inside your project folder (" + workspace + "), C:\\nvm\\work\\" + project + " for what cannot live on a mapped folder, or %TEMP%.";
+    }
+
+    private static string Reason(string full, Dictionary<string, object> locations)
+    {
+        string advice = Advice(locations);
         if (full.StartsWith("C:", StringComparison.OrdinalIgnoreCase))
         {
             double free;

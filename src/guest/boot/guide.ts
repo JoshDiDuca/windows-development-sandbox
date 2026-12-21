@@ -14,7 +14,7 @@ import {
   type GuideProject,
   type MappedFolder,
 } from './guide-lines.js';
-import { currentLocations } from '../hygiene/locations.js';
+import { currentLocations, refreshLocations } from '../hygiene/locations.js';
 import { freeBytesAt } from '../../shared/io/disk.js';
 import { sandboxScriptsDir } from '../../shared/scripts.js';
 import { findUproject, unrealGuideLines } from '../../shared/unreal/index.js';
@@ -217,6 +217,8 @@ export function writeGuides(
   projects: GuideProject[] = [],
 ): string {
   const guide = sandboxGuide(toolSummary, lan, projects, addonLines());
+  // Projects registered since boot: Claude's file fence must allow their folders too.
+  if (projects.length) refreshLocations(projects.map((p) => p.guest));
   const managed = managedClaudeMd();
   fs.mkdirSync(path.dirname(managed), { recursive: true });
   fs.writeFileSync(managed, guide + '\n', 'utf8');

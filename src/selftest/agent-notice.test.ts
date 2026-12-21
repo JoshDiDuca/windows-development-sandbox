@@ -50,6 +50,7 @@ export const agentNoticeSuite: Suite = {
           'C:\\Projects\\AgentProjects',
           'C:\\AgentData',
           'C:\\nvm\\work',
+          'C:\\BuildDisk',
           'C:\\Mirror\\F\\AgentProjects',
         ],
         denied: ['C:\\AgentData\\secrets'],
@@ -58,7 +59,7 @@ export const agentNoticeSuite: Suite = {
         project: 'demo',
       }),
     );
-    const env = { ...process.env, AGENT_DAEMON_STATE_DIR: state, TEMP: temp, TMP: temp };
+    const env = { ...process.env, AGENT_DAEMON_STATE_DIR: state, TEMP: temp, TMP: temp, AGENTNOTICE_TEST: '1' };
     const ask = (mode: string, input: string, extra: Record<string, string> = {}): Run => {
       const started = Date.now();
       const r = spawnSync(exe, [mode], { input, encoding: 'utf8', windowsHide: true, env: { ...env, ...extra } });
@@ -82,6 +83,53 @@ export const agentNoticeSuite: Suite = {
     t.check(write('C:\\AgentData\\state\\x').out === '', 'C:\\AgentData: allowed');
     t.check(write('/c/nvm/work/p/a.txt').out === '', 'the Git Bash form of an allowed path: allowed');
     t.check(write('\\\\server\\share\\a.txt').out === '', "a UNC path: not this hook's business");
+    // Paths Win32 reads differently from a plain prefix match: none of them may get through.
+    t.check(
+      denied(write('C:\\AgentData\\secrets\\x.json::$DATA')),
+      'a secret through its NTFS data stream (::$DATA): denied',
+    );
+    t.check(denied(write('C:\\AgentData\\secrets\\x.json:s')), 'a secret through a named stream: denied');
+    t.check(denied(write('C:\\foo:bar')), 'a stream suffix does not make a denied folder allowed: denied');
+    t.check(write(workspace + '\\a.txt:s').out === '', 'a stream on a file in the workspace: allowed');
+    t.check(denied(write('\\\\.\\C:\\foo\\x')), 'a \\\\.\\ path: denied');
+    t.check(denied(write('\\\\?\\C:\\foo\\x')), 'a \\\\?\\ path on C:: denied');
+    t.check(write('\\\\?\\' + workspace + '\\x').out === '', 'a \\\\?\\ path inside the workspace: allowed');
+    t.check(denied(write('\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\x')), 'a GLOBALROOT device path: denied');
+    t.check(denied(write('\\\\.\\PhysicalDrive0')), 'a physical drive: denied');
+    t.check(denied(write('C:\\AgentData\\SECRETS.\\x')), 'trailing dots on a folder name: denied');
+    t.check(denied(write('C:\\AgentData\\secrets \\x')), 'a trailing space on a folder name: denied');
+    const longDir = 'd'.repeat(40) + '\\';
+    t.check(
+      write(workspace + '\\' + longDir.repeat(8) + 'x.txt').out === '',
+      'a 340-character path in the workspace: allowed',
+    );
+    t.check(denied(write('C:\\foo\\' + longDir.repeat(8) + 'x.txt')), 'a 340-character path under C:\\foo: denied');
+    t.check(write('C:\\BuildDisk\\p\\x\\a.txt').out === '', 'the build disk: allowed');
+    // A Write bigger than 1 MB: its path is still judged (the input is read up to 64 MB).
+    const big = 'x'.repeat(3 * 1024 * 1024);
+    const bigWrite = (p: string): Run =>
+      ask('pre-file', JSON.stringify({ cwd: workspace, tool_input: { file_path: p, content: big } }));
+    t.check(denied(bigWrite('C:\\foo\\x.txt')), 'a 3 MB Write outside: denied');
+    t.check(bigWrite(workspace + '\\x.txt').out === '', 'a 3 MB Write inside: allowed');
+    // Past the 64 MB cap the path is read from the start of the input; with none found the write is refused.
+    const huge = 'y'.repeat(65 * 1024 * 1024);
+    t.check(
+      denied(
+        ask(
+          'pre-file',
+          '{"cwd":"' +
+            workspace.replace(/\\/g, '\\\\') +
+            '","tool_input":{"file_path":"C:\\\\foo\\\\x","content":"' +
+            huge +
+            '"}}',
+        ),
+      ),
+      'a 65 MB Write outside: denied',
+    );
+    t.check(
+      ask('pre-file', '{"tool_input":{"content":"' + huge + '"}}').out.includes('"permissionDecision":"deny"'),
+      'a 65 MB Write without a readable path: denied',
+    );
     const garbage = ask('pre-file', '{ not json');
     t.check(garbage.out === '' && garbage.code === 0, 'garbage input: no output, exit 0');
     const unknown = ask('nonsense', '{}');
@@ -110,7 +158,10 @@ export const agentNoticeSuite: Suite = {
     fs.writeFileSync(path.join(hygiene, 'status.json'), JSON.stringify(status));
     const post = (now: number): Run =>
       ask('post-tool', JSON.stringify({ session_id: 'abc-123', tool_name: 'Bash' }), { AGENTNOTICE_NOW: String(now) });
+    const flag = path.join(hygiene, 'notice.due');
+    fs.writeFileSync(flag, '1');
     const first = post(at + 1000);
+    t.check(!fs.existsSync(flag), 'the due flag is gone once the notice was looked at');
     t.check(first.out.includes('[sandbox] C:') && first.out.includes('6.1 GB free'), 'a low disk is told', first.out);
     t.check(first.out.includes('cargo-target'), 'the fastest-growing folder is named', first.out);
     t.check(post(at + 5 * 60 * 1000).out === '', 'not again within 10 minutes');

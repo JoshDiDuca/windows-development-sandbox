@@ -289,6 +289,48 @@ sealed class Scanner
         {
             log.Write("the status file could not be written (" + e.Message + ")");
         }
+        SetNoticeFlag(status);
+    }
+
+    /// <summary>
+    /// notice.due beside the status file: present while there is something for the agents' post-tool hook to say (a disk
+    /// warning or a program idle for the notice time). The hook command runs AgentNotice.exe only when it exists, so a
+    /// Bash call costs no .NET start in the common case. AgentNotice deletes it once it has shown the messages.
+    /// </summary>
+    private void SetNoticeFlag(Dictionary<string, object> status)
+    {
+        bool due = false;
+        try
+        {
+            Dictionary<string, object> disk = status["disk"] as Dictionary<string, object>;
+            object level;
+            if (disk != null && disk.TryGetValue("level", out level) && level is string && (string)level != "ok")
+            {
+                due = true;
+            }
+            foreach (Dictionary<string, object> s in (List<Dictionary<string, object>>)status["sessions"])
+            {
+                System.Collections.ICollection idle = s["idle"] as System.Collections.ICollection;
+                if (idle != null && idle.Count > 0)
+                {
+                    due = true;
+                }
+            }
+            string flag = Path.Combine(Path.GetDirectoryName(config.StatusFile), "notice.due");
+            if (due && !File.Exists(flag))
+            {
+                File.WriteAllText(flag, "1");
+            }
+            else if (!due && File.Exists(flag))
+            {
+                File.Delete(flag);
+            }
+        }
+        catch (Exception e)
+        {
+            // The flag is an optimisation only; without it the hook just stays quiet.
+            log.Write("the notice flag could not be updated (" + e.Message + ")");
+        }
     }
 
     private static void TryDelete(string file)

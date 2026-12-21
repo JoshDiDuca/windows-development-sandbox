@@ -13,7 +13,7 @@ import { claudeManagedSettings, type MappedPlace } from '../../shared/apps/index
 import { gitDenyRules } from './git-rules.js';
 import { managedClaudeMd } from '../boot/guide.js';
 import { installedRtk } from './agent-addons.js';
-import { writeLocations } from '../hygiene/locations.js';
+import { noticeDueFile, writeLocations } from '../hygiene/locations.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { log, warn } from '../runtime/log.js';
 import { isWin, testMode } from '../runtime/paths.js';
@@ -61,7 +61,7 @@ export function writeManagedSettings(
     headroom,
     !allowAttribution,
     autoModeContext ? { gitFull: access === 'full', folders } : null,
-    noticeExe ? { exe: noticeExe, fence: session.hygiene?.keepInProjects !== false } : null,
+    noticeExe ? { exe: noticeExe, fence: session.hygiene?.keepInProjects !== false, dueFlag: noticeDueFile() } : null,
   );
   if (!settings) {
     fs.rmSync(file, { force: true });

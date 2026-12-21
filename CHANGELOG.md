@@ -6,8 +6,13 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.39.0 (2026-12-21)
 
+- **Builds work in project folders for every language.** link.exe wrote files full of zeros on mapped folders (MSBuild C++ said "succeeded" with an empty exe, CMake + cl failed to configure, pip and uv C extensions failed): a small shim in the sandbox's own MSVC copies links locally and copies the results back (UnrealBuildTool's links pass straight through; `AGENT_LINK_SHIM=0` turns it off).
+- MSVC Debug programs start: the debug runtime (`ucrtbased.dll`, `VCRUNTIME140D.dll`) from the kept Visual Studio is on PATH, and the portable MSVC now downloads it too (an existing portable tree fetches just those few MB once).
+- Rust that is already installed is wired for every project: cargo links with lld (no more os error 1392 on mapped folders) and builds into a local target, chosen on each run (the build disk when it is ready, otherwise `C:\nvm`); the boot no longer waits for the build disk.
+- Small hand-made wrapper scripts in `tools\bin` named cargo, python, pip, node, npm or npx are renamed to `<name>.disabled` at boot, because they shadow the sandbox's own tools (rename one back to undo); programs (`.exe`) there are only reported.
+- Python: pip's cache (`PIP_CACHE_DIR`) is kept on the data disk, uv copies instead of linking (`UV_LINK_MODE=copy`) and uses the installed Python (`UV_PYTHON_PREFERENCE=system`), downloading one only when a project asks for a version that is not installed.
 - claude-mem saves: a restore that never ran or failed blocks saves (not only a failed one), a database you shrank on purpose (claude-mem cleaning up) is still saved, and a save that is refused is shown in the boot summary or console, not only in the log. A cut-off save no longer leaves a stale log beside the new database, and a stuck backup no longer blocks the next save.
 - Syncing claude-mem on your PC no longer discards the newest finished save after a cut-off.
 - Git for Windows: the PortableGit the sandbox installs is a fixed 2.x release with a checksum, an unreadable `uname` keeps the current Git instead of downloading again on every boot, the check is remembered per Git build, and an old Git copy is deleted in the background.
@@ -28,8 +33,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - **Build disk, second review:** the cleanup after an unclean end runs in the background (the boot no longer waits for it); a folder is never moved to the disk, and Binaries never copied back, while a build program runs; one `git ls-files` answers all folders of a repository and is remembered while its index is unchanged. If you made the build disk file before this release, reset it once (`sandbox build-disk reset`) so it gets the new size limit.
 - **Build disk, reviewed:** binds happen before the first session can build; recovery runs beside the toolchains and a dirty disk is checked in the background; the disk is flushed only after a write, with a state record that is never ahead of the data; copy back never overwrites newer files, copies each Binaries folder whole and only after a build; a slow or offline disk is never deleted; a new file is sized to leave minFreeGb free and copying pauses when the PC drive is nearly full.
 - **Small fixes:** old download leftovers are swept, jobrun never guesses the program to run, a failed viewer drop no longer ends ptyhost, and the web server honours `br;q=0`.
-
-## 1.39.0 (2026-12-21)
 
 - **Going back to an older version works, whatever state the program is in.** `sandbox versions` lists every release from 1.7.0 on (and the ones on this PC); `sandbox update --version x.y.z` installs one, `--pick` asks; `--rollback` goes back to the version before even when the last update was not made by the updater. Every switch keeps a copy of the installer, and `sandbox-rescue` (also `install.ps1 -Rescue`) switches versions without running any installed one.
 - Installing a version below the newest turns automatic updates off and holds it there; only `sandbox update` (or the newest version) ends the hold and puts automatic updates back. A switch stops the web UI and watcher of the version it leaves.

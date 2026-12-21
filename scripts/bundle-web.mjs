@@ -7,6 +7,14 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 
+// BUILD HACKS (reviewed in .worktrees/notes/review-web-w2.md; each is what keeps the first load under 900 KB):
+//  - zod locales: English only. zod's compile / from-json-schema / to-json-schema are stubbed (they throw if called).
+//    package.json pins `zod` exactly: a zod upgrade can move those files, and the build then fails (see below).
+//  - @mantine/core's barrel is rewritten to the components the first load imports. package.json pins every
+//    @mantine/* exactly. A name the scan misses is an esbuild "No matching export" error, so it fails the build.
+//    The hack can go once Mantine ships per-component entry points.
+//  - The lazy file list is derived from the `import('...')` calls under web/src.
+
 const english = createRequire(import.meta.url).resolve('zod/v4/locales/en.js');
 
 const OUT = 'dist/web';
@@ -37,10 +45,12 @@ const zodLocales = {
  */
 const UNUSED_ZOD =
   /zod[\\/]v4[\\/]core[\\/](compile|from-json-schema|to-json-schema)\.js$|zod[\\/]v4[\\/]classic[\\/]from-json-schema\.js$/;
+const stubbed = new Set();
 const zodUnused = {
   name: 'zod-unused-modules',
   setup(b) {
     b.onLoad({ filter: UNUSED_ZOD }, (args) => {
+      stubbed.add(args.path);
       const source = fs.readFileSync(args.path, 'utf8');
       const names = new Set(
         [...source.matchAll(/^export (?:const|function|class|async function) (\w+)/gm)].map((m) => m[1]),
@@ -54,6 +64,8 @@ const zodUnused = {
                 .split(/\s+as\s+/)
                 .pop(),
             );
+      if (!names.size)
+        throw new Error('zod stub: ' + args.path + ' has no exports; zod moved them, update UNUSED_ZOD.');
       const stub = [...names]
         .map((n) =>
           n === 'INVALID'
@@ -75,18 +87,55 @@ const zodUnused = {
  * without the components that nothing imports and without those only the lazy files import; those files get a module
  * of their own that names the components by path, and it loads with them.
  */
-const LAZY_FILES = [
-  'render/ActionForm',
-  'render/FieldInput',
-  'render/InlineField',
-  'render/QuestionModal',
-  'render/FolderPicker',
-  'render/CategoryPage',
-  'shell/CommandPalette',
-  'pages/SignIn',
-  'pages/TerminalPage',
-  'terminal/TerminalView',
-].map((f) => path.resolve('web/src', f));
+/** The source file a relative import names, or undefined (a package, a stylesheet, a file that is not code). */
+function resolveSource(from, spec) {
+  if (!spec.startsWith('.')) return undefined;
+  const base = path.resolve(path.dirname(from), spec);
+  for (const c of [base + '.tsx', base + '.ts', path.join(base, 'index.tsx'), path.join(base, 'index.ts')])
+    if (fs.existsSync(c)) return c;
+  return undefined;
+}
+/** Files reachable from `entry` by static imports (and, with `dynamic`, the targets of import() calls). */
+function importsOf(file) {
+  // Type-only imports vanish at build time.
+  const text = fs.readFileSync(file, 'utf8').replace(/(?:import|export)\s+type\s[^;]*?from\s*['"][^'"]+['"];?/g, '');
+  const statics = [
+    ...text.matchAll(
+      /(?:^|\n)\s*(?:import|export)\s[^'"\n;]*?from\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g,
+    ),
+  ].map((m) => m[1] ?? m[2]);
+  const dynamics = [...text.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+  const pick = (list) => list.map((x) => resolveSource(file, x)).filter(Boolean);
+  return { statics: pick(statics), dynamics: pick(dynamics) };
+}
+function closure(roots) {
+  const seen = new Set();
+  const walk = (f) => {
+    if (seen.has(f)) return;
+    seen.add(f);
+    for (const n of importsOf(f).statics) walk(n);
+  };
+  roots.forEach(walk);
+  return seen;
+}
+const ENTRY = path.resolve('web/src/main.tsx');
+const allSources = (() => {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.tsx?$/.test(e.name)) out.push(p);
+    }
+  };
+  walk(path.resolve('web/src'));
+  return out;
+})();
+const lazyRoots = [...new Set(allSources.flatMap((f) => importsOf(f).dynamics))];
+if (!lazyRoots.length) throw new Error('No import() call found under web/src: the lazy file scan is broken.');
+const eager = closure([ENTRY]);
+// Lazy files: reachable from the lazy roots and not from the entry by static imports.
+const LAZY_FILES = [...closure(lazyRoots)].filter((f) => !eager.has(f)).map((f) => f.replace(/\.tsx?$/, ''));
 const mantineDir = path.dirname(path.dirname(createRequire(import.meta.url).resolve('@mantine/core')));
 
 /** Names imported from @mantine/core by these files (or by every file under these folders). */
@@ -95,6 +144,11 @@ function mantineNames(roots, only) {
   const visit = (file) => {
     if (!/\.(mjs|tsx?)$/.test(file)) return;
     if (only && !only(file)) return;
+    const source = fs.readFileSync(file, 'utf8');
+    if (/(?:import\s*\*\s*as\s+\w+|export\s*(?:\*|\{[^}]*\}))\s*from\s*['"]@mantine\/core['"]/.test(source))
+      throw new Error(
+        file + ': import * / re-export from @mantine/core; the barrel scan cannot see which names it needs.',
+      );
     for (const m of fs
       .readFileSync(file, 'utf8')
       .matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]@mantine\/core['"]/g))
@@ -118,6 +172,9 @@ function mantineNames(roots, only) {
   return names;
 }
 const isLazy = (file) => LAZY_FILES.includes(file.replace(/\.tsx?$/, ''));
+for (const r of lazyRoots)
+  if (eager.has(r))
+    throw new Error(path.relative('.', r) + ' is imported with import() and also statically: it is not lazy.');
 const otherPackages = ['spotlight', 'modals', 'notifications', 'hooks']
   .map((p) => path.join(mantineDir, '..', p, 'esm'))
   .filter((d) => fs.existsSync(d));
@@ -191,6 +248,7 @@ const result = await build({
   logLevel: 'warning',
 });
 
+if (!stubbed.size) throw new Error('The zod stub matched no file: zod moved compile / json-schema, update UNUSED_ZOD.');
 const outputs = Object.entries(result.metafile.outputs).map(([file, info]) => ({
   rel: path.relative(OUT, path.resolve(file)).replace(/\\/g, '/'),
   entry: info.entryPoint,

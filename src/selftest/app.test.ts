@@ -1599,6 +1599,21 @@ export const appSuite: Suite = {
       (await yesIO.confirm({ title: 'Delete the image file now?', skipWithYes: true })) === false,
       'with --yes the image file is kept (the question is skipped)',
     );
+    const typedQ = { title: 'Delete everything?', typed: 'all' };
+    await t.throws(
+      () => cliIO(parseCli(['data', 'clean', 'all', '--yes'])).io.confirm(typedQ),
+      'Type all to confirm',
+      'a typed confirmation is not answered by --yes without a terminal',
+    );
+    await t.throws(
+      () => cliIO(parseCli(['data', 'clean', 'all', '--confirm', 'some'])).io.confirm(typedQ),
+      'not the word',
+      'a wrong --confirm word refuses',
+    );
+    t.check(
+      (await cliIO(parseCli(['data', 'clean', 'all', '--confirm', 'all'])).io.confirm(typedQ)) === true,
+      '--confirm with the exact word answers a typed confirmation',
+    );
     const shownContained: ContainedStatus = {
       setting: 'off',
       maxGb: 60,

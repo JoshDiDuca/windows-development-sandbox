@@ -43,9 +43,27 @@ async function signIn(): Promise<Auth> {
   }
 }
 
+/** Once signed in and idle, the chunks a page may need next are fetched (not the terminal's: xterm stays on demand). */
+function prefetchChunks(): void {
+  const run = (): void => {
+    void import('./render/CategoryPage');
+    void import('./render/InlineField');
+    void import('./render/ActionForm');
+    void import('./render/QuestionModal');
+    void import('./shell/CommandPalette');
+  };
+  const idle = (window as { requestIdleCallback?: (f: () => void, o: { timeout: number }) => void })
+    .requestIdleCallback;
+  if (idle) idle(run, { timeout: 3000 });
+  else window.setTimeout(run, 1500);
+}
+
 export function App() {
   const [auth, setAuth] = useState<Auth>('checking');
   const route = useRoute();
+  useEffect(() => {
+    if (auth === 'in') prefetchChunks();
+  }, [auth]);
   useEffect(() => {
     void signIn().then(setAuth);
   }, []);

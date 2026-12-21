@@ -166,7 +166,9 @@ function LoadedView({ view, params, extras }: LoadedViewProps) {
     return (
       <>
         {querySlots}
-        <PageSkeleton />
+        {/* The header comes from the view at once; the body is a skeleton after 150 ms. */}
+        <PageHeader title={view.title} />
+        <PageSkeleton headless />
       </>
     );
   const tabs = view.tabs;

@@ -40,6 +40,8 @@ export interface CliOptions {
   crash: boolean;
   json: boolean;
   yes: boolean;
+  /** --confirm <word>: the word a typed confirmation asks for (--yes never answers one). */
+  confirm?: string;
   /** sessions --wide: also the folder column. */
   wide: boolean;
   /** storage move: keep the old folder (copy instead of rename). */
@@ -301,6 +303,7 @@ export function parseCli(argv: string[], wrapper = false): CliOptions {
     crash: Boolean(o.crash),
     json: Boolean(o.json),
     yes: Boolean(o.yes),
+    confirm: typeof o.confirm === 'string' ? o.confirm : undefined,
     wide: Boolean(o.wide),
     keepOld: Boolean(o.keepOld),
     withPaths: Boolean(o.withPaths),

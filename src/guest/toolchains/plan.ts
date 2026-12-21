@@ -37,7 +37,7 @@ import {
 import { duringSession } from '../runtime/project-context.js';
 import { setupSteam } from './steam/steam.js';
 import { setupGodot } from './engines/godot.js';
-import { setupUnity, unityEditorSaved } from './engines/unity.js';
+import { setupUnity, unityEditorSaved, unityInUse } from './engines/unity.js';
 import { prefetchUnityCli } from './engines/unity-cli.js';
 import { setupFivem } from './fivem/fivem.js';
 import { setupDart } from './languages/dart.js';
@@ -171,7 +171,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     {
       name: 'Unity',
-      enabled: wanted(config.unity.enabled, 'unity'),
+      enabled: wanted(config.unity.enabled, 'unity') && unityInUse(config.unity, ctx),
       after: ['Visual Studio'],
       ...ahead(() => prefetchUnityCli(config.unity.cliVersion)),
       // Only the first install of an editor (several GB) goes to the background; a saved one is back in seconds.

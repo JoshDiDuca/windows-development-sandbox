@@ -374,8 +374,18 @@ export class LiveTerminal {
       this.ended = false;
       this.term.options.disableStdin = !this.canType;
       this.handlers?.connected();
+      // The page may have been hidden while it opened (focus does nothing then): take the focus once it is shown,
+      // unless the user is in another field (the find box).
+      window.requestAnimationFrame(() => this.focusIfFree());
     }
     this.handlers?.state(state, detail);
+  }
+
+  /** Focuses the terminal when nothing else holds the focus (and it may be typed into). */
+  focusIfFree(): void {
+    if (!this.handlers || this.disposed || this.term.textarea?.readOnly) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) this.term.focus();
   }
 
   private onReadOnly(value: boolean): void {

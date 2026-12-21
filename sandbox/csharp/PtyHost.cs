@@ -372,6 +372,9 @@ sealed class Client
     private const int ActiveSeconds = 15;
     /// <summary>The writer takes frames that are already queued until it holds this much, then writes them at once.</summary>
     private const int MergeBytes = 64 << 10;
+    /// <summary>A write this soon after the previous one, of a frame under StreamingBytes, means output is streaming.</summary>
+    private const int StreamingGapMs = 2;
+    private const int StreamingBytes = 4 << 10;
     /// <summary>A viewer with more than this queued (bytes, not only frames) has stopped reading and is dropped.</summary>
     public const long MaxQueuedBytes = 8L << 20;
 
@@ -431,6 +434,8 @@ sealed class Client
         try
         {
             List<byte[]> batch = new List<byte[]>();
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            long lastWriteMs = -1000;
             MemoryStream wire = new MemoryStream();
             MemoryStream merged = new MemoryStream();
             foreach (byte[] first in Outbox.GetConsumingEnumerable())
@@ -441,6 +446,13 @@ sealed class Client
                 batch.Add(first);
                 int total = first.Length;
                 byte[] next;
+                if (total < StreamingBytes && clock.ElapsedMilliseconds - lastWriteMs < StreamingGapMs)
+                {
+                    // Output is streaming (the last write ended a moment ago and this frame is small): wait a tick so
+                    // the frames behind it join this write. One wake-up and one socket write per line cost far more CPU
+                    // than the lines. An idle viewer never waits: its first frame goes out at once.
+                    Thread.Sleep(1);
+                }
                 while (total < MergeBytes && Outbox.TryTake(out next))
                 {
                     batch.Add(next);
@@ -450,6 +462,7 @@ sealed class Client
                 if (batch.Count == 1)
                 {
                     Stream.Write(first, 0, first.Length);
+                    lastWriteMs = clock.ElapsedMilliseconds;
                     continue;
                 }
                 wire.SetLength(0);
@@ -473,6 +486,7 @@ sealed class Client
                 }
                 FlushMerged(wire, merged);
                 Stream.Write(wire.GetBuffer(), 0, (int)wire.Length);
+                lastWriteMs = clock.ElapsedMilliseconds;
             }
         }
         catch (Exception)

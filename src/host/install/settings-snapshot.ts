@@ -301,7 +301,12 @@ export function restoreAsideSettings(
   return { restored: true, keptAt: null };
 }
 
-const PendingSchema = z.object({ settingsPutHash: z.string().nullable() });
+// `file` is the saved file's plain name in the same folder (config.newer.json, or config.defaults-aside.json). A marker
+// without one (an older write) means config.newer.json.
+const PendingSchema = z.object({ file: z.string().optional(), settingsPutHash: z.string().nullable() });
+
+/** A plain file name: no separators, no "..", not empty. */
+const isPlainName = (name: string): boolean => name !== '' && name !== '..' && name !== '.' && !/[\\/:]/.test(name);
 
 /** True when `file` lies inside `dir` (compared as resolved, case-insensitive paths). */
 export function isInside(dir: string, file: string): boolean {
@@ -317,6 +322,7 @@ export function isInside(dir: string, file: string): boolean {
 export function markRestorePending(aside: AsideRecord): void {
   if (!aside.settingsAside) return;
   writeJsonAtomic(path.join(path.dirname(aside.settingsAside), 'restore-pending.json'), {
+    file: path.basename(aside.settingsAside),
     settingsPutHash: aside.settingsPutHash,
   });
 }
@@ -340,9 +346,10 @@ export function completePendingRestores(userDir: string): string | null {
     if (!fs.existsSync(marker) || isLink(dir) || isLink(marker)) continue;
     try {
       const pending = new JsonFile(PendingSchema, marker).read();
-      if (pending) {
+      const file = pending?.file ?? 'config.newer.json';
+      if (pending && isPlainName(file)) {
         const result = restoreAsideSettings(userDir, {
-          settingsAside: path.join(dir, 'config.newer.json'),
+          settingsAside: path.join(dir, file),
           settingsPutHash: pending.settingsPutHash,
         });
         if (result.keptAt) kept = result.keptAt;

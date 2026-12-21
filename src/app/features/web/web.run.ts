@@ -43,6 +43,7 @@ export async function stopOtherWebServer(
   ctx: AppContext,
   version: string,
   newEntry: string | null = null,
+  newNode: string | null = null,
 ): Promise<{ ran: string; restarting: boolean } | null> {
   const control = controlOf(ctx);
   const { running, state } = await control.status();
@@ -55,6 +56,7 @@ export async function stopOtherWebServer(
     const configFile = ctx.options.config;
     spawnDetached(path.join(ctx.packageRoot, 'native', 'scripts', 'wait-then-run.cjs'), [
       String(process.pid),
+      newNode ?? process.execPath,
       newEntry,
       'web',
       'start',

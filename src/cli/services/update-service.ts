@@ -174,6 +174,12 @@ export class UpdateService {
     return this.layout && version ? path.join(this.layout.packageDir(version), 'dist', 'bin', 'sandbox.js') : null;
   }
 
+  /** The Node of the active version: what its own programs run with. */
+  activeNodeExe(): string | null {
+    const node = this.layout?.activeNode();
+    return this.layout && node ? this.layout.nodeExe(node) : null;
+  }
+
   /** Asks the source what is newest and remembers a newer version for the Updates page (nothing else changes). */
   async check(): Promise<CheckResult> {
     const layout = this.managedLayout();

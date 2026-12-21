@@ -483,7 +483,7 @@ param(
     # owner's next start (here, or in the program) completes.
     $prefix = ([IO.Path]::GetFullPath($userFolder)).TrimEnd('\') + '\'
     if (-not ([IO.Path]::GetFullPath($aside)).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-      Write-JsonAtomic (Join-Path (Split-Path -Parent $aside) 'restore-pending.json') ([ordered]@{ settingsPutHash = $hold.settingsPutHash })
+      Write-JsonAtomic (Join-Path (Split-Path -Parent $aside) 'restore-pending.json') ([ordered]@{ file = (Split-Path -Leaf $aside); settingsPutHash = $hold.settingsPutHash })
       Write-Host "   Your settings from before the downgrade are kept in $aside; their owner gets them back at the next start." -ForegroundColor Yellow
       return
     }
@@ -506,8 +506,10 @@ param(
       if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or (Test-IsLink $marker)) { continue }
       try {
         $pending = Read-JsonFile $marker
-        if ($pending) {
-          Restore-AsideSettings @{ settingsAside = (Join-Path $folder.FullName 'config.newer.json'); settingsPutHash = $(if ($pending.settingsPutHash) { [string]$pending.settingsPutHash } else { $null }) }
+        $savedName = if ($pending -and $pending.file) { [string]$pending.file } else { 'config.newer.json' }
+        # A plain file name in this folder: no separators, no "..".
+        if ($pending -and $savedName -notmatch '[\\/:]' -and $savedName -ne '..' -and $savedName -ne '.') {
+          Restore-AsideSettings @{ settingsAside = (Join-Path $folder.FullName $savedName); settingsPutHash = $(if ($pending.settingsPutHash) { [string]$pending.settingsPutHash } else { $null }) }
         }
         Remove-Item -LiteralPath $marker -Force -ErrorAction Stop
       } catch { Warn "Could not finish restoring your settings from ${folder}: $_" }

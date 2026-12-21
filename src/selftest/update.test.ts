@@ -577,6 +577,28 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
       .some((n) => fs.existsSync(path.join(user, 'backups', 'versions', n, 'restore-pending.json'))),
     'and the pending record is gone',
   );
+
+  // F1: the pending restore names the saved file, so the defaults path (config.defaults-aside.json) comes back too.
+  t.write(config, mine);
+  tick();
+  await updater.rollback();
+  const toDefaults = updater.settingsProblem();
+  t.check(
+    toDefaults !== null &&
+      (await updater.fixSettings({ ...toDefaults, offer: 'none' }, true)) &&
+      !fs.existsSync(config),
+    'held again, on the built-in defaults (config.json moved away)',
+  );
+  layout.setActive('1.0.1', NODE);
+  t.check(
+    stranger.settleStaleHold() && !fs.existsSync(config),
+    'another account ending that hold leaves config.json alone too',
+  );
+  updater.settleStaleHold();
+  t.check(
+    fs.existsSync(config) && fs.readFileSync(config, 'utf8') === mine,
+    'the owner next start restores the full settings from config.defaults-aside.json',
+  );
 }
 
 /** The web server hand-over: the waiter starts the command only after the pid is gone, and gives up at its deadline. */
@@ -615,7 +637,7 @@ async function runWaiter(
   marker: string,
   limitMs: number,
 ): Promise<{ status: number | null }> {
-  const child = spawn(process.execPath, [waiter, String(pid), entry, marker], {
+  const child = spawn(process.execPath, [waiter, String(pid), process.execPath, entry, marker], {
     env: { ...process.env, WDS_WAIT_MS: String(limitMs) },
     stdio: 'ignore',
   });

@@ -72,6 +72,12 @@ async function settingsQuestion(service: UpdateService, problem: SettingsProblem
   io.log(safeText(refused), 'warn');
 }
 
+/** An install for everyone moved back: only the one who ran it had the settings checked. */
+function eachUserNote(service: UpdateService, io: OperationIO): void {
+  const status = service.status();
+  if (status.scope === 'machine' && status.held) io.log('Each user: run sandbox-rescue -Settings once.', 'warn');
+}
+
 /** What an install of one exact version says when it ended. */
 function installedLine(result: UpdateResult): string {
   if (result.kind === 'installed')
@@ -143,6 +149,7 @@ async function installExact(
   if (result.kind === 'installed' && result.settingsKeptAt)
     io.log('Your settings from before are kept in ' + result.settingsKeptAt + '.');
   if (problem) await settingsQuestion(service, problem, io);
+  eachUserNote(service, io);
   return { line, latest: null };
 }
 
@@ -176,6 +183,7 @@ export async function updateWith(
     const back = await service.rollback(input.force);
     const problem = service.settingsProblem();
     if (problem) await settingsQuestion(service, problem, io);
+    eachUserNote(service, io);
     return {
       line:
         'Went back to ' + back + '.' + (service.status().held ? ' Automatic updates are off until you update.' : ''),
@@ -230,7 +238,7 @@ export const runUpdateRun = implement(runUpdate, async (ctx, input, io) => {
   if (service.managed && !input.check && !input.auto && !input.unattended) {
     try {
       const now = service.status().version;
-      const was = await stopOtherWebServer(ctx, now, service.activeEntry());
+      const was = await stopOtherWebServer(ctx, now, service.activeEntry(), service.activeNodeExe());
       if (was?.restarting) io.log('The web UI restarts on ' + now + ' in a moment (it ran ' + was.ran + ').');
       else if (was) io.log('Stopped the web UI (it ran ' + was.ran + ').');
     } catch {

@@ -47,7 +47,8 @@ import {
 } from './recover.js';
 import { buildDiskMounted, readBuildDiskStatus, writeBuildDiskStatus } from './status.js';
 import { trackedFolders } from './git-tracked.js';
-import { buildProcesses, newestMtimeMs, writtenRecently } from './build-running.js';
+import { scriptArgs } from '../../shared/scripts.js';
+import { buildProcesses, dotnetBuilds, hasDotnet, newestMtimeMs, writtenRecently } from './build-running.js';
 import { CopyBackWatcher } from './copy-back-watcher.js';
 
 const GIB = 1024 ** 3;
@@ -650,7 +651,15 @@ export class BuildDisk {
     if (Date.now() - this.busyAt < 3000) return this.busyNow;
     const r = await capture(SYSTEM.tasklist(), ['/NH', '/FO', 'CSV'], 20_000);
     // Fail closed: "cannot tell" is "a build may be running" (the next tick looks again).
-    this.busyNow = r.code === 0 ? buildProcesses(r.out) : ['tasklist unavailable'];
+    const found = r.code === 0 ? buildProcesses(r.out) : ['tasklist unavailable'];
+    // A dotnet.exe may be UnrealBuildTool (UE 5.x) or a build, or an idle language server: its command line says. One
+    // CIM query, only when a dotnet process exists. A query that fails counts as a build (fail closed).
+    if (r.code === 0 && hasDotnet(r.out)) {
+      const q = await capture(SYSTEM.powershell(), scriptArgs('get-dotnet-commands.ps1'), 30_000);
+      if (q.code !== 0) found.push('dotnet (command line unreadable)');
+      else found.push(...new Set(dotnetBuilds(q.out)));
+    }
+    this.busyNow = found;
     this.busyAt = Date.now();
     return this.busyNow;
   }

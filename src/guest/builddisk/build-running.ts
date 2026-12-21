@@ -5,9 +5,6 @@
 /** Program images (lower case, no `.exe`) whose presence means "a build is running". */
 const BUILD_IMAGES = new Set([
   'unrealbuildtool',
-  // UE 5.x starts UnrealBuildTool as `dotnet UnrealBuildTool.dll` (Build.bat, UE_5.8): tasklist shows only
-  // `dotnet` and no command line. Any dotnet counts as a build (a lingering MSBuild node only makes it wait longer).
-  'dotnet',
   'shadercompileworker',
   'unrealeditor-cmd',
   'ue4editor-cmd',
@@ -42,6 +39,36 @@ export function buildProcesses(tasklistCsv: string): string[] {
     if (BUILD_IMAGES.has(name)) found.add(name);
   }
   return [...found].sort();
+}
+
+/** Whether `tasklist /NH /FO CSV` output lists a dotnet.exe (then its command lines are worth reading). */
+export function hasDotnet(tasklistCsv: string): boolean {
+  return /^"dotnet\.exe"/im.test(tasklistCsv);
+}
+
+/**
+ * Whether one dotnet.exe command line is a build. UE 5.x runs `dotnet UnrealBuildTool.dll` (Build.bat), and tasklist
+ * shows only `dotnet`, so the command line decides: UnrealBuildTool, MSBuild (not an idle `/nodemode` worker that the
+ * main process left behind: a real build has its main process too) or the verbs build, test and publish. Language
+ * servers, `dotnet build-server`, `dotnet tool` and the like are no build.
+ */
+export function dotnetCommandIsBuild(commandLine: string): boolean {
+  const line = commandLine.trim().toLowerCase();
+  if (line.includes('unrealbuildtool')) return true;
+  const tokens = (line.match(/"[^"]*"|\S+/g) ?? []).map((t) => t.replace(/"/g, ''));
+  const args = tokens.slice(1); // the first token is dotnet.exe itself
+  if (args.some((a) => /^[-/]+nodemode/.test(a))) return false;
+  if (args.some((a) => /(^|[\\/])msbuild(\.dll|\.exe)?$/.test(a))) return true;
+  const verb = args.find((a) => !a.startsWith('-') && !a.startsWith('/'));
+  return verb === 'build' || verb === 'test' || verb === 'publish' || verb === 'msbuild';
+}
+
+/** The build-like dotnet command lines among the lines the script printed. */
+export function dotnetBuilds(commandLines: string): string[] {
+  return commandLines
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== '' && dotnetCommandIsBuild(l))
+    .map(() => 'dotnet');
 }
 
 /** A file or folder written less than this long ago may belong to a build in a gap between two programs. */

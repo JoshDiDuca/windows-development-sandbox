@@ -106,6 +106,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/scripts/add-firewall-port.ps1',
   'sandbox/scripts/enable-vt-input.ps1',
   'sandbox/scripts/expand-archive.ps1',
+  'sandbox/scripts/get-dotnet-commands.ps1',
   'sandbox/scripts/get-file-version.ps1',
   'sandbox/scripts/get-gpu-names.ps1',
   'sandbox/scripts/get-signature.ps1',

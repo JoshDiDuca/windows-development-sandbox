@@ -14,7 +14,14 @@ import {
   suspects,
 } from '../guest/builddisk/recover.js';
 import { copyBack } from '../guest/builddisk/copy-back.js';
-import { buildProcesses, copyBackDelayMs, writtenRecently } from '../guest/builddisk/build-running.js';
+import {
+  buildProcesses,
+  copyBackDelayMs,
+  dotnetBuilds,
+  dotnetCommandIsBuild,
+  hasDotnet,
+  writtenRecently,
+} from '../guest/builddisk/build-running.js';
 import { hasTrackedFiles } from '../guest/builddisk/git-tracked.js';
 import { findOnPath } from '../core/util/index.js';
 import { CSC } from './support/live.js';
@@ -217,11 +224,27 @@ export const buildDiskGuestSuite: Suite = {
       'agents and dev servers are no build',
     );
     t.equal(buildProcesses(''), [], 'an empty list is no build');
-    t.equal(
-      buildProcesses('"dotnet.exe","9","Console","1","1 K"'),
-      ['dotnet'],
-      'dotnet UnrealBuildTool.dll (UE 5.x) shows as dotnet',
+    t.check(
+      hasDotnet('"dotnet.exe","9","Console","1","1 K"') && !hasDotnet('"dotnetfoo.exe","9","Console","1","1 K"'),
+      'a dotnet process is noticed (its command line is then read)',
     );
+    const isBuild = (line: string): boolean => dotnetCommandIsBuild(line);
+    t.check(
+      isBuild(
+        '"C:\\Program Files\\dotnet\\dotnet.exe" "C:\\UE\\Engine\\Binaries\\DotNET\\UnrealBuildTool\\UnrealBuildTool.dll" X Win64',
+      ) &&
+        isBuild('dotnet build -c Release') &&
+        isBuild('"C:\\dotnet\\dotnet.exe" test --no-build') &&
+        isBuild('dotnet -d publish') &&
+        isBuild('"C:\\dotnet\\dotnet.exe" exec "C:\\sdk\\MSBuild.dll" a.sln') &&
+        !isBuild('"C:\\dotnet\\dotnet.exe" "C:\\sdk\\MSBuild.dll" /nodemode:1 /nodeReuse:true') &&
+        !isBuild('dotnet build-server shutdown') &&
+        !isBuild('"C:\\dotnet\\dotnet.exe" C:\\ext\\Microsoft.CodeAnalysis.LanguageServer.dll --stdio') &&
+        !isBuild('dotnet tool run foo') &&
+        !isBuild(''),
+      'a dotnet command line is a build for UnrealBuildTool, MSBuild and build/test/publish only, never an idle node or a language server',
+    );
+    t.equal(dotnetBuilds('dotnet build\r\n\r\ndotnet x.dll\r\n').length, 1, 'only the build lines count');
     t.check(
       writtenRecently(100_000, 130_000) && !writtenRecently(100_000, 160_000) && !writtenRecently(0, 1_000),
       'a write in the last 60 s is recent',

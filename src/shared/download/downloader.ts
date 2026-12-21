@@ -54,7 +54,8 @@ async function sweepLeftovers(destination: string): Promise<void> {
       }
       const file = path.join(folder, name);
       try {
-        if (Date.now() - (await fs.promises.stat(file)).mtimeMs > LEFTOVER_AGE_MS) await fs.promises.rm(file, { force: true });
+        if (Date.now() - (await fs.promises.stat(file)).mtimeMs > LEFTOVER_AGE_MS)
+          await fs.promises.rm(file, { force: true });
       } catch {
         // In use or already gone: the next download tries again.
       }

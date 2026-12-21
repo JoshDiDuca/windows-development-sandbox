@@ -2,7 +2,13 @@
 // terminals, and every setting by name or key (it opens the setting in Settings). Built from the same queries the pages
 // read, so it never lists what a page would not offer.
 import { useMantineColorScheme } from '@mantine/core';
-import { Spotlight, useSpotlight, type SpotlightActionData, type SpotlightActionGroupData } from '@mantine/spotlight';
+import {
+  createSpotlight,
+  Spotlight,
+  useSpotlight,
+  type SpotlightActionData,
+  type SpotlightActionGroupData,
+} from '@mantine/spotlight';
 import {
   IconAdjustments,
   IconKeyboard,
@@ -32,13 +38,16 @@ import { openShortcutSheet } from './Shortcuts';
 import { itemAnchor } from '../render/CategoryPage';
 import { navigate, viewPath } from '../router';
 import { useQueryData } from '../rpc/hooks';
-import { paletteStore } from './spotlight';
+import { registerPalette } from './spotlight';
+
+const [paletteStore, spotlight] = createSpotlight();
 
 const SESSIONS = queryById('sessions.list');
 const SETTINGS = queryById('settings.list');
 
 export function CommandPalette() {
   const opened = useSpotlight(paletteStore).opened;
+  useEffect(() => registerPalette(spotlight), []);
   const sessions = useQueryData(SESSIONS!, {}).data as SessionsList | undefined;
   const [settings, setSettings] = useState<SettingsList | undefined>();
   const receiveSettings = useCallback((value: SettingsList | undefined) => setSettings(value), []);

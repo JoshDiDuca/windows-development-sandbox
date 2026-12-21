@@ -15,7 +15,6 @@ import {
   type QueryDef,
 } from '../../../src/app/kernel/index';
 import { parseRoute } from '../router';
-import { askInModal } from '../render/QuestionModal';
 import type { RpcClient } from './client';
 
 const RpcContext = createContext<RpcClient | null>(null);
@@ -225,7 +224,7 @@ export function useRunAction(): (
             ask: async (question) => {
               asking++;
               try {
-                return await askInModal(question, said.splice(0));
+                return await (await import('../render/QuestionModal')).askInModal(question, said.splice(0));
               } finally {
                 asking--;
                 if (asking === 0) showProgress();
@@ -256,7 +255,7 @@ export function useRunAction(): (
           message: text,
           color: 'green',
           loading: false,
-          autoClose: def?.keepResult ? false : options.inline ? 2500 : 5000,
+          autoClose: def?.keepResult ? false : options.inline ? 2500 : 4000,
         };
         if (shown) notifications.update(result);
         else notifications.show(result);
@@ -289,7 +288,8 @@ export function useRunAction(): (
               fix
             ),
             color: 'red',
-            autoClose: step ? false : 10000,
+            // An error stays until it is closed.
+            autoClose: false,
           });
         }
         return { ok: false, message, fix, ...(step ? { action: step } : {}) };

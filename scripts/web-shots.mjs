@@ -53,6 +53,8 @@ const ALL_VIEWS = [
   'sandbox',
   'health',
   'updates',
+  'versions',
+  'buildDisk',
   'storage',
   'data',
   'logs',
@@ -175,8 +177,18 @@ if (stats) {
     await page.waitForTimeout(1200);
     const n = await page.locator('.app-main button, .app-main [role=tab]').count();
     for (let i = 0; i < n; i++) {
-      await page.goto(base + '/v/' + v);
-      await page.waitForTimeout(700);
+      // The page stays as it is unless the last click left the view or a dialog open: a fresh load per button is slow.
+      await page.keyboard.press('Escape');
+      // A toast the last click left (errors stay) must not count as feedback for this one.
+      for (const close of await page.locator('.mantine-Notification-closeButton').all())
+        await close.click({ timeout: 500 }).catch(() => {});
+      if (
+        page.url() !== base + '/v/' + v ||
+        (await page.locator('.mantine-Modal-content, .mantine-Popover-dropdown, .mantine-Menu-dropdown').count())
+      ) {
+        await page.goto(base + '/v/' + v);
+        await page.waitForTimeout(700);
+      }
       const btn = page.locator('.app-main button, .app-main [role=tab]').nth(i);
       if (!(await btn.count())) continue;
       const label = ((await btn.getAttribute('aria-label')) || (await btn.innerText().catch(() => '')) || '?')
@@ -184,42 +196,55 @@ if (stats) {
         .replace(/\s+/g, ' ')
         .slice(0, 40);
       const danger = DANGER.test(label);
-      const url0 = page.url();
-      const html0 = await page
-        .locator('.app-main')
-        .innerHTML()
-        .catch(() => '');
+      // One cheap read of what could have changed (the page's size, not its whole HTML).
+      const look = () =>
+        page
+          .evaluate(() => {
+            const main = document.querySelector('.app-main');
+            const text = (q) => [...document.querySelectorAll(q)].map((e) => e.innerText).join(' / ');
+            return {
+              url: document.location.href,
+              signature: main ? main.textContent.length + ':' + main.getElementsByTagName('*').length : '',
+              modal: text('.mantine-Modal-content'),
+              notes: text('.mantine-Notification-root'),
+              menu: document.querySelectorAll('.mantine-Menu-dropdown, .mantine-Popover-dropdown').length,
+            };
+          })
+          .catch(() => ({ url: page.url(), signature: '', modal: '', notes: '', menu: 0 }));
+      // The tab that is already open has nothing to show.
+      if ((await btn.getAttribute('aria-selected')) === 'true' || (await btn.getAttribute('aria-current'))) {
+        say(v + ' | ' + label + ' | active tab (nothing to do)');
+        continue;
+      }
+      const before = await look();
       try {
-        await btn.click({ timeout: 1500 });
-      } catch {
-        say(v + ' | ' + label + ' | not clickable');
+        await btn.click({ timeout: 4000 });
+      } catch (e) {
+        say(
+          v +
+            ' | ' +
+            label +
+            ' | not clickable: ' +
+            String(e.message)
+              .split('\n')
+              .filter((l) => /intercepts|visible|stable|enabled|outside|detached/.test(l))
+              .slice(0, 2)
+              .join(' ')
+              .trim()
+              .slice(0, 140),
+        );
         continue;
       }
       // Up to 2 s for any feedback: a modal, a toast, a navigation or a change in the page.
       let feedback = '';
       for (let waited = 0; waited < 2000 && !feedback; waited += 150) {
         await page.waitForTimeout(150);
-        const modal = await page
-          .locator('.mantine-Modal-content')
-          .first()
-          .innerText()
-          .catch(() => '');
-        const note = await page
-          .locator('.mantine-Notification-root')
-          .allInnerTexts()
-          .catch(() => []);
-        const menu = await page.locator('.mantine-Menu-dropdown, .mantine-Popover-dropdown').count();
-        if (modal) feedback = 'modal: ' + modal.replace(/\s+/g, ' ').slice(0, 120);
-        else if (note.length) feedback = 'toast: ' + note.join(' / ').replace(/\s+/g, ' ').slice(0, 140);
-        else if (menu) feedback = 'menu opened';
-        else if (page.url() !== url0) feedback = 'nav: ' + page.url().replace(base, '');
-        else if (
-          (await page
-            .locator('.app-main')
-            .innerHTML()
-            .catch(() => '')) !== html0
-        )
-          feedback = 'page changed';
+        const now = await look();
+        if (now.modal) feedback = 'modal: ' + now.modal.replace(/\s+/g, ' ').slice(0, 120);
+        else if (now.notes) feedback = 'toast: ' + now.notes.replace(/\s+/g, ' ').slice(0, 140);
+        else if (now.menu) feedback = 'menu opened';
+        else if (now.url !== before.url) feedback = 'nav: ' + now.url.replace(base, '');
+        else if (now.signature !== before.signature) feedback = 'page changed';
       }
       say(v + ' | ' + label + (danger ? ' (danger: opened, then cancelled)' : '') + ' | ' + (feedback || 'SILENT'));
       await page.keyboard.press('Escape');

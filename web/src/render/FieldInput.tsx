@@ -48,7 +48,7 @@ function EnumInput({ field, value, onChange, error }: FieldInputProps) {
     <Stack gap="xs">
       <Select
         label={field.label}
-        description={field.help}
+        description={field.short ?? field.help}
         data={data}
         value={custom ? CUSTOM : known ? String(value) : null}
         error={custom ? undefined : error}
@@ -131,9 +131,9 @@ function ObjectListInput({ field, value, onChange, error }: FieldInputProps) {
         <Text size="sm" fw={500}>
           {field.label}
         </Text>
-        {field.help && (
+        {(field.short ?? field.help) && (
           <Text size="xs" c="dimmed">
-            {field.help}
+            {field.short ?? field.help}
           </Text>
         )}
       </div>
@@ -194,9 +194,9 @@ function MapInput({ field, value, onChange, error }: FieldInputProps) {
         <Text size="sm" fw={500}>
           {field.label}
         </Text>
-        {field.help && (
+        {(field.short ?? field.help) && (
           <Text size="xs" c="dimmed">
-            {field.help}
+            {field.short ?? field.help}
           </Text>
         )}
       </div>
@@ -258,7 +258,7 @@ function JsonFieldInput({ field, value, onChange, error }: FieldInputProps) {
   return (
     <JsonInput
       label={field.label}
-      description={field.help}
+      description={field.short ?? field.help}
       value={text}
       error={problem ?? error}
       formatOnBlur
@@ -279,13 +279,13 @@ function JsonFieldInput({ field, value, onChange, error }: FieldInputProps) {
 
 export function FieldInput(props: FieldInputProps) {
   const { field, value, onChange, error } = props;
-  const common = { label: field.label, description: field.help, error };
+  const common = { label: field.label, description: field.short ?? field.help, error };
   switch (field.kind) {
     case 'boolean':
       return (
         <Switch
           label={field.label}
-          description={field.help}
+          description={field.short ?? field.help}
           checked={value === true}
           error={error}
           onChange={(e) => onChange(e.currentTarget.checked)}

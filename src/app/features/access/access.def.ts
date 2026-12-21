@@ -172,6 +172,7 @@ export function accessPage(o: AccessStatus, users: WebUsers, now: number = Date.
     {
       key: 'a',
       verb: 'allow',
+      primary: true,
       fields: [{ ...fieldOf(allowDevice.input.shape.role, ['role']), name: 'role', label: 'Role' }],
       initial: { role: 'view' },
     },

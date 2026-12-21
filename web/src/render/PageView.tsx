@@ -1,15 +1,16 @@
-// A view's Page drawn for the web, the same Page the menu and the CLI show: a header (the group it sits in, title,
-// description, the page's actions with one primary), the notice, each section as a card (facts as tiles, items as
-// rows, cards or a table, notes, actions), the empty state with its next step, and a search box on long pages. Pages
-// whose sections are categories (settings) go to CategoryPage.
+// A view's Page drawn for the web, the same Page the menu and the CLI show (docs/design/web-ui-standard.md): a header
+// (title, one short line, the page's actions with the one primary), the notice, then each section: facts as rows, items
+// as rows, cards or a table, notes, actions. Long words sit behind a "?", an item's extra lines behind "Show more",
+// rarely needed items behind "Show N advanced". Sections marked `pane: 'side'` make a second column. Pages whose
+// sections are categories (settings) go to CategoryPage.
 import {
   Alert,
   Badge,
   Box,
   Button,
   Card,
-  Collapse,
   Group,
+  Popover,
   Progress,
   ScrollArea,
   SimpleGrid,
@@ -20,8 +21,19 @@ import {
   Title,
   UnstyledButton,
 } from '@mantine/core';
-import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconInfoCircle, IconSearch } from '@tabler/icons-react';
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconSearch } from '@tabler/icons-react';
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   pageHasContent,
   type Action,
@@ -32,17 +44,21 @@ import {
   type Page,
   type Section,
 } from '../../../src/app/kernel/index';
-import { ActionButton, ActionIconButton, ActionMenu, isDanger, offered, useAct } from './actions';
-import { CategoryPage, type CategoryExtra } from './CategoryPage';
+import { ActionButton, ActionIconButton, ActionMenu, offered, useAct } from './actions';
+import type { CategoryExtra } from './CategoryPage';
 import { ItemIcon } from './icons';
-import { InlineField } from './InlineField';
-import { EmptyState } from './states';
+import { EmptyState, PageSkeleton } from './states';
 import { toneColor } from './tones';
+
+// In-place controls (numbers, lists, forms) are a chunk of their own: a page of buttons never loads them.
+const InlineField = lazy(() => import('./InlineField').then((m) => ({ default: m.InlineField })));
+// Settings-style pages (categories, with their in-place controls) load as a chunk of their own.
+const CategoryPage = lazy(() => import('./CategoryPage').then((m) => ({ default: m.CategoryPage })));
 
 /** Pages with more items than this get a search box. */
 const SEARCH_FROM = 12;
-/** Details shown before "more". */
-const DETAILS_SHOWN = 3;
+/** Sections with more rows than this are drawn a window at a time (the rest follow as the end scrolls into view). */
+const WINDOW = 200;
 
 /**
  * Does the item's hint add anything? The menu shows states as a hint ("in the sandbox · default"); the web shows them
@@ -56,19 +72,10 @@ export function hintShown(item: Item): boolean {
   return !badges.has(hint.trim().toLowerCase());
 }
 
-/** The action a page leads with: starting an agent. */
-function isLead(action: Action): boolean {
-  return action.kind === 'link' && action.target.kind === 'start-agent';
-}
-
-/** First words that make an action the one a page is for, when nothing starts an agent. */
-const LEAD_VERBS = new Set(['add', 'new', 'allow']);
-
-/** Which of a row of actions is its one primary button: a start-agent link, else the first add / new; -1 for none. */
-export function leadIndex(actions: readonly Action[]): number {
-  const start = actions.findIndex(isLead);
-  if (start >= 0) return start;
-  return actions.findIndex((a) => !isDanger(a) && LEAD_VERBS.has((a.verb ?? a.label).split(/\s+/)[0].toLowerCase()));
+/** The one line under an item's label: its short words, else the hint when it adds anything. */
+export function lineOf(item: Item): string | undefined {
+  if (item.short) return item.short;
+  return hintShown(item) ? (item.webHint ?? item.hint) : undefined;
 }
 
 /** A page drawn inside another page (Settings > VPN): its header is a heading of that page, not a second title. */
@@ -76,25 +83,22 @@ export const EmbeddedContext = createContext(false);
 
 interface PageHeaderProps {
   readonly title: string;
-  readonly summary?: string;
-  /** The navigation group the page sits in, shown above the title ("Maintenance"). */
-  readonly eyebrow?: string;
+  /** One dim line under the title (`Page.short`). */
+  readonly short?: string;
   readonly toolbar?: ReactNode;
   readonly actions?: readonly Action[];
 }
 
-export function PageHeader({ title, summary, eyebrow, toolbar, actions = [] }: PageHeaderProps) {
+export function PageHeader({ title, short, toolbar, actions = [] }: PageHeaderProps) {
   const embedded = useContext(EmbeddedContext);
   const shown = actions.filter(offered);
-  const lead = leadIndex(shown);
   return (
     <header className={embedded ? 'page-header embedded' : 'page-header'}>
       <Box className="page-heading">
-        {eyebrow && !embedded && eyebrow !== title && <div className="page-eyebrow">{eyebrow}</div>}
         <Title order={embedded ? 2 : 1}>{title}</Title>
-        {summary && (
-          <Text c="dimmed" size="sm" mt={6} maw={720}>
-            {summary}
+        {short && (
+          <Text c="dimmed" size="sm" mt={4} maw={720}>
+            {short}
           </Text>
         )}
       </Box>
@@ -102,7 +106,7 @@ export function PageHeader({ title, summary, eyebrow, toolbar, actions = [] }: P
         <Group gap="xs" className="page-toolbar">
           {toolbar}
           {shown.map((a, i) => (
-            <ActionButton key={i} action={a} primary={i === lead} />
+            <ActionButton key={i} action={a} primary={a.primary === true} />
           ))}
         </Group>
       )}
@@ -111,12 +115,13 @@ export function PageHeader({ title, summary, eyebrow, toolbar, actions = [] }: P
 }
 
 export function NoticeBar({ note }: { readonly note: Note }) {
-  const warn = note.tone === 'warn' || note.tone === 'danger';
+  // Only a warning is a bar; an info notice is the page's short line.
+  if (note.tone !== 'warn' && note.tone !== 'danger') return null;
   return (
     <Alert
       color={toneColor(note.tone) ?? 'gray'}
       p="sm"
-      icon={warn ? <IconAlertTriangle size={18} /> : <IconInfoCircle size={18} />}
+      icon={<IconAlertTriangle size={18} />}
       styles={{ message: { fontSize: 'var(--mantine-font-size-sm)' } }}
     >
       {note.text}
@@ -124,11 +129,62 @@ export function NoticeBar({ note }: { readonly note: Note }) {
   );
 }
 
-function FactTile({ fact }: { readonly fact: Fact }) {
-  const color = toneColor(fact.tone);
+/** A small "?" that opens the long words (an item's description, its name in files, its limits). */
+export function HelpPopover({
+  label,
+  description,
+  code,
+  lines = [],
+}: {
+  readonly label: string;
+  readonly description?: string;
+  readonly code?: string;
+  readonly lines?: readonly string[];
+}) {
+  if (!description && !code && !lines.length) return null;
   return (
-    <div className="fact-tile" title={fact.description}>
-      <div className="fact-label">{fact.label}</div>
+    // The click stops here: a "?" on a card or row that opens something must not open it.
+    <span
+      className="help-wrap"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.key === 'Enter' && e.stopPropagation()}
+    >
+      <Popover width={340} position="bottom-start" withArrow shadow="md" withinPortal trapFocus={false}>
+        <Popover.Target>
+          <UnstyledButton className="help-button" aria-label={'About ' + label} onClick={(e) => e.stopPropagation()}>
+            ?
+          </UnstyledButton>
+        </Popover.Target>
+        <Popover.Dropdown>
+          <Stack gap={6}>
+            {code && (
+              <Text size="xs" ff="monospace" fw={700}>
+                {code}
+              </Text>
+            )}
+            {description && <Text size="sm">{description}</Text>}
+            {lines.map((d, i) => (
+              <Text key={i} size="xs" c="dimmed" ff="monospace" style={{ whiteSpace: 'pre-wrap' }}>
+                {d}
+              </Text>
+            ))}
+          </Stack>
+        </Popover.Dropdown>
+      </Popover>
+    </span>
+  );
+}
+
+function FactRow({ fact }: { readonly fact: Fact }) {
+  const color = toneColor(fact.tone);
+  const value = fact.valueKind === 'sentence' ? fact.value.charAt(0).toUpperCase() + fact.value.slice(1) : fact.value;
+  return (
+    <div className="fact-row">
+      <div className="fact-label">
+        <span>{fact.label}</span>
+        <HelpPopover label={fact.label} description={fact.description} />
+        {fact.short && <span className="fact-short">{fact.short}</span>}
+      </div>
       <div className="fact-value">
         {color && (
           <span
@@ -137,14 +193,14 @@ function FactTile({ fact }: { readonly fact: Fact }) {
             style={{ ['--dot' as string]: `var(--mantine-color-${color}-6)` }}
           />
         )}
-        <span className={fact.valueKind === 'machine' ? 'machine' : undefined}>
-          {fact.valueKind === 'sentence' ? fact.value.charAt(0).toUpperCase() + fact.value.slice(1) : fact.value}
+        <span className={fact.valueKind === 'machine' ? 'machine' : undefined} data-words="data">
+          {value}
         </span>
       </div>
       {fact.meter && (
         <Progress
-          mt={10}
-          size={6}
+          className="fact-meter"
+          size={5}
           radius="xl"
           value={Math.min(100, (fact.meter.value / Math.max(1, fact.meter.max)) * 100)}
           color={color ?? 'indigo'}
@@ -152,14 +208,14 @@ function FactTile({ fact }: { readonly fact: Fact }) {
         />
       )}
       {fact.webDetails ? (
-        <dl className="details">
+        <dl className="details fact-details">
           {fact.webDetails.map((d, i) => (
             <DetailLine key={i} line={d} />
           ))}
         </dl>
       ) : (
         fact.details?.map((d, i) => (
-          <Text key={i} size="xs" c="dimmed" mt={4}>
+          <Text key={i} size="xs" c="dimmed" className="fact-details" data-words="data">
             {d}
           </Text>
         ))
@@ -168,11 +224,12 @@ function FactTile({ fact }: { readonly fact: Fact }) {
   );
 }
 
+/** Facts: label on the left, value on the right, one row each. */
 export function Facts({ facts }: { readonly facts: readonly Fact[] }) {
   return (
-    <div className="facts-grid">
+    <div className="facts-card">
       {facts.map((f) => (
-        <FactTile key={f.id} fact={f} />
+        <FactRow key={f.id} fact={f} />
       ))}
     </div>
   );
@@ -185,56 +242,65 @@ function same(a: string | undefined, b: string | undefined): boolean {
 
 type DetailLineData = string | Detail;
 
-/** An item's description and details as the web shows them: lines that repeat the hint are left out. */
+/** An item's extra lines as the web shows them (behind "Show more"): lines that repeat the hint are left out. */
 export function linesShown(item: Item): { readonly description?: string; readonly details: readonly DetailLineData[] } {
-  const hint = item.webHint ?? item.hint;
+  const line = lineOf(item);
   return {
-    description: item.description && !same(item.description, hint) ? item.description : undefined,
-    details: item.webDetails ?? (item.details ?? []).filter((d) => !same(d, hint) && !same(d, item.description)),
+    description: item.description && !same(item.description, line) ? item.description : undefined,
+    details: item.webDetails ?? (item.details ?? []).filter((d) => !same(d, line) && !same(d, item.description)),
   };
 }
 
 /** One detail line, labelled only when the feature supplied structured meaning. */
 function DetailLine({ line }: { readonly line: DetailLineData }) {
-  if (typeof line === 'string') return <dd className="detail-plain">{line}</dd>;
-  if (!line.label) return <dd className={line.code ? 'detail-plain machine' : 'detail-plain'}>{line.value}</dd>;
+  if (typeof line === 'string')
+    return (
+      <dd className="detail-plain" data-words="data">
+        {line}
+      </dd>
+    );
+  if (!line.label)
+    return (
+      <dd className={line.code ? 'detail-plain machine' : 'detail-plain'} data-words="data">
+        {line.value}
+      </dd>
+    );
   return (
     <>
       <dt>{line.label}</dt>
-      <dd className={line.code ? 'machine' : undefined}>{line.value}</dd>
+      <dd className={line.code ? 'machine' : undefined} data-words="data">
+        {line.value}
+      </dd>
     </>
   );
 }
 
-/** An item's extra lines: the first few, the rest behind "Show more". */
+/** An item's extra lines (shown once its row is expanded). */
 export function Details({ lines }: { readonly lines: readonly DetailLineData[] }) {
-  const [open, setOpen] = useState(false);
   if (!lines.length) return null;
-  const head = lines.slice(0, DETAILS_SHOWN);
-  const rest = lines.slice(DETAILS_SHOWN);
-  const line = (d: DetailLineData, i: number): ReactNode => <DetailLine key={i} line={d} />;
   return (
-    <Box mt={8}>
-      <dl className="details">{head.map(line)}</dl>
-      {rest.length > 0 && (
-        <>
-          <Collapse in={open}>
-            <dl className="details">{rest.map((d, i) => line(d, i + DETAILS_SHOWN))}</dl>
-          </Collapse>
-          <UnstyledButton
-            className="more-toggle"
-            aria-expanded={open}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(!open);
-            }}
-          >
-            {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-            {open ? 'Show less' : 'Show ' + rest.length + ' more'}
-          </UnstyledButton>
-        </>
-      )}
-    </Box>
+    <dl className="details">
+      {lines.map((d, i) => (
+        <DetailLine key={i} line={d} />
+      ))}
+    </dl>
+  );
+}
+
+/** "Show more" / "Show less" under a row that has extra lines. */
+function MoreToggle({ open, onToggle }: { readonly open: boolean; readonly onToggle: () => void }) {
+  return (
+    <UnstyledButton
+      className="more-toggle"
+      aria-expanded={open}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+    >
+      {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+      {open ? 'Show less' : 'Show more'}
+    </UnstyledButton>
   );
 }
 
@@ -272,6 +338,43 @@ function ToneDot({ tone }: { readonly tone: Item['tone'] }) {
   );
 }
 
+/** A detail line as plain text (for a popover). */
+function lineText(d: DetailLineData): string {
+  return typeof d === 'string' ? d : (d.label ? d.label + ': ' : '') + d.value;
+}
+
+/**
+ * The words of one item, the same on every page: [dot] label, badges and a "?" for the long words, then the one line
+ * (`short`, else the hint). `detailsInHelp` puts the details behind the "?" too (settings have no row to expand).
+ */
+export function RowLabel({ item, detailsInHelp = false }: { readonly item: Item; readonly detailsInHelp?: boolean }) {
+  const { description, details } = linesShown(item);
+  const line = lineOf(item);
+  return (
+    <>
+      <Group gap={8} wrap="wrap" className="item-title">
+        {item.tone !== 'muted' && <ToneDot tone={item.tone} />}
+        <Text fw={600} size="sm" c={item.tone === 'muted' ? 'dimmed' : undefined} style={{ overflowWrap: 'anywhere' }}>
+          {item.label}
+        </Text>
+        {item.marked && <MarkedBadge />}
+        <Badges item={item} />
+        <HelpPopover
+          label={item.label}
+          description={description}
+          code={item.code}
+          lines={detailsInHelp ? details.map(lineText) : []}
+        />
+      </Group>
+      {line && (
+        <Text size="sm" c="dimmed" mt={2} style={{ overflowWrap: 'anywhere' }}>
+          {line}
+        </Text>
+      )}
+    </>
+  );
+}
+
 /** The item's main action when the web can do it and the item is usable. */
 function primaryOf(item: Item): Action | undefined {
   return offered(item.primary) && !item.disabled ? item.primary : undefined;
@@ -290,7 +393,9 @@ function PrimaryControl({
   if (action.kind === 'operation' && action.inline)
     return (
       <Box miw={160} maw={300} onClick={(e) => e.stopPropagation()}>
-        <InlineField action={action} summary={hint} />
+        <Suspense fallback={null}>
+          <InlineField action={action} summary={hint} />
+        </Suspense>
       </Box>
     );
   return <ActionButton action={action} size="xs" variant={light ? 'light' : 'default'} />;
@@ -324,9 +429,10 @@ export function SecondaryActions({ actions }: { readonly actions: readonly Actio
 
 function ItemRow({ item }: { readonly item: Item }) {
   const act = useAct();
+  const [open, setOpen] = useState(false);
   const primary = primaryOf(item);
   const clickable = primary?.kind === 'link';
-  const { description, details } = linesShown(item);
+  const { details } = linesShown(item);
   const others = othersThan(item.actions, primary);
   return (
     <div
@@ -336,39 +442,14 @@ function ItemRow({ item }: { readonly item: Item }) {
       onClick={clickable ? () => void act(primary) : undefined}
       onKeyDown={clickable ? (e) => e.key === 'Enter' && void act(primary) : undefined}
       data-disabled={item.disabled ? true : undefined}
+      title={item.disabled}
     >
       <Group gap="sm" wrap="nowrap" align="flex-start" className="item-main">
         {item.icon && <ItemIcon name={item.icon} size={32} />}
         <Box style={{ minWidth: 0, flex: 1 }}>
-          <Group gap={8} wrap="wrap" className="item-title">
-            {item.tone !== 'muted' && <ToneDot tone={item.tone} />}
-            <Text
-              fw={600}
-              size="sm"
-              c={item.tone === 'muted' ? 'dimmed' : undefined}
-              style={{ overflowWrap: 'anywhere' }}
-            >
-              {item.label}
-            </Text>
-            {item.marked && <MarkedBadge />}
-            <Badges item={item} />
-          </Group>
-          {hintShown(item) && (
-            <Text size="sm" c="dimmed" mt={2} style={{ overflowWrap: 'anywhere' }}>
-              {item.webHint ?? item.hint ?? ''}
-            </Text>
-          )}
-          {description && (
-            <Text size="xs" c="dimmed" mt={2}>
-              {description}
-            </Text>
-          )}
-          <Details lines={details} />
-          {item.disabled && (
-            <Text size="xs" c="dimmed" fs="italic" mt={4}>
-              {item.disabled}
-            </Text>
-          )}
+          <RowLabel item={item} />
+          {details.length > 0 && <MoreToggle open={open} onToggle={() => setOpen(!open)} />}
+          {open && <Details lines={details} />}
         </Box>
       </Group>
       {(others.length > 0 || primary) && (
@@ -391,6 +472,7 @@ function isAddItem(item: Item): boolean {
 
 function ItemCard({ item }: { readonly item: Item }) {
   const act = useAct();
+  const [open, setOpen] = useState(false);
   const primary = primaryOf(item);
   const clickable = primary?.kind === 'link';
   if (primary && isAddItem(item))
@@ -402,24 +484,29 @@ function ItemCard({ item }: { readonly item: Item }) {
         </Group>
       </Card>
     );
-  const { details } = linesShown(item);
+  const { description, details } = linesShown(item);
+  const line = lineOf(item);
   return (
     <Card
       className={'item-card' + (clickable ? ' clickable' : '')}
       padding="md"
       onClick={clickable ? () => void act(primary) : undefined}
       data-disabled={item.disabled ? true : undefined}
+      title={item.disabled}
     >
       <Stack gap="sm" h="100%">
         <Group gap="sm" wrap="nowrap" align="flex-start">
           {item.icon && <ItemIcon name={item.icon} />}
           <Box style={{ minWidth: 0, flex: 1 }}>
-            <Text fw={650} size="sm" style={{ overflowWrap: 'anywhere' }}>
-              {item.label}
-            </Text>
-            {hintShown(item) && (
+            <Group gap={6} wrap="nowrap">
+              <Text fw={650} size="sm" style={{ overflowWrap: 'anywhere' }}>
+                {item.label}
+              </Text>
+              <HelpPopover label={item.label} description={description} code={item.code} />
+            </Group>
+            {line && (
               <Text size="xs" c="dimmed" truncate mt={2}>
-                {item.webHint ?? item.hint ?? ''}
+                {line}
               </Text>
             )}
             {(item.marked || !!item.badges?.length) && (
@@ -430,11 +517,11 @@ function ItemCard({ item }: { readonly item: Item }) {
             )}
           </Box>
         </Group>
-        <Details lines={details} />
-        {item.disabled && (
-          <Text size="xs" c="dimmed" fs="italic">
-            {item.disabled}
-          </Text>
+        {details.length > 0 && (
+          <Box>
+            <MoreToggle open={open} onToggle={() => setOpen(!open)} />
+            {open && <Details lines={details} />}
+          </Box>
         )}
         {(primary || item.actions?.length) && (
           <Group justify="flex-end" gap={6} mt="auto" className="card-actions">
@@ -447,13 +534,12 @@ function ItemCard({ item }: { readonly item: Item }) {
   );
 }
 
-function ItemsTable({ section }: { readonly section: Section }) {
+function ItemsTable({ section, items }: { readonly section: Section; readonly items: readonly Item[] }) {
   const columns = section.columns ?? [];
-  const items = section.items ?? [];
   const withActions = items.some((i) => primaryOf(i) || i.actions?.length);
   return (
     <Table.ScrollContainer minWidth={560}>
-      <Table highlightOnHover verticalSpacing={9} horizontalSpacing="md" fz="sm" className="data-table">
+      <Table highlightOnHover verticalSpacing={7} horizontalSpacing="md" fz="sm" className="data-table">
         <Table.Thead>
           <Table.Tr>
             {columns.map((c) => (
@@ -466,11 +552,11 @@ function ItemsTable({ section }: { readonly section: Section }) {
             )}
           </Table.Tr>
         </Table.Thead>
-        <Table.Tbody>
+        <Table.Tbody data-words="data">
           {items.map((item) => {
             const primary = primaryOf(item);
             return (
-              <Table.Tr key={item.id} data-disabled={item.disabled ? true : undefined}>
+              <Table.Tr key={item.id} data-disabled={item.disabled ? true : undefined} title={item.disabled}>
                 {columns.map((c) => (
                   <Table.Td key={c.key}>{item.cells?.[c.key] ?? ''}</Table.Td>
                 ))}
@@ -491,7 +577,7 @@ function ItemsTable({ section }: { readonly section: Section }) {
   );
 }
 
-/** Items in a card, under their group headings ("This folder's project"). */
+/** Items under their group headings ("This folder's project"). */
 export function ItemList({
   items,
   render = (i) => <ItemRow key={i.id} item={i} />,
@@ -514,39 +600,56 @@ export function ItemList({
   return <>{out}</>;
 }
 
-/** The section's title, summary and actions; more are actions taken from its items (a card grid's "add" items). */
+/**
+ * The items of a section with its advanced ones folded behind "Show N advanced" (a search shows them all). `children`
+ * draws the visible items.
+ */
+export function AdvancedFold({
+  items,
+  searching,
+  children,
+}: {
+  readonly items: readonly Item[];
+  readonly searching: boolean;
+  readonly children: (items: readonly Item[]) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const advanced = items.filter((i) => i.advanced);
+  if (!advanced.length || searching || open) return <>{children(items)}</>;
+  return (
+    <>
+      {children(items.filter((i) => !i.advanced))}
+      <UnstyledButton className="advanced-toggle" onClick={() => setOpen(true)}>
+        <IconChevronRight size={12} />
+        {'Show ' + advanced.length + ' advanced'}
+      </UnstyledButton>
+    </>
+  );
+}
+
+/** The section's title with its count or summary, the "?" for its description, and its actions. */
 function SectionHeader({ section, more = [] }: { readonly section: Section; readonly more?: readonly Action[] }) {
   const actions = [...(section.actions ?? []).filter(offered), ...more];
-  if (!section.title && !section.summary && !section.description && !actions.length) return null;
-  const lead = leadIndex(actions);
+  if (!section.title && !section.summary && !section.description && !section.short && !actions.length) return null;
+  const count = section.items && section.items.length > 1 ? String(section.items.length) : undefined;
   return (
     <div className="section-header">
       <Box style={{ minWidth: 0, flex: '1 1 260px' }}>
-        {section.title && (
-          <Group gap={8} wrap="wrap" align="baseline">
-            <Title order={3}>{section.title}</Title>
-            {section.summary && (
-              <Text size="sm" c="dimmed">
-                {section.summary}
-              </Text>
-            )}
-          </Group>
-        )}
-        {!section.title && section.summary && (
-          <Text size="sm" c="dimmed">
-            {section.summary}
-          </Text>
-        )}
-        {section.description && (
-          <Text size="sm" c="dimmed" mt={2} maw={760}>
-            {section.description}
+        <Group gap={8} wrap="wrap" align="center">
+          {section.title && <h3 className="section-title">{section.title}</h3>}
+          {(section.summary ?? count) && <span className="section-count">{section.summary ?? count}</span>}
+          <HelpPopover label={section.title ?? 'this section'} description={section.description} />
+        </Group>
+        {section.short && (
+          <Text size="xs" c="dimmed" mt={2}>
+            {section.short}
           </Text>
         )}
       </Box>
       {actions.length > 0 && (
         <Group gap="xs">
           {actions.map((a, i) => (
-            <ActionButton key={i} action={a} primary={i === lead} size="xs" />
+            <ActionButton key={i} action={a} primary={a.primary === true} size="xs" />
           ))}
         </Group>
       )}
@@ -595,12 +698,14 @@ function SectionNotes({ notes }: { readonly notes: readonly Note[] }) {
 function TextBlock({ lines }: { readonly lines: readonly string[] }) {
   const viewport = useRef<HTMLDivElement>(null);
   const followTail = useRef(true);
+  const [following, setFollowing] = useState(true);
   const joined = lines.slice(-2000).join('\n');
   useEffect(() => {
     const el = viewport.current;
     if (!el) return;
     const trackPosition = (): void => {
       followTail.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      setFollowing(followTail.current);
     };
     el.addEventListener('scroll', trackPosition, { passive: true });
     return () => el.removeEventListener('scroll', trackPosition);
@@ -610,15 +715,90 @@ function TextBlock({ lines }: { readonly lines: readonly string[] }) {
     if (el && followTail.current) el.scrollTop = el.scrollHeight;
   }, [joined]);
   return (
-    <div className="text-block">
+    <div className="text-block" data-words="data">
       <ScrollArea h="min(420px, 55vh)" viewportRef={viewport} type="auto">
         <pre>{joined}</pre>
       </ScrollArea>
+      {!following && (
+        <Button
+          className="jump-to-end"
+          size="compact-xs"
+          variant="default"
+          onClick={() => {
+            const el = viewport.current;
+            if (el) el.scrollTop = el.scrollHeight;
+          }}
+        >
+          Jump to end
+        </Button>
+      )}
     </div>
   );
 }
 
-export function SectionBlock({ section }: { readonly section: Section }) {
+/** Watches a marker at the end of a list; `onSeen` runs whenever it comes into view. */
+function useEndWatcher(onSeen: () => void, margin: number, again?: unknown): RefObject<HTMLDivElement> {
+  const end = useRef<HTMLDivElement>(null);
+  const latest = useRef(onSeen);
+  latest.current = onSeen;
+  useEffect(() => {
+    const el = end.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    const watcher = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && latest.current(), {
+      rootMargin: margin + 'px',
+    });
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, [margin, again]);
+  return end;
+}
+
+/** Asks for the next items when the end of the list scrolls into view (and has a button for those who prefer one). */
+function LoadMore({ action }: { readonly action: Action }) {
+  const act = useAct();
+  const busy = useRef(false);
+  const load = (): void => {
+    if (busy.current) return;
+    busy.current = true;
+    void act(action).finally(() => {
+      busy.current = false;
+    });
+  };
+  const end = useEndWatcher(load, 200);
+  return (
+    <div ref={end} className="load-more">
+      <Button size="compact-sm" variant="default" onClick={load}>
+        {action.label || 'Load more'}
+      </Button>
+    </div>
+  );
+}
+
+/** More rows than a window: the first ones, then the rest as the end comes into view. */
+function Windowed({
+  items,
+  render,
+}: {
+  readonly items: readonly Item[];
+  readonly render: (items: readonly Item[]) => ReactNode;
+}) {
+  const [shown, setShown] = useState(WINDOW);
+  const end = useEndWatcher(() => setShown((n) => n + WINDOW), 400, shown);
+  return (
+    <>
+      {render(items.slice(0, shown))}
+      {shown < items.length && <div ref={end} style={{ height: 1 }} />}
+    </>
+  );
+}
+
+export function SectionBlock({
+  section,
+  searching = false,
+}: {
+  readonly section: Section;
+  readonly searching?: boolean;
+}) {
   const items = section.items ?? [];
   const facts = section.facts ?? [];
   const actions = (section.actions ?? []).filter(offered);
@@ -627,14 +807,30 @@ export function SectionBlock({ section }: { readonly section: Section }) {
   const table = section.columns && section.columnsOn !== 'cli';
   // In a card grid, items that only do something ("Save this PC's login…") are buttons in the header, not cards.
   const adds = section.cards ? items.filter(isAddItem) : [];
-  const shownItems = adds.length ? items.filter((i) => !adds.includes(i)) : items;
   const addActions = adds.flatMap((i) => {
     const a = primaryOf(i);
     return a ? [a] : [];
   });
+  const draw = (visible: readonly Item[]): ReactNode => {
+    const shown = adds.length ? visible.filter((i) => !adds.includes(i)) : visible;
+    if (!shown.length) return null;
+    if (section.cards)
+      return (
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
+          {shown.map((i) => (
+            <ItemCard key={i.id} item={i} />
+          ))}
+        </SimpleGrid>
+      );
+    return (
+      <Card className="list-card">
+        {table ? <ItemsTable section={section} items={shown} /> : <ItemList items={shown} />}
+      </Card>
+    );
+  };
   return (
-    <section className="page-section">
-      <Stack gap="sm">
+    <section className="page-section" data-pane={section.pane}>
+      <Stack gap="xs">
         <SectionHeader section={section} more={addActions} />
         {facts.length > 0 && (
           <Card padding={0}>
@@ -642,16 +838,12 @@ export function SectionBlock({ section }: { readonly section: Section }) {
           </Card>
         )}
         {text.length > 0 && <TextBlock lines={text} />}
-        {shownItems.length > 0 &&
-          (section.cards ? (
-            <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
-              {shownItems.map((i) => (
-                <ItemCard key={i.id} item={i} />
-              ))}
-            </SimpleGrid>
-          ) : (
-            <Card className="list-card">{table ? <ItemsTable section={section} /> : <ItemList items={items} />}</Card>
-          ))}
+        {items.length > 0 && (
+          <AdvancedFold items={items} searching={searching}>
+            {(visible) => (visible.length > WINDOW ? <Windowed items={visible} render={draw} /> : draw(visible))}
+          </AdvancedFold>
+        )}
+        {section.more && offered(section.more) && <LoadMore action={section.more} />}
         <SectionNotes notes={section.notes ?? []} />
       </Stack>
     </section>
@@ -663,7 +855,9 @@ export function filtered(page: Page, text: string): Page {
   const words = text.trim().toLowerCase();
   if (!words) return page;
   const hit = (i: Item): boolean =>
-    [i.label, i.hint, i.description, i.keywords, i.group, i.code].some((w) => w?.toLowerCase().includes(words));
+    [i.label, i.hint, i.short, i.description, i.keywords, i.group, i.code].some((w) =>
+      w?.toLowerCase().includes(words),
+    );
   return {
     ...page,
     sections: page.sections
@@ -674,33 +868,70 @@ export function filtered(page: Page, text: string): Page {
 
 interface PageViewProps {
   readonly page: Page;
-  /** The view's one line under the title. */
-  readonly summary?: string;
-  /** The navigation group the page sits in (the breadcrumb above the title). */
-  readonly eyebrow?: string;
   /** Controls beside the page's actions (a view's tabs). */
   readonly toolbar?: ReactNode;
   /** More categories for a page with categories (other views drawn in its place: Settings > VPN). */
   readonly extras?: readonly CategoryExtra[];
+  /** Drawn after the header: what failed to load (an error row per query). */
+  readonly problems?: ReactNode;
 }
 
-export function PageView({ page, summary, eyebrow, toolbar, extras }: PageViewProps) {
+export function PageView({ page, toolbar, extras, problems }: PageViewProps) {
   if (page.categories)
-    return <CategoryPage page={page} summary={summary} eyebrow={eyebrow} toolbar={toolbar} extras={extras} />;
-  return <PlainPage page={page} summary={summary} eyebrow={eyebrow} toolbar={toolbar} />;
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <CategoryPage page={page} toolbar={toolbar} extras={extras} />
+      </Suspense>
+    );
+  return <PlainPage page={page} toolbar={toolbar} problems={problems} />;
 }
 
-function PlainPage({ page, summary, eyebrow, toolbar }: PageViewProps) {
+/**
+ * Side sections go left when they are what you pick from (they hold the items and the rest holds none: history, logs),
+ * right when the page's lists are its main part (an overview).
+ */
+export function sideOnLeft(sections: readonly Section[]): boolean {
+  const side = sections.filter((s) => s.pane === 'side');
+  const main = sections.filter((s) => s.pane !== 'side');
+  return side.some((s) => (s.items?.length ?? 0) > 0) && !main.some((s) => (s.items?.length ?? 0) > 0);
+}
+
+function PlainPage({ page, toolbar, problems }: Omit<PageViewProps, 'extras'>) {
   const act = useAct();
   const [search, setSearch] = useState('');
   const count = useMemo(() => page.sections.reduce((n, s) => n + (s.items?.length ?? 0), 0), [page]);
   const shown = useMemo(() => filtered(page, search), [page, search]);
   const empty = page.empty;
   const emptyAction = offered(empty?.action) ? empty?.action : undefined;
+  const searching = search.trim() !== '';
+  const column = (list: readonly Section[], cls: string): ReactNode => (
+    <div key={cls} className={cls}>
+      {list.map((s) => (
+        <SectionBlock key={s.id} section={s} searching={searching} />
+      ))}
+    </div>
+  );
+  const side = shown.sections.filter((s) => s.pane === 'side');
+  const main = shown.sections.filter((s) => s.pane !== 'side');
+  const left = sideOnLeft(page.sections);
+  const body: ReactNode = side.length ? (
+    <div className={'pane-layout' + (left ? ' side-left' : '')}>
+      {left
+        ? [column(side, 'pane-side'), column(main, 'pane-main')]
+        : [column(main, 'pane-main'), column(side, 'pane-side')]}
+    </div>
+  ) : (
+    <div className="page-sections">
+      {main.map((s) => (
+        <SectionBlock key={s.id} section={s} searching={searching} />
+      ))}
+    </div>
+  );
   return (
-    <Stack gap="xl">
-      <PageHeader title={page.title} summary={summary} eyebrow={eyebrow} toolbar={toolbar} actions={page.actions} />
+    <Stack gap="lg">
+      <PageHeader title={page.title} short={page.short} toolbar={toolbar} actions={page.actions} />
       {page.notice && <NoticeBar note={page.notice} />}
+      {problems}
       {count > SEARCH_FROM && (
         <TextInput
           leftSection={<IconSearch size={16} />}
@@ -724,7 +955,7 @@ function PlainPage({ page, summary, eyebrow, toolbar }: PageViewProps) {
           }
         />
       ) : shown.sections.length ? (
-        shown.sections.map((s) => <SectionBlock key={s.id} section={s} />)
+        body
       ) : (
         <EmptyState icon={IconSearch} title="No results" text={'Nothing on this page matches “' + search + '”.'} />
       )}

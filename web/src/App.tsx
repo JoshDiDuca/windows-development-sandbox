@@ -5,11 +5,12 @@ import { Center, Loader } from '@mantine/core';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { setAccess } from './access';
 import { api, ApiError } from './api';
-import { SignIn } from './pages/SignIn';
 import { ViewPage } from './pages/ViewPage';
 import { useRoute } from './router';
 import { Shell } from './shell/Shell';
 
+// The sign-in page is needed only when signed out.
+const SignIn = lazy(() => import('./pages/SignIn').then((m) => ({ default: m.SignIn })));
 // The terminal (xterm and its addons) is a chunk of its own: no other page downloads it.
 const TerminalPage = lazy(() => import('./pages/TerminalPage').then((m) => ({ default: m.TerminalPage })));
 
@@ -57,10 +58,12 @@ export function App() {
     );
   if (auth === 'out' || typeof auth === 'object')
     return (
-      <SignIn
-        error={typeof auth === 'object' ? auth.error : undefined}
-        onSignedIn={() => void signIn().then(setAuth)}
-      />
+      <Suspense fallback={null}>
+        <SignIn
+          error={typeof auth === 'object' ? auth.error : undefined}
+          onSignedIn={() => void signIn().then(setAuth)}
+        />
+      </Suspense>
     );
   if (route.page === 'terminal')
     return (

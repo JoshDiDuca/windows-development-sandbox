@@ -21,7 +21,7 @@ const PAINT: Readonly<Record<Tone, (text: string) => string>> = {
 
 /** The question in one line, as a prompt says it: its lines, then the question itself. */
 function promptText(q: Question): string {
-  return [...(q.lines ?? []), q.title].join(' ');
+  return [...(q.lines ?? []), ...(q.kind === 'confirm' && q.consequence ? [q.consequence] : []), q.title].join(' ');
 }
 
 function interactive(): boolean {

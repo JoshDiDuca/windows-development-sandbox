@@ -3,7 +3,6 @@
 // place. #<section> opens a category and #item-<id> opens the one holding that item and points it out. xtras are
 // more categories drawn by other views (Settings > VPN, GitHub): listed after the page's own, opened with #<id>.
 import {
-  Anchor,
   Badge,
   Box,
   Card,
@@ -17,12 +16,21 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { IconFileSettings, IconInfoCircle, IconSearch } from '@tabler/icons-react';
+import { IconFileSettings, IconSearch } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Item, Page, Section } from '../../../src/app/kernel/index';
 import { ActionButton, offered } from './actions';
 import { InlineField } from './InlineField';
-import { EmbeddedContext, filtered, ItemList, PageHeader, SecondaryActions } from './PageView';
+import {
+  AdvancedFold,
+  EmbeddedContext,
+  filtered,
+  HelpPopover,
+  ItemList,
+  PageHeader,
+  RowLabel,
+  SecondaryActions,
+} from './PageView';
 import { EmptyState } from './states';
 
 /** A category that is another view, drawn in place of the list (Settings > VPN). */
@@ -34,8 +42,6 @@ export interface CategoryExtra {
 
 interface CategoryPageProps {
   readonly page: Page;
-  readonly summary?: string;
-  readonly eyebrow?: string;
   readonly toolbar?: ReactNode;
   readonly extras?: readonly CategoryExtra[];
 }
@@ -49,73 +55,19 @@ function changedCount(section: Section): number {
   return (section.items ?? []).filter((i) => i.badges?.length).length;
 }
 
-/** The info icon: the setting's name in the config file and its details (default, allowed values ...). */
-function ItemDetails({ item }: { readonly item: Item }) {
-  if (!item.details?.length && !item.code) return null;
-  return (
-    <Tooltip
-      label={
-        <Stack gap={0}>
-          {item.code && (
-            <Text size="xs" ff="monospace" fw={700}>
-              {item.code}
-            </Text>
-          )}
-          {(item.details ?? []).map((d, i) => (
-            <Text key={i} size="xs" ff="monospace" style={{ whiteSpace: 'pre' }}>
-              {d}
-            </Text>
-          ))}
-        </Stack>
-      }
-      maw={480}
-      position="top-start"
-    >
-      <IconInfoCircle size={14} color="var(--app-muted)" style={{ flex: 'none', cursor: 'help' }} />
-    </Tooltip>
-  );
-}
-
-/** Descriptions longer than this show two lines and a "More" link. */
-const LONG_DESCRIPTION = 150;
-
-function Description({ text }: { readonly text: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.length > LONG_DESCRIPTION;
-  return (
-    <Box mt={4}>
-      <Text size="xs" c="dimmed" lh={1.5} lineClamp={long && !open ? 2 : undefined}>
-        {text}
-      </Text>
-      {long && (
-        <Anchor component="button" type="button" size="xs" onClick={() => setOpen(!open)}>
-          {open ? 'Less' : 'More'}
-        </Anchor>
-      )}
-    </Box>
-  );
-}
-
 function CategoryRow({ item, flash }: { readonly item: Item; readonly flash: boolean }) {
   const primary = offered(item.primary) && !item.disabled ? item.primary : undefined;
   const inline = primary?.kind === 'operation' && primary.inline ? primary : undefined;
   const changed = Boolean(item.badges?.length);
   return (
     <div className={'setting-row' + (flash ? ' flash' : '')} id={itemAnchor(item.id)}>
-      <Box style={{ minWidth: 0 }}>
+      <Box style={{ minWidth: 0 }} title={item.disabled}>
         <Group gap={6} wrap="nowrap">
           {changed && <span className="modified-dot" title="Changed from the default" aria-label="Changed" />}
-          <Text fw={600} size="sm" truncate>
-            {item.label}
-          </Text>
-          <ItemDetails item={item} />
+          <Box style={{ minWidth: 0 }}>
+            <RowLabel item={{ ...item, hint: undefined, webHint: undefined, badges: undefined }} detailsInHelp />
+          </Box>
         </Group>
-        {item.description && <Description text={item.description} />}
-        {item.disabled && (
-          <Text size="xs" c="dimmed" fs="italic" mt={4}>
-            {item.disabled}
-          </Text>
-        )}
       </Box>
       <Group gap={6} wrap="nowrap" justify="flex-end" align="flex-start">
         <Box style={{ flex: 1, minWidth: 0 }}>
@@ -191,7 +143,7 @@ function fromHash(
   return { section: sections.find((s) => s.id === hash)?.id ?? extras.find((e) => e.id === hash)?.id };
 }
 
-export function CategoryPage({ page, summary, eyebrow, toolbar, extras = [] }: CategoryPageProps) {
+export function CategoryPage({ page, toolbar, extras = [] }: CategoryPageProps) {
   const sections = useMemo(() => page.sections.filter((s) => s.items?.length), [page]);
   const [current, setCurrent] = useState<string | undefined>(
     () => fromHash(sections, extras).section ?? sections[0]?.id,
@@ -232,7 +184,7 @@ export function CategoryPage({ page, summary, eyebrow, toolbar, extras = [] }: C
 
   return (
     <Stack gap="lg">
-      <PageHeader title={page.title} summary={summary} eyebrow={eyebrow} toolbar={toolbar} actions={page.actions} />
+      <PageHeader title={page.title} short={page.short} toolbar={toolbar} actions={page.actions} />
       {page.notice && <FileNotice text={page.notice.text} file={page.notice.file} />}
       <div className="category-layout">
         <Stack gap="sm" className="category-nav">
@@ -310,16 +262,14 @@ export function CategoryPage({ page, summary, eyebrow, toolbar, extras = [] }: C
           ) : (
             section && (
               <Stack gap="sm">
-                <Box>
+                <Group gap={8} align="center">
                   <Title order={2}>{section.title}</Title>
-                  {section.description && (
-                    <Text size="sm" c="dimmed" mt={4}>
-                      {section.description}
-                    </Text>
-                  )}
-                </Box>
+                  <HelpPopover label={section.title ?? 'this category'} description={section.description} />
+                </Group>
                 <Card className="list-card">
-                  <ItemList items={section.items ?? []} render={row} />
+                  <AdvancedFold items={section.items ?? []} searching={false}>
+                    {(visible) => <ItemList items={visible} render={row} />}
+                  </AdvancedFold>
                 </Card>
               </Stack>
             )

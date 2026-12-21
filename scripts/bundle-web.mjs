@@ -36,7 +36,7 @@ const zodLocales = {
  * entry pulls those modules in anyway (about 40 KB). They are replaced by modules with the same exports that throw.
  */
 const UNUSED_ZOD =
-  /zod[\\/]v4[\\/]core[\\/](compile|from-json-schema)\.js$|zod[\\/]v4[\\/]classic[\\/]from-json-schema\.js$/;
+  /zod[\\/]v4[\\/]core[\\/](compile|from-json-schema|to-json-schema)\.js$|zod[\\/]v4[\\/]classic[\\/]from-json-schema\.js$/;
 const zodUnused = {
   name: 'zod-unused-modules',
   setup(b) {
@@ -68,6 +68,108 @@ const zodUnused = {
   },
 };
 
+/**
+ * @mantine/core's index lists about 130 components and the bundler keeps the ones it lists even when only a page that
+ * loads later uses them (NumberInput with react-number-format, TagsInput, Checkbox ...: about 60 KB in the first load),
+ * and the ones nothing uses (each imports its stylesheet, which counts as a side effect). So the index is rewritten
+ * without the components that nothing imports and without those only the lazy files import; those files get a module
+ * of their own that names the components by path, and it loads with them.
+ */
+const LAZY_FILES = [
+  'render/ActionForm',
+  'render/FieldInput',
+  'render/InlineField',
+  'render/QuestionModal',
+  'render/FolderPicker',
+  'render/CategoryPage',
+  'shell/CommandPalette',
+  'pages/SignIn',
+  'pages/TerminalPage',
+  'terminal/TerminalView',
+].map((f) => path.resolve('web/src', f));
+const mantineDir = path.dirname(path.dirname(createRequire(import.meta.url).resolve('@mantine/core')));
+
+/** Names imported from @mantine/core by these files (or by every file under these folders). */
+function mantineNames(roots, only) {
+  const names = new Set();
+  const visit = (file) => {
+    if (!/\.(mjs|tsx?)$/.test(file)) return;
+    if (only && !only(file)) return;
+    for (const m of fs
+      .readFileSync(file, 'utf8')
+      .matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]@mantine\/core['"]/g))
+      for (const n of m[1].split(','))
+        if (n.trim())
+          names.add(
+            n
+              .trim()
+              .split(/\s+as\s+/)[0]
+              .replace(/^type\s+/, ''),
+          );
+  };
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else visit(p);
+    }
+  };
+  for (const r of roots) walk(r);
+  return names;
+}
+const isLazy = (file) => LAZY_FILES.includes(file.replace(/\.tsx?$/, ''));
+const otherPackages = ['spotlight', 'modals', 'notifications', 'hooks']
+  .map((p) => path.join(mantineDir, '..', p, 'esm'))
+  .filter((d) => fs.existsSync(d));
+// Names the first load needs: the files that are not lazy, and the other Mantine packages (the palette's own package
+// loads with it, but Modal and Notification are needed at once).
+const staticNames = mantineNames(['web/src', 'src/app', ...otherPackages], (f) => !isLazy(path.resolve(f)));
+const lazyNames = mantineNames(['web/src'], (f) => isLazy(path.resolve(f)));
+const lazyOnly = new Set([...lazyNames].filter((n) => !staticNames.has(n)));
+const mantineIndexLines = () =>
+  fs
+    .readFileSync(path.join(mantineDir, 'esm', 'index.mjs'), 'utf8')
+    .split('\n')
+    .map((line) => ({ line, m: /^export \{([^}]*)\} from '(\.\/components\/[^']*)'/.exec(line) }));
+const exported = (m) =>
+  m[1].split(',').map((n) =>
+    n
+      .trim()
+      .split(/\s+as\s+/)
+      .pop(),
+  );
+
+const mantineSlim = {
+  name: 'mantine-slim-index',
+  setup(b) {
+    // The index: only components a first-load file imports (and everything that is not a component).
+    b.onLoad({ filter: /@mantine[\\/]core[\\/]esm[\\/]index\.mjs$/ }, (args) => {
+      const kept = mantineIndexLines()
+        .filter(({ m }) => !m || exported(m).some((n) => staticNames.has(n)))
+        .map(({ line }) => line);
+      return { contents: kept.join('\n'), loader: 'js', resolveDir: path.dirname(args.path) };
+    });
+    // The lazy files' view of it: the index, plus the components only they use, by path.
+    b.onResolve({ filter: /^@mantine\/core$/ }, (args) => {
+      if (!isLazy(args.importer.replace(/\.tsx?$/, ''))) return undefined;
+      return { path: 'mantine-lazy', namespace: 'mantine-lazy' };
+    });
+    b.onLoad({ filter: /.*/, namespace: 'mantine-lazy' }, () => {
+      const own = mantineIndexLines()
+        .filter(({ m }) => m && exported(m).some((n) => lazyOnly.has(n) && !staticNames.has(n)))
+        .map(({ line }) =>
+          line.replace("'./components/", "'" + path.join(mantineDir, 'esm', 'components').replace(/\\/g, '/') + '/'),
+        );
+      return {
+        contents:
+          "export * from '" + path.join(mantineDir, 'esm', 'index.mjs').replace(/\\/g, '/') + "';\n" + own.join('\n'),
+        loader: 'js',
+        resolveDir: mantineDir,
+      };
+    });
+  },
+};
+
 const result = await build({
   entryPoints: ['web/src/main.tsx'],
   outdir: OUT,
@@ -83,7 +185,7 @@ const result = await build({
   jsx: 'automatic',
   loader: { '.woff': 'file', '.woff2': 'file', '.svg': 'file' },
   define: { 'process.env.NODE_ENV': '"production"' },
-  plugins: [zodLocales, zodUnused],
+  plugins: [zodLocales, zodUnused, mantineSlim],
   metafile: true,
   legalComments: 'none',
   logLevel: 'warning',

@@ -2,17 +2,20 @@
 // under it, the tabs of the open place, and the page. A lost connection shows as a slim bar over the top of the page,
 // never pushing it, so the terminal keeps its size. Desktop only.
 import { AppShell, Button } from '@mantine/core';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useRoute } from '../router';
 import type { RpcConnectionState } from '../rpc/client';
 import { useRpc } from '../rpc/hooks';
-import { CommandPalette } from './CommandPalette';
 import { CurrentPageProvider } from './CurrentPage';
 import { Header } from './Header';
 import { useSidebarCollapsed } from './layout';
+import { onPaletteWanted } from './spotlight';
 import { Shortcuts } from './Shortcuts';
 import { Sidebar } from './Sidebar';
 import { TabStrip } from './TabStrip';
+
+// The palette (and Mantine's spotlight) is downloaded the first time it is opened.
+const CommandPalette = lazy(() => import('./CommandPalette').then((m) => ({ default: m.CommandPalette })));
 
 interface ShellProps {
   /** The view shown (its place is highlighted). */
@@ -55,6 +58,8 @@ export function Shell({ active, bare = false, children }: ShellProps) {
   const route = useRoute();
   const [connection, setConnection] = useState<RpcConnectionState>('connected');
   useEffect(() => rpc.onConnection(setConnection), [rpc]);
+  const [paletteWanted, setPaletteWanted] = useState(false);
+  useEffect(() => onPaletteWanted(() => setPaletteWanted(true)), []);
   const collapsed = useSidebarCollapsed(bare);
   const params = route.page === 'view' ? route.params : {};
   return (
@@ -85,7 +90,11 @@ export function Shell({ active, bare = false, children }: ShellProps) {
             </div>
           )}
         </AppShell.Main>
-        <CommandPalette />
+        {paletteWanted && (
+          <Suspense fallback={null}>
+            <CommandPalette />
+          </Suspense>
+        )}
         <Shortcuts collapsed={collapsed} />
       </CurrentPageProvider>
     </AppShell>

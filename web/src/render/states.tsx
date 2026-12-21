@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 export function PageSkeleton() {
   return (
-    <Stack gap="lg" aria-busy="true" aria-label="Loading">
+    <Stack gap="lg" aria-busy="true" aria-label="Loading" className="skeleton-delay">
       <Group justify="space-between">
         <Stack gap={8}>
           <Skeleton h={26} w={180} radius="md" />

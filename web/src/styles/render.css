@@ -33,7 +33,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px 24px;
-  padding-bottom: 24px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--app-border);
 }
 
@@ -44,13 +44,6 @@
 .page-heading {
   min-width: 0;
   flex: 1 1 320px;
-}
-
-.page-eyebrow {
-  font-size: var(--mantine-font-size-xs);
-  font-weight: 600;
-  color: var(--app-muted);
-  margin-bottom: 4px;
 }
 
 .page-toolbar {
@@ -313,45 +306,49 @@
   flex: none;
 }
 
-/* Facts: label over value, in one card divided by hairlines (the lines are drawn on each tile's right and bottom, and
-   the grid clips the ones on its outer edge, so a short last row still closes the row above it). */
-.facts-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  overflow: hidden;
+/* Facts: one row each, the label on the left and the value on the right, hairlines between. */
+.facts-card {
+  display: block;
 }
 
-.fact-tile {
-  padding: 14px 18px 16px;
-  min-width: 0;
-  box-shadow:
-    1px 0 0 0 var(--app-border),
-    0 1px 0 0 var(--app-border);
+.fact-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 38%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 9px 16px;
+  min-height: 40px;
+  border-top: 1px solid var(--app-border);
+}
+
+.fact-row:first-child {
+  border-top: none;
 }
 
 .fact-label {
-  font-size: var(--mantine-font-size-xs);
-  font-weight: 500;
-  color: var(--app-muted);
-  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--mantine-font-size-sm);
+  color: var(--app-text-dim);
 }
 
-.fact-label::first-letter {
-  text-transform: uppercase;
+.fact-short {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--app-text-faint);
 }
 
 .fact-value {
   display: flex;
   align-items: baseline;
+  justify-content: flex-end;
   gap: 8px;
-  font-size: var(--mantine-font-size-md);
+  font-size: var(--mantine-font-size-sm);
   font-weight: 600;
-  line-height: 1.4;
+  text-align: right;
   overflow-wrap: anywhere;
-}
-
-.fact-value > span:last-child {
-  min-width: 0;
 }
 
 /* An address (host:port) never breaks inside the port: it scrolls sideways instead. */
@@ -362,19 +359,103 @@
   white-space: nowrap;
 }
 
-.fact-value .status-dot {
-  align-self: flex-start;
-  margin-top: 0.45em;
+.fact-meter,
+.fact-details {
+  grid-column: 1 / -1;
 }
 
-@media (max-width: 48em) {
-  .facts-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  }
+/* The "?" that holds the long words, and the folds. */
+.help-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--app-text-faint);
+}
 
-  .fact-tile {
-    padding: 12px 14px;
-  }
+.help-button:hover {
+  color: var(--app-accent-text);
+  border-color: var(--app-accent);
+}
+
+.advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 500;
+  color: var(--app-accent-text);
+}
+
+.advanced-toggle:hover {
+  text-decoration: underline;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text-dim);
+}
+
+.section-count {
+  font-size: 12px;
+  color: var(--app-text-faint);
+}
+
+.page-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-s5);
+}
+
+/* Two columns: what you pick from (side) and what it shows (main). */
+.pane-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: var(--app-s5);
+  align-items: start;
+}
+
+.pane-layout.side-left {
+  grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
+}
+
+.pane-side,
+.pane-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-s5);
+  min-width: 0;
+}
+
+.pane-layout.side-left .pane-side {
+  max-height: calc(100dvh - var(--app-header-height) - 48px);
+  overflow-y: auto;
+}
+
+.load-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+}
+
+.text-block {
+  position: relative;
+}
+
+.jump-to-end {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
 }
 
 /* A log: monospace lines on a quiet panel. */
@@ -418,4 +499,19 @@
 
 .picker-entry[data-selected='true'] {
   background: color-mix(in srgb, var(--mantine-color-indigo-5) 16%, transparent);
+}
+
+/* A skeleton appears only when loading takes longer than 150 ms, so a fast page never flashes it. */
+.skeleton-delay {
+  visibility: hidden;
+  animation: skeleton-show 0s linear 150ms forwards;
+}
+
+@keyframes skeleton-show {
+  to {
+    visibility: visible;
+  }
+}
+.help-wrap {
+  display: inline-flex;
 }

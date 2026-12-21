@@ -83,6 +83,7 @@ import { setupSuite } from './setup.test.js';
 import { syncSuite } from './sync.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
+import { linkShimSuite } from './link-shim.test.js';
 import { webSuite } from './web.test.js';
 import { remoteSuite } from './remote.test.js';
 import { workspaceSuite } from './workspace.test.js';
@@ -160,6 +161,7 @@ export const SUITES: Suite[] = [
   liveBuildDiskSuite,
   bootConsoleSuite,
   toolchainsSuite,
+  linkShimSuite,
   persistedInstallsSuite,
   steamSuite,
   enginesSuite,

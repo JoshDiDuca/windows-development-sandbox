@@ -11,6 +11,7 @@ import { exists } from '../../../runtime/fs.js';
 import { log } from '../../../runtime/log.js';
 import type { ToolEnv } from '../../tool-env.js';
 import { installVswhere, removeTelemetry, vcvars, writeVcvars, type VcEnv } from './environment.js';
+import { linkShimStep } from '../link-shim.js';
 import { installPackages } from './packages.js';
 import { hasCompiler, MARKER, readInstalled, ROOT } from './tree.js';
 
@@ -49,6 +50,7 @@ export async function setupMsvc(env: ToolEnv, config: Toolchains['msvc']): Promi
   removeTelemetry(ROOT);
   const vc = vcvars(ROOT, done.msvc, done.sdk);
   writeVcvars(vc);
+  await linkShimStep(env, ROOT);
   await installVswhere(done.msvc);
   Object.assign(env.vars, vc.vars);
   env.prepend.push(...vc.path);

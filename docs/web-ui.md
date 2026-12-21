@@ -102,8 +102,8 @@ Give someone a **web user**: a name and a password for your web UI, with a role.
 - They open `http://127.0.0.1:47800/` in a browser on this PC (from another Windows account too) and sign in.
   `sandbox remote` does the same in a terminal: the menu over your program, with their role (`--browser` opens the
   sign-in page). Your web UI must be running (`sandbox web start`, or `web.enabled`).
-- They stay signed in for `web.remote.rememberDays` days, or until they sign out (the button next to their name in
-  the sidebar).
+- They stay signed in for `web.remote.rememberDays` days, or until they sign out (Sign out in the account menu in the
+  header).
 - `sandbox web users` lists them; `sandbox web user-password <name>` sets a new password and signs them out
   everywhere; `sandbox web user-signout <name>` signs them out and keeps the password; `sandbox web user-remove
   <name>` takes them off and signs them out.
@@ -190,9 +190,23 @@ and its input is ignored). Several browsers may watch one session.
   `@mantine/spotlight`, xterm.js with its search, web-links and unicode11 addons. Bundled by `scripts/bundle-web.mjs`
   (esbuild, no Vite) into `dist/web` with hashed names; the build type-checks it. Its dependencies are dev dependencies:
   only the built files ship. Every page is drawn from its Page by one renderer (`web/src/render`).
+- **Shell** (`web/src/shell/`): a 48 px header on every page (brand, the sandbox's state as a menu with its own actions,
+  search, colours, the signed-in user), a sidebar of eight places from `NAV` (`src/app/features/defs.ts`; a place with
+  `tabs` shows them above its page, each tab a view with its own address), and the page. Nothing in `web/` names a view:
+  places, tabs and embedded categories all come from `NAV`. Colours follow Windows unless you pick Light or Dark in the
+  header; the sidebar narrows to icons with `[` (kept in this browser; the terminal starts narrow). A lost connection is
+  a slim bar over the top of the page, never pushing it.
+- **Keys:** Ctrl K searches (not inside a terminal: Ctrl Shift K does), `/` focuses the page's search, `g` then `h s p a y t`
+  goes to Home, Sessions, Projects, Agents, System, Settings, `n` starts a new session, `[` narrows the sidebar, `?` lists them.
+  Single keys never fire in inputs, dialogs or the terminal. The decision is pure (`src/shared/web/shortcuts.ts`, tested).
+- **Speed:** the bundle is split: the entry (React, Mantine, the pages) loads first and the terminal (xterm) is a chunk of its
+  own, fetched only on a session's page; zod ships English messages only. After an operation only the queries it names
+  (`affects` on its definition), the open page's and, for sessions, the sidebar count are read again
+  (`src/app/kernel/refresh.ts`). A tab hidden for a minute stops its live queries and starts them again when shown.
 - **Working on it:** `npm run web:preview` serves the real app with sample data (and the real settings code against a
-  temp file). `npm run web:shots -- <folder> [paths] [--dark] [--mobile]` takes screenshots with Edge through
-  playwright-core.
+  temp file). `npm run web:shots -- <folder> [paths] [--dark]` takes screenshots with Edge through
+  playwright-core; `--stats [views]` prints chrome and data words, time to the page header, RPC frames, script bytes and idle
+  CPU; `--click [views]` clicks every button of each page and logs what answered.
 - **Tests:** `npm test web` (`src/selftest/web.test.ts`): sign-in, Host / Origin / CSRF, path traversal, sessions
   without tokens, the bridge against a fake ptyhost, and the RPC socket against a fake host. `npm test remote` covers web users, devices and
   LAN mode. `npm test app` covers the shared core it serves.

@@ -2,14 +2,16 @@
 // address names inside the shell: a view, or a session's terminal. Not signed in: the sign-in page (on this PC: a web
 // user's name and password; on your network: the device code).
 import { Center, Loader } from '@mantine/core';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { setAccess } from './access';
 import { api, ApiError } from './api';
 import { SignIn } from './pages/SignIn';
-import { TerminalPage } from './pages/TerminalPage';
 import { ViewPage } from './pages/ViewPage';
 import { useRoute } from './router';
 import { Shell } from './shell/Shell';
+
+// The terminal (xterm and its addons) is a chunk of its own: no other page downloads it.
+const TerminalPage = lazy(() => import('./pages/TerminalPage').then((m) => ({ default: m.TerminalPage })));
 
 type Auth = 'checking' | 'in' | 'out' | { readonly error: string };
 
@@ -63,7 +65,9 @@ export function App() {
   if (route.page === 'terminal')
     return (
       <Shell active="sessions" bare>
-        <TerminalPage id={route.id} />
+        <Suspense fallback={<div className="terminal-page" aria-busy="true" />}>
+          <TerminalPage id={route.id} />
+        </Suspense>
       </Shell>
     );
   return (

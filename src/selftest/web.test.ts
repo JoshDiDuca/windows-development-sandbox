@@ -36,6 +36,8 @@ import {
   Resync,
   TerminalCache,
   TouchScroll,
+  shortcutFor,
+  type KeyPress,
   type KeyInput,
   type KeyState,
   type WebSession,
@@ -952,6 +954,39 @@ export const webSuite: Suite = {
       cache.prune(new Set(['d']));
       t.check(!cache.has('c') && cache.has('d'), 'prune disposes kept terminals of sessions no longer listed');
     }
+
+    t.section('keyboard shortcuts');
+    const press = (key: string, extra: Partial<KeyPress> = {}): ReturnType<typeof shortcutFor> =>
+      shortcutFor({ key, ctrl: false, shift: false, alt: false, meta: false, target: 'page', afterG: false, ...extra });
+    t.equal(press('k', { ctrl: true })?.kind, 'palette', 'Ctrl K opens the palette on a page and in a text field');
+    t.equal(press('k', { ctrl: true, target: 'input' })?.kind, 'palette', 'Ctrl K works in a text field');
+    t.equal(press('k', { ctrl: true, target: 'terminal' }), null, 'Ctrl K in the terminal goes to the terminal');
+    t.equal(
+      press('K', { ctrl: true, shift: true, target: 'terminal' })?.kind,
+      'palette',
+      'Ctrl Shift K opens the palette even in the terminal',
+    );
+    t.check(
+      ['n', '/', '[', '?', 'g', 'h'].every(
+        (k) =>
+          press(k, { target: 'terminal' }) === null &&
+          press(k, { target: 'input' }) === null &&
+          press(k, { target: 'dialog' }) === null,
+      ),
+      'single keys are never taken from the terminal, a text field or a dialog',
+    );
+    t.check(
+      press('n')?.kind === 'new' && press('[')?.kind === 'sidebar' && press('?')?.kind === 'help',
+      'on a page they act',
+    );
+    t.check(
+      press('g')?.kind === 'g' && press('s', { afterG: true })?.kind === 'go' && press('z', { afterG: true }) === null,
+      'g then a letter goes somewhere; an unknown letter does nothing',
+    );
+    t.check(
+      press('k', { ctrl: true, alt: true }) === null && press('c', { ctrl: true }) === null,
+      'other combinations are left alone',
+    );
 
     t.section('the state file');
     const store = new WebStore(t.dir('web-state'), () => undefined);

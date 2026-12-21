@@ -310,49 +310,57 @@ export function mayOpenView(view: AnyView, caller: Caller): boolean {
   return Object.values(view.queries).every((q) => allows(caller, accessNeeded(q, {})));
 }
 
-/** The navigation as this caller may use it: pages it cannot read are dropped, and groups left empty with them. */
+/** The navigation as this caller may use it: pages it cannot read are dropped, and entries left empty with them. */
 export function navFor(nav: readonly NavSection[], caller: Caller): NavSection[] {
   const owner = caller.kind === 'owner';
   const kept: NavSection[] = [];
   for (const section of nav) {
+    if (section.tabs) {
+      const tabs = navFor(section.tabs, caller);
+      if (!tabs.length) continue;
+      kept.push({ ...section, view: tabs[0].view, tabs });
+      continue;
+    }
     const view = section.view ? viewById(section.view) : undefined;
     if (section.view && (!view || !mayOpenView(view, caller))) continue;
-    if (!section.view && !section.children && !owner) continue;
-    if (section.children) {
-      const children = navFor(section.children, caller);
-      if (!children.length) continue;
-      kept.push({ ...section, children });
-    } else kept.push(section);
+    if (!section.view && !owner) continue;
+    kept.push(section);
   }
   return kept;
 }
 
-/** One section of the web UI's navigation: the menu's sections in its order; `view` once the area is a feature. */
+/** One entry of the web UI's navigation (a place in the sidebar), or one tab inside an entry. */
 export interface NavSection {
   readonly label: string;
-  /** The view this entry opens (an entry has a view, or children, or says where the area is). */
+  /** The view this entry opens (the first tab's view for an entry with tabs). */
   readonly view?: ViewId;
+  /** A line is drawn above this entry in the sidebar. */
+  readonly separated?: boolean;
   /** Where the area is today when it has no view yet. */
   readonly elsewhere?: string;
-  /** Entries under this one: a group of the navigation (Sandbox: Overview, Projects, Apps). */
-  readonly children?: readonly NavSection[];
+  /** Views of this place, shown as tabs above its page; each has its own address (/v/health). */
+  readonly tabs?: readonly NavSection[];
   /** Views shown as more categories inside this entry's page (Settings: VPN, GitHub), not as entries of their own. */
   readonly embeds?: readonly { readonly label: string; readonly view: ViewId }[];
 }
 
-/** Every entry of the navigation, children included, in order. */
+/** Every entry of the navigation, tabs included, in order. */
 export function navSections(nav: readonly NavSection[]): NavSection[] {
-  return nav.flatMap((n) => [n, ...navSections(n.children ?? [])]);
+  return nav.flatMap((n) => [n, ...navSections(n.tabs ?? [])]);
 }
 
 /** Every view the web's navigation opens. */
 export function navViews(nav: readonly NavSection[]): ViewId[] {
-  return navSections(nav).flatMap((n) => [...(n.view ? [n.view] : []), ...(n.embeds ?? []).map((e) => e.view)]);
+  const views = navSections(nav).flatMap((n) => [...(n.view ? [n.view] : []), ...(n.embeds ?? []).map((e) => e.view)]);
+  return [...new Set(views)];
 }
 
-/** The group of the navigation a view's entry sits in (Updates: Maintenance), for the page's breadcrumb. */
-export function navGroupOf(nav: readonly NavSection[], view: string): NavSection | undefined {
-  return navSections(nav).find((n) => n.children?.some((c) => c.view === view));
+/** The entry of the sidebar a view belongs to: its own, or the one whose tabs hold it. */
+export function navEntryOf(nav: readonly NavSection[], view: string): NavSection | undefined {
+  return (
+    nav.find((n) => n.view === view || n.tabs?.some((t) => t.view === view)) ??
+    nav.find((n) => n.embeds?.some((e) => e.view === view))
+  );
 }
 
 /** The entry whose page shows this view as one of its categories (VPN: Settings), if any. */
@@ -360,55 +368,51 @@ export function embeddingOf(nav: readonly NavSection[], view: string): NavSectio
   return navSections(nav).find((n) => n.embeds?.some((e) => e.view === view));
 }
 
+/**
+ * The web's eight places. Home (view `home`) goes first when its feature exists. An entry with `tabs` opens its first
+ * tab; the tabs are views with addresses of their own.
+ */
 export const NAV: readonly NavSection[] = [
+  { label: 'Sessions', view: 'sessions' },
+  { label: 'Projects', view: 'projects' },
   {
-    label: 'Workspace',
-    children: [
+    label: 'Agents',
+    tabs: [
       { label: 'Agents', view: 'agents' },
-      { label: 'Claude environment', view: 'agentEnv' },
-      { label: 'Sessions', view: 'sessions' },
-      { label: 'Activity', view: 'audit' },
+      { label: 'Environment', view: 'agentEnv' },
+      { label: 'Sign-ins', view: 'accounts' },
     ],
   },
   {
-    label: 'Sandbox',
-    children: [
-      { label: 'Overview', view: 'sandbox' },
-      { label: 'Projects', view: 'projects' },
+    label: 'Apps',
+    tabs: [
       { label: 'Apps', view: 'apps' },
       { label: 'Unreal Engine', view: 'unreal' },
       { label: 'Unity', view: 'unity' },
     ],
   },
+  { label: 'Activity', view: 'audit' },
   {
-    label: 'Configuration',
-    children: [
-      {
-        label: 'Settings',
-        view: 'settings',
-        embeds: [
-          { label: 'VPN', view: 'vpn' },
-          { label: 'GitHub', view: 'github' },
-        ],
-      },
-      { label: 'Accounts', view: 'accounts' },
+    label: 'Settings',
+    view: 'settings',
+    separated: true,
+    embeds: [
+      { label: 'VPN', view: 'vpn' },
+      { label: 'GitHub', view: 'github' },
       { label: 'Remote access', view: 'access' },
     ],
   },
   {
-    label: 'Maintenance',
-    children: [
+    label: 'System',
+    tabs: [
+      { label: 'Overview', view: 'sandbox' },
+      { label: 'Health', view: 'health' },
       { label: 'Updates', view: 'updates', embeds: [{ label: 'Versions', view: 'versions' }] },
-      { label: 'Data', view: 'data' },
       { label: 'Storage', view: 'storage' },
       { label: 'Build disk', view: 'buildDisk' },
-      { label: 'Health', view: 'health' },
+      { label: 'Data', view: 'data' },
       { label: 'Logs', view: 'logs' },
       { label: 'Engine', view: 'engine' },
-      {
-        label: 'More',
-        elsewhere: 'The less common commands are in the menu (sandbox > Maintenance).',
-      },
     ],
   },
 ];

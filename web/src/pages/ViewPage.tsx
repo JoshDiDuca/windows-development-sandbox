@@ -5,7 +5,7 @@
 // opens that page at their category.
 import { Button, SegmentedControl, Select } from '@mantine/core';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { embeddingOf, NAV, navGroupOf, navSections, navViews, viewById } from '../../../src/app/features/defs';
+import { embeddingOf, NAV, navSections, navViews, viewById } from '../../../src/app/features/defs';
 import { viewInputs, type AnyView, type ErrorAction } from '../../../src/app/kernel/index';
 import { mayView } from '../access';
 import { useAct } from '../render/actions';
@@ -23,7 +23,7 @@ interface ViewPageProps {
 const MAX_PARAM = 200;
 
 /** The view's parameters: the tab chosen (or its first), and the ones it takes from the address, from the address. */
-function paramsOf(view: AnyView, given: Readonly<Record<string, string>>): Record<string, string> {
+export function paramsOf(view: AnyView, given: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const name of (view.params as readonly string[] | undefined) ?? []) {
     const value = given[name];
@@ -149,11 +149,10 @@ function LoadedView({ view, params, extras }: LoadedViewProps) {
         )}
       </>
     ) : undefined;
-  const eyebrow = navGroupOf(NAV, view.id)?.label;
   return (
     <>
       {querySlots}
-      <PageView page={page} summary={view.summary} eyebrow={eyebrow} toolbar={toolbar} extras={extras} />
+      <PageView page={page} summary={view.summary} toolbar={toolbar} extras={extras} />
     </>
   );
 }
@@ -204,7 +203,7 @@ export function ViewPage({ view: id, params }: ViewPageProps) {
     );
   if (host?.view) return <PageSkeleton />;
   const p = paramsOf(view, params);
-  const embeds = navSections(NAV).find((n) => n.view === id)?.embeds ?? [];
+  const embeds = (navSections(NAV).find((n) => n.view === id)?.embeds ?? []).filter((e) => mayView(e.view));
   const extras = embeds.map((e) => ({ id: e.view, label: e.label, node: <EmbeddedView id={e.view} /> }));
   return <LoadedView key={id + JSON.stringify(p)} view={view} params={p} extras={extras.length ? extras : undefined} />;
 }

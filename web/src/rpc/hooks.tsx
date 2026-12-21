@@ -2,12 +2,19 @@
 // the rest are TanStack Query fetches), and running an action of a page with progress, questions and the result shown
 // as notifications and modals.
 import { notifications } from '@mantine/notifications';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Code, Stack, Text } from '@mantine/core';
 import { modals } from '@mantine/modals';
-import { operationById, queryById } from '../../../src/app/features/defs';
-import { Cancelled, type ErrorAction, type OperationAction, type QueryDef } from '../../../src/app/kernel/index';
+import { embeddingOf, NAV, navSections, operationById, queryById, viewById } from '../../../src/app/features/defs';
+import {
+  Cancelled,
+  queriesToRefresh,
+  type ErrorAction,
+  type OperationAction,
+  type QueryDef,
+} from '../../../src/app/kernel/index';
+import { parseRoute } from '../router';
 import { askInModal } from '../render/QuestionModal';
 import type { RpcClient } from './client';
 
@@ -91,7 +98,7 @@ export interface QueryData {
 }
 
 /** A query's result: kept fresh by its subscription when it is live, fetched once (and after actions) otherwise. */
-export function useQueryData(def: QueryDef, input: unknown): QueryData {
+export function useQueryData(def: QueryDef, input: unknown, enabled = true): QueryData {
   const client = useRpc();
   const queryClient = useQueryClient();
   const live = def.live !== undefined;
@@ -100,10 +107,10 @@ export function useQueryData(def: QueryDef, input: unknown): QueryData {
   const query = useQuery({
     queryKey: [def.id, inputKey],
     queryFn: () => client.call(def.id, input, noQuestions),
-    enabled: !live,
+    enabled: !live && enabled,
   });
   useEffect(() => {
-    if (!live) return undefined;
+    if (!live || !enabled) return undefined;
     return client.subscribe(
       def.id,
       JSON.parse(inputKey) as unknown,
@@ -113,9 +120,32 @@ export function useQueryData(def: QueryDef, input: unknown): QueryData {
       },
       setFailure,
     );
-  }, [client, queryClient, def.id, inputKey, live]);
+  }, [client, queryClient, def.id, inputKey, live, enabled]);
   const error = failure ?? query.error;
   return { data: query.data, error, pending: query.data === undefined && !error };
+}
+
+/** The ids of the queries the open page reads: its view's, and those of the views it shows as categories. */
+function openPageQueryIds(): string[] {
+  const route = parseRoute(location.pathname, location.search);
+  if (route.page !== 'view') return [];
+  const host = embeddingOf(NAV, route.view);
+  const own = host?.view ?? route.view;
+  const views = [own, ...(navSections(NAV).find((n) => n.view === own)?.embeds ?? []).map((e) => e.view)];
+  return views.flatMap((id) => Object.values(viewById(id)?.queries ?? {}).map((q) => q.id));
+}
+
+/** Reads again only what an operation changed (docs/design/web-ui-redesign-2026-12.md K8), not every query there is. */
+function refreshAfter(queryClient: QueryClient, opId: string): Promise<void> {
+  const mounted = queryClient
+    .getQueryCache()
+    .getAll()
+    .filter((q) => q.getObserversCount() > 0)
+    .map((q) => String(q.queryKey[0]));
+  const ids = new Set(
+    queriesToRefresh({ id: opId, affects: operationById(opId)?.affects }, mounted, openPageQueryIds()),
+  );
+  return queryClient.invalidateQueries({ predicate: (q) => ids.has(String(q.queryKey[0])) });
 }
 
 /** How an action ended: done (with the operation's words), or failed (with what to do), or backed out of. */
@@ -156,51 +186,56 @@ export function useRunAction(): (
       const said: string[] = [];
       const controller = new AbortController();
       let shown = false;
-      try {
-        notifications.show({
-          id,
-          title: action.label,
-          message: (
-            <Stack gap={6} align="flex-start">
-              <Text size="sm">Waiting for the sandbox…</Text>
-              <Button size="compact-sm" variant="default" onClick={() => controller.abort()}>
-                Stop waiting
-              </Button>
-            </Stack>
-          ),
-          loading: true,
-          autoClose: false,
-        });
+      let asking = 0;
+      let done = false;
+      let lastText = 'Working…';
+      const progressNote = (text: string) => ({
+        id,
+        title: action.label,
+        message: (
+          <Stack gap={6} align="flex-start">
+            <Text size="sm">{text}</Text>
+            <Button size="compact-sm" variant="default" onClick={() => controller.abort()}>
+              Stop waiting
+            </Button>
+          </Stack>
+        ),
+        loading: true,
+        autoClose: false,
+      });
+      // No progress toast while a question is open (it would sit behind the dialog): it appears after the last answer,
+      // and only when the work takes a moment.
+      const showProgress = (): void => {
+        if (asking > 0 || done) return;
+        if (shown) notifications.update(progressNote(lastText));
+        else notifications.show(progressNote(lastText));
         shown = true;
+      };
+      const delay = window.setTimeout(showProgress, 600);
+      try {
         const output = await client.call(
           action.op,
           { ...action.input, ...values },
           {
             progress: (text) => {
-              const note = {
-                id,
-                title: action.label,
-                message: (
-                  <Stack gap={6} align="flex-start">
-                    <Text size="sm">{text}</Text>
-                    <Button size="compact-sm" variant="default" onClick={() => controller.abort()}>
-                      Stop waiting
-                    </Button>
-                  </Stack>
-                ),
-                loading: true,
-                autoClose: false,
-              };
-              if (shown) notifications.update(note);
-              else notifications.show(note);
-              shown = true;
+              lastText = text;
+              showProgress();
             },
             log: (text) => said.push(text),
-            ask: (question) => askInModal(question, said.splice(0)),
+            ask: async (question) => {
+              asking++;
+              try {
+                return await askInModal(question, said.splice(0));
+              } finally {
+                asking--;
+                if (asking === 0) showProgress();
+              }
+            },
           },
           5 * 60_000,
           controller.signal,
         );
+        done = true;
         const text = def?.text?.(output) ?? 'Done.';
         if (def?.resultView === 'dialog') {
           // A result to read out or type elsewhere: a dialog of its own, not a note in the corner.
@@ -227,6 +262,7 @@ export function useRunAction(): (
         else notifications.show(result);
         return { ok: true, text, output };
       } catch (e) {
+        done = true;
         if (shown) notifications.hide(id);
         if (
           e instanceof Cancelled ||
@@ -258,7 +294,8 @@ export function useRunAction(): (
         }
         return { ok: false, message, fix, ...(step ? { action: step } : {}) };
       } finally {
-        await queryClient.invalidateQueries();
+        window.clearTimeout(delay);
+        await refreshAfter(queryClient, action.op);
       }
     },
     [client, queryClient],

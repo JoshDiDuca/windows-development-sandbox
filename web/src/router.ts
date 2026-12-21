@@ -1,14 +1,14 @@
 // The app's pages: a view (/v/<view>, / is the first one) or a session's terminal (/s/<id>). A few lines of
 // history-API routing are enough.
 import { useEffect, useState } from 'react';
-import { VIEW_ID_PATTERN } from '../../src/app/features/defs';
+import { NAV, VIEW_ID_PATTERN, type ViewId } from '../../src/app/features/defs';
 
 export type Route =
   | { readonly page: 'view'; readonly view: string; readonly params: Readonly<Record<string, string>> }
   | { readonly page: 'terminal'; readonly id: string };
 
-/** The view the app opens on. */
-export const HOME_VIEW = 'sessions';
+/** The view the app opens on: the first place of the navigation (Home once it exists, else Sessions). */
+export const HOME_VIEW: ViewId = NAV.find((n) => n.view)?.view ?? 'sessions';
 
 const VIEW_PATH = new RegExp('^/v/(' + VIEW_ID_PATTERN + ')/?$');
 

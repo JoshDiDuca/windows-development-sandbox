@@ -1,6 +1,6 @@
 // The web UI's look, in one place: Windows' own fonts, one accent (indigo), a cool neutral dark palette, one type scale
 // and one spacing scale, and the defaults every component starts from (cards with a hairline border and no shadow,
-// compact controls). Pages never set colours or sizes of their own: they use these and the tokens in app.css
+// compact controls). Pages never set colours or sizes of their own: they use these and the tokens in styles/tokens.css
 // (docs/design/web-ui-standard.md).
 import {
   ActionIcon,
@@ -22,27 +22,42 @@ import {
   type MantineColorsTuple,
 } from '@mantine/core';
 
-/** Cool greys for dark mode, from text (0) to the page behind everything (9). */
+/** The dark roles of tokens.css, from text (0) to the page behind everything (9). */
 const dark: MantineColorsTuple = [
-  '#e7e9ee',
+  '#e6e8ee',
   '#c5c9d3',
-  '#9ba1ae',
-  '#6d7484',
-  '#4b5161',
-  '#2f333d',
-  '#21242c',
-  '#191b22',
-  '#13151a',
-  '#0d0f13',
+  '#9aa1b0',
+  '#6b7282',
+  '#394050',
+  '#2a2f3a',
+  '#1d2129',
+  '#161920',
+  '#12141a',
+  '#0f1115',
+];
+
+/** Indigo with the design's accent as shade 4 (dark) and shade 6 (light). */
+const indigo: MantineColorsTuple = [
+  '#eef0ff',
+  '#dde1ff',
+  '#c0c7ff',
+  '#9ea8ff',
+  '#7c8cff',
+  '#6275ee',
+  '#4c5fd5',
+  '#3f50b8',
+  '#33429a',
+  '#27337a',
 ];
 
 export const theme = createTheme({
   primaryColor: 'indigo',
-  primaryShade: { light: 6, dark: 5 },
-  colors: { dark },
+  primaryShade: { light: 6, dark: 4 },
+  autoContrast: true,
+  colors: { dark, indigo },
   fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif',
   fontFamilyMonospace: '"Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, monospace',
-  // The type scale: 12 / 13 / 14 / 16 / 18 px text; headings 24 / 18 / 15 px.
+  // The type scale: 12 / 13 / 14 / 16 / 18 px text; the page title is 22 px, section titles 13 px.
   fontSizes: { xs: '0.75rem', sm: '0.8125rem', md: '0.875rem', lg: '1rem', xl: '1.125rem' },
   lineHeights: { xs: '1.45', sm: '1.5', md: '1.55', lg: '1.55', xl: '1.5' },
   // The spacing scale: 4 / 8 / 12 / 16 / 24 / 32 px.
@@ -51,7 +66,7 @@ export const theme = createTheme({
     fontFamily: '"Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif',
     fontWeight: '650',
     sizes: {
-      h1: { fontSize: '1.5rem', lineHeight: '1.25' },
+      h1: { fontSize: '1.375rem', lineHeight: '1.25' },
       h2: { fontSize: '1.125rem', lineHeight: '1.35' },
       h3: { fontSize: '0.9375rem', lineHeight: '1.4' },
     },

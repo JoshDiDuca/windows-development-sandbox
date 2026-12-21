@@ -1,0 +1,72 @@
+/* The terminal page and its key bar (the web terminal agent's). */
+
+/* The terminal fills the main area */
+.terminal-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-terminal);
+}
+
+.terminal-toolbar {
+  border-bottom: 1px solid var(--app-border);
+  background: var(--app-sidebar);
+  min-height: 52px;
+}
+
+.terminal-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--app-surface);
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 6px 6px 14px;
+  overflow: hidden;
+  background: var(--app-terminal);
+  /* A finger drag scrolls the scrollback (TerminalView), not the page. */
+  touch-action: none;
+}
+
+.terminal-fit {
+  width: 100%;
+  height: 100%;
+}
+
+.terminal-gone {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.terminal-search {
+  position: absolute;
+  top: 60px;
+  right: 16px;
+  z-index: 5;
+}
+
+.key-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  border-top: 1px solid var(--app-border);
+  background: var(--app-sidebar);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Keys keep their full labels; the row scrolls sideways instead of squeezing them. */
+.key-bar > * {
+  flex: none;
+}

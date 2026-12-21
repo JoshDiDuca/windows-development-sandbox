@@ -1,0 +1,461 @@
+/* The app's frame: header, sidebar, tab strip, content area, connection banner, palette and sign-in page. The colours are
+   the tokens in tokens.css; the shell's parts are web/src/shell/*. */
+
+#root {
+  height: 100%;
+}
+
+html {
+  background: var(--app-bg);
+  /* The page scrollbar never appears or disappears: its width would move every right-aligned item. */
+  scrollbar-gutter: stable;
+}
+
+body {
+  background: var(--app-bg);
+  /* Digits of equal width: times and counts that change ("9 s" to "10 s") never change the width of a cell. */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1.mantine-Title-root {
+  letter-spacing: -0.015em;
+}
+
+/* Compact controls: buttons and inputs of the default size are 32 px tall (Mantine's are 36). */
+.mantine-Button-root[data-size='sm'] {
+  --button-height: 32px;
+  --button-padding-x: 12px;
+}
+
+.mantine-Button-root {
+  font-weight: 550;
+}
+
+.mantine-Input-wrapper[data-size='sm'] .mantine-Input-input,
+.mantine-Input-input[data-size='sm'] {
+  --input-height: 32px;
+}
+
+.mantine-SegmentedControl-root[data-size='sm'] .mantine-SegmentedControl-label {
+  padding-block: 4px;
+}
+
+/* Quiet buttons with a hairline border, the same in every place. */
+.mantine-Button-root[data-variant='default'] {
+  border-color: var(--app-border-strong);
+  background: var(--app-surface);
+}
+
+.mantine-Button-root[data-variant='default']:hover {
+  background: var(--app-hover);
+}
+
+/* Danger: red words on a quiet button; the red fill is kept for the confirmation. */
+.mantine-Button-root.danger-button[data-variant='default'] {
+  color: var(--mantine-color-red-text);
+}
+
+.mantine-Button-root.danger-button[data-variant='default']:hover {
+  background: color-mix(in srgb, var(--mantine-color-red-6) 8%, var(--app-surface));
+  border-color: color-mix(in srgb, var(--mantine-color-red-6) 40%, var(--app-border-strong));
+}
+
+/* One focus ring for everything that takes the keyboard. */
+:focus-visible {
+  outline: 2px solid var(--app-focus);
+  outline-offset: 2px;
+}
+
+.mantine-Card-root,
+.mantine-Paper-root {
+  background: var(--app-surface);
+  border-color: var(--app-border);
+}
+
+.mantine-Badge-root {
+  letter-spacing: 0;
+}
+
+.mantine-Alert-root {
+  border: 1px solid color-mix(in srgb, var(--alert-color, var(--mantine-color-gray-5)) 25%, transparent);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.machine {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+}
+
+/* Status dot: a small circle, pulsing while something is under way */
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dot, var(--mantine-color-gray-5));
+}
+
+.status-dot.pulse {
+  animation: dot-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dot) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot) 0%, transparent);
+  }
+}
+
+/* The command palette (Ctrl+K): two lines of description at most, and the soft accent for the chosen entry. */
+.mantine-Spotlight-actionDescription {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mantine-Spotlight-action[data-selected] {
+  background: var(--app-accent-soft);
+  color: var(--mantine-color-text);
+}
+
+.mantine-Spotlight-action[data-selected] .mantine-Spotlight-actionDescription {
+  color: var(--app-muted);
+}
+
+.mantine-Spotlight-action[data-selected] .mantine-Spotlight-actionSection {
+  color: var(--app-accent-text);
+}
+
+/* The sign-in page */
+.signin-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: radial-gradient(ellipse 60% 40% at 50% 0%, var(--app-accent-soft), transparent 70%), var(--app-bg);
+}
+
+.command-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--app-subtle);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The shell: a 48 px header across the top, the sidebar below it, the page right of it. */
+.app-header {
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-border);
+  box-shadow: none;
+}
+
+.app-navbar {
+  background: var(--app-surface);
+  border-right: 1px solid var(--app-border);
+  transition: width 120ms ease;
+}
+
+.app-main {
+  background: var(--app-bg);
+}
+
+.app-content {
+  max-width: var(--app-content-width);
+  margin: 0 auto;
+  padding: var(--app-s5) var(--app-s6) 64px;
+}
+
+/* Master-detail pages, tables and anything that says so use the whole width. */
+.app-content:has(.data-table, [data-wide]) {
+  max-width: none;
+}
+
+@media (max-width: 48em) {
+  .app-content {
+    padding: 16px 16px 48px;
+  }
+}
+
+.header-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--app-s3);
+  height: 100%;
+  padding: 0 var(--app-s3) 0 var(--app-s4);
+}
+
+.header-spacer {
+  flex: 1;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  font-size: var(--mantine-font-size-md);
+  color: var(--app-text);
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--app-accent);
+  flex: none;
+}
+
+.state-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: var(--mantine-radius-md);
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.state-button:hover {
+  background: var(--app-raised);
+}
+
+.state-button[data-stale] {
+  opacity: 0.75;
+}
+
+.status-dot {
+  background: var(--dot, var(--app-text-faint));
+}
+
+.search-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(360px, 32vw);
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--app-raised);
+  color: var(--app-text-dim);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.search-button:hover {
+  border-color: var(--app-border-strong);
+}
+
+.search-button-text {
+  flex: 1;
+  text-align: start;
+}
+
+.kbd-hint {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-text-dim);
+}
+
+/* The sidebar: eight places, a line before Settings, a count where something needs you. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--app-s2);
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--mantine-radius-sm);
+  color: var(--app-text);
+  font-size: var(--mantine-font-size-md);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 100ms ease;
+}
+
+.nav-item:hover {
+  background: var(--app-raised);
+}
+
+.nav-item[data-active] {
+  background: var(--app-accent-bg);
+  color: var(--app-accent);
+  font-weight: 600;
+}
+
+.nav-item-icon {
+  flex: none;
+  color: var(--app-text-dim);
+}
+
+.nav-item[data-active] .nav-item-icon {
+  color: inherit;
+}
+
+.nav-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-separator {
+  height: 1px;
+  margin: var(--app-s2) var(--app-s2);
+  background: var(--app-border);
+}
+
+.nav-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  color: var(--app-ok);
+  background: var(--app-ok-bg);
+}
+
+.nav-count[data-tone='warn'] {
+  color: var(--app-warn);
+  background: var(--app-warn-bg);
+}
+
+.sidebar[data-collapsed] .nav-item {
+  justify-content: center;
+  padding-inline: 0;
+  position: relative;
+}
+
+.sidebar[data-collapsed] .nav-item-label {
+  display: none;
+}
+
+.sidebar[data-collapsed] .nav-count {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  min-width: 16px;
+  padding: 0 4px;
+  line-height: 15px;
+  font-size: 10px;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  padding-top: var(--app-s2);
+}
+
+/* The tabs of a place (Agents: Agents, Environment, Sign-ins). */
+.tab-strip {
+  display: flex;
+  gap: var(--app-s1);
+  margin-bottom: var(--app-s4);
+  border-bottom: 1px solid var(--app-border);
+  overflow-x: auto;
+}
+
+.tab-link {
+  padding: 8px 12px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--app-text-dim);
+  font-size: var(--mantine-font-size-md);
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.tab-link:hover {
+  color: var(--app-text);
+}
+
+.tab-link[data-active] {
+  color: var(--app-text);
+  border-bottom-color: var(--app-accent);
+  font-weight: 600;
+}
+
+/* The connection banner lies over the top of the page: it never pushes it, so the terminal keeps its size. */
+.connection-banner {
+  position: fixed;
+  z-index: 150;
+  top: var(--app-header-height);
+  inset-inline: var(--app-shell-navbar-offset, 0) 0;
+  display: flex;
+  align-items: center;
+  gap: var(--app-s3);
+  height: 32px;
+  padding: 0 var(--app-s4);
+  font-size: var(--mantine-font-size-sm);
+  color: var(--app-warn);
+  background: color-mix(in srgb, var(--app-warn) 14%, var(--app-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--app-warn) 40%, transparent);
+}
+
+.connection-banner[data-tone='danger'] {
+  color: var(--app-danger);
+  background: color-mix(in srgb, var(--app-danger) 14%, var(--app-surface));
+  border-bottom-color: color-mix(in srgb, var(--app-danger) 40%, transparent);
+}
+
+/* The shortcuts sheet. */
+.shortcut-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px var(--app-s4);
+  align-items: baseline;
+}

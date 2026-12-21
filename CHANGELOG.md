@@ -62,6 +62,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - Your settings across versions: config.json and migrations.json are copied before every switch; an older version that refuses newer settings is offered the settings you had with it, with only the refused settings taken out (every protection you set stays). Nothing is deleted.
 - A hold ends by itself when a newer version than the held one runs; it is written before the switch and undone if the switch fails. Going back while a sandbox runs is refused unless `--force`. `sandbox-rescue -Settings` fixes your settings without admin; an all-users install skips the settings step for another account. A hold that another account ends (the update task) leaves your settings for you: your next start puts the full `config.json` back. A switch from the web UI hands the web server over: it exits and a waiter starts `web start` of the new version, also for versions older than 1.39.
 - 1.37.0 has the same launch bug as 1.38.0 (a memory limit with vGPU): go back to 1.36.0, or on to 1.38.1 or newer.
+- Web UI: a header with the sandbox's state and its actions, a sidebar of eight places with tabs, light and dark colours that follow Windows, keyboard shortcuts (press ?), a smaller first load (the terminal loads only on its page), and an operation now refreshes only what it changed.
 
 ## 1.38.2 (2026-12-21)
 

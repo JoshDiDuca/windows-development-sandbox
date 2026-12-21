@@ -20,3 +20,13 @@ export { collectMappings } from './mappings.js';
 export { RUNTIME_FILES, copyRuntime, gitIdentity, stageGitIdentity, stageHooks, stageScripts } from './stage.js';
 export { isSandboxSourceRepo, launchHasSandboxSource, stagePcLogs } from './pc-logs.js';
 export { acquireLaunchLock } from './launch-lock.js';
+export {
+  isStartMemoryFailure,
+  MAX_START_RETRIES,
+  nextRetryMb,
+  retryNote,
+  startSizeMb,
+  StartSizeMemory,
+  vgpuCappedMb,
+} from './start-retry.js';
+export { closeFailedStart, watchStart, type StartOutcome } from './start-guard.js';

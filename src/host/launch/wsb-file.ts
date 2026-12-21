@@ -39,14 +39,12 @@ const roundDown = (mb: number): number => Math.floor(mb / 1024) * 1024;
 export const VGPU_RESERVE_MB = 4096;
 
 /**
- * The most memory this PC can keep in RAM for the sandbox (pure): its RAM minus max(reserveHostMb, 25 %), and 4 GB
+ * The most memory this PC can keep in RAM for the sandbox (pure): its RAM minus max(reserveHostMb, 12.5 %), and 4 GB
  * more with vGPU. Windows Sandbox's memory is this PC's memory taken as needed; beyond what the PC can keep resident it
- * is paged to this PC's disk while the sandbox pages to its own, and that is what can freeze the whole PC. The 25 % is
- * also what Hyper-V needs to start the VM: with 12.5 % (1.38.0) a 63 GB PC with vGPU failed to start at 44 GB
- * ("not enough resources"; 42 GB starts).
+ * is paged to this PC's disk while the sandbox pages to its own, and that is what can freeze the whole PC.
  */
 export function residentCapMb(sandbox: SandboxSettings, totalMb: number): number {
-  const keep = Math.max(sandbox.reserveHostMb, Math.floor(totalMb / 4)) + (sandbox.vGpu ? VGPU_RESERVE_MB : 0);
+  const keep = Math.max(sandbox.reserveHostMb, Math.floor(totalMb / 8)) + (sandbox.vGpu ? VGPU_RESERVE_MB : 0);
   return roundDown(totalMb - keep);
 }
 

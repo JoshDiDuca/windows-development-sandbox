@@ -27,6 +27,7 @@ import { guestSession, logonEnv } from './session-file.js';
 import { copyRuntime, stageGitIdentity, stageHooks } from './stage.js';
 import { decideProjectToolchains } from './toolchains.js';
 import { buildLaunchPlan } from './launch-plan.js';
+import { startSizeMb, StartSizeMemory, vgpuCappedMb } from './start-retry.js';
 import { cappedMemoryMb, decideMemory, GUEST, memoryNote, residentNote, resolveMemoryMb } from './wsb-file.js';
 
 /** The handed-over sign-ins still shared in the configs the sandbox boots with, as the secrets-file field. */
@@ -135,7 +136,14 @@ export function generateSandbox(
     ...others.map((p) => (typeof p.config.sandbox.memoryMb === 'number' ? p.config.sandbox.memoryMb : 0)),
   );
   // Never more than this PC can keep in RAM for it, whatever was asked.
-  const memoryMb = cappedMemoryMb(askedMb, config.sandbox, Math.floor(os.totalmem() / 1048576));
+  const residentMb = cappedMemoryMb(askedMb, config.sandbox, Math.floor(os.totalmem() / 1048576));
+  // With vGPU Hyper-V must map the VM's memory directly, so the size follows the free memory (start-retry).
+  const freeMb = Math.floor((o.freeMemoryBytes ?? os.freemem()) / 1048576);
+  const vgpuMb = config.sandbox.vGpu
+    ? startSizeMb(vgpuCappedMb(residentMb, freeMb), freeMb, new StartSizeMemory(storageRoot).read(), Date.now())
+    : residentMb;
+  const memoryMb =
+    o.memoryCapMb === undefined ? vgpuMb : Math.max(Math.min(vgpuMb, o.memoryCapMb), Math.min(vgpuMb, 4096));
   const launchId = o.launchId ?? newLaunchId();
   const launchPath = path.join(storageRoot, 'launches', launchId);
   // Whatever must stay secret goes in a one-shot file in the data folder, never into the launch folder (the sandbox
@@ -232,7 +240,16 @@ export function generateSandbox(
     sessionPath,
     memoryMb,
     memoryNote:
-      residentNote(askedMb, memoryMb) ??
+      residentNote(askedMb, residentMb) ??
+      (memoryMb < residentMb
+        ? 'With vGPU the sandbox gets ' +
+          Math.floor(memoryMb / 1024) +
+          ' GB, not ' +
+          Math.floor(residentMb / 1024) +
+          " GB: Windows needs about 6 GB of this PC's free memory left over for it to start (" +
+          Math.floor(freeMb / 1024) +
+          ' GB free now).'
+        : null) ??
       (config.sandbox.memoryMb === 'auto'
         ? memoryNote(
             decideMemory(

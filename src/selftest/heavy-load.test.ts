@@ -30,6 +30,10 @@ import { heartbeatLine, lastEndOf, vanishedCause, stopWarning, type Life } from 
 import {
   cappedMemoryMb,
   decideMemory,
+  isStartMemoryFailure,
+  nextRetryMb,
+  startSizeMb,
+  vgpuCappedMb,
   memoryNote,
   residentCapMb,
   residentNote,
@@ -155,12 +159,8 @@ export const heavyLoadSuite: Suite = {
     t.check(
       residentCapMb({ ...MB_SANDBOX, vGpu: false }, 32768) === 24576 &&
         residentCapMb({ ...MB_SANDBOX, vGpu: true }, 32768) === 20480 &&
-        residentCapMb({ ...MB_SANDBOX, vGpu: false }, 65536) === 49152,
-      'what this PC can keep in RAM for the sandbox: its RAM minus max(reserve, 25 %), 4 GB more with vGPU',
-    );
-    t.check(
-      decideMemory({ ...MB_SANDBOX, vGpu: true, maxMemoryMb: 46000 }, 40000, 63170, null).mb <= 43008,
-      'a 63 GB PC with vGPU and maxMemoryMb 46000 stays at 42 GB or less (1.38.0 gave 44 GB and Hyper-V could not start the VM)',
+        residentCapMb({ ...MB_SANDBOX, vGpu: false }, 65536) === 57344,
+      'what this PC can keep in RAM for the sandbox: its RAM minus max(reserve, 12.5 %), 4 GB more with vGPU',
     );
     t.check(
       cappedMemoryMb(32768, { ...MB_SANDBOX, vGpu: true }, 32768) === 20480 &&
@@ -180,6 +180,61 @@ export const heavyLoadSuite: Suite = {
         null,
       ).limitedBy === 'resident',
       '"auto" never goes above it either',
+    );
+
+    t.section('vGPU start: sized from free memory, retried smaller, remembered');
+    t.check(
+      vgpuCappedMb(46000, 48 * 1024) <= 43008 &&
+        vgpuCappedMb(8192, 5000) === 4096 &&
+        vgpuCappedMb(8192, 64 * 1024) === 8192,
+      'the owner PC (63170 MB, 48 GB free, maxMemoryMb 46000, vGPU) asks for at most 43008; never below 4 GB nor above the ask',
+    );
+    t.check(
+      decideMemory({ ...MB_SANDBOX, vGpu: false, maxMemoryMb: 46000 }, 49152, 63170, null).mb === 45056,
+      'without vGPU the size is 1.38.0 sizing: free memory does not change it',
+    );
+    const startEv = (
+      id: number,
+      process: string,
+      provider = 'Microsoft-Windows-Hyper-V-Worker',
+    ): { at: string; id: number; provider: string; process: string } => ({
+      at: '2026-12-21T10:00:00Z',
+      id,
+      provider,
+      process,
+    });
+    t.check(
+      isStartMemoryFailure(startEv(3275, 'unable to restore direct map allocation')) &&
+        isStartMemoryFailure(startEv(3122, 'Not enough memory in the system to start the virtual machine')) &&
+        isStartMemoryFailure(startEv(12050, 'failed to restore')) &&
+        !isStartMemoryFailure(startEv(3275, 'something else')) &&
+        !isStartMemoryFailure(startEv(3122, 'Not enough memory in the system', 'Microsoft-Windows-Kernel-Power')),
+      'only the Hyper-V memory refusals count as a failed start',
+    );
+    t.equal(
+      [
+        nextRetryMb(43008, 0),
+        nextRetryMb(40960, 1),
+        nextRetryMb(38912, 2),
+        nextRetryMb(36864, 3),
+        nextRetryMb(5000, 0),
+        nextRetryMb(4096, 0),
+      ],
+      [40960, 38912, 36864, null, 4096, null],
+      'each retry is 2 GB smaller, at most 3 times, never below 4 GB',
+    );
+    const day = 24 * 3600 * 1000;
+    const kept = { mb: 41000, freeMb: 48000, at: 1000 };
+    t.equal(
+      [
+        startSizeMb(43008, 48000, kept, 1000 + day),
+        startSizeMb(43008, 53000, kept, 1000 + day),
+        startSizeMb(43008, 48000, kept, 1000 + 4 * day),
+        startSizeMb(43008, 48000, null, 1000),
+        startSizeMb(30000, 48000, kept, 1000),
+      ],
+      [41000, 43008, 43008, 43008, 30000],
+      'the remembered size is used, until it is old or clearly more memory is free; never raises the size',
     );
 
     t.section("the agents' job backstop");

@@ -144,7 +144,7 @@ export const generateSuite: Suite = {
         resolveMemoryMb(auto, 1000 * MB, pcRam),
         resolveMemoryMb({ ...auto, maxMemoryPercent: 50 }, 60000 * MB, pcRam),
       ],
-      [49152, 49152, 32768],
+      [57344, 57344, 32768],
       "memory 'auto' is stable across free-memory changes and respects maxMemoryPercent",
     );
     t.equal(
@@ -153,8 +153,8 @@ export const generateSuite: Suite = {
         resolveMemoryMb(auto, 40000 * MB, 32 * 1024 * MB),
         resolveMemoryMb(auto, 40000 * MB, 256 * 1024 * MB),
       ],
-      [45056, 24576, 131072],
-      'memory auto keeps max(reserveHostMb, 25 %) for the PC (+4 GB with vGPU): 64 GB -> 48, 44 with vGPU; 32 GB -> 24; capped at 128 GB',
+      [53248, 24576, 131072],
+      'memory auto keeps max(reserveHostMb, 12.5 %) for the PC (+4 GB with vGPU): 64 GB -> 56, 52 with vGPU; 32 GB -> 24; capped at 128 GB',
     );
     await t.throws(
       () => resolveMemoryMb(auto, 40000 * MB, pcRam, 10000, 60 * 1024),

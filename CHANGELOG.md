@@ -8,8 +8,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## 1.38.1 (2026-12-21)
 
-- Sandboxes start again on PCs with vGPU and a large memory limit (1.38.0 left the host too little memory, and Windows answered "not enough resources"). The PC keeps 25 % of its RAM again.
-- The crash report says to lower `sandbox.maxMemoryMb` or turn vGPU off when Hyper-V could not allocate the VM's memory.
+- Sandboxes start again on PCs with vGPU and a large memory limit (1.38.0 asked Windows for more memory than it could map at start, and answered "not enough resources"). With vGPU the size now follows the memory free at launch (minus 6 GB); a start that Windows still refuses is retried 2 GB smaller, up to 3 times, and the size that worked is remembered. Without vGPU nothing changes.
+- The crash report names the cause when Hyper-V could not allocate the VM's memory.
 - `sandbox config set sandbox.maxMemoryMb auto` explains that `auto` only works for `sandbox.memoryMb`.
 
 ## 1.38.0 (2026-12-20)

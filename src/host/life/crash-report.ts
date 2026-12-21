@@ -118,7 +118,7 @@ export function findingLines(events: readonly StopEvent[]): string[] {
     )
   )
     lines.push(
-      'Windows could not give the sandbox VM the memory it asked for. Lower sandbox.maxMemoryMb (or sandbox.memoryMb), or turn vGPU off.',
+      'Windows could not give the sandbox VM the memory it asked for. With vGPU the sandbox is retried with less memory by itself; to stop the retries, lower sandbox.maxMemoryMb or turn vGPU off.',
     );
   const isAppCrash = (e: StopEvent): boolean => /^(application error|windows error reporting)$/i.test(e.provider);
   if (has((e) => isAppCrash(e) && /vmwp\.exe/i.test(e.process)))

@@ -140,6 +140,8 @@ export interface GenerateOptions {
   harnessArgs: string[];
   probe: HostProbe;
   freeMemoryBytes?: number;
+  /** A retry after a failed vGPU start: the sandbox gets at most this much memory (MB). */
+  memoryCapMb?: number;
   /** This PC's total commit limit (RAM plus paging file), used as a stable auto-memory ceiling. */
   commitLimitMb?: number | null;
   /** This PC's current unused commit; used only for a hard launch floor, never to shrink auto RAM. */

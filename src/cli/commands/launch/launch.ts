@@ -1,6 +1,7 @@
 // `launch` / `generate`, and what sandbox claude runs: start a sandbox, or another session in the running one. From a
 // folder the running sandbox does not have yet, the folder joins it (no restart) when it can, and otherwise a
 // restart that adds it is offered (restart.ts).
+import os from 'node:os';
 import path from 'node:path';
 import _ from 'lodash';
 import { openEngine, type SandboxEngine } from '../../../host/engines/index.js';
@@ -13,6 +14,13 @@ import {
 } from '../../../host/storage/index.js';
 import {
   acquireLaunchLock,
+  closeFailedStart,
+  isStartMemoryFailure,
+  nextRetryMb,
+  retryNote,
+  StartSizeMemory,
+  watchStart,
+  type StartOutcome,
   generateSandbox,
   GUEST,
   newLaunchId,
@@ -44,6 +52,7 @@ import {
   LifeRecord,
   pageFileRisk,
   readHostMemory,
+  readStopEvents,
   SessionLedger,
   takePageFileHint,
   vmDumpsNote,
@@ -52,7 +61,7 @@ import { memoryProtectionWarning } from '../../../shared/memory/index.js';
 import { isWithin } from '../../../shared/paths/index.js';
 import { watcherRunning } from '../../../sync/index.js';
 import { protectionsOf } from '../../../core/local-config/index.js';
-import { errMsg } from '../../../core/util/index.js';
+import { errMsg, fail } from '../../../core/util/index.js';
 import { askYesNo } from '../../../core/prompt.js';
 import { offerLeftoverCleanup } from './leftover-offer.js';
 import { resolveRun } from '../../../core/run/index.js';
@@ -297,28 +306,31 @@ class Launcher {
     });
     // Total RAM and commit limit provide a stable auto-memory ceiling; current commit only blocks unsafe launches.
     const hostMemory = generateOnly ? null : readHostMemory(ctx.storageRoot);
-    const generated: GeneratedSandbox = generateSandbox(
-      {
-        packageRoot: ctx.packageRoot,
-        ...(hostMemory
-          ? { commitAvailableMb: hostMemory.commitAvailableMb, commitLimitMb: hostMemory.commitLimitMb }
-          : {}),
-        run,
-        harnessArgs: this.options.passthrough,
-        probe: probeHost(config, run.harnessName),
-        extraProjects: extras.extraProjects,
-        autoSession: extras.autoSession,
-        bootWants: bootWants.wants,
-        ...(vpn ? { vpn } : {}),
-        ...(github?.token ? { githubToken: github.token } : {}),
-        launchId,
-        ...(accounts && Object.keys(accounts.payloads).length ? { serviceAccounts: accounts.payloads } : {}),
-        ...(accounts?.leased.length ? { accountLeases: [...accounts.leased] } : {}),
-        ...(pcInstalls.mappings.length ? { pcInstalls } : {}),
-        ...(dataMappings ? { dataMappings } : {}),
-      },
-      engine,
-    );
+    const generate = (memoryCapMb?: number): GeneratedSandbox =>
+      generateSandbox(
+        {
+          ...(memoryCapMb === undefined ? {} : { memoryCapMb }),
+          packageRoot: ctx.packageRoot,
+          ...(hostMemory
+            ? { commitAvailableMb: hostMemory.commitAvailableMb, commitLimitMb: hostMemory.commitLimitMb }
+            : {}),
+          run,
+          harnessArgs: this.options.passthrough,
+          probe: probeHost(config, run.harnessName),
+          extraProjects: extras.extraProjects,
+          autoSession: extras.autoSession,
+          bootWants: bootWants.wants,
+          ...(vpn ? { vpn } : {}),
+          ...(github?.token ? { githubToken: github.token } : {}),
+          launchId,
+          ...(accounts && Object.keys(accounts.payloads).length ? { serviceAccounts: accounts.payloads } : {}),
+          ...(accounts?.leased.length ? { accountLeases: [...accounts.leased] } : {}),
+          ...(pcInstalls.mappings.length ? { pcInstalls } : {}),
+          ...(dataMappings ? { dataMappings } : {}),
+        },
+        engine,
+      );
+    let generated = generate();
 
     const notes = [...run.notes, ...bootWants.notes, ...generated.projects.notes, ...generated.mappingNotes];
     for (const note of notes) console.log(note);
@@ -348,7 +360,7 @@ class Launcher {
       reopen = extras.extraProjects ? [] : await sessionsToResume(ctx, run);
       this.record(run, generated);
       this.share(generated);
-      await engine.start(generated.enginePlan);
+      generated = await this.startWithMemoryRetry(engine, generated, generate);
       this.releaseLaunchLock();
     } catch (e) {
       // No sandbox will read the one-shot file (logins, the GitHub token): it does not wait for the next launch.
@@ -359,6 +371,56 @@ class Launcher {
     await startWebOnLaunch(this.ctx);
     if (reopen.length) await this.reopenAfterBoot(generated.launchId, reopen);
     return this.afterStart(run, generated);
+  }
+
+  /**
+   * Starts the sandbox. With vGPU Windows can refuse the VM's memory at start (Hyper-V 3275): the failed attempt is
+   * closed and the start retried with less (see host/launch/start-retry), and the size that worked is remembered.
+   */
+  private async startWithMemoryRetry(
+    engine: SandboxEngine,
+    first: GeneratedSandbox,
+    generate: (memoryCapMb?: number) => GeneratedSandbox,
+  ): Promise<GeneratedSandbox> {
+    if (!first.bootConfig.sandbox.vGpu) {
+      await engine.start(first.enginePlan);
+      return first;
+    }
+    const { dataPath, storageRoot } = this.ctx;
+    const memory = new StartSizeMemory(storageRoot);
+    const askedMb = first.memoryMb;
+    let generated = first;
+    for (let retries = 0; ; retries++) {
+      const since = new Date();
+      let outcome: StartOutcome;
+      try {
+        await engine.start(generated.enginePlan);
+        outcome = await watchStart(dataPath, storageRoot, generated.launchId, since);
+      } catch (e) {
+        // Windows Sandbox closed at once: a memory refusal is retried, anything else is the error it always was.
+        if (!readStopEvents(since, storageRoot).some(isStartMemoryFailure)) throw e;
+        outcome = 'memory-failed';
+      }
+      if (outcome !== 'memory-failed') {
+        const remembered = memory.read();
+        const freeMb = Math.floor(os.freemem() / 1048576);
+        if (retries > 0) {
+          memory.remember(generated.memoryMb, freeMb, Date.now());
+          console.log(c.yellow(retryNote(generated.memoryMb, askedMb)));
+        } else if (remembered && generated.memoryMb > remembered.mb) memory.forget();
+        return generated;
+      }
+      closeFailedStart();
+      const next = nextRetryMb(generated.memoryMb, retries);
+      if (next === null)
+        fail(
+          'Windows could not give the sandbox its memory with vGPU, even at ' +
+            Math.floor(generated.memoryMb / 1024) +
+            ' GB.',
+          'Lower sandbox.maxMemoryMb or turn sandbox.vGpu off.',
+        );
+      generated = generate(next);
+    }
   }
 
   private warnSecretFiles(run: ResolvedRun): void {

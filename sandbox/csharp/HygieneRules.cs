@@ -2,8 +2,11 @@
 // with a fixture). docs/design/agent-hygiene-2026-12.md section 2.2. C# 5.
 //   Rule 1 (ends a process): orphan + its whole tree idle for stray minutes + older than that.
 //   Rule 2 (only tells): idle for notice minutes, not the agent's own child.
-// Never a candidate: the session's root, a process that listens, owns a visible window, a shared server, a console
-// host, the hygiene/hook helpers, or anything with such a process below it (or anything still working below it).
+// Never a candidate: the session's root, a process that listens, owns a visible window, a shared server, a debugger
+// (ending one can end the program it debugs), a watcher (nodemon, cargo watch, --watch ...), a console host, the
+// hygiene/hook helpers, or anything with such a process below it (or anything still working below it).
+// Build drivers (MSBuild, UnrealBuildTool, cargo, ninja, npm run ...) wait on locks and other sessions for hours: the
+// stray time is 4 times longer for a tree that holds one.
 using System;
 using System.Collections.Generic;
 
@@ -51,6 +54,25 @@ static class Reaper
     };
     private static readonly string[] HelperNames = { "hygiene.exe", "agentnotice.exe", "ptyhost.exe", "jobrun.exe", "memgov.exe" };
     private static readonly string[] ConsoleHosts = { "conhost.exe", "openconsole.exe" };
+    /// <summary>Ending a debugger ends the program it debugs (kill on exit is the default): never.</summary>
+    private static readonly string[] Debuggers =
+    {
+        "cdb.exe", "ntsd.exe", "kd.exe", "windbgx.exe", "dbgx.shell.exe", "x64dbg.exe", "x32dbg.exe", "gdb.exe",
+        "vsdbg.exe", "msvsmon.exe", "vsjitdebugger.exe",
+    };
+    private static readonly string[] DebuggerPrefixes = { "windbg", "lldb", "dnspy", "devenv" };
+    private static readonly string[] WatcherNames = { "watchexec.exe", "nodemon.exe", "cargo-watch.exe", "chokidar.exe" };
+    private static readonly string[] WatcherWords = { "nodemon", "chokidar", "watchexec", "cargo-watch" };
+    private static readonly string[] BuildNames =
+    {
+        "msbuild.exe", "cargo.exe", "rustc.exe", "ninja.exe", "cmake.exe", "make.exe", "mingw32-make.exe", "link.exe", "cl.exe",
+        "lld-link.exe", "dotnet.exe", "shadercompileworker.exe", "unrealeditor-cmd.exe", "npm.cmd", "pnpm.exe", "pnpm.cmd",
+        "yarn.cmd", "yarn.exe", "npx.cmd",
+    };
+    private static readonly string[] BuildPrefixes = { "unrealbuildtool", "gradle" };
+    private static readonly string[] RunWords = { "run", "test", "build", "install", "ci", "exec" };
+    /// <summary>A build driver's tree waits this many times the stray time before it counts as hung.</summary>
+    public const double BuildFactor = 4;
 
     public static bool IsConsoleHost(Proc p)
     {
@@ -62,7 +84,76 @@ static class Reaper
         return (text ?? "").ToLowerInvariant();
     }
 
-    /// <summary>Shared servers, the helpers, the agent itself, listeners and programs with a window.</summary>
+    private static bool StartsWithAny(string name, string[] prefixes)
+    {
+        foreach (string prefix in prefixes)
+        {
+            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string[] Words(string command)
+    {
+        return (command ?? "").Split(new char[] { ' ', '\t', '"' }, StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>A program that waits for files to change: by name, or "--watch", "-w", or "watch" as a word.</summary>
+    private static bool IsWatcher(Proc p, Func<Proc, string> commandOf)
+    {
+        string name = Lower(p.Name);
+        if (Array.IndexOf(WatcherNames, name) >= 0)
+        {
+            return true;
+        }
+        string command = commandOf(p);
+        string lower = Lower(command);
+        foreach (string word in WatcherWords)
+        {
+            if (lower.IndexOf(word, StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+        }
+        foreach (string word in Words(command))
+        {
+            if (word == "-w" || word == "watch" || word.ToLowerInvariant().StartsWith("--watch", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsBuildDriver(Proc p, Func<Proc, string> commandOf)
+    {
+        string name = Lower(p.Name);
+        if (Array.IndexOf(BuildNames, name) >= 0 || StartsWithAny(name, BuildPrefixes))
+        {
+            return true;
+        }
+        string lower = Lower(commandOf(p));
+        if (lower.IndexOf("unrealbuildtool", StringComparison.Ordinal) >= 0 || lower.IndexOf("msbuild", StringComparison.Ordinal) >= 0)
+        {
+            return true;
+        }
+        if (lower.IndexOf("npm", StringComparison.Ordinal) >= 0 || lower.IndexOf("pnpm", StringComparison.Ordinal) >= 0 || lower.IndexOf("yarn", StringComparison.Ordinal) >= 0)
+        {
+            foreach (string word in Words(lower))
+            {
+                if (Array.IndexOf(RunWords, word) >= 0)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Shared servers, debuggers, watchers, the helpers, the agent itself, listeners and programs with a window.</summary>
     private static bool SparedSelf(Proc p, Func<Proc, string> commandOf)
     {
         string name = Lower(p.Name);
@@ -74,11 +165,32 @@ static class Reaper
         {
             return true;
         }
-        if (name == "java.exe")
+        if (Array.IndexOf(Debuggers, name) >= 0 || StartsWithAny(name, DebuggerPrefixes))
         {
-            return Lower(commandOf(p)).IndexOf("dynamodblocal", StringComparison.Ordinal) >= 0;
+            return true;
         }
-        return false;
+        if (name == "java.exe" && Lower(commandOf(p)).IndexOf("dynamodblocal", StringComparison.Ordinal) >= 0)
+        {
+            return true;
+        }
+        return IsWatcher(p, commandOf);
+    }
+
+    /// <summary>1, or BuildFactor when the process or anything below it is a build driver.</summary>
+    private static double Factor(Proc p, Func<Proc, string> commandOf, Dictionary<Proc, double> memo)
+    {
+        double known;
+        if (memo.TryGetValue(p, out known))
+        {
+            return known;
+        }
+        double result = IsBuildDriver(p, commandOf) ? BuildFactor : 1;
+        for (int i = 0; result < BuildFactor && i < p.Children.Count; i++)
+        {
+            result = Math.Max(result, Factor(p.Children[i], commandOf, memo));
+        }
+        memo[p] = result;
+        return result;
     }
 
     private static bool SparedTree(Proc p, Func<Proc, string> commandOf, Dictionary<Proc, bool> memo)
@@ -159,18 +271,22 @@ static class Reaper
         Link(procs);
         Dictionary<Proc, bool> spared = new Dictionary<Proc, bool>();
         Dictionary<Proc, double> idle = new Dictionary<Proc, double>();
+        Dictionary<Proc, double> factors = new Dictionary<Proc, double>();
+        double least = Math.Min(policy.StrayMinutes.HasValue ? policy.StrayMinutes.Value : double.MaxValue, policy.NoticeMinutes.HasValue ? policy.NoticeMinutes.Value : double.MaxValue);
         foreach (Proc p in procs)
         {
-            if (p.IsRoot || IsConsoleHost(p) || SparedTree(p, commandOf, spared))
+            if (p.IsRoot || IsConsoleHost(p))
             {
                 continue;
             }
+            // Cheap checks first: command lines are only read for trees that have been idle long enough to matter.
             double tree = TreeIdle(p, idle);
-            if (tree < 0)
+            if (tree < 0 || tree < least || SparedTree(p, commandOf, spared))
             {
                 continue;
             }
-            if (policy.StrayMinutes.HasValue && tree >= policy.StrayMinutes.Value && p.AgeMinutes >= policy.StrayMinutes.Value && isOrphan(p))
+            double stray = policy.StrayMinutes.HasValue ? policy.StrayMinutes.Value * Factor(p, commandOf, factors) : 0;
+            if (policy.StrayMinutes.HasValue && tree >= stray && p.AgeMinutes >= stray && isOrphan(p))
             {
                 Verdict kill = new Verdict();
                 kill.Proc = p;

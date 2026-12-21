@@ -44,6 +44,7 @@ static class Os
     private const int MaxListed = 8192;
     private const uint BelowNormalPriorityClass = 0x00004000;
     private const int ThreadModeBackgroundBegin = 0x00010000;
+    private const int ThreadModeBackgroundEnd = 0x00020000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ProcessEntry32
@@ -152,11 +153,22 @@ static class Os
         public static extern bool SetFileAttributesW(string path, uint attributes);
     }
 
-    /// <summary>Quiet, low-priority work: the reaper must never compete with a build for the CPU or the disk.</summary>
+    /// <summary>The reaper must never compete with a build for the CPU.</summary>
     public static void BackgroundPriority()
     {
         NativeMethods.SetPriorityClass(NativeMethods.GetCurrentProcess(), BelowNormalPriorityClass);
-        NativeMethods.SetThreadPriority(NativeMethods.GetCurrentThread(), ThreadModeBackgroundBegin);
+    }
+
+    /// <summary>Directory walks run in background mode (low I/O and memory priority); decisions never do.</summary>
+    public static void ThreadBackground(bool on)
+    {
+        NativeMethods.SetThreadPriority(NativeMethods.GetCurrentThread(), on ? ThreadModeBackgroundBegin : ThreadModeBackgroundEnd);
+    }
+
+    /// <summary>Renames a folder in place; false when anything in it is open (or it cannot be renamed).</summary>
+    public static bool Rename(string from, string to)
+    {
+        return NativeMethods.MoveFileExW(from, to, 0);
     }
 
     public static void Close(IntPtr handle)

@@ -193,15 +193,25 @@ two counters per program: it costs next to nothing.
   256 KB of I/O per minute) for `sandbox.strayProcessMinutes` (60) and that is that old. One line per end, with the
   reason: `ended stray python.exe (pid 1234, session x, idle 64 min, parent gone): <command>`.
 - **Never ended:** the agent itself, anything with a listening TCP port or a visible window, shared servers (postgres,
-  mysql, mariadb, redis, mongod, sccache, DynamoDB Local), console hosts (`conhost.exe`), anything whose tree has a
-  working or listening program in it, and anything not measured for a full minute yet. When the sandbox cannot list
-  sockets or windows, nothing is ended.
+  mysql, mariadb, redis, mongod, sccache, DynamoDB Local), debuggers (cdb, windbg, x64dbg, gdb, lldb ...: ending one
+  ends the program it debugs), watchers (`--watch`, `-w`, `cargo watch`, nodemon, watchexec), console hosts
+  (`conhost.exe`), anything whose tree has a working, listening or spared program in it, and anything not measured for
+  a full minute yet. When the sandbox cannot list sockets or windows, nothing is ended.
+- **Builds wait longer.** A tree holding a build driver (UnrealBuildTool, MSBuild, dotnet, cargo, cmake, ninja,
+  `npm run`, ShaderCompileWorker ...) is only ended after 4 times the stray time (4 hours by default): such builds
+  wait on locks and on other sessions (`-WaitMutex`). It is still reported after the notice time.
+- **Limits.** A finished agent's strays live until its window closes (a program with a window holds the session's job
+  open, see above); the end of the session then ends them. Servers on named pipes (build servers, turbo) are not
+  "listening" in this sense: when orphaned and idle for the stray time they are ended, and start again when needed.
 - **Only told (rule 2):** a program idle for `sandbox.idleProcessNoticeMinutes` (120) whose parent is alive is listed in
   `C:\ProgramData\AgentSandboxDaemon\hygiene\status.json`; it is never ended (an idle `cargo watch` looks the same).
 - **Disk:** below `sandbox.diskWarnGb` (8) free on C: the status names the fastest-growing folders and one line goes to
   the terminals. Below `sandbox.diskCleanGb` (4) only a short list is cleaned, each item logged: `%TEMP%` and
-  `C:\Windows\Temp` entries untouched for 12 h (not `claude`, `agent-sandbox`, working copies with a `.git`), crash
-  dumps and error reports older than 1 h, and download caches (pip, NuGet, Yarn, npm, INetCache) untouched for 1 h.
+  `C:\Windows\Temp` entries untouched for 12 h (not `claude`, `agent-sandbox`, `codex`, `opencode`, `wsbx-*`; not
+  any folder with a `.git` folder or file at any depth), crash dumps and error reports older than 1 h, and download
+  caches (pip, NuGet, Yarn, npm, INetCache) untouched for 1 h. A folder is renamed first and deleted only when the rename
+  works: one with a file open is left whole. The growth sample skips the build folders (`C:\nvm\cargo-target`,
+  `msbuild`, ...), which the build trimmer owns.
   Links are never followed; project, mapped, build (`C:\nvm`), `.cargo` and `.nuget\packages` folders are never touched.
 
 ## The sandbox was gone in the morning

@@ -10,6 +10,7 @@
 //   hygiene --disk-level <freeGb> <warnGb|off> <cleanGb|off>      prints ok, warn or low (tests).
 //   hygiene --protected <path>  prints "protected" or "allowed": may the cleaner touch this path (tests).
 //   hygiene --clean-test <folder>   the temp rule over a folder holding hygiene-test-root.txt (tests).
+//   hygiene --hold-open <file>  keeps a file open until stdin closes (tests: a folder in use).
 // One scan reads one snapshot of the processes; per process of the sessions it reads two counters. No WMI.
 using System;
 using System.Collections.Generic;
@@ -587,6 +588,16 @@ static class Hygiene
             if (args.Length >= 2 && args[0] == "--clean-test")
             {
                 return CleanTest(args[1]);
+            }
+            if (args.Length >= 2 && args[0] == "--hold-open")
+            {
+                // Tests: keeps one file open without share-delete (a program using a folder) until stdin closes.
+                using (FileStream held = new FileStream(args[1], FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Console.WriteLine("held");
+                    Console.In.ReadToEnd();
+                    return held.CanRead ? 0 : 1;
+                }
             }
             if (ArgAfter(args, "--config") != null)
             {

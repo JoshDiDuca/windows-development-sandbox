@@ -97,13 +97,34 @@ export const hygieneSuite: Suite = {
         // its parent is alive (the agent's bash): idle for 130 min is only reported, 50 min is not
         { pid: 60, parent: 2, name: 'python.exe', idleMinutes: 130, ageMinutes: 200 },
         { pid: 61, parent: 2, name: 'python.exe', idleMinutes: 50, ageMinutes: 200 },
+        // a debugger (ending it ends the program it debugs), watchers, and builds waiting for a lock or another session
+        { pid: 72, parent: 93, name: 'cdb.exe', orphan: true, ...idle },
+        { pid: 73, parent: 93, name: 'node.exe', orphan: true, command: 'node tsc.js --watch', ...idle },
+        { pid: 74, parent: 93, name: 'cargo.exe', orphan: true, command: 'cargo watch -x test', ...idle },
+        {
+          pid: 80,
+          parent: 92,
+          name: 'dotnet.exe',
+          orphan: true,
+          command: 'dotnet UnrealBuildTool.dll -WaitMutex',
+          ...idle,
+        },
+        {
+          pid: 81,
+          parent: 92,
+          name: 'dotnet.exe',
+          orphan: true,
+          command: 'dotnet UnrealBuildTool.dll -WaitMutex',
+          idleMinutes: 250,
+          ageMinutes: 300,
+        },
       ];
       const fixture = t.writeJson(t.at('decide.json'), { strayMinutes: 60, noticeMinutes: 120, processes: rows });
       const lines = ask('--decide', fixture).split(/\r?\n/);
       t.equal(
         lines.map((l) => l.split(' ').slice(0, 2).join(' ')),
-        ['kill 10', 'tell 60'],
-        'only the hung orphan is ended; busy trees, servers, windows, console hosts and young or unmeasured programs are not',
+        ['kill 10', 'tell 60', 'tell 80', 'kill 81'],
+        'only the hung orphan is ended; busy trees, servers, windows, console hosts, debuggers, watchers and young or unmeasured programs are not; a waiting build is ended after 4 times as long',
       );
       const off = t.writeJson(t.at('decide-off.json'), { strayMinutes: null, noticeMinutes: null, processes: rows });
       t.equal(ask('--decide', off), '', 'with both rules off nothing is ended or reported');
@@ -165,16 +186,46 @@ export const hygieneSuite: Suite = {
       make('fresh-dir', { 'a.tmp': 'x' });
       make('claude', { 'scratch.txt': 'x' });
       make('old-repo', { '.git\\HEAD': 'ref', 'main.c': 'int main(){}' });
+      make('nested-repo', { 'a\\b\\repo\\.git\\HEAD': 'ref', 'a\\b\\repo\\main.c': 'int main(){}' });
+      make('worktree', { 'wt\\.git': 'gitdir: elsewhere', 'wt\\main.c': 'int main(){}' });
+      make('busy-dir', { 'held.bin': 'x', 'other.txt': 'y', 'deep\\c.txt': 'z' });
       const link = spawnSync(SYSTEM.cmd(), ['/c', 'mklink', '/J', path.join(temp, 'old-dir', 'to-source'), source], {
         windowsHide: true,
       });
       const link2 = spawnSync(SYSTEM.cmd(), ['/c', 'mklink', '/J', path.join(temp, 'old-link'), source], {
         windowsHide: true,
       });
-      for (const name of ['old-dir', 'claude', 'old-repo']) age(path.join(temp, name));
+      for (const name of ['old-dir', 'claude', 'old-repo', 'nested-repo', 'worktree', 'busy-dir'])
+        age(path.join(temp, name));
       fs.utimesSync(source, old, old);
       fs.utimesSync(path.join(source, 'main.rs'), old, old);
-      const out = ask('--clean-test', temp);
+      // A program using the folder: one file open without share-delete. The cleaner must leave it whole.
+      const holder = spawn(hygiene, ['--hold-open', path.join(temp, 'busy-dir', 'held.bin')], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+      });
+      let out = '';
+      let said = '';
+      holder.stdout.on('data', (d: Buffer) => (said += d.toString()));
+      try {
+        const held = await t.waitFor(() => said.includes('held'), WAIT.screen, 50);
+        t.check(held !== null, 'a stand-in program holds a file open');
+        out = ask('--clean-test', temp);
+      } finally {
+        holder.stdin.end();
+        if (holder.exitCode === null) holder.kill();
+      }
+      for (const file of ['held.bin', 'other.txt', 'deep\\c.txt']) {
+        t.check(
+          fs.existsSync(path.join(temp, 'busy-dir', file)),
+          'a folder with an open file is left whole, not half deleted (' + file + ')',
+        );
+      }
+      t.check(
+        fs.existsSync(path.join(temp, 'nested-repo', 'a', 'b', 'repo', '.git', 'HEAD')),
+        'a working copy nested deep (.git folder at any depth) stays',
+      );
+      t.check(fs.existsSync(path.join(temp, 'worktree', 'wt', '.git')), 'a git worktree (a .git file) stays');
       t.includes(out, 'CLEANED old-dir', 'an entry untouched for 13 hours is cleaned');
       t.check(!fs.existsSync(path.join(temp, 'old-dir')), 'and is gone');
       t.check(fs.existsSync(path.join(temp, 'fresh-dir')), 'a fresh entry stays');

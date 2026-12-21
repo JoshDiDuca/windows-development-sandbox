@@ -146,12 +146,13 @@ static class TreeWalk
                 {
                     result.Newest = item.Written;
                 }
+                // A .git folder, or the .git file of a worktree or submodule, at any depth: a working copy.
+                if (item.Name == ".git")
+                {
+                    result.HasSource = true;
+                }
                 if (item.IsDirectory)
                 {
-                    if (item.Name == ".git" && next.Value <= 1)
-                    {
-                        result.HasSource = true;
-                    }
                     pending.Push(new KeyValuePair<string, int>(Path.Combine(next.Key, item.Name), next.Value + 1));
                 }
                 else
@@ -220,7 +221,9 @@ sealed class Cleaner
     private const long CrashAgeHours = 1;
     private const long CacheAgeHours = 1;
     private const long WalkBudgetMs = 15000;
-    private static readonly string[] KeepInTemp = { "claude", "agent-sandbox" };
+    private static readonly string[] KeepInTemp = { "claude", "agent-sandbox", "codex", "opencode" };
+    // Helpers, heavy-I/O locks (wsbx-*) and the test runner's folders: other sessions may be using them right now.
+    private static readonly string[] KeepPrefixes = { "wsbx-", "agent-sandbox-test-" };
     // Folders that are never touched, whatever else says they are fine: projects, mapped folders, the sandbox's own.
     private static readonly string[] Protected =
     {
@@ -346,9 +349,20 @@ sealed class Cleaner
 
     private string Refusal(string full, TreeWalk.Item item, string[] keepNames, string root)
     {
-        if (Array.IndexOf(keepNames, item.Name.ToLowerInvariant()) >= 0)
+        string lower = item.Name.ToLowerInvariant();
+        if (Array.IndexOf(keepNames, lower) >= 0)
         {
             return "kept-name";
+        }
+        if (keepNames.Length > 0)
+        {
+            foreach (string prefix in KeepPrefixes)
+            {
+                if (lower.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return "kept-name";
+                }
+            }
         }
         if (item.IsLink)
         {
@@ -389,7 +403,7 @@ sealed class Cleaner
         {
             return "recent";
         }
-        bool gone = item.IsDirectory ? TreeWalk.DeleteTree(full) : Os.DeleteFile(full);
+        bool gone = item.IsDirectory ? RemoveWhole(full) : Os.DeleteFile(full);
         if (!gone)
         {
             return "in-use";
@@ -401,6 +415,21 @@ sealed class Cleaner
         done.Add(entry);
         log.Write("cleaned " + full + " (" + Gb(bytes) + " GB, untouched " + Math.Floor((now - written).TotalHours).ToString(CultureInfo.InvariantCulture) + " h)");
         return null;
+    }
+
+    /// <summary>
+    /// All or nothing: the folder is renamed first, and a rename fails while any file in it is open (a program is using
+    /// it). Only the renamed folder is deleted, so a folder in use is never left half deleted.
+    /// </summary>
+    private static bool RemoveWhole(string folder)
+    {
+        string renamed = folder + ".hygiene-delete-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        if (!Os.Rename(folder, renamed))
+        {
+            return false;
+        }
+        TreeWalk.DeleteTree(renamed);
+        return true;
     }
 
     /// <summary>A download cache nobody wrote to for an hour: what is inside goes, the folder stays.</summary>
@@ -439,7 +468,7 @@ sealed class Cleaner
                 Measured part = TreeWalk.Measure(full, clock, WalkBudgetMs * 2, 0, 0);
                 size = part.Bytes;
             }
-            if (item.IsDirectory ? TreeWalk.DeleteTree(full) : Os.DeleteFile(full))
+            if (item.IsDirectory ? RemoveWhole(full) : Os.DeleteFile(full))
             {
                 removed += size;
             }
@@ -475,6 +504,8 @@ sealed class DiskWatch
     private static readonly TimeSpan NoticeEvery = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CleanEvery = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan KeepCleaned = TimeSpan.FromHours(6);
+    // Build outputs (BuildTrim owns them and knows their size): hundreds of thousands of entries, never walked here.
+    private static readonly string[] SkipInNvm = { "cargo-target", "msbuild", "bun-cache", "bun-tmp", "gradle-daemons" };
     private static readonly string[] SkipOnRoot =
     {
         "Windows", "Program Files", "Program Files (x86)", "ProgramData", "Users", "$Recycle.Bin", "System Volume Information",
@@ -567,7 +598,15 @@ sealed class DiskWatch
         if (level == Low && now - lastClean >= CleanEvery)
         {
             lastClean = now;
-            cleaned.AddRange(new Cleaner(log, total).Run(now));
+            Os.ThreadBackground(true);
+            try
+            {
+                cleaned.AddRange(new Cleaner(log, total).Run(now));
+            }
+            finally
+            {
+                Os.ThreadBackground(false);
+            }
         }
         cleaned.RemoveAll(delegate(Cleaned c) { return now - c.At > KeepCleaned; });
     }
@@ -616,7 +655,19 @@ sealed class DiskWatch
 
     private void Sample(DateTime now, ulong total)
     {
-        Os.BackgroundPriority();
+        Os.ThreadBackground(true);
+        try
+        {
+            Measure(now, total);
+        }
+        finally
+        {
+            Os.ThreadBackground(false);
+        }
+    }
+
+    private void Measure(DateTime now, ulong total)
+    {
         Stopwatch clock = Stopwatch.StartNew();
         Dictionary<string, Sized> sizes = new Dictionary<string, Sized>(StringComparer.OrdinalIgnoreCase);
         foreach (string folder in Roots())
@@ -632,6 +683,7 @@ sealed class DiskWatch
             }
             bool onRoot = folder.TrimEnd('\\').Equals(drive.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
             bool inProfile = folder.TrimEnd('\\').Equals((Environment.GetEnvironmentVariable("USERPROFILE") ?? "?").TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            bool inNvm = folder.TrimEnd('\\').Equals("C:\\nvm", StringComparison.OrdinalIgnoreCase);
             foreach (TreeWalk.Item child in children)
             {
                 string full = Path.Combine(folder, child.Name);
@@ -639,7 +691,8 @@ sealed class DiskWatch
                 {
                     continue;
                 }
-                if ((onRoot && Array.IndexOf(SkipOnRoot, child.Name) >= 0) || (inProfile && child.Name == "AppData"))
+                if ((onRoot && Array.IndexOf(SkipOnRoot, child.Name) >= 0) || (inProfile && child.Name == "AppData") ||
+                    (inNvm && Array.IndexOf(SkipInNvm, child.Name) >= 0))
                 {
                     continue;
                 }
@@ -700,7 +753,6 @@ sealed class DiskWatch
     {
         List<string> roots = new List<string>();
         string temp = Environment.GetEnvironmentVariable("TEMP");
-        roots.Add("C:\\nvm\\cargo-target");
         roots.Add("C:\\nvm");
         if (!string.IsNullOrEmpty(temp))
         {

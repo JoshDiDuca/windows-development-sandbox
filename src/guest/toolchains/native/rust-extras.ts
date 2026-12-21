@@ -29,8 +29,8 @@ const localTargets = (): string => path.join(localDir, 'cargo-target');
 function targetBase(): { readonly base: string; readonly onDisk: boolean } {
   const status = readBuildDiskStatus();
   // This launch's own word only; a paused disk (the PC's drive is nearly full) takes no new targets.
-  const usable = buildDiskMounted(status) && !buildDiskGrowthPaused(status);
-  return chooseLocalBase(usable, exists(path.join(BUILD_DISK.mount, '.builddisk')), localTargets());
+  const usable = status?.state === 'ready' && buildDiskMounted(status) && !buildDiskGrowthPaused(status);
+  return chooseLocalBase(usable, exists(path.join(BUILD_DISK.mount, '.builddisk', 'ready')), localTargets());
 }
 
 /** One summary line for the agent: where cargo builds. */

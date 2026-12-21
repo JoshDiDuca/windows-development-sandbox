@@ -154,6 +154,7 @@ async function adapterLines(): Promise<string> {
     }
   }
   const lines = await execOutputAsync(SYSTEM.powershell(), scriptArgs('get-gpu-names.ps1', []), { timeout: 30000 });
-  if (key) await fs.promises.writeFile(file, JSON.stringify({ key, lines })).catch(() => undefined); // in place: no rename-over on a mapped folder
+  // In place: a mapped folder refuses rename-over.
+  if (key) await fs.promises.writeFile(file, JSON.stringify({ key, lines })).catch(() => undefined);
   return lines;
 }

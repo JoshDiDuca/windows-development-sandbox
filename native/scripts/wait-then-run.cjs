@@ -18,11 +18,13 @@ function alive() {
   }
 }
 
+// WDS_WAIT_MS shortens the deadline (a test aid).
+const limit = Number(process.env.WDS_WAIT_MS) > 0 ? Number(process.env.WDS_WAIT_MS) : 60000;
 const started = Date.now();
 const timer = setInterval(() => {
-  if (alive() && Date.now() - started < 60000) return;
+  if (alive() && Date.now() - started < limit) return;
   clearInterval(timer);
-  if (Date.now() - started >= 60000) process.exit(1);
+  if (alive()) process.exit(1);
   spawn(process.execPath, [entry, ...rest], {
     cwd: path.dirname(entry),
     detached: true,

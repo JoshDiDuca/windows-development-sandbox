@@ -1,6 +1,7 @@
 // The managed install layout, the shims, the update decision and the updater (installs, failures, rollback), all in
 // temp folders. The updater runs real packages: a tiny tarball per version whose sandbox.js prints its version, started
 // through the shim with a real cmd.exe. Releases come from a folder feed, never from the network.
+import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -258,6 +259,7 @@ export const updateSuite: Suite = {
     await olderVersions(t);
     await settingsAcrossVersions(t);
     await holdOrdering(t);
+    await waiterTest(t);
   },
 };
 
@@ -575,6 +577,53 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
       .some((n) => fs.existsSync(path.join(user, 'backups', 'versions', n, 'restore-pending.json'))),
     'and the pending record is gone',
   );
+}
+
+/** The web server hand-over: the waiter starts the command only after the pid is gone, and gives up at its deadline. */
+async function waiterTest(t: Harness): Promise<void> {
+  t.section('web hand-over: wait-then-run.cjs');
+  const waiter = path.join(t.packageRoot, 'native', 'scripts', 'wait-then-run.cjs');
+  const marker = t.at('waiter', 'ran.txt');
+  const entry = t.at('waiter', 'entry.js');
+  t.write(entry, "require('fs').writeFileSync(process.argv[2], String(Date.now()));\n");
+  const stand = (ms: number): ChildProcess =>
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, ' + ms + ')'], { stdio: 'ignore' });
+
+  const short = stand(1500);
+  const exited = new Promise<number>((resolve) => short.on('exit', () => resolve(Date.now())));
+  const early = await runWaiter(waiter, short.pid ?? 0, entry, marker, 30000);
+  const exitedAt = await exited;
+  const ranAt = fs.existsSync(marker) ? Number(fs.readFileSync(marker, 'utf8')) : 0;
+  t.check(
+    early.status === 0 && ranAt > 0 && ranAt >= exitedAt - 50,
+    'the command runs only after the pid has exited',
+    JSON.stringify({ status: early.status, ranAt, exitedAt }),
+  );
+
+  fs.rmSync(marker, { force: true });
+  const long = stand(30000);
+  const gaveUp = await runWaiter(waiter, long.pid ?? 0, entry, marker, 800);
+  long.kill();
+  t.check(gaveUp.status === 1 && !fs.existsSync(marker), 'it gives up at its deadline when the pid never exits');
+}
+
+/** Runs the waiter; with a pid that exits, waits for the detached command to write its marker file. */
+async function runWaiter(
+  waiter: string,
+  pid: number,
+  entry: string,
+  marker: string,
+  limitMs: number,
+): Promise<{ status: number | null }> {
+  const child = spawn(process.execPath, [waiter, String(pid), entry, marker], {
+    env: { ...process.env, WDS_WAIT_MS: String(limitMs) },
+    stdio: 'ignore',
+  });
+  const status = await new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  // The command is started detached just before the waiter exits: give it a moment to write.
+  for (let waited = 0; status === 0 && !fs.existsSync(marker) && waited < 10000; waited += 100)
+    await new Promise((r) => setTimeout(r, 100));
+  return { status };
 }
 
 /** The hold is written before the pointers move and undone when the switch fails; a running sandbox refuses. */

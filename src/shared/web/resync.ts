@@ -1,14 +1,50 @@
 // Seamless reconnect for the web terminal (pure, no DOM). A new connection replays the session's screen from the start;
 // written into the xterm that already shows it, that would blank the screen first and, with a history the terminal
-// already holds, put every line in the scrollback twice. So the replay is written as: full reset + "synchronized
+// already holds, put every line in the scrollback twice. So the replay is written as: reset + "synchronized
 // output" on (xterm draws nothing until it ends: the old screen stays up), the replay, synchronized output off.
 
 const ESC = '\x1b';
-/** RIS (reset to initial state, scrollback included) and synchronized output on. */
-const RIS_SYNC = ESC + 'c' + ESC + '[?2026h';
+/**
+ * A soft reset (it also ends synchronized output, so it comes first), synchronized output on (xterm draws nothing until it ends), then what a full reset does without ESC c: ESC c makes
+ * the renderer clear its rows at once, which shows a blank frame. Soft reset, mouse / paste / focus modes off, normal
+ * screen, scrollback and screen erased, cursor home.
+ */
+const RESET_SYNC =
+  ESC +
+  '[!p' +
+  ESC +
+  '[?2026h' +
+  ESC +
+  '[?1000l' +
+  ESC +
+  '[?1002l' +
+  ESC +
+  '[?1003l' +
+  ESC +
+  '[?1005l' +
+  ESC +
+  '[?1006l' +
+  ESC +
+  '[?1015l' +
+  ESC +
+  '[?1004l' +
+  ESC +
+  '[?2004l' +
+  ESC +
+  '[?9001l' +
+  ESC +
+  '[?1l' +
+  ESC +
+  '[?1049l' +
+  ESC +
+  '[3J' +
+  ESC +
+  '[2J' +
+  ESC +
+  '[H';
 const SYNC_END = ESC + '[?2026l';
 const encoder = new TextEncoder();
-const RIS_SYNC_BYTES = encoder.encode(RIS_SYNC);
+const RESET_SYNC_BYTES = encoder.encode(RESET_SYNC);
 const SYNC_END_BYTES = encoder.encode(SYNC_END);
 
 /** No replay output for this long after a chunk ends the resync (an old ptyhost sends no end-of-replay marker). */
@@ -40,13 +76,13 @@ export class Resync {
     this.lastAt = now;
     if (this.started) return [bytes];
     this.started = true;
-    return [RIS_SYNC_BYTES, bytes];
+    return [RESET_SYNC_BYTES, bytes];
   }
 
   /** The replay is complete (marker or fallback): what to write to end it (nothing when no resync is running). */
   replayed(): Uint8Array[] {
     if (!this.resyncing) return [];
-    const out = this.started ? [SYNC_END_BYTES] : [RIS_SYNC_BYTES, SYNC_END_BYTES];
+    const out = this.started ? [SYNC_END_BYTES] : [RESET_SYNC_BYTES, SYNC_END_BYTES];
     this.resyncing = false;
     this.started = false;
     return out;

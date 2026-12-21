@@ -769,15 +769,17 @@ export const webSuite: Suite = {
     {
       const text = (parts: readonly Uint8Array[]): string =>
         parts.map((p) => Buffer.from(p).toString('latin1')).join('');
+      const RESET =
+        '\x1b[!p\x1b[?2026h' +
+        ['1000', '1002', '1003', '1005', '1006', '1015', '1004', '2004', '9001', '1', '1049']
+          .map((m) => '\x1b[?' + m + 'l')
+          .join('') +
+        '\x1b[3J\x1b[2J\x1b[H';
       const resync = new Resync();
       t.equal(text(resync.output(Buffer.from('x'), 0)), 'x', 'output outside a resync is untouched');
       resync.begin(0);
       const first = text(resync.output(Buffer.from('A'), 5));
-      t.equal(
-        first,
-        '\x1bc\x1b[?2026hA',
-        'the first replay chunk is preceded by a reset and a synchronized-output start',
-      );
+      t.equal(first, RESET + 'A', 'the first replay chunk is preceded by a reset and a synchronized-output start');
       t.equal(
         text(resync.output(Buffer.from('B'), 6)),
         'B',
@@ -793,7 +795,7 @@ export const webSuite: Suite = {
       t.equal(resync.wait(890), 10, 'but the resync ends 800 ms after it began at the latest');
       t.equal(text(resync.replayed()), '\x1b[?2026l', 'the fallback ends it too');
       resync.begin(0);
-      t.equal(text(resync.replayed()), '\x1bc\x1b[?2026h\x1b[?2026l', 'an empty replay still clears the old screen');
+      t.equal(text(resync.replayed()), RESET + '\x1b[?2026l', 'an empty replay still clears the old screen');
       t.check(resync.wait(0) === null, 'no timer is wanted when no resync runs');
 
       for (const reply of [

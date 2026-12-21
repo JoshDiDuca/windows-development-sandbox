@@ -545,6 +545,30 @@ export const bootRunnerSuite: Suite = {
       t.check(!recentlyChecked(file, 'claude', stamp, 2000), 'a damaged marker means check');
       fs.rmSync(dir, { recursive: true, force: true });
     }
+    t.section('agent update swap');
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsbx-swap-'));
+      const exe = path.join(dir, 'claude.exe');
+      const pending = exe + '.new';
+      fs.writeFileSync(exe, 'old');
+      fs.writeFileSync(pending, 'new');
+      const reasons: string[] = [];
+      const broken = (from: string, to: string): void => {
+        if (to === exe && from === pending) throw new Error('scanned');
+        fs.renameSync(from, to);
+      };
+      t.check(!swapPendingUpdate(exe, pending, broken, (w) => reasons.push(w)), 'a failed rename is not an update');
+      t.check(
+        fs.readFileSync(exe, 'utf8') === 'old' && fs.existsSync(pending) && reasons.length === 1,
+        'the old program is back and the update waits; the reason is reported',
+      );
+      t.check(
+        swapPendingUpdate(exe, pending) && fs.readFileSync(exe, 'utf8') === 'new' && !fs.existsSync(pending),
+        'a working rename puts the update in place',
+      );
+      t.check(fs.readdirSync(dir).length === 1, 'the moved-aside program is deleted');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
     t.equal(
       [duration(0), duration(4630), duration(59949), duration(60000), duration(422400)],
       ['0.0s', '4.6s', '59.9s', '1m00s', '7m02s'],

@@ -11,6 +11,7 @@ import { SYSTEM } from '../../shared/system.js';
 import { setupUv, uvVars } from '../toolchains/runtimes.js';
 import { emptyEnv } from '../toolchains/tool-env.js';
 import { dryRun, hostToolsDir, isWin, run, toolsDir } from '../runtime/paths.js';
+import { swapPendingUpdate } from './pending-update.js';
 import { markChecked, programStamp, recentlyChecked } from './checked-marker.js';
 import { execHeavy as execAsync } from '../runtime/pools.js';
 import { exists, mkdirp } from '../runtime/fs.js';
@@ -86,14 +87,10 @@ function exeVersion(exe: string, env: NodeJS.ProcessEnv): Promise<string | null>
  * delete a running .exe, and the data folder refuses rename-over).
  */
 export function applyPendingUpdate(exe: string | null): boolean {
-  if (!exe || !exists(pendingPath(exe))) return false;
-  try {
-    fs.rmSync(exe, { force: true });
-  } catch {
-    return false; // it runs: the next start after it ends takes the update
-  }
-  fs.renameSync(pendingPath(exe), exe);
-  return true;
+  if (!exe) return false;
+  return swapPendingUpdate(exe, pendingPath(exe), fs.renameSync, (why) =>
+    warn('Could not put the updated ' + path.basename(exe) + ' in place (' + why + '); the installed one starts.'),
+  );
 }
 
 const NpmVersionSchema = z.object({ version: z.string().max(64) });

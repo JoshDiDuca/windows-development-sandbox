@@ -38,13 +38,10 @@ const BLOCKING_ALLOWED = [
 ];
 /** Today's violations (the comment is the import line). Each later package deletes its own entries; nobody adds to it. */
 const BLOCKING_DEBT = [
-  'src/guest/agents/profile-links.ts', // :5
-  'src/guest/apps/shortcuts.ts', // :3
   'src/guest/databases/database-server.ts', // :2
   'src/guest/databases/sbx-db.ts', // :7
   'src/guest/network/firewall.ts', // :5
   'src/guest/setup/environment.ts', // :7
-  'src/guest/setup/github-token.ts', // :5, :8
   'src/guest/vpn/openvpn.ts', // :13
 ];
 /**

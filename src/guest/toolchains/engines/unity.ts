@@ -76,6 +76,13 @@ export function wantedEditor(config: Pick<Toolchains['unity'], 'version'>, works
   return wantedVersion(bytes ? bytes.toString('utf8') : null, config.version);
 }
 
+/** A Unity project is open or an editor is installed here (an explicit setting with neither runs in the background). */
+export function unityInUse(ctx: Pick<ToolCtx, 'pcInstalls'>): boolean {
+  return (
+    exists(path.join(projectWorkspace(), 'ProjectSettings', 'ProjectVersion.txt')) || sandboxEditors(ctx).length > 0
+  );
+}
+
 /** Whether the project's editor is already here (a first install goes to the background). */
 export function unityEditorSaved(config: Toolchains['unity'], ctx: Pick<ToolCtx, 'pcInstalls'>): boolean {
   const wanted = wantedEditor(config, projectWorkspace());
@@ -249,6 +256,7 @@ export async function setupUnity(env: ToolEnv, config: Toolchains['unity'], ctx:
     projectPath: workspace,
     mcp: config.mcp,
     skills: config.agentSkills,
+    cliVersion: cli.version,
   }).catch((e: unknown) => {
     warn('Unity agent tools: ' + errMsg(e));
     return { mcp: null, skills: false };

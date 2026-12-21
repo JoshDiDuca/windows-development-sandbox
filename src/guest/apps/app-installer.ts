@@ -100,7 +100,7 @@ export class AppInstaller {
       }),
     );
     try {
-      shortcuts(this.gui);
+      await shortcuts(this.gui);
     } catch (e) {
       warn('App shortcuts could not be created: ' + errMsg(e));
     }

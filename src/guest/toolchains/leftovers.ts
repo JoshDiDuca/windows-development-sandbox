@@ -16,6 +16,13 @@ const entries = async (dir: string): Promise<fs.Dirent[]> =>
  */
 export async function pruneToolLeftovers(): Promise<void> {
   for (const legacy of ['ptyhost', 'gitshim']) await safeRemoveAsync(path.join(toolsDir, legacy), toolsDir);
+  // Programs an agent update moved aside (claude.exe.old-...) that could not be deleted at once.
+  for (const agent of (await entries(path.join(toolsDir, 'agents'))).filter((e) => e.isDirectory())) {
+    const dir = path.join(toolsDir, 'agents', agent.name);
+    for (const old of (await entries(dir)).filter((e) => e.isFile() && /\.exe\.old-/i.test(e.name)))
+      // still running or locked: the next boot tries again
+      await safeRemoveAsync(path.join(dir, old.name), dir).catch(() => undefined);
+  }
   // Staging folders sit next to their destination: tools\x.staging-ab12 and a level down (tools\nvm\v22.staging-ab12).
   for (const top of await entries(toolsDir)) {
     const dir = path.join(toolsDir, top.name);

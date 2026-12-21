@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitAccess } from '../../core/types.js';
+import { writeFileAtomic } from '../../shared/io/json.js';
 import { claudeManagedSettings, type MappedPlace } from '../../shared/apps/index.js';
 import { gitDenyRules } from './git-rules.js';
 import { managedClaudeMd } from '../boot/guide.js';
@@ -43,7 +44,8 @@ export function writeManagedSettings(
     fs.rmSync(file, { force: true });
     return;
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  const text = JSON.stringify(settings, null, 2) + '\n';
+  // Same content: nothing to write. Otherwise write aside and rename: a session starting now never reads half a file.
+  if (!(fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text)) writeFileAtomic(file, text);
   if (rtk) log("rtk: Claude Code's Bash commands go through it (hook in " + file + ')');
 }

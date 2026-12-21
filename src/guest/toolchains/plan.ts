@@ -3,12 +3,15 @@
 import type { Toolchains, ToolVersions } from '../../core/types.js';
 import { appsNeedMesa, appsNeedUv, prefetchApps, setupApps } from '../apps/index.js';
 import { dryRun } from '../runtime/paths.js';
+import { log } from '../runtime/log.js';
+import { exists } from '../runtime/fs.js';
+import { tool } from './tool-env.js';
 import { wanted } from './detect.js';
 import { DATABASE_NAMES, setupDatabase } from '../databases/index.js';
 import { setupGit } from './tools/git.js';
 import { setupGo } from './languages/go.js';
 import { setupJava } from './languages/java.js';
-import { setupCli } from './tools/cli.js';
+import { cliReady, setupCli } from './tools/cli.js';
 import { setupPyenv, setupVolta, wantsPyenv, wantsVolta } from './managers.js';
 import { setupCpp } from './native/cpp.js';
 import { setupDotnet } from './native/dotnet.js';
@@ -35,7 +38,7 @@ import {
 import { duringSession } from '../runtime/project-context.js';
 import { setupSteam } from './steam/steam.js';
 import { setupGodot } from './engines/godot.js';
-import { setupUnity, unityEditorSaved } from './engines/unity.js';
+import { setupUnity, unityEditorSaved, unityInUse } from './engines/unity.js';
 import { prefetchUnityCli } from './engines/unity-cli.js';
 import { setupFivem } from './fivem/fivem.js';
 import { setupDart } from './languages/dart.js';
@@ -68,6 +71,9 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
   // Downloads that run ahead of their steps (the scheduler starts them at once); a dry run downloads nothing.
   const ahead = (work: () => Promise<void>): { fetch?: () => Promise<void> } => (dryRun ? {} : { fetch: work });
   const deferred = o.deferHeavy === true && !dryRun;
+  const unityOn = wanted(config.unity.enabled, 'unity');
+  if (!unityOn && config.unity.enabled === 'auto' && !dryRun)
+    log('Unity: skipped, no Unity project in the workspace (toolchains.unity.enabled is auto)');
   return [
     {
       name: 'Git',
@@ -169,11 +175,12 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     {
       name: 'Unity',
-      enabled: wanted(config.unity.enabled, 'unity'),
+      enabled: unityOn,
       after: ['Visual Studio'],
       ...ahead(() => prefetchUnityCli(config.unity.cliVersion)),
-      // Only the first install of an editor (several GB) goes to the background; a saved one is back in seconds.
-      background: deferred && !unityEditorSaved(config.unity, ctx),
+      // Only the first install of an editor (several GB) goes to the background, and so does an explicit setting with
+      // no Unity project or editor here yet (it costs no slot); a saved editor is back in seconds.
+      background: deferred && (!unityEditorSaved(config.unity, ctx) || !unityInUse(ctx)),
       install: (env) => setupUnity(env, config.unity, ctx),
     },
     {
@@ -208,12 +215,24 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       ...ahead(() => fetchPhp(config.php)),
       install: (env) => setupPhp(env, config.php),
     },
-    { name: 'Deno', enabled: wanted(config.deno.enabled, 'deno'), install: (env) => setupDeno(env) },
-    { name: 'Bun', enabled: wanted(config.bun.enabled, 'bun'), install: (env) => setupBun(env) },
+    // Single-exe tools that are installed already only read their version: no install slot (`ready`).
+    {
+      name: 'Deno',
+      enabled: wanted(config.deno.enabled, 'deno'),
+      ready: () => !dryRun && exists(tool('deno', 'bin', 'deno.exe')),
+      install: (env) => setupDeno(env),
+    },
+    {
+      name: 'Bun',
+      enabled: wanted(config.bun.enabled, 'bun'),
+      ready: () => !dryRun && exists(tool('bun', 'bin', 'bun.exe')),
+      install: (env) => setupBun(env),
+    },
     // Headroom (an agent add-on) installs with uv: the uv step runs for it too, before the apps.
     {
       name: 'uv',
       enabled: wanted(config.uv.enabled, 'uv') || appsNeedUv(o.apps),
+      ready: () => !dryRun && exists(tool('uv', 'uv.exe')),
       install: (env) => setupUv(env),
     },
     { name: 'PowerShell 7', enabled: wanted(config.pwsh.enabled, 'pwsh'), install: (env) => setupPwsh(env, o.refresh) },
@@ -222,6 +241,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       name: 'CLI tools',
       enabled: Object.values(config.cli).some((v) => v !== false),
       after: ['Git'],
+      ready: () => cliReady(config.cli, o.gitAccess, o.refresh),
       install: (env) => setupCli(env, config.cli, o.gitAccess, o.refresh),
     },
     {

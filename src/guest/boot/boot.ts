@@ -21,7 +21,7 @@ import { applyAllowOnly, proxyEnv } from '../network/allow-only.js';
 import { applyNetworkPolicy, networkProblems, type LanState } from '../network/firewall.js';
 import { writeManagedSettings } from '../setup/managed-policy.js';
 import { writeAddonMcpServers } from '../setup/addon-mcp.js';
-import { awaitHeadroom, spawnHeadroom } from '../setup/headroom.js';
+import { awaitHeadroom, probeHeadroom, spawnHeadroom } from '../setup/headroom.js';
 import { applyPersonalization } from '../setup/desktop.js';
 import { keepBrowsersOffGpu } from '../setup/browser-gpu.js';
 import { setupGitConfig } from '../setup/git-identity.js';
@@ -445,10 +445,22 @@ export class Boot {
       mcpServers: () => {
         writeAddonMcpServers();
       },
-      headroomReady: async () => {
-        this.headroom = await awaitHeadroom(this.headroomAgentEnv());
+      managedSettings: async () => {
+        // Never waits for the proxy: if it is not up yet, the first session goes straight to the API.
+        this.headroom = await probeHeadroom(this.headroomAgentEnv());
+        writeManagedSettings(this.gitAccess, this.headroom);
+        if (!this.headroom && installedAddon('headroom') && session.harnessName === 'claude')
+          log('Headroom is still starting: the first session talks to the API directly; later sessions use it');
       },
-      managedSettings: () => writeManagedSettings(this.gitAccess, this.headroom),
+      // After the first session starts: waits for the proxy, then points Claude Code at it for later sessions.
+      headroomReady: async () => {
+        if (this.headroom) return;
+        const url = await awaitHeadroom(this.headroomAgentEnv());
+        if (!url) return;
+        this.headroom = url;
+        writeManagedSettings(this.gitAccess, url);
+        log('Headroom ready: managed settings rewritten, later sessions use ' + url);
+      },
       guide: () => {
         writeGuides(this.summary, this.lan);
       },
@@ -512,9 +524,11 @@ export class Boot {
                 e.step +
                 ': done in ' +
                 duration(e.ms ?? 0) +
-                (e.slotWaitMs !== undefined && e.slotWaitMs >= 500
-                  ? ' (waited ' + duration(e.slotWaitMs) + ' for a slot)'
-                  : ''),
+                (e.noSlot
+                  ? ' (nothing to install: ran without a slot)'
+                  : e.slotWaitMs !== undefined && e.slotWaitMs >= 500
+                    ? ' (waited ' + duration(e.slotWaitMs) + ' for a slot)'
+                    : ''),
             );
         },
         // Headroom is installed by the Apps step on a first boot: start it as soon as that step is done.

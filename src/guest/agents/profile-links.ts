@@ -2,7 +2,7 @@
 import type { Harness } from '../../core/types.js';
 import { profileLinkPairs, type ProfileLink } from '../../shared/paths/index.js';
 import { dryRun, isWin, testMode } from '../runtime/paths.js';
-import { runScriptWithJson, runScriptWithJsonAsync } from '../runtime/process.js';
+import { runScriptWithJsonAsync } from '../runtime/process.js';
 import { stateDir } from '../runtime/session.js';
 import { log, warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
@@ -20,7 +20,7 @@ const linkPairs = (agents: Readonly<Record<string, readonly string[] | undefined
 /** Agents whose profile folders this process linked (the boot links every harness's, so a later provision repeats). */
 const linked = new Set<string>();
 
-/** The boot's linkProfileDirs without blocking the event loop. */
+/** Makes the profile folders of these agents junctions into state\<agent>\profile; one failure never stops the boot. */
 export async function linkProfileDirsAsync(
   agents: Readonly<Record<string, readonly string[] | undefined>>,
 ): Promise<void> {
@@ -35,24 +35,7 @@ export async function linkProfileDirsAsync(
   }
 }
 
-/** Makes the profile folders of these agents junctions into state\<agent>\profile; one failure never stops the boot. */
-export function linkProfileDirs(agents: Readonly<Record<string, readonly string[] | undefined>>): void {
-  const pairs = linkPairs(agents);
-  if (!pairs.length) return;
-  try {
-    runScriptWithJson('link-profile-dirs.ps1', 'PairsFile', pairs);
-    log('Agent logins kept: ' + pairs.length + ' profile folder(s) linked into persistent storage.');
-  } catch (e) {
-    warn('Could not link the agent profile folders (their logins will not be kept): ' + errMsg(e));
-  }
-}
-
-/** The same for one agent, when it is installed (the daemon starts agents the boot did not know). */
-export function linkHarnessProfile(name: string, harness: Harness): void {
-  linkProfileDirs({ [name]: harness.home?.profileDirs });
-}
-
-/** linkHarnessProfile without blocking, and not again for an agent this process already linked. */
+/** Links one agent's profile folders when it is installed (the daemon starts agents the boot did not know), once. */
 export async function linkHarnessProfileAsync(name: string, harness: Harness): Promise<void> {
   if (linked.has(name)) return;
   await linkProfileDirsAsync({ [name]: harness.home?.profileDirs });

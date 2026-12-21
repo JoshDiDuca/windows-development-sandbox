@@ -15,6 +15,13 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - Tests: a lane that crashes after its suites passed fails the run, `--affected` on master compares with origin/master, scripts count as covered only by a suite that runs them, and a suite that runs a program must declare it. Lanes are limited by free memory.
 - `sandbox history` drops an agent prompt from the end of the command line, not an option's value that equals it.
 - **Claude's auto mode knows it is in a sandbox** (`provisioning.claude.autoModeSandboxContext`, default on): the managed settings carry `autoMode.environment` and `autoMode.allow` so local merges, worktree removal, cleanup in the project and `%TEMP%`, and ending the agent's own processes stop asking. The text names the persistent places from the launch's real mappings (project folders, `C:\AgentData`, every mapped PC folder such as `F:\`, `C:\PcInstalls` and `sandbox.folders`, all the owner's real folders); the delete rule covers only what the agent created and build output, never uncommitted or tracked work or `git clean`; branch delete is limited to merged branches. Pushing is not covered; a project file cannot turn it on.
+- Faster boot: the first agent session no longer waits for the Headroom proxy. If it is not up yet, the first session talks to the API directly and the managed settings are rewritten when Headroom answers, so later sessions use it.
+- Faster boot: a cached Claude Code starts at once; the newer release downloads in the background and is put in place at the next session start or boot (`provisioning.updateAgents` still switches it off). The boot writes `run\agent-checked.json`, so the first session does not check for updates a second time.
+- Faster boot: app shortcuts (and Unity Hub's) and the GitHub login no longer freeze the boot while their programs run; three files left the blocking-work list.
+- Faster boot: Bun, Deno and uv, already installed, run without taking one of the install slots; PATH order is unchanged (CLI tools too, when every tool they need is there).
+- `logon-hit.txt` now has a time for each step before the guest starts (trust, tools build, CPU cap, paging file), so the next boot shows where those seconds go.
+- Agent updates are swapped in safely: the old program moves aside first and comes back if the new one cannot go in; the managed settings are written atomically.
+- Unity: the step runs only when a Unity project is open or an editor is installed; its skills sync once per CLI version; a Hub download that answered 404 is not retried every boot.
 
 ## 1.38.2 (2026-12-21)
 

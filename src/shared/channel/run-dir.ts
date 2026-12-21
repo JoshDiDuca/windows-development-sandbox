@@ -90,6 +90,8 @@ export class RunDir {
   readonly heartbeatFile: string;
   /** What the sandbox's programs may really use (budget.json): processors, memory, build jobs, link slots. */
   readonly budgetFile: string;
+  /** When the boot last checked each agent for updates (agent-checked.json): the first session does not check again. */
+  readonly agentCheckedFile: string;
   readonly requestsDir: string;
   readonly responsesDir: string;
   readonly sessionsDir: string;
@@ -124,6 +126,7 @@ export class RunDir {
     this.noticeFile = path.join(this.root, 'terminal-notice.txt');
     this.heartbeatFile = path.join(this.root, 'heartbeat.json');
     this.budgetFile = path.join(this.root, 'budget.json');
+    this.agentCheckedFile = path.join(this.root, 'agent-checked.json');
     this.requestsDir = path.join(this.root, 'requests');
     this.responsesDir = path.join(this.root, 'responses');
     this.sessionsDir = path.join(this.root, 'sessions');

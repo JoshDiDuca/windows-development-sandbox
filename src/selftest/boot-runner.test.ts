@@ -8,6 +8,10 @@ import { StallLedger, watchLoop } from '../guest/boot/stalls.js';
 import type { ToolchainStep } from '../guest/toolchains/step.js';
 import { type ToolEnv } from '../guest/toolchains/tool-env.js';
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import { swapPendingUpdate } from '../guest/agents/pending-update.js';
+import { CHECKED_MAX_AGE_MS, markChecked, programStamp, recentlyChecked } from '../guest/agents/checked-marker.js';
 import {
   Limiter,
   asBackground,
@@ -471,6 +475,11 @@ export const bootRunnerSuite: Suite = {
         'the shell start-up PATH is not critical and the environment does not wait for it',
       );
       t.check(pre?.exclusive === true, 'the pre-agent hooks run exclusively');
+      t.check(
+        !ancestors('session').has('headroomReady') &&
+          BOOT_TASKS.some((d) => d.id === 'headroomReady' && 'background' in d && d.background),
+        'the first session does not wait for Headroom (its proxy task is a background one)',
+      );
       const before = (first: string, second: string): boolean => ancestors(second).has(first);
       const orders: [string, string][] = [
         ['network', 'toolchains'],
@@ -479,7 +488,7 @@ export const bootRunnerSuite: Suite = {
         ['vpn', 'githubLogin'],
         ['vpn', 'agentProvision'],
         ['gitConfig', 'githubLogin'],
-        ['headroomReady', 'managedSettings'],
+        ['headroomSpawn', 'managedSettings'],
         ['managedSettings', 'guide'],
         ['bootEnv', 'guide'],
         ['claudeProfile', 'mcpServers'],
@@ -520,6 +529,47 @@ export const bootRunnerSuite: Suite = {
         'there are nine stage titles, the VPN one names the server or says off',
       );
     }
+    t.section('agent-checked marker');
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsbx-marker-'));
+      const file = path.join(dir, 'agent-checked.json');
+      const exe = path.join(dir, 'claude.exe');
+      fs.writeFileSync(exe, 'a');
+      const stamp = programStamp(exe)!;
+      t.check(!recentlyChecked(file, 'claude', stamp, 1000), 'no marker: the agent is checked');
+      markChecked(file, 'claude', stamp, 1000);
+      t.check(recentlyChecked(file, 'claude', stamp, 1000 + 60000), 'a check a minute ago is not repeated');
+      t.check(!recentlyChecked(file, 'claude', stamp, 1000 + CHECKED_MAX_AGE_MS), 'a check 10 minutes ago is repeated');
+      t.check(!recentlyChecked(file, 'claude', 'other', 2000), 'a changed program is checked again');
+      t.check(!recentlyChecked(file, 'codex', stamp, 2000), 'another agent is checked');
+      fs.writeFileSync(file, '{bad');
+      t.check(!recentlyChecked(file, 'claude', stamp, 2000), 'a damaged marker means check');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    t.section('agent update swap');
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsbx-swap-'));
+      const exe = path.join(dir, 'claude.exe');
+      const pending = exe + '.new';
+      fs.writeFileSync(exe, 'old');
+      fs.writeFileSync(pending, 'new');
+      const reasons: string[] = [];
+      const broken = (from: string, to: string): void => {
+        if (to === exe && from === pending) throw new Error('scanned');
+        fs.renameSync(from, to);
+      };
+      t.check(!swapPendingUpdate(exe, pending, broken, (w) => reasons.push(w)), 'a failed rename is not an update');
+      t.check(
+        fs.readFileSync(exe, 'utf8') === 'old' && fs.existsSync(pending) && reasons.length === 1,
+        'the old program is back and the update waits; the reason is reported',
+      );
+      t.check(
+        swapPendingUpdate(exe, pending) && fs.readFileSync(exe, 'utf8') === 'new' && !fs.existsSync(pending),
+        'a working rename puts the update in place',
+      );
+      t.check(fs.readdirSync(dir).length === 1, 'the moved-aside program is deleted');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
     t.equal(
       [duration(0), duration(4630), duration(59949), duration(60000), duration(422400)],
       ['0.0s', '4.6s', '59.9s', '1m00s', '7m02s'],
@@ -558,6 +608,35 @@ export const bootRunnerSuite: Suite = {
         events,
         ['B fetch', 'A installing', 'A done', 'B install'],
         'the install follows its dependencies after the download',
+      );
+    }
+    {
+      // Two slow steps fill both slots; a ready step still runs at once, and the environments stay in plan order.
+      const gate = deferred();
+      const order: string[] = [];
+      const slow = (name: string): ToolchainStep =>
+        step(name, {
+          install: async (env: ToolEnv) => {
+            await gate.promise;
+            env.prepend.push(name);
+          },
+        });
+      const quick = step('Quick', {
+        ready: () => true,
+        install: (env: ToolEnv) => {
+          order.push('Quick');
+          env.prepend.push('Quick');
+        },
+      });
+      const run = new StepScheduler(sink(), 2).run([slow('S1'), slow('S2'), quick], {});
+      await settle();
+      t.check(order.includes('Quick'), 'a ready step runs although every slot is taken');
+      gate.resolve();
+      const envs = await run;
+      t.equal(
+        [...envs.keys()].flatMap((k) => envs.get(k)!.prepend),
+        ['S1', 'S2', 'Quick'],
+        'PATH entries stay in plan order whatever order the steps finished in',
       );
     }
     {

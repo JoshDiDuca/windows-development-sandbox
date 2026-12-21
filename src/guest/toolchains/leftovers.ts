@@ -20,7 +20,8 @@ export async function pruneToolLeftovers(): Promise<void> {
   for (const agent of (await entries(path.join(toolsDir, 'agents'))).filter((e) => e.isDirectory())) {
     const dir = path.join(toolsDir, 'agents', agent.name);
     for (const old of (await entries(dir)).filter((e) => e.isFile() && /\.exe\.old-/i.test(e.name)))
-      await safeRemoveAsync(path.join(dir, old.name), dir).catch(() => undefined); // still running: the next boot tries again
+      // still running or locked: the next boot tries again
+      await safeRemoveAsync(path.join(dir, old.name), dir).catch(() => undefined);
   }
   // Staging folders sit next to their destination: tools\x.staging-ab12 and a level down (tools\nvm\v22.staging-ab12).
   for (const top of await entries(toolsDir)) {

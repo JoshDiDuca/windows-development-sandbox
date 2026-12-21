@@ -83,8 +83,8 @@ function exeVersion(exe: string, env: NodeJS.ProcessEnv): Promise<string | null>
 }
 
 /**
- * Puts a waiting update (<exe>.new) in the program's place; false while a copy of the program runs (Windows refuses to
- * delete a running .exe, and the data folder refuses rename-over).
+ * Puts a waiting update (<exe>.new) in the program's place; false when it cannot go in (the next start takes it).
+ * A copy that runs can be moved aside on a local disk, so there the update goes in at once; the old one is swept later.
  */
 export function applyPendingUpdate(exe: string | null): boolean {
   if (!exe) return false;

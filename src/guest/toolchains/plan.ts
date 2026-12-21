@@ -3,6 +3,7 @@
 import type { Toolchains, ToolVersions } from '../../core/types.js';
 import { appsNeedMesa, appsNeedUv, prefetchApps, setupApps } from '../apps/index.js';
 import { dryRun } from '../runtime/paths.js';
+import { log } from '../runtime/log.js';
 import { exists } from '../runtime/fs.js';
 import { tool } from './tool-env.js';
 import { wanted } from './detect.js';
@@ -70,6 +71,9 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
   // Downloads that run ahead of their steps (the scheduler starts them at once); a dry run downloads nothing.
   const ahead = (work: () => Promise<void>): { fetch?: () => Promise<void> } => (dryRun ? {} : { fetch: work });
   const deferred = o.deferHeavy === true && !dryRun;
+  const unityOn = wanted(config.unity.enabled, 'unity');
+  if (!unityOn && config.unity.enabled === 'auto' && !dryRun)
+    log('Unity: skipped, no Unity project in the workspace (toolchains.unity.enabled is auto)');
   return [
     {
       name: 'Git',
@@ -171,11 +175,12 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
     },
     {
       name: 'Unity',
-      enabled: wanted(config.unity.enabled, 'unity') && unityInUse(config.unity, ctx),
+      enabled: unityOn,
       after: ['Visual Studio'],
       ...ahead(() => prefetchUnityCli(config.unity.cliVersion)),
-      // Only the first install of an editor (several GB) goes to the background; a saved one is back in seconds.
-      background: deferred && !unityEditorSaved(config.unity, ctx),
+      // Only the first install of an editor (several GB) goes to the background, and so does an explicit setting with
+      // no Unity project or editor here yet (it costs no slot); a saved editor is back in seconds.
+      background: deferred && (!unityEditorSaved(config.unity, ctx) || !unityInUse(ctx)),
       install: (env) => setupUnity(env, config.unity, ctx),
     },
     {

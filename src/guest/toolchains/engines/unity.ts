@@ -76,14 +76,11 @@ export function wantedEditor(config: Pick<Toolchains['unity'], 'version'>, works
   return wantedVersion(bytes ? bytes.toString('utf8') : null, config.version);
 }
 
-/**
- * Unity is used here: the setting says "auto" (the project was detected), or a Unity project is open, or an editor is
- * installed (this PC's or the data disk's). A forced-on Unity step in an unrelated project costs a slot for nothing.
- */
-export function unityInUse(config: Pick<Toolchains['unity'], 'enabled'>, ctx: Pick<ToolCtx, 'pcInstalls'>): boolean {
-  if (config.enabled === 'auto') return true;
-  const project = path.join(projectWorkspace(), 'ProjectSettings', 'ProjectVersion.txt');
-  return exists(project) || sandboxEditors(ctx).length > 0;
+/** A Unity project is open or an editor is installed here (an explicit setting with neither runs in the background). */
+export function unityInUse(ctx: Pick<ToolCtx, 'pcInstalls'>): boolean {
+  return (
+    exists(path.join(projectWorkspace(), 'ProjectSettings', 'ProjectVersion.txt')) || sandboxEditors(ctx).length > 0
+  );
 }
 
 /** Whether the project's editor is already here (a first install goes to the background). */

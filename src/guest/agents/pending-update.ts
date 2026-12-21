@@ -3,9 +3,9 @@
 import fs from 'node:fs';
 
 /**
- * True when the update went in. The old program moves aside first (a running one refuses, and the share refuses
- * rename-over), and comes back if the new one cannot go in: a session start never finds no program, and this never
- * throws. `failed` hears why an update that was ready could not go in.
+ * True when the update went in. The old program moves aside first (on the data share a program in use may refuse, and
+ * rename-over is refused) and comes back if the new one cannot go in: a session start never finds no program, and
+ * this never throws. `failed` hears why an update that was ready could not go in.
  */
 export function swapPendingUpdate(
   exe: string,
@@ -19,7 +19,7 @@ export function swapPendingUpdate(
   try {
     if (moved) rename(exe, aside);
   } catch {
-    return false; // it runs: the next start after it ends takes the update
+    return false; // the share refused (a copy runs): the next start takes the update
   }
   try {
     rename(pending, exe);

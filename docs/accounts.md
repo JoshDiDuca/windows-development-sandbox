@@ -41,6 +41,13 @@ toggle. Comet offers only the share toggle: sign in once inside a sandbox and it
 can also take this PC's sign-in (`accounts.perplexityapp.fromPc`, see [agents-web](agents-web.md)). The full warnings are asked before a sign-in is saved. Anything you change in the menu or the web UI shows on
 every page straight away.
 
+## Perplexity app: if the PC app gets signed out
+
+Perplexity may allow one renewal per sign-in, so a copy renewed in a sandbox can sign the PC's app out. The app works in
+one sandbox at a time for that reason. To recover: `sandbox account forget perplexityapp`, sign in to the app again on
+the PC, and the next launch copies it. The Accounts page only checks that the PC app has an account file (it never reads
+a token) and only when `accounts.perplexityapp.fromPc` is on.
+
 ## Sharing
 
 Saving a sign-in does not hand it to anything yet. `accounts.<service>.share` (default off) decides whether sandboxes

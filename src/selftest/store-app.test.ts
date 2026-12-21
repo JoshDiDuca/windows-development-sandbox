@@ -14,7 +14,9 @@ import { perplexityAppAdapter, setCredVaultRunner } from '../guest/accounts/kind
 import { perplexityAppShortcutArgs } from '../guest/browser/perplexity-app.js';
 import { vaultFromToolOutput } from '../host/accounts/kinds/perplexityapp.js';
 import { choosePerplexityApp, PC_SIGNED_OUT_NOTE } from '../host/accounts/kinds/perplexityapp-precedence.js';
+import { AccountLeases } from '../host/accounts/leases.js';
 import { ServiceAccountStore } from '../host/accounts/store.js';
+import { serviceRow } from '../app/features/accounts/index.js';
 import {
   appsToInstall,
   appById,
@@ -107,7 +109,7 @@ export const storeAppSuite: Suite = {
     t.check(
       spec.sources.join() === 'pc,sandbox' &&
         spec.returns &&
-        !spec.singleHolder &&
+        spec.singleHolder &&
         DEFAULTS.accounts.perplexityapp.share === false &&
         DEFAULTS.accounts.perplexityapp.fromPc === false &&
         OFF_IS_SAFER.includes('accounts.perplexityapp.share') &&
@@ -224,6 +226,56 @@ export const storeAppSuite: Suite = {
       'the summary is a count, never a target',
     );
 
+    const big = vaultFromToolOutput(
+      toolOut([vEntry('auth/session' + S), vEntry('auth/accounts' + S, blobOf(3000))]),
+      null,
+    );
+    t.check(
+      big?.vault.length === 1 && big.vault[0].target.startsWith('auth/session'),
+      'one oversized entry is skipped, the rest are kept',
+    );
+
+    t.section("the Accounts list never reads this PC's tokens");
+    let vaultReads = 0;
+    const listPc = {
+      localAppData: t.dir('list-pc'),
+      appData: '',
+      programData: '',
+      readVault: (): string => {
+        vaultReads++;
+        return toolOut([vEntry('auth/session' + S)]);
+      },
+    };
+    const accountsFile = path.join(
+      listPc.localAppData,
+      'Packages',
+      PERPLEXITY_DESKTOP_FAMILY,
+      'LocalCache',
+      'Roaming',
+      'Perplexity',
+      'auth-accounts.json',
+    );
+    t.check(
+      (await HOST_SOURCES.perplexityapp.presentOnPc!(listPc)) === false,
+      'no account file: not signed in on this PC',
+    );
+    t.write(accountsFile, '{}');
+    t.check((await HOST_SOURCES.perplexityapp.presentOnPc!(listPc)) === true, 'an account file: signed in');
+    const listStore = new ServiceAccountStore(t.dir('list-store'));
+    const row = serviceRow('perplexityapp', DEFAULTS, listStore, new AccountLeases(t.dir('list-store')), listPc);
+    const rowOn = serviceRow(
+      'perplexityapp',
+      DEFAULTS,
+      listStore,
+      new AccountLeases(t.dir('list-store')),
+      listPc,
+      true,
+    );
+    t.check(
+      vaultReads === 0 && row.onPc === null && rowOn.onPc === true && !JSON.stringify(rowOn).includes('AAAA'),
+      'neither the check nor the list row reads the vault, and a row holds no secret',
+    );
+
     t.section('which sign-in a launch uses (fromPc on)');
     const vault = (blob: string, lastWritten: number): PerplexityAppVault => ({
       vault: [{ target: 'auth/session' + S, user: 'u', blob, lastWritten }],
@@ -324,12 +376,18 @@ export const storeAppSuite: Suite = {
     t.section('the sandbox side');
     const written: string[] = [];
     let current: PerplexityAppVault['vault'] = [];
+    let reads = 0;
+    let opened = false;
     setCredVaultRunner({
       write: (entries) => {
         written.push(...entries.map((e) => e.target));
         return Promise.resolve();
       },
-      read: () => Promise.resolve(current),
+      read: () => {
+        reads++;
+        return Promise.resolve(current);
+      },
+      appOpened: () => opened,
     });
     try {
       const legacy = await perplexityAppAdapter.apply({ cookies: [cookie] });
@@ -341,6 +399,9 @@ export const storeAppSuite: Suite = {
           perplexityAppAdapter.current?.() === pcA,
         'a vault sign-in is written to Credential Manager before the app starts, and held',
       );
+      await perplexityAppAdapter.refresh?.();
+      t.check(reads === 0, 'the app was never opened: no process is started to read');
+      opened = true;
       current = [{ ...pcA.vault[0], lastWritten: 99999 }];
       await perplexityAppAdapter.refresh?.();
       t.check(perplexityAppAdapter.current?.() === pcA, 'the same blobs written later are not a renewal');

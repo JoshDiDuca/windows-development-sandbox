@@ -27,6 +27,7 @@ static class CredVault
     private const int MaxTargetChars = 256;
     private const int MaxInputChars = 262144;
     private const uint CredTypeGeneric = 1;
+    // Local machine, not enterprise: nothing roams (this is a disposable VM), and the keyring crate reads either.
     private const uint CredPersistLocalMachine = 2;
     private const int ErrorNotFound = 1168;
     private const long FileTimeToUnixMs = 11644473600000L;
@@ -263,7 +264,7 @@ static class CredVault
         }
         if (c.CredentialBlobSize > MaxBlobBytes)
         {
-            throw new InvalidOperationException("an entry is too big");
+            return; // One oversized entry is skipped, not the whole read.
         }
         seen.Add(target);
         byte[] blob = new byte[c.CredentialBlobSize];

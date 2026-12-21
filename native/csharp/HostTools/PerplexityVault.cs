@@ -3,7 +3,7 @@
 // Only the allow-listed targets are read (the three fixed names and auth/account/<uuid>, all ending ".perplexity-windows"),
 // never anything else, and nothing is written or deleted. The same list is in sandbox\csharp\CredVault.cs and in
 // src/shared/accounts/kinds/perplexityapp.ts (the self-test compares them). Exit 0 with {"entries":[]} when the app is
-// signed out; exit 2 when an entry is too big or there are too many (nothing is printed then).
+// signed out; an entry over the size limit is skipped; exit 2 when there are too many (nothing is printed then).
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -164,7 +164,7 @@ namespace AgentSandbox
             }
             if (c.CredentialBlobSize > MaxBlobBytes)
             {
-                throw new InvalidOperationException("an entry is too big");
+                return; // One oversized entry is skipped, not the whole read.
             }
             seen.Add(target);
             byte[] blob = new byte[c.CredentialBlobSize];

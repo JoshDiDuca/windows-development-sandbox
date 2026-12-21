@@ -4,10 +4,13 @@
 // a fixed allow-list, bounded size and count) and that one account file (a bounded, plain JSON file) into the sealed
 // store. Nothing is ever written back to this PC's Credential Manager or to the app's folder. Never other credentials,
 // the Chromium profile (cookies, history), or the Local Mode key.
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { z } from 'zod';
 import {
+  base64Bytes,
+  MAX_VAULT_BLOB_BYTES,
   isSessionTarget,
   MAX_ACCOUNTS_FILE_BYTES,
   MAX_VAULT_ENTRIES,
@@ -41,8 +44,14 @@ export function vaultFromToolOutput(text: string, accountsText: string | null): 
   }
   const out = ToolOutputSchema.safeParse(raw);
   if (!out.success) return null;
+  // An entry over the size limit is skipped alone (it cannot fail the whole copy).
   const entries = out.data.entries.filter(
-    (e) => typeof e === 'object' && e !== null && perplexityTargetAllowed(String((e as { target?: unknown }).target)),
+    (e) =>
+      typeof (e as { blob?: unknown }).blob === 'string' &&
+      base64Bytes((e as { blob: string }).blob) <= MAX_VAULT_BLOB_BYTES &&
+      typeof e === 'object' &&
+      e !== null &&
+      perplexityTargetAllowed(String((e as { target?: unknown }).target)),
   );
   entries.sort((a, b) =>
     String((a as { target: string }).target).localeCompare(String((b as { target: string }).target)),
@@ -55,10 +64,10 @@ export function vaultFromToolOutput(text: string, accountsText: string | null): 
   return parsed.data.vault.some((e) => isSessionTarget(e.target)) ? parsed.data : null;
 }
 
-/** auth-accounts.json of the app's data folder: bounded, no link, and valid JSON; else null. */
-function readAccountsFile(pc: PcEnv): string | null {
+/** The app's auth-accounts.json on this PC, or null when the PC folder is unknown. */
+export function pcAccountsFile(pc: PcEnv): string | null {
   if (!pc.localAppData) return null;
-  const file = path.win32.join(
+  return path.win32.join(
     pc.localAppData,
     'Packages',
     PERPLEXITY_DESKTOP_FAMILY,
@@ -67,6 +76,12 @@ function readAccountsFile(pc: PcEnv): string | null {
     'Perplexity',
     'auth-accounts.json',
   );
+}
+
+/** auth-accounts.json of the app's data folder: bounded, no link, and valid JSON; else null. */
+function readAccountsFile(pc: PcEnv): string | null {
+  const file = pcAccountsFile(pc);
+  if (!file) return null;
   const bytes = readBoundedFile(file, MAX_ACCOUNTS_FILE_BYTES);
   if (!bytes) return null;
   const text = bytes.toString('utf8');
@@ -98,6 +113,16 @@ export const perplexityAppSource: HostSource<'perplexityapp'> = {
   fromPc(pc: PcEnv) {
     const out = runVaultTool(pc);
     return out === null ? null : vaultFromToolOutput(out, readAccountsFile(pc));
+  },
+  /** Reads no token and starts no process: only whether the app's account file exists (the app is signed in). */
+  async presentOnPc(pc: PcEnv): Promise<boolean> {
+    const file = pcAccountsFile(pc);
+    if (!file) return false;
+    try {
+      return (await fs.promises.stat(file)).isFile();
+    } catch {
+      return false; // No such file: the app is not signed in here.
+    }
   },
   summary: (p) => perplexityAppSummary(p),
 };

@@ -49,6 +49,11 @@ function savedUserVariable(name: string): string | null {
 export interface HostSource<K extends ServiceKind> {
   /** This PC's program's sign-in (`from`: another folder to read it from), or null when it has none. */
   fromPc?(pc: PcEnv, from?: string): Payload<K> | null;
+  /**
+   * Whether this PC has a sign-in, WITHOUT reading any secret (and never blocking): kinds whose fromPc reads tokens
+   * give this, and lists (Accounts) use it instead of fromPc.
+   */
+  presentOnPc?(pc: PcEnv): Promise<boolean>;
   /** A file you named (its bytes, bounded by the caller) and the answers to the kind's fields. */
   fromFile?(bytes: Buffer, answers: Readonly<Record<string, string>>): Payload<K>;
   /** The answers to the kind's fields. */

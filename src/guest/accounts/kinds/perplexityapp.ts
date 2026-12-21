@@ -25,6 +25,8 @@ type VaultEntries = PerplexityAppVault['vault'];
 /** How the entries reach Credential Manager (a test replaces it: no live CredWrite in the self-test). */
 export interface CredVaultRunner {
   write(entries: VaultEntries): Promise<void>;
+  /** Whether the app has been opened (it made its profile); default: its profile has a Local State file. */
+  appOpened?(): boolean;
   /** The app's own entries now (possibly none). */
   read(): Promise<VaultEntries>;
 }
@@ -118,6 +120,10 @@ export const perplexityAppAdapter: GuestAdapter<'perplexityapp'> = {
     };
   },
   async refresh() {
+    // The app has not been opened yet (it has not made its profile): nothing to read, and no process to start.
+    const opened =
+      runner.appOpened ?? ((): boolean => fs.existsSync(path.join(perplexityAppProfileDir(), 'Local State')));
+    if (!opened()) return;
     const now = (await runner.read()).filter((e) => perplexityTargetAllowed(e.target));
     if (!now.some((e) => isSessionTarget(e.target))) return; // Signed out here: the last sign-in seen stands.
     if (held && sameEntries(held.vault, now)) return;

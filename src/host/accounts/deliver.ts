@@ -132,7 +132,14 @@ function takePerplexityApp(i: DeliveryInput, store: ServiceAccountStore, saved: 
   return {
     payload: choice.payload as PerplexityAppVault | null,
     origin: choice.origin === 'none' ? null : choice.origin,
-    notes: choice.note ? [choice.note] : [],
+    notes: [
+      ...(choice.note ? [choice.note] : []),
+      ...(choice.save
+        ? [
+            "Warning: this sandbox starts with a copy of this PC's Perplexity sign-in. While it runs, signing in to the app on this PC may stop the sandbox's copy (or the other way round); if the PC app is signed out afterwards: sandbox account forget perplexityapp, sign in again on the PC.",
+          ]
+        : []),
+    ],
   };
 }
 

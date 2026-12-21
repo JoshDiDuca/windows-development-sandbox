@@ -187,7 +187,8 @@ export const SERVICE_SPECS: { readonly [K in ServiceKind]: ServiceSpec<K> } = {
     label: 'Perplexity app',
     usedBy: ['perplexityapp'],
     sources: ['pc', 'sandbox'],
-    singleHolder: false,
+    // One sandbox at a time: two live copies of one token family can make Perplexity revoke it for both (and the PC).
+    singleHolder: true,
     returns: true,
     maxBytes: 256 * 1024,
     warnings: [
@@ -196,7 +197,7 @@ export const SERVICE_SPECS: { readonly [K in ServiceKind]: ServiceSpec<K> } = {
       'Your sign-in can be copied from this PC (accounts.perplexityapp.fromPc): the sandbox then holds your Perplexity tokens. Or sign in once inside a sandbox and it is kept for the next ones.',
       "Only the Perplexity app's Credential Manager entries are kept: never other credentials, cookies, history or the Local Mode key.",
       "Renewing it in a sandbox may sign this PC's app out (Perplexity may allow one renewal per sign-in).",
-      'Several sandboxes can use it at once: the sign-in the last one hands back is kept.',
+      ONE_PLACE,
     ],
     fields: [],
   },

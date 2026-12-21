@@ -100,6 +100,18 @@ class FakePtyHost {
             socket.write(encodeFrame(FrameType.Output, Buffer.from('hello \x1b]52;c;ZXZpbA==\x07world')));
           } else if (frame.type === FrameType.Input) {
             this.inputs.push(frame.payload);
+            if (frame.payload.toString() === 'sizes') {
+              const size = (cols: number, rows: number): Buffer => {
+                const b = Buffer.alloc(4);
+                b.writeInt16LE(cols, 0);
+                b.writeInt16LE(rows, 2);
+                return b;
+              };
+              for (const payload of [size(120, 40), size(5, 40), size(9000, 30), size(80, 1), Buffer.alloc(2)]) {
+                socket.write(encodeFrame(FrameType.Size, payload));
+              }
+              socket.write(encodeFrame(FrameType.Size, size(100, 30)));
+            }
             if (frame.payload.toString() === 'x') {
               const code = Buffer.alloc(4);
               code.writeInt32LE(3, 0);
@@ -585,6 +597,14 @@ export const webSuite: Suite = {
         fake.resizes[0]?.readInt16LE(0) === 90 && fake.resizes[0]?.readInt16LE(2) === 30,
         'a resize is forwarded',
       );
+      tab.socket.send(Buffer.from('sizes'));
+      const sizeText = (): string => tab.texts.filter((m) => m.includes('"size"')).join('');
+      await t.waitFor(() => sizeText().includes('"cols":100'), 5000);
+      t.equal(
+        sizeText(),
+        '{"t":"size","cols":120,"rows":40}{"t":"size","cols":100,"rows":30}',
+        'SIZE frames reach the page as size messages, in order; out of range or malformed ones from the sandbox are dropped',
+      );
       tab.socket.send(Buffer.from('x'));
       await t.waitFor(() => tab.closeCode !== null, 5000);
       t.check(tab.texts.includes('{"t":"exit","code":3}'), 'EXIT reaches the browser with its code');
@@ -797,6 +817,13 @@ export const webSuite: Suite = {
       resync.begin(0);
       t.equal(text(resync.replayed()), RESET + '\x1b[?2026l', 'an empty replay still clears the old screen');
       t.check(resync.wait(0) === null, 'no timer is wanted when no resync runs');
+      resync.begin(0);
+      t.equal(
+        text(resync.finish('SCREEN')),
+        RESET + 'SCREEN\x1b[?2026l',
+        'a replay parsed away from the screen is written as reset, the finished screen and the end, in one go',
+      );
+      t.equal(resync.finish('X').length, 0, 'and only once');
 
       for (const reply of [
         '\x1b[12;40R',

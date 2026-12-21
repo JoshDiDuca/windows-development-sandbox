@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Toolchains } from '../../../core/types.js';
-import { dataDir, localDir, logsDir } from '../../runtime/paths.js';
+import { dataDir, localDir, logsDir, run } from '../../runtime/paths.js';
 import { startOutside } from '../../hygiene/outside.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { execOutputAsync } from '../../runtime/process.js';
@@ -13,40 +13,31 @@ import { cargoLinkerVar } from '../../../shared/memory/index.js';
 import { linkerSlots } from '../../governor/decide.js';
 import { errMsg } from '../../../core/util/errors.js';
 import { log, warn } from '../../runtime/log.js';
-import { chooseLocalBase, stripBuildCaps } from './cargo-config.js';
-import { BUILD_DISK } from '../../builddisk/plan.js';
-import { buildDiskGrowthPaused, buildDiskMounted, readBuildDiskStatus } from '../../builddisk/status.js';
+import { DISK_CARGO_TARGETS, stripBuildCaps } from './cargo-config.js';
+import { BUILD_DISK, buildDiskSettings } from '../../builddisk/plan.js';
+import { session } from '../../runtime/session.js';
 
 export { resolveTargetDir, stripBuildCaps } from './cargo-config.js';
 
 /** The sandbox-disk folder with one build folder per checkout when targetDir is "local" (the cargo shim reads it). */
 const localTargets = (): string => path.join(localDir, 'cargo-target');
 
-/**
- * Where "local" targets go for the shells and sessions that start from now: the build disk when it is attached
- * (so they survive the wipe), else the sandbox disk. Read once per environment, never changes a running build.
- */
-function targetBase(): { readonly base: string; readonly onDisk: boolean } {
-  const status = readBuildDiskStatus();
-  // This launch's own word only; a paused disk (the PC's drive is nearly full) takes no new targets.
-  const usable = status?.state === 'ready' && buildDiskMounted(status) && !buildDiskGrowthPaused(status);
-  return chooseLocalBase(usable, exists(path.join(BUILD_DISK.mount, '.builddisk', 'ready')), localTargets());
+/** Whether this launch has a build disk (session.json says so; it may still be attaching). */
+function hasBuildDisk(): boolean {
+  return buildDiskSettings((session as { buildDisk?: unknown }).buildDisk) !== null;
 }
 
 /** One summary line for the agent: where cargo builds. */
 export function targetSummary(rust: Toolchains['rust']): string {
   const target = cargoTarget(rust.targetDir);
   if (target) return 'rust builds: ' + target + ' (CARGO_TARGET_DIR)';
-  if (rust.targetDir === 'local') {
-    const { base, onDisk } = targetBase();
+  if (rust.targetDir === 'local')
     return (
       'rust builds: ' +
-      base +
-      '\\<checkout>-<hash> on the ' +
-      (onDisk ? 'build disk (kept between sandboxes)' : 'sandbox disk') +
-      ', one per checkout'
+      (hasBuildDisk() ? DISK_CARGO_TARGETS + ' once the build disk is ready, else ' : '') +
+      localTargets() +
+      '\\<checkout>-<hash> on the sandbox disk, one per checkout'
     );
-  }
   return rust.targetDir === 'shared'
     ? 'rust builds: target\\ in each project (shared with this PC)'
     : 'rust builds: target\\sandbox in each project (on the mapped workspace)';
@@ -169,6 +160,17 @@ function removeCargoCaps(file: string, env: ToolEnv): void {
   env.summary.push('cargo: jobs / incremental caps removed from config.toml (backup config.toml.before-parity)');
 }
 
+/** The cap removal alone, for an installed rust whose step does not run this boot. Never throws. */
+export function removeInstalledCargoCaps(env: ToolEnv): void {
+  const file = tool('rust', 'cargo', 'config.toml');
+  if (!exists(file)) return;
+  try {
+    removeCargoCaps(file, env);
+  } catch (e) {
+    warn('cargo config.toml: the jobs / incremental caps could not be removed: ' + errMsg(e));
+  }
+}
+
 /**
  * Cargo defaults that fit Windows: with no $CARGO_HOME\config.toml yet, the GNU host gets only line tables as debug
  * info (full debug info made test executables bigger than the 2 GB Windows allows); no `jobs` (cargo uses every
@@ -209,8 +211,23 @@ export function rustCaches(rust: Toolchains['rust']): Record<string, string> {
   const target = cargoTarget(rust.targetDir);
   return {
     ...(target ? { CARGO_TARGET_DIR: target } : {}),
-    ...(rust.targetDir === 'local' ? { AGENT_CARGO_LOCAL_BASE: targetBase().base } : {}),
+    ...(rust.targetDir === 'local' ? cargoBases() : {}),
     ...(process.env.SCCACHE_DIR ? {} : { SCCACHE_DIR: path.join(dataDir, 'cache', 'sccache') }),
+  };
+}
+
+/**
+ * The bases the cargo shim chooses between on EVERY run (boot decides nothing: the disk is attached in the background,
+ * and its `ready` marker may come after the first cargo call). Without a build disk only the sandbox disk is named.
+ */
+function cargoBases(): Record<string, string> {
+  if (!hasBuildDisk()) return { AGENT_CARGO_LOCAL_BASE: localTargets() };
+  return {
+    AGENT_CARGO_LOCAL_BASE: DISK_CARGO_TARGETS,
+    AGENT_CARGO_FALLBACK_BASE: localTargets(),
+    AGENT_BUILD_DISK_READY: path.join(BUILD_DISK.mount, '.builddisk', 'ready'),
+    AGENT_BUILD_DISK_STATUS: path.join(run.root, 'build-disk.json'),
+    AGENT_LAUNCH_ID: session.launchId,
   };
 }
 

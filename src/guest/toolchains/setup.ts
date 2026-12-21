@@ -13,6 +13,7 @@ import { plan } from './plan.js';
 import { disableStrayWrappers, findStrayWrappers } from './stray-wrappers.js';
 import type { ToolchainOptions } from './step.js';
 import { scheduler, type RunOptions } from './scheduler.js';
+import { removeInstalledCargoCaps } from './native/rust-extras.js';
 import { mergeParts, nodeHeapVars, runSplit } from './split.js';
 
 /** The combined environment, plus what each step contributed (kept so later projects reuse the shared steps). */
@@ -71,6 +72,9 @@ export async function setupToolchains(
     { exists: fs.existsSync, list: (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []) },
     new Set([...(have.has('Python') ? ['python' as const] : []), ...(have.has('Rust') ? ['rust' as const] : [])]),
   );
+  // The old jobs / incremental caps go from an installed rust's config.toml whether or not its step runs (once: the
+  // text is rewritten only when a cap is there).
+  if (!have.has('Rust')) removeInstalledCargoCaps(result);
   result.append.push(...installed.append);
   result.prepend.unshift(...installed.prepend);
   const stray = await disableStrayWrappers(tool('bin'), findStrayWrappers(tool('bin')));

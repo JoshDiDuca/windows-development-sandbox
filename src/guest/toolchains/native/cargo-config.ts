@@ -49,18 +49,3 @@ export function stripBuildCaps(text: string): string | null {
 
 /** The build disk's Rust folder (a folder per checkout, like `C:\nvm\cargo-target`). */
 export const DISK_CARGO_TARGETS = 'C:\\BuildDisk\\cargo-target';
-
-/**
- * Where "local" Rust targets go for a NEW shell: on the build disk once it is attached for this launch and not paused
- * for space (`diskUsable`), else on the sandbox's own disk. Targets are plain folders on the disk, so they do not wait
- * for the project binds. `markerPresent` is the disk's `.builddisk\ready` file (written when recovery has finished),
- * so a stale status never sends builds to a missing or half-recovered disk. A shell already running keeps the base it
- * started with (the environment is fixed per shell).
- */
-export function chooseLocalBase(
-  diskUsable: boolean,
-  markerPresent: boolean,
-  localBase: string,
-): { readonly base: string; readonly onDisk: boolean } {
-  return diskUsable && markerPresent ? { base: DISK_CARGO_TARGETS, onDisk: true } : { base: localBase, onDisk: false };
-}

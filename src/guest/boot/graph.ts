@@ -101,10 +101,10 @@ export const BOOT_TASKS = [
     id: 'toolchains',
     stage: 3,
     title: 'Developer tools',
-    after: ['network', 'hooksPreProvision', 'buildDisk'],
+    after: ['network', 'hooksPreProvision'],
     critical: true,
     writes: ['tools'],
-    reads: ['buildDisk'],
+    reads: [],
   },
   // The build folders that need no copy move to the disk now (it needs git from the tools), so no session can build
   // into the share first. First copies and the check of a dirty disk are the background task buildDiskBind.

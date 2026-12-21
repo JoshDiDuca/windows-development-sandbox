@@ -524,7 +524,9 @@ export class Boot {
                 e.step +
                 ': done in ' +
                 duration(e.ms ?? 0) +
-                (e.slotWaitMs !== undefined && e.slotWaitMs >= 500
+                (e.noSlot
+                  ? ' (nothing to install: ran without a slot)'
+                  : e.slotWaitMs !== undefined && e.slotWaitMs >= 500
                   ? ' (waited ' + duration(e.slotWaitMs) + ' for a slot)'
                   : ''),
             );

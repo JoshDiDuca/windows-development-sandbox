@@ -3,6 +3,8 @@
 import type { Toolchains, ToolVersions } from '../../core/types.js';
 import { appsNeedMesa, appsNeedUv, prefetchApps, setupApps } from '../apps/index.js';
 import { dryRun } from '../runtime/paths.js';
+import { exists } from '../runtime/fs.js';
+import { tool } from './tool-env.js';
 import { wanted } from './detect.js';
 import { DATABASE_NAMES, setupDatabase } from '../databases/index.js';
 import { setupGit } from './tools/git.js';
@@ -208,12 +210,24 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       ...ahead(() => fetchPhp(config.php)),
       install: (env) => setupPhp(env, config.php),
     },
-    { name: 'Deno', enabled: wanted(config.deno.enabled, 'deno'), install: (env) => setupDeno(env) },
-    { name: 'Bun', enabled: wanted(config.bun.enabled, 'bun'), install: (env) => setupBun(env) },
+    // Single-exe tools that are installed already only read their version: no install slot (`ready`).
+    {
+      name: 'Deno',
+      enabled: wanted(config.deno.enabled, 'deno'),
+      ready: () => !dryRun && exists(tool('deno', 'bin', 'deno.exe')),
+      install: (env) => setupDeno(env),
+    },
+    {
+      name: 'Bun',
+      enabled: wanted(config.bun.enabled, 'bun'),
+      ready: () => !dryRun && exists(tool('bun', 'bin', 'bun.exe')),
+      install: (env) => setupBun(env),
+    },
     // Headroom (an agent add-on) installs with uv: the uv step runs for it too, before the apps.
     {
       name: 'uv',
       enabled: wanted(config.uv.enabled, 'uv') || appsNeedUv(o.apps),
+      ready: () => !dryRun && exists(tool('uv', 'uv.exe')),
       install: (env) => setupUv(env),
     },
     { name: 'PowerShell 7', enabled: wanted(config.pwsh.enabled, 'pwsh'), install: (env) => setupPwsh(env, o.refresh) },

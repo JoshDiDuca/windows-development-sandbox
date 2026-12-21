@@ -16,6 +16,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - `sandbox history` drops an agent prompt from the end of the command line, not an option's value that equals it.
 - Faster boot: the first agent session no longer waits for the Headroom proxy. If it is not up yet, the first session talks to the API directly and the managed settings are rewritten when Headroom answers, so later sessions use it.
 - Faster boot: a cached Claude Code starts at once; the newer release downloads in the background and is put in place at the next session start or boot (`provisioning.updateAgents` still switches it off). The boot writes `run\agent-checked.json`, so the first session does not check for updates a second time.
+- Faster boot: app shortcuts (and Unity Hub's) and the GitHub login no longer freeze the boot while their programs run; three files left the blocking-work list.
+- Faster boot: Bun, Deno and uv, already installed, run without taking one of the install slots; PATH order is unchanged.
 
 ## 1.38.2 (2026-12-21)
 

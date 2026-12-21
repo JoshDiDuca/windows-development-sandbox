@@ -591,6 +591,35 @@ export const bootRunnerSuite: Suite = {
       );
     }
     {
+      // Two slow steps fill both slots; a ready step still runs at once, and the environments stay in plan order.
+      const gate = deferred();
+      const order: string[] = [];
+      const slow = (name: string): ToolchainStep =>
+        step(name, {
+          install: async (env: ToolEnv) => {
+            await gate.promise;
+            env.prepend.push(name);
+          },
+        });
+      const quick = step('Quick', {
+        ready: () => true,
+        install: (env: ToolEnv) => {
+          order.push('Quick');
+          env.prepend.push('Quick');
+        },
+      });
+      const run = new StepScheduler(sink(), 2).run([slow('S1'), slow('S2'), quick], {});
+      await settle();
+      t.check(order.includes('Quick'), 'a ready step runs although every slot is taken');
+      gate.resolve();
+      const envs = await run;
+      t.equal(
+        [...envs.keys()].flatMap((k) => envs.get(k)!.prepend),
+        ['S1', 'S2', 'Quick'],
+        'PATH entries stay in plan order whatever order the steps finished in',
+      );
+    }
+    {
       const s = sink();
       const steps = [
         step('A', {

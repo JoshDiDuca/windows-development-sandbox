@@ -28,7 +28,23 @@ export interface RunOptions {
   /** A step finished (installed, failed or reused). */
   onDone?: (name: string) => void;
   /** A step got its slot ('started') and finished ('done': its own time and how long it waited for the slot). */
-  trace?: (e: { step: string; phase: 'started' | 'done'; ms?: number; slotWaitMs?: number }) => void;
+  trace?: (e: {
+    step: string;
+    phase: 'started' | 'done';
+    ms?: number;
+    slotWaitMs?: number;
+    /** The step ran without a slot (its `ready` check said there is nothing to install). */
+    noSlot?: boolean;
+  }) => void;
+}
+
+/** A step's `ready` check; a check that throws means "not ready" (the step then takes a slot and reports properly). */
+function isReady(s: ToolchainStep): boolean {
+  try {
+    return s.ready?.() === true;
+  } catch {
+    return false; // the install runs in a slot and reports what is wrong
+  }
 }
 
 /** Runs one installer; a failure is reported and skipped so it never blocks the other toolchains. */
@@ -140,31 +156,42 @@ export class StepScheduler {
           // The lock first, then the slot: a step waiting for a lock must not hold one of the slots.
           const unlock = await this.lock((s.lock ?? s.name).toLowerCase());
           try {
+            // Nothing to install (its files are there): no slot, so it never waits behind the real installs.
+            const bypass = isReady(s);
             const ready = Date.now();
-            await new Promise<void>((wake) => {
-              waiting.push({ rank: ranks.get(s.name) ?? 0, wake });
-              if (pumpQueued) return;
-              pumpQueued = true;
-              setImmediate(() => {
-                pumpQueued = false;
-                pump();
+            if (!bypass)
+              await new Promise<void>((wake) => {
+                waiting.push({ rank: ranks.get(s.name) ?? 0, wake });
+                if (pumpQueued) return;
+                pumpQueued = true;
+                setImmediate(() => {
+                  pumpQueued = false;
+                  pump();
+                });
               });
-            });
             const began = Date.now();
             const slotWaitMs = began - ready;
             running.add(s.name);
             report();
-            o.trace?.({ step: s.name, phase: 'started', slotWaitMs });
+            o.trace?.({ step: s.name, phase: 'started', slotWaitMs, ...(bypass ? { noSlot: true } : {}) });
             try {
               await this.currentStep.run(s.name, () => runReported(this.sink, s.name, env, async () => s.install(env)));
             } finally {
               running.delete(s.name);
               percent.delete(s.name);
-              o.trace?.({ step: s.name, phase: 'done', ms: Date.now() - began, slotWaitMs });
+              o.trace?.({
+                step: s.name,
+                phase: 'done',
+                ms: Date.now() - began,
+                slotWaitMs,
+                ...(bypass ? { noSlot: true } : {}),
+              });
               done++;
               report();
-              used--;
-              pump();
+              if (!bypass) {
+                used--;
+                pump();
+              }
               o.onDone?.(s.name);
             }
           } finally {

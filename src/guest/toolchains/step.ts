@@ -46,6 +46,12 @@ export interface ToolchainStep {
    * outside the step slots and `after`; only the net pool limits them. A failure is ignored: install downloads again.
    */
   fetch?(): Promise<void>;
+  /**
+   * A cheap synchronous check (files only, no program started): true when `install` will only check what is already
+   * there. The scheduler then runs it without taking one of the install slots, so it never waits behind real installs.
+   * Its environment still merges in plan order, so the PATH order does not change.
+   */
+  ready?(): boolean;
   /** At boot, runs after the agent has started (the steps that depend on it follow it). */
   readonly background?: boolean;
   install(env: ToolEnv): Promise<void> | void;

@@ -3,7 +3,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REMOVED_COMMANDS, shimText } from '../host/install/index.js';
+import {
+  InstallLayout,
+  REMOVED_COMMANDS,
+  installRescue,
+  rescueGeneration,
+  rescueShimText,
+  shimText,
+} from '../host/install/index.js';
 import { nativeScript } from '../host/native.js';
 import { SYSTEM } from '../shared/system.js';
 import { runProcess } from './support/spawn.js';
@@ -92,6 +99,55 @@ function installerText(t: Harness, script: string): void {
     'the installer removes the shim of every removed command',
   );
   t.includes(printedShim(script, 'cmd', 'x y'), 'exit', 'a name that is not a command name is refused');
+}
+
+/** The rescue shim text and the rescue copy rules (a copy of the same or a newer generation is never replaced by an older one). */
+function rescueUnits(t: Harness, script: string): void {
+  t.section('the rescue copy');
+  const printed = spawnSync(
+    SYSTEM.powershell(),
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-PrintShim', 'rescue'],
+    { encoding: 'utf8', windowsHide: true, timeout: 60000 },
+  );
+  t.equal(printed.stdout, rescueShimText(), 'sandbox-rescue.cmd is identical in the installer and in the program');
+  t.equal(
+    [
+      rescueGeneration('x\r\n# rescue-generation: 3\r\ny'),
+      rescueGeneration('# rescue-generation: x'),
+      rescueGeneration(''),
+    ],
+    [3, null, null],
+    'the generation is read from its line',
+  );
+  t.check(rescueGeneration(fs.readFileSync(script, 'utf8')) !== null, 'the installer carries a rescue-generation line');
+
+  const root = t.dir('rescue copy root');
+  const layout = InstallLayout.at(root, 'user');
+  const put = (version: string, generation: number | null): void => {
+    const text =
+      generation === null ? '# no generation\r\n' : '# rescue-generation: ' + generation + '\r\n# ' + version;
+    t.write(path.join(layout.packageDir(version), 'scripts', 'install.ps1'), text);
+  };
+  put('9.0.1', 1);
+  put('9.0.2', 2);
+  put('9.0.3', 1);
+  put('9.0.4', null);
+  const copy = path.join(root, 'rescue', 'install.ps1');
+  const shim = path.join(root, 'bin', 'sandbox-rescue.cmd');
+  installRescue(layout, '9.0.1');
+  t.check(
+    fs.readFileSync(copy, 'utf8').includes('9.0.1') && fs.readFileSync(shim, 'utf8') === rescueShimText(),
+    'the first copy is made, with its shim',
+  );
+  installRescue(layout, '9.0.2');
+  t.check(fs.readFileSync(copy, 'utf8').includes('9.0.2'), 'a newer generation replaces it');
+  const older = installRescue(layout, '9.0.3');
+  t.check(!older.copied && fs.readFileSync(copy, 'utf8').includes('9.0.2'), 'an older generation never replaces it');
+  const none = installRescue(layout, '9.0.4');
+  t.check(
+    !none.copied && fs.readFileSync(copy, 'utf8').includes('9.0.2'),
+    'a script with no generation never replaces it',
+  );
 }
 
 /** A stub release: prints its version; version 9.0.1 refuses a config.json that sets git.attribution (as 1.36.0 does). */
@@ -272,6 +328,7 @@ export const installSuite: Suite = {
       return;
     }
     installerText(t, script);
+    rescueUnits(t, script);
     await rescueEndToEnd(t, script);
   },
 };

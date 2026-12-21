@@ -24,6 +24,7 @@
     "dist",
     "sandbox",
     "native",
+    "scripts/install.ps1",
     "schemas",
     "hooks",
     "!dist/.tsbuildinfo",

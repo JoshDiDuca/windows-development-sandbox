@@ -85,6 +85,8 @@ export function uvVars(): Record<string, string> {
     UV_CACHE_DIR: tool('uv-cache'),
     // The cache is on the data disk, the project elsewhere: uv copied anyway, this only silences its hardlink warning.
     UV_LINK_MODE: 'copy',
+    // The sandbox's own Python first; uv downloads one only for a version nothing installed satisfies.
+    UV_PYTHON_PREFERENCE: 'system',
     UV_PYTHON_INSTALL_DIR: tool('uv-python'),
     UV_TOOL_DIR: tool('uv-tools'),
     UV_TOOL_BIN_DIR: tool('uv-bin'),

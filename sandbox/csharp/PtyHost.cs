@@ -520,6 +520,8 @@ sealed class ClientHub
 {
     private const int MaxReplay = 4 << 20;
     private const int MaxMarks = 1024;
+    /// <summary>How long after a resize the mark waits for the program's next redraw to start.</summary>
+    private const int MarkWaitMs = 250;
     private const int TailBytes = 8192;
     private const int MaxModeParams = 64;
     private const int ExitDeliveryMs = 1000;
@@ -542,6 +544,10 @@ sealed class ClientHub
     /// <summary>Where in the replay the console size changed (guarded by replayGate): the replay is cut here, so a viewer can write
     /// each part at the width it was written at. Always starts with offset 0.</summary>
     private readonly List<SizeMark> marks = new List<SizeMark>();
+    /// <summary>A resize whose mark has no place yet (guarded by replayGate): see AddMark.</summary>
+    private SizeMark pendingMark;
+    private int pendingAt;
+    private bool hasPending;
     private readonly Dictionary<int, bool> modes = new Dictionary<int, bool>();
     private readonly StringBuilder modeParams = new StringBuilder();
     private int tailLength;
@@ -637,18 +643,19 @@ sealed class ClientHub
                 if (replay.Length > 0)
                 {
                     byte[] all = replay.ToArray();
+                    List<SizeMark> parts = MarksNow();
                     // Each part between two size marks goes out after a SIZE frame (old viewers ignore it).
-                    for (int m = 0; m < marks.Count; m++)
+                    for (int m = 0; m < parts.Count; m++)
                     {
-                        int start = marks[m].Offset;
-                        int end = m + 1 < marks.Count ? marks[m + 1].Offset : all.Length;
+                        int start = parts[m].Offset;
+                        int end = m + 1 < parts.Count ? parts[m + 1].Offset : all.Length;
                         if (end <= start)
                         {
                             continue;
                         }
                         byte[] size = new byte[4];
-                        BitConverter.GetBytes(marks[m].Cols).CopyTo(size, 0);
-                        BitConverter.GetBytes(marks[m].Rows).CopyTo(size, 2);
+                        BitConverter.GetBytes(parts[m].Cols).CopyTo(size, 0);
+                        BitConverter.GetBytes(parts[m].Rows).CopyTo(size, 2);
                         Send(client, Frame.Size, size);
                         if (!prefixSent && prefix.Length > 0)
                         {
@@ -896,6 +903,8 @@ sealed class ClientHub
         }
         TrackModes(output);
         int clear = LastClear(output);
+        int before = (int)replay.Length;
+        bool late = hasPending && unchecked(Environment.TickCount - pendingAt) > MarkWaitMs;
         if (clear >= 0)
         {
             replay.SetLength(0);
@@ -905,6 +914,15 @@ sealed class ClientHub
         else
         {
             replay.Write(output, 0, output.Length);
+            if (hasPending)
+            {
+                // The resize's mark goes at the first redraw that starts after it (or here when none came in time).
+                int sync = late ? -1 : FindSyncStart(output);
+                if (late || sync >= 0)
+                {
+                    PutMark(before + Math.Max(sync, 0), pendingMark.Cols, pendingMark.Rows);
+                }
+            }
         }
         if (replay.Length <= MaxReplay)
         {
@@ -929,6 +947,7 @@ sealed class ClientHub
     private void ResetMarks()
     {
         marks.Clear();
+        hasPending = false;
         lock (gate)
         {
             marks.Add(new SizeMark(0, cols, rows));
@@ -962,25 +981,75 @@ sealed class ClientHub
         marks.AddRange(kept);
     }
 
-    /// <summary>The console is being resized: output from now on is for the new size. Called without holding replayGate.</summary>
+    /// <summary>
+    /// The console is being resized: output from now on is for the new size. Called without holding replayGate. Output the
+    /// program wrote at the old width can still be on its way, so the mark waits (MarkWaitMs) for the first
+    /// "synchronized output on" (ESC [ ? 2026 h), where Claude Code and Ink begin each redraw, and goes there.
+    /// </summary>
     private void AddMark(short width, short height)
     {
         lock (replayGate)
         {
-            int at = (int)replay.Length;
-            if (marks[marks.Count - 1].Offset == at)
+            if (hasPending)
             {
-                marks[marks.Count - 1] = new SizeMark(at, width, height);
-                return;
+                PutMark((int)replay.Length, pendingMark.Cols, pendingMark.Rows);
             }
-            if (marks.Count >= MaxMarks)
-            {
-                // The oldest history replays at the wrong width from here: graceful.
-                marks.RemoveAt(1);
-                marks[0] = new SizeMark(0, marks[0].Cols, marks[0].Rows);
-            }
-            marks.Add(new SizeMark(at, width, height));
+            pendingMark = new SizeMark(0, width, height);
+            pendingAt = Environment.TickCount;
+            hasPending = true;
         }
+    }
+
+    /// <summary>Puts a size mark at an offset of the replay (guarded by replayGate).</summary>
+    private void PutMark(int at, short width, short height)
+    {
+        hasPending = false;
+        if (marks[marks.Count - 1].Offset == at)
+        {
+            marks[marks.Count - 1] = new SizeMark(at, width, height);
+            return;
+        }
+        if (marks.Count >= MaxMarks)
+        {
+            // The oldest history replays at the wrong width from here: graceful.
+            marks.RemoveAt(1);
+            marks[0] = new SizeMark(0, marks[0].Cols, marks[0].Rows);
+        }
+        marks.Add(new SizeMark(at, width, height));
+    }
+
+    /// <summary>The marks as a viewer joining now sees them: a resize still waiting for its place goes at the end.</summary>
+    private List<SizeMark> MarksNow()
+    {
+        List<SizeMark> now = new List<SizeMark>(marks);
+        if (hasPending)
+        {
+            int at = (int)replay.Length;
+            if (now[now.Count - 1].Offset == at)
+            {
+                now[now.Count - 1] = new SizeMark(at, pendingMark.Cols, pendingMark.Rows);
+            }
+            else
+            {
+                now.Add(new SizeMark(at, pendingMark.Cols, pendingMark.Rows));
+            }
+        }
+        return now;
+    }
+
+    /// <summary>Where the first "synchronized output on" (ESC [ ? 2 0 2 6 h) starts in the output, or -1.</summary>
+    private static int FindSyncStart(byte[] output)
+    {
+        for (int i = 0; i + 8 <= output.Length; i++)
+        {
+            if (output[i] == 0x1b && output[i + 1] == (byte)'[' && output[i + 2] == (byte)'?' && output[i + 3] == (byte)'2'
+                && output[i + 4] == (byte)'0' && output[i + 5] == (byte)'2' && output[i + 6] == (byte)'6'
+                && output[i + 7] == (byte)'h')
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private void TrackModes(byte[] output)

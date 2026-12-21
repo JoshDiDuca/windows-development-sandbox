@@ -45,11 +45,12 @@ export class Resync {
     return this.resyncing;
   }
 
-  /** The reset that opens the resync, once (a size change can come before the first output and must be inside it). */
-  start(): Uint8Array[] {
-    if (!this.resyncing || this.started) return [];
-    this.started = true;
-    return [this.reset];
+  /** The replay was parsed away from the screen: what to write instead of it (reset, the finished screen, the end). */
+  finish(screen: string): Uint8Array[] {
+    if (!this.resyncing) return [];
+    this.resyncing = false;
+    this.started = false;
+    return [this.reset, encoder.encode(screen), SYNC_END_BYTES];
   }
 
   /** What to write to the terminal for this chunk of output. */

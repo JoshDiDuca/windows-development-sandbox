@@ -817,6 +817,13 @@ export const webSuite: Suite = {
       resync.begin(0);
       t.equal(text(resync.replayed()), RESET + '\x1b[?2026l', 'an empty replay still clears the old screen');
       t.check(resync.wait(0) === null, 'no timer is wanted when no resync runs');
+      resync.begin(0);
+      t.equal(
+        text(resync.finish('SCREEN')),
+        RESET + 'SCREEN\x1b[?2026l',
+        'a replay parsed away from the screen is written as reset, the finished screen and the end, in one go',
+      );
+      t.equal(resync.finish('X').length, 0, 'and only once');
 
       for (const reply of [
         '\x1b[12;40R',

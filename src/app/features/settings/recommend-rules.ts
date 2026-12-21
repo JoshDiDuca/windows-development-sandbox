@@ -47,6 +47,9 @@ export const RULES: readonly Rule[] = [
       const asked = config.sandbox.memoryMb;
       if (typeof asked !== 'number') return null;
       const cap = residentCapMb(config.sandbox, facts.totalMb);
+      // A size you chose that fits this PC is a choice, not a problem; only one it cannot keep (or a fixed size with
+      // vGPU, where a start can be refused) is worth a recommendation.
+      if (asked <= cap && !config.sandbox.vGpu) return null;
       return {
         rule: 'memory-auto',
         key: 'sandbox.memoryMb',
@@ -59,7 +62,7 @@ export const RULES: readonly Rule[] = [
               '; this PC can keep ' +
               gb(cap) +
               ' in RAM for the sandbox, so every launch lowers it. auto sizes it from this PC.'
-            : "auto follows this PC's RAM and, with vGPU, the memory free at launch, so the sandbox always starts.",
+            : 'With vGPU a fixed size can be refused at start. auto follows the memory free at launch, so the sandbox starts.',
       };
     },
   },
@@ -150,7 +153,7 @@ export const RULES: readonly Rule[] = [
     id: 'reserve-default',
     key: 'sandbox.reserveHostMb',
     check: (config: Config): Recommendation | null =>
-      config.sandbox.reserveHostMb < 4096
+      config.sandbox.reserveHostMb < (defaultOf('sandbox.reserveHostMb') as number)
         ? {
             rule: 'reserve-default',
             key: 'sandbox.reserveHostMb',
@@ -159,7 +162,9 @@ export const RULES: readonly Rule[] = [
             reason:
               'Your PC keeps only ' +
               gb(config.sandbox.reserveHostMb) +
-              ' for itself while a sandbox runs; with less than 4 GB it can freeze under a big build.',
+              ' for itself while a sandbox runs (the default is ' +
+              gb(defaultOf('sandbox.reserveHostMb') as number) +
+              '); with less it can freeze under a big build.',
           }
         : null,
   },

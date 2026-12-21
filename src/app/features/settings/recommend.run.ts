@@ -11,7 +11,7 @@ import type { RecommendList, RecommendationRow } from './recommend.def.js';
 import { readPcFacts, type PcFacts } from './recommend-facts.js';
 import { recommend, type Recommendation } from './recommend-rules.js';
 import { findSetting, settingRows, type SettingsFiles } from './settings-rows.js';
-import { diffText, type DiffLine } from './settings-share.js';
+import { diffText, loosening, type DiffLine } from './settings-share.js';
 import { applyAgentCommandsChange, freshConfig, settingsFiles } from './settings.run.js';
 import type { SettingChange } from './settings-file.js';
 import { ConfigFile } from './settings-file.js';
@@ -57,9 +57,9 @@ function pcLines(facts: PcFacts): string[] {
   return ['This PC   ' + parts.join(' · '), ...(drives.length ? ['Disks     ' + drives.join(' · ')] : [])];
 }
 
-function listOf(ctx: AppContext, io: OperationIO): { recs: Recommendation[]; list: RecommendList } {
+async function listOf(ctx: AppContext, io: OperationIO): Promise<{ recs: Recommendation[]; list: RecommendList }> {
   io.progress('Looking at this PC…');
-  const facts = readPcFacts(ctx);
+  const facts = await readPcFacts(ctx);
   const config = freshConfig(ctx);
   const recs = recommend(config, facts);
   const files = settingsFiles(ctx);
@@ -67,7 +67,7 @@ function listOf(ctx: AppContext, io: OperationIO): { recs: Recommendation[]; lis
   return { recs, list: { pc: pcLines(facts), items } };
 }
 
-export const listRecommendationsRun = implement(listRecommendations, (ctx) => listOf(ctx, quiet()).list);
+export const listRecommendationsRun = implement(listRecommendations, async (ctx) => (await listOf(ctx, quiet())).list);
 
 function quiet(): OperationIO {
   const none = (): Promise<never> => Promise.reject(new Error('A query asked a question.'));
@@ -96,7 +96,7 @@ function doneMessage(verb: string, changed: number, backup: string | null): stri
 }
 
 export const applyRecommendationsRun = implement(applyRecommendations, async (ctx, input, io) => {
-  const { recs, list } = listOf(ctx, io);
+  const { recs, list } = await listOf(ctx, io);
   const unknown = (input.rules ?? []).find((id) => !recs.some((r) => r.rule === id));
   if (unknown !== undefined)
     fail('There is no recommendation "' + safeText(unknown) + '" for this PC.', 'The list shows the ones there are.');
@@ -175,35 +175,75 @@ export const resetToDefaultsRun = implement(resetToDefaults, async (ctx, input, 
   }
   if (!set.length)
     return { changed: 0, backup: null, message: 'Nothing to reset: these are at their defaults already.' };
-  const lines: DiffLine[] = set.map((r) => ({
+  const toLine = (r: (typeof set)[number]): DiffLine => ({
     key: r.key,
     from: r.value,
     to: file.isProject ? undefined : file.defaultOf(r.key),
-  }));
-  io.log(
-    'This puts ' +
-      plural(set.length, 'setting') +
-      (file.isProject ? ' back to not set' : set.length === 1 ? ' back to its default' : ' back to their defaults') +
-      ':',
-  );
-  for (const line of diffText(lines)) io.log('  ' + safeText(line));
-  const yes = await io.confirm({
-    title: 'Reset ' + plural(set.length, 'setting') + '?',
-    yes: 'Reset',
-    danger: !input.key && !input.category,
-    noTerminal: {
-      message: 'Nothing was changed: there is no terminal to ask in.',
-      fix: 'Add --yes to reset them without asking.',
-    },
   });
-  if (!yes) cancelled('Nothing was changed.');
-  const { outcome, backup } = file.setManyWithBackup(set.map((r) => ({ key: r.key, value: undefined })));
+  // A reset that puts a protection back to a looser default is asked on its own, and --yes never answers it. One
+  // named setting (--key) keeps the single question: the person named exactly that.
+  const riskyKeys = new Set<string>();
+  if (!input.key && !file.isProject) {
+    const plan = {
+      changes: set.map((r) => ({ key: r.key, value: file.defaultOf(r.key) })),
+      lines: set.map(toLine),
+      skipped: [],
+      problems: [],
+    };
+    for (const line of loosening(plan, freshConfig(ctx))) riskyKeys.add(line.key.join('.'));
+  }
+  const ordinary = set.filter((r) => !riskyKeys.has(r.id));
+  const risky = set.filter((r) => riskyKeys.has(r.id));
+  let chosen: typeof set = [];
+  if (ordinary.length) {
+    io.log(
+      'This puts ' +
+        plural(ordinary.length, 'setting') +
+        (file.isProject
+          ? ' back to not set'
+          : ordinary.length === 1
+            ? ' back to its default'
+            : ' back to their defaults') +
+        ':',
+    );
+    for (const line of diffText(ordinary.map(toLine))) io.log('  ' + safeText(line));
+    const yes = await io.confirm({
+      title: 'Reset ' + plural(ordinary.length, 'setting') + '?',
+      yes: 'Reset',
+      danger: !input.key && !input.category,
+      noTerminal: {
+        message: 'Nothing was changed: there is no terminal to ask in.',
+        fix: 'Add --yes to reset them without asking.',
+      },
+    });
+    if (yes) chosen = ordinary;
+    else if (!risky.length) cancelled('Nothing was changed.');
+  }
+  let keptProtections: string[] = [];
+  if (risky.length) {
+    io.log('These loosen a protection you have on:', 'warn');
+    for (const line of diffText(risky.map(toLine))) io.log('  ' + safeText(line));
+    const loosen = await io.confirm({
+      title: 'Also put back ' + plural(risky.length, 'protection') + ' to a looser default?',
+      yes: 'Loosen',
+      danger: true,
+      skipWithYes: true,
+      noTerminal: { message: 'Protections were not changed.', fix: 'Run the reset in a terminal to answer.' },
+    });
+    if (loosen) chosen = [...chosen, ...risky];
+    else keptProtections = risky.map((r) => r.id);
+  }
+  const keptNote = keptProtections.length
+    ? ' Kept: ' + keptProtections.join(', ') + ' (protections; reset them one by one).'
+    : '';
+  if (!chosen.length) return { changed: 0, backup: null, message: 'Nothing was changed.' + keptNote };
+  const { outcome, backup } = file.setManyWithBackup(chosen.map((r) => ({ key: r.key, value: undefined })));
   if (typeof outcome === 'object')
     fail('Could not reset: ' + outcome.problems.join('; '), 'Nothing was written. Your settings are unchanged.');
-  if (set.some((r) => r.id.startsWith('agentCommands'))) applyAgentCommandsChange(ctx, input.scope, 'agentCommands');
+  if (chosen.some((r) => r.id.startsWith('agentCommands'))) applyAgentCommandsChange(ctx, input.scope, 'agentCommands');
   return {
-    changed: outcome === 'saved' ? set.length : 0,
+    changed: outcome === 'saved' ? chosen.length : 0,
     backup,
-    message: doneMessage('Reset', set.length, backup) + (file.isProject && backup ? ' You can delete it.' : ''),
+    message: doneMessage('Reset', chosen.length, backup) + keptNote,
   };
 });

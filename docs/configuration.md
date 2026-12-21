@@ -35,9 +35,11 @@ only, and never turns on or loosens a protection.
 
 **Reset to defaults.** `sandbox config defaults [setting or group] [--category <id>] [--scope project]` puts one setting,
 a group, a category or every setting back to its default. It shows the list and asks first (`--yes` answers it). The data
-folder and secrets are kept.
+folder and secrets are kept. Settings that would loosen a protection (networking, git access, clipboard ...) are asked in
+a second question that `--yes` never answers; without that answer they stay, and naming one setting resets just it.
 
-Both keep your old file next to it as `config.json.bak-<date>-<time>`; the newest 5 stay. The menu has them under
+Both keep your old file next to it as `config.json.bak-<date>-<time>`; the newest 5 stay (a project file's backups go
+to `<user folder>\backups\project-config\`, outside the repository). The menu has them under
 Settings > General (Reset to defaults is also on the "This project" tab); the web has them as Settings actions.
 
 ## Common settings

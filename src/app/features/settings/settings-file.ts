@@ -1,6 +1,7 @@
 // One config file being edited: your own settings, or a project's .sandbox-config.json. One setting is changed at a
 // time through jsonc-parser, so comments and formatting stay, and nothing is written unless the whole file is still
 // valid.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
@@ -100,6 +101,8 @@ export class ConfigFile {
   constructor(
     readonly target: SettingsTarget,
     readonly file: string,
+    /** The user folder a project file's backups go to (tests pass their own). */
+    private readonly userFolder: string = path.dirname(userConfigPath()),
   ) {
     this.schema = new SchemaNode(target === 'project' ? LocalOverridesSchema : ConfigSchema);
   }
@@ -107,8 +110,8 @@ export class ConfigFile {
   static user(configPath: string | null): ConfigFile {
     return new ConfigFile('user', configPath ?? userConfigPath());
   }
-  static project(dir: string): ConfigFile {
-    return new ConfigFile('project', path.join(dir, LOCAL_CONFIG_NAME));
+  static project(dir: string, userFolder?: string): ConfigFile {
+    return new ConfigFile('project', path.join(dir, LOCAL_CONFIG_NAME), userFolder);
   }
 
   get isProject(): boolean {
@@ -181,6 +184,17 @@ export class ConfigFile {
     return this.write(changes, true);
   }
 
+  /**
+   * Where backups of this file are named from: next to your own file (in your user folder, with its permissions), and
+   * for a project file in <user folder>\\backups\\project-config\\<hash of its path>, never inside the repository
+   * where `git add -A` would commit them.
+   */
+  private backupBase(): string {
+    if (!this.isProject) return this.file;
+    const hash = crypto.createHash('sha1').update(path.resolve(this.file).toLowerCase()).digest('hex').slice(0, 12);
+    return path.join(this.userFolder, 'backups', 'project-config', hash, path.basename(this.file));
+  }
+
   private write(
     changes: readonly SettingChange[],
     backup: boolean,
@@ -201,14 +215,16 @@ export class ConfigFile {
       }
       if (text === original) return { text, result: 'unchanged' as const };
       if (backup && original !== '') {
-        const name = backupName(this.file);
+        const kept = this.backupBase();
+        const name = backupName(kept);
+        fs.mkdirSync(path.dirname(name), { recursive: true });
         writeFileAtomic(name, original);
         made.backup = name;
       }
       return { text, result: 'saved' as const };
     });
     this.snapshot = undefined;
-    if (made.backup) pruneBackups(this.file, BACKUPS_KEPT);
+    if (made.backup) pruneBackups(this.backupBase(), BACKUPS_KEPT);
     return { outcome, backup: made.backup };
   }
 }

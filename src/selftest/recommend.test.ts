@@ -5,7 +5,10 @@ import path from 'node:path';
 import { DEFAULTS, mergeConfig } from '../core/config/index.js';
 import type { Config } from '../core/types.js';
 import { ConfigFile } from '../app/features/settings/settings-file.js';
-import type { PcFacts } from '../app/features/settings/recommend-facts.js';
+import { FACTS_KEPT_MS, PcFactsCache, type PcFacts } from '../app/features/settings/recommend-facts.js';
+import type { AppContext } from '../app/context.js';
+import { fakeIO } from '../app/kernel/index.js';
+import { runDefinition } from '../app/registry.js';
 import { RULES, recommend } from '../app/features/settings/recommend-rules.js';
 import { loosening } from '../app/features/settings/settings-share.js';
 import type { Suite } from './support/suite.js';
@@ -56,6 +59,16 @@ export const recommendSuite: Suite = {
         laptop[0].reason.includes('every launch lowers it'),
       'a 16 GB laptop with a fixed 14 GB and no paging file is told to use auto for both',
       JSON.stringify(laptop),
+    );
+    t.equal(
+      ids(configWith({ sandbox: { memoryMb: 8 * GB } }), OWNER),
+      [],
+      'a fixed size this PC can keep is a choice: no recommendation without vGPU',
+    );
+    t.equal(
+      ids(configWith({ sandbox: { reserveHostMb: (DEFAULTS.sandbox.reserveHostMb as number) - 1 } }), OWNER),
+      ['reserve-default'],
+      'the reserve rule follows the default, not a fixed 4096',
     );
     for (const facts of FIXTURES)
       t.equal(ids(configWith({}), facts), [], 'the defaults get no recommendation on ' + facts.totalMb + ' MB');
@@ -121,6 +134,66 @@ export const recommendSuite: Suite = {
       t.equal(loosened, [], 'no recommendation loosens a protection (' + recs.length + ' of ' + RULES.length + ')');
     }
 
+    t.section('the facts are read together, off the event loop, and kept');
+    let clock = 1000;
+    const reads = { memory: 0, adapters: 0 };
+    const cache = new PcFactsCache({
+      memory: async () => {
+        reads.memory++;
+        await new Promise((resolve) => setImmediate(resolve));
+        return { commitLimitMb: 1234 } as never;
+      },
+      adapters: async () => {
+        reads.adapters++;
+        return [{ name: 'Test GPU' }] as never;
+      },
+      now: () => clock,
+    });
+    const [one, two] = await Promise.all([cache.slow('R:\\'), cache.slow('R:\\')]);
+    t.check(
+      reads.memory === 1 && reads.adapters === 1 && one === two && one.commitLimitMb === 1234,
+      'two callers at once share one read of each',
+      JSON.stringify(reads),
+    );
+    clock += FACTS_KEPT_MS - 1;
+    await cache.slow('R:\\');
+    t.equal(reads.memory, 1, 'a minute is not over: the kept facts are used');
+    clock += 2;
+    await cache.slow('R:\\');
+    t.equal(reads.memory, 2, 'after a minute they are read again');
+    await cache.slow('S:\\');
+    t.equal(reads.memory, 3, 'another data folder is read afresh');
+
+    t.section('reset to defaults asks about protections on its own');
+    const resetFile = t.writeJson(t.at('recommend-reset', 'config.json'), {
+      storage: { root: t.dir('recommend-reset', 'storage') },
+      sandbox: { memoryMb: 8192, networking: false },
+    });
+    const resetCtx = {
+      loaded: { configPath: resetFile },
+      options: { workspace: t.dir('recommend-reset', 'project') },
+      storageRoot: t.at('recommend-reset', 'storage'),
+    } as unknown as AppContext;
+    const asked = fakeIO([true, false]);
+    const kept = (await runDefinition('settings.defaults', resetCtx, { scope: 'user' }, asked.io)) as {
+      message: string;
+    };
+    const left = fs.readFileSync(resetFile, 'utf8');
+    const second = asked.seen.questions[1];
+    t.check(
+      asked.seen.questions.length === 2 &&
+        second?.kind === 'confirm' &&
+        second.danger === true &&
+        second.skipWithYes === true,
+      'the loosening is a second, danger question that --yes skips',
+      JSON.stringify(asked.seen.questions),
+    );
+    t.check(
+      left.includes('"networking": false') && !left.includes('memoryMb') && kept.message.includes('sandbox.networking'),
+      'declined: the protection stays, the rest is reset, and the message names what was kept',
+      left + kept.message,
+    );
+
     t.section('the backup before a write');
     const file = t.at('recommend', 'config.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -155,6 +228,18 @@ export const recommendSuite: Suite = {
     fs.writeFileSync(file + '.bak-1.38', 'the owner kept this');
     for (let n = 0; n < 7; n++)
       config.setManyWithBackup([{ key: ['sandbox', 'maxMemoryMb'], value: 40000 + n * 1024 }]);
+    const projectDir = t.dir('recommend-project');
+    const projectFile = ConfigFile.project(projectDir, t.dir('recommend-user'));
+    fs.writeFileSync(projectFile.file, '{ "sandbox": { "memoryMb": 8192 } }\n');
+    const projectDone = projectFile.setManyWithBackup([{ key: ['sandbox', 'memoryMb'], value: undefined }]);
+    t.check(
+      projectDone.backup !== null &&
+        !path.resolve(projectDone.backup).toLowerCase().startsWith(projectDir.toLowerCase()) &&
+        projectDone.backup.startsWith(t.at('recommend-user')) &&
+        fs.readdirSync(projectDir).every((n) => !n.includes('.bak-')),
+      'a project file backup is kept in the user folder, outside the repository',
+      JSON.stringify(projectDone),
+    );
     const names = fs.readdirSync(path.dirname(file));
     t.check(
       names.filter((n) => /\.bak-\d{8}-\d{6}/.test(n)).length === 5 && names.includes('config.json.bak-1.38'),

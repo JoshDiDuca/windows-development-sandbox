@@ -333,12 +333,15 @@ function sandboxRowItem(r: ClaudeRow): Item {
     id: 'claude:' + r.id,
     label: r.label,
     hint: claudeValueText(r) + '  Sandbox',
-    webHint: claudeValueText(r),
+    webHint: Array.isArray(r.value)
+      ? r.value.length + (r.value.length === 1 ? ' entry' : ' entries')
+      : claudeValueText(r),
     cells: cellsOf(r),
     code: r.via?.kind === 'setting' ? r.via.key : undefined,
     tone: r.set ? 'ok' : 'muted',
     badges: [{ text: 'Sandbox', tone: 'muted' }],
-    description: r.short,
+    // What a setting is for waits in its info tooltip (web) and details pane (menu), so a category stays short.
+    ...(r.short ? { details: [r.short] } : {}),
     keywords: r.label,
     primary: change,
   };
@@ -397,9 +400,9 @@ function rowItem(r: ClaudeRow, project: string | null, hash: { project?: string;
     code: r.id,
     tone: r.locked ? 'muted' : r.set ? 'ok' : 'muted',
     badges: [{ text: r.locked ? 'Locked' : SOURCE_LABELS[r.source], tone: r.locked ? 'warn' : 'muted' }],
-    description: r.short,
     keywords: r.id + ' ' + r.label,
     details: [
+      ...(r.short ? [r.short] : []),
       ...(r.locked ? ['Set by the sandbox' + (r.lockedWhy ? ': ' + r.lockedWhy : '.')] : []),
       ...(['managed', 'local', 'project', 'sandbox', 'pc'] as const)
         .filter((s) => r.layers[s] !== undefined)
@@ -407,7 +410,7 @@ function rowItem(r: ClaudeRow, project: string | null, hash: { project?: string;
     ],
     ...(r.locked
       ? r.lockedBy
-        ? { primary: link({ kind: 'setting', key: r.lockedBy }, 'Open the sandbox setting', { verb: 'open' }) }
+        ? { primary: link({ kind: 'setting', key: r.lockedBy }, 'Open', { verb: 'open' }) }
         : { disabled: 'The sandbox sets this.' }
       : { primary: edit, actions }),
   };
@@ -521,7 +524,7 @@ function projectPicker(o: ClaudeSettings): Page {
 export const claudeSettingsView = defineView({
   id: 'claudeSettings',
   title: 'Claude settings',
-  summary: "Claude Code's settings for every project, or for one project: where each value comes from, and what wins.",
+  summary: 'Where each Claude setting comes from, and which one wins.',
   queries: { claude: claudeSettings },
   operations: [claudeSettingsSet, claudeSettingsUnset, claudeSettingsEdit, setSetting, toggleApp],
   tabs: {

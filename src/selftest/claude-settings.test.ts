@@ -183,6 +183,33 @@ export const claudeSettingsSuite: Suite = {
       'VISUAL with arguments',
     );
     t.check(path.isAbsolute(editorCommand({} as NodeJS.ProcessEnv).program), 'without any, Notepad by absolute path');
+    const vs = path.join(root, 'vscode');
+    t.write(path.join(vs, 'bin', 'code.cmd'), '@echo off');
+    const codeExe = t.write(path.join(vs, 'Code.exe'), 'x');
+    t.equal(
+      editorCommand({ EDITOR: path.join(vs, 'bin', 'code.cmd') } as NodeJS.ProcessEnv, 'f.json'),
+      { program: codeExe, args: ['--wait', 'f.json'] },
+      'code.cmd becomes the Code.exe next to it, with --wait (Node cannot start a .cmd)',
+    );
+    const script = t.write(path.join(root, 'my ed.cmd'), '@echo off');
+    const viaCmd = editorCommand({ EDITOR: '"' + script + '" -n' } as NodeJS.ProcessEnv, 'C:\\a b\\f.json');
+    t.equal(
+      viaCmd.args,
+      ['/d', '/s', '/c', '"' + '"' + script + '" "-n" "C:\\a b\\f.json"' + '"'],
+      'another script runs through cmd /d /s /c as one quoted line',
+    );
+    t.check(viaCmd.verbatim === true && /cmd\.exe$/i.test(viaCmd.program), 'and cmd.exe gets it unquoted again');
+    t.check(
+      (() => {
+        try {
+          editorCommand({ EDITOR: '"' + script + '" %PATH%' } as NodeJS.ProcessEnv, 'f.json');
+          return false;
+        } catch {
+          return true; // a % would let cmd expand variables
+        }
+      })(),
+      'a % in the editor line is refused',
+    );
 
     t.section('links in a project');
     const linked = t.dir('claude-linked');

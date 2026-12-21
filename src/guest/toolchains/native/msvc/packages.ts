@@ -12,6 +12,7 @@ import { robocopyAsync } from '../../../runtime/process.js';
 import { exists, mkdirp } from '../../../runtime/fs.js';
 import { log } from '../../../runtime/log.js';
 import { msiCabs, pickMsvcVersion, pickWindowsSdk } from '../../../../core/detect/versions.js';
+import type { TopUpPlan } from './debug-topup.js';
 import { hostBin, ROOT } from './tree.js';
 
 interface Payload {
@@ -227,4 +228,42 @@ export async function installPackages(config: Toolchains['msvc']): Promise<{ msv
   const toolset = unpackedToolset();
   if (!toolset) throw new Error('MSVC ' + version + ' did not unpack (no cl.exe under VC\\Tools\\MSVC)');
   return { msvc: toolset, sdk: sdkVersion };
+}
+
+/**
+ * Adds only the debug runtime to a tree that was installed without it (a few MB): the parts `plan` names, checked and
+ * unpacked the way the full install does.
+ */
+export async function installDebugRuntime(config: Toolchains['msvc'], plan: TopUpPlan): Promise<void> {
+  const { ids, pick } = catalogue(await manifest());
+  const version = pickMsvcVersion(ids, config.msvcVersion);
+  if (!version) throw new Error('no MSVC ' + config.msvcVersion + ' in the Visual Studio manifest');
+  const work = mkdirp(path.join(ROOT, '.download'));
+  const fetchPayload = payloadFetcher(work);
+  for (const part of plan.vsixParts) {
+    const p = pick('microsoft.vc.' + version + '.' + part);
+    if (!p) throw new Error('MSVC ' + version + ' has no ' + part);
+    for (const payload of p.payloads ?? []) await unpackVsix(await fetchPayload(payload), work);
+  }
+  if (plan.msis.length > 0) {
+    const sdk = pickWindowsSdk(ids, config.sdkVersion);
+    if (!sdk) throw new Error('no Windows SDK ' + config.sdkVersion + ' in the Visual Studio manifest');
+    const sdkPackage = pick(Object.keys(pick(sdk.componentId)?.dependencies ?? {})[0] ?? '');
+    if (!sdkPackage?.payloads) throw new Error('the Windows SDK ' + sdk.build + ' package has no payloads');
+    const payload = (name: string): Payload | undefined =>
+      sdkPackage.payloads!.find((p) => p.fileName.toLowerCase() === ('installers\\' + name).toLowerCase());
+    for (const name of plan.msis) {
+      const p = payload(name);
+      if (!p) throw new Error('the Windows SDK package has no ' + name);
+      const file = await fetchPayload(p);
+      for (const cab of msiCabs(fs.readFileSync(file))) {
+        const c = payload(cab);
+        if (c) await fetchPayload(c);
+      }
+      await unpackMsi(file);
+    }
+    for (const name of fs.readdirSync(ROOT).filter((n) => n.toLowerCase().endsWith('.msi')))
+      fs.rmSync(path.join(ROOT, name), { force: true });
+  }
+  safeRemove(work, ROOT);
 }

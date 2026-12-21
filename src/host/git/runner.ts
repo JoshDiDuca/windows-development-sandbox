@@ -230,6 +230,16 @@ export class GitRunner {
     this.waiting.shift()?.();
   }
 
+  /** The program, arguments and environment for a process that stays up (cat-file --batch): same hardening as run(). */
+  longRunning(args: readonly string[]): { exe: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } {
+    return {
+      exe: this.gitPath(),
+      args: [...this.baseArgs([]), ...args],
+      env: this.environment('read'),
+      cwd: this.options.storage,
+    };
+  }
+
   async run(args: readonly string[], o: RunOptions = {}): Promise<RunResult> {
     const timeoutMs = o.timeoutMs ?? GIT_TIMEOUT_MS;
     const maxBytes = o.maxBytes ?? MAX_STDOUT;

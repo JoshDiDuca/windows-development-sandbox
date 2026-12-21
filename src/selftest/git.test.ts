@@ -39,6 +39,7 @@ export const gitSuite: Suite = {
     const savedEnv = { g: process.env.GIT_CONFIG_GLOBAL, s: process.env.GIT_CONFIG_NOSYSTEM };
     process.env.GIT_CONFIG_GLOBAL = globalConfig;
     process.env.GIT_CONFIG_NOSYSTEM = '1';
+    let service: GitService | undefined;
     try {
       const git = (cwd: string, args: string[]): string => {
         const r = spawnSync(realGit, args, {
@@ -148,45 +149,46 @@ export const gitSuite: Suite = {
         ])
           fs.writeFileSync(path.join(dir, name), hookBody);
       }
-      const service = new GitService(runner, project);
-      const state = await service.state();
+      const svc = new GitService(runner, project);
+      service = svc;
+      const state = await svc.state();
       t.equal([state.branch, state.changed >= 2], ['main', true], 'state shows the branch and the changed files');
-      const status = await service.status();
+      const status = await svc.status();
       t.equal(
         status.unstaged.map((c) => c.path),
         ['a.txt'],
         'status lists the changes',
       );
       t.check(status.untracked.includes('fresh.txt'), 'and the untracked files');
-      const log = await service.log({ ref: 'HEAD' });
+      const log = await svc.log({ ref: 'HEAD' });
       t.equal(
         log.commits.map((c) => c.subject),
         ['first'],
         'log lists the commit',
       );
       const first = log.commits[0].oid;
-      const shown = await service.commit(first);
+      const shown = await svc.commit(first);
       t.equal(shown.files.map((f) => f.path).sort(), ['a.txt', 'big.txt'], 'a commit lists its files');
-      t.check((await service.diff({ against: 'unstaged', path: 'a.txt' })).additions === 1, 'diff of an unstaged file');
+      t.check((await svc.diff({ against: 'unstaged', path: 'a.txt' })).additions === 1, 'diff of an unstaged file');
       t.check(
-        (await service.diff({ against: 'untracked', path: 'fresh.txt' })).additions === 1,
+        (await svc.diff({ against: 'untracked', path: 'fresh.txt' })).additions === 1,
         'diff of an untracked file',
       );
-      t.check((await service.diff({ oid: first, path: 'a.txt' })).additions === 3, 'diff of a file in a commit');
-      t.equal((await service.file('HEAD', 'a.txt')).lines, ['one', 'two', 'three'], 'file at HEAD');
-      t.equal((await service.file('worktree', 'a.txt')).lines, ['one', 'TWO', 'three'], 'file on disk');
+      t.check((await svc.diff({ oid: first, path: 'a.txt' })).additions === 3, 'diff of a file in a commit');
+      t.equal((await svc.file('HEAD', 'a.txt')).lines, ['one', 'two', 'three'], 'file at HEAD');
+      t.equal((await svc.file('worktree', 'a.txt')).lines, ['one', 'TWO', 'three'], 'file on disk');
       t.equal(
-        (await service.blame('HEAD', 'a.txt')).blame?.map((b) => b.subject),
+        (await svc.blame('HEAD', 'a.txt')).blame?.map((b) => b.subject),
         ['first', 'first', 'first'],
         'blame',
       );
-      t.equal((await service.tree('HEAD')).map((e) => e.name).sort(), ['a.txt', 'big.txt'], 'tree');
-      t.equal((await service.message()).from, 'none', 'no message prepared yet');
-      t.equal(await service.stage(['a.txt', 'fresh.txt']), 2, 'stage two files');
-      t.equal((await service.status()).staged.map((c) => c.path).sort(), ['a.txt', 'fresh.txt'], 'they are staged');
-      await service.unstage(['fresh.txt']);
+      t.equal((await svc.tree('HEAD')).map((e) => e.name).sort(), ['a.txt', 'big.txt'], 'tree');
+      t.equal((await svc.message()).from, 'none', 'no message prepared yet');
+      t.equal(await svc.stage(['a.txt', 'fresh.txt']), 2, 'stage two files');
+      t.equal((await svc.status()).staged.map((c) => c.path).sort(), ['a.txt', 'fresh.txt'], 'they are staged');
+      await svc.unstage(['fresh.txt']);
       t.equal(
-        (await service.status()).staged.map((c) => c.path),
+        (await svc.status()).staged.map((c) => c.path),
         ['a.txt'],
         'unstage one',
       );
@@ -196,34 +198,34 @@ export const gitSuite: Suite = {
         path.join(project, 'big.txt'),
         Array.from({ length: 40 }, (_v, i) => 'line ' + i).join('\n') + '\n',
       );
-      await service.stage(['big.txt']);
+      await svc.stage(['big.txt']);
       fs.writeFileSync(
         path.join(project, 'big.txt'),
         Array.from({ length: 40 }, (_v, i) => (i === 2 || i === 35 ? 'CHANGED ' + i : 'line ' + i)).join('\n') + '\n',
       );
-      const diff = await service.diff({ against: 'unstaged', path: 'big.txt' });
+      const diff = await svc.diff({ against: 'unstaged', path: 'big.txt' });
       t.equal(diff.hunks.length, 2, 'two separate changes');
-      await service.stageHunk(
+      await svc.stageHunk(
         'big.txt',
         { oldStart: diff.hunks[1].oldStart, newStart: diff.hunks[1].newStart, header: diff.hunks[1].header },
         false,
       );
-      const staged = await service.diff({ against: 'staged', path: 'big.txt' });
+      const staged = await svc.diff({ against: 'staged', path: 'big.txt' });
       t.check(
         staged.hunks.length === 1 && staged.hunks[0].lines.some((l) => l.text === 'CHANGED 35'),
         'only the second change is staged',
       );
       t.check(patchForHunk(diff, diff.hunks[0]).includes('@@'), 'a hunk becomes a patch');
       await t.throws(
-        () => service.stageHunk('big.txt', { oldStart: 99, newStart: 99, header: '@@ x @@' }, false),
+        () => svc.stageHunk('big.txt', { oldStart: 99, newStart: 99, header: '@@ x @@' }, false),
         'moved',
         'a change that is not there is refused',
       );
-      await service.unstage(['big.txt']);
+      await svc.unstage(['big.txt']);
 
       t.section('commit: no hooks, the PC identity');
       const before = git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']);
-      const made = await service.commitChanges('Change a\n\n# comment\n', null);
+      const made = await svc.commitChanges('Change a\n\n# comment\n', null);
       t.equal(
         [made.identity.name, made.signed, made.subject, made.branch],
         ['Pc Owner', false, 'Change a', 'main'],
@@ -247,14 +249,14 @@ export const gitSuite: Suite = {
       );
       const reflog = fs.readFileSync(path.join(project, '.git', 'logs', 'HEAD'), 'utf8');
       t.check(reflog.includes('commit: Change a'), 'the reflog has the commit');
-      await t.throws(() => service.commitChanges('again', null), 'Nothing is staged', 'nothing staged is refused');
-      await service.stage(['fresh.txt']);
+      await t.throws(() => svc.commitChanges('again', null), 'Nothing is staged', 'nothing staged is refused');
+      await svc.stage(['fresh.txt']);
       await t.throws(
-        () => service.commitChanges('# only a comment', null),
+        () => svc.commitChanges('# only a comment', null),
         'commit message',
         'an empty message is refused',
       );
-      const other = await service.commitChanges('Second', { name: 'Saved Person', email: 'saved@example.com' });
+      const other = await svc.commitChanges('Second', { name: 'Saved Person', email: 'saved@example.com' });
       t.equal(other.identity.name, 'Saved Person', 'a saved identity commits');
       t.check(
         !fs.existsSync(marker),
@@ -268,19 +270,19 @@ export const gitSuite: Suite = {
           path.join(base, 'no-such-key').replace(/\\/g, '/') +
           '\n',
       );
-      service.pc.forget();
-      t.check((await service.signing()).on, "the PC's own signing setup is read from its global config");
+      svc.pc.forget();
+      t.check((await svc.signing()).on, "the PC's own signing setup is read from its global config");
       fs.writeFileSync(path.join(project, 'sign.txt'), 'x\n');
-      await service.stage(['sign.txt']);
+      await svc.stage(['sign.txt']);
       const head = git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']);
-      await t.throws(() => service.commitChanges('Signed?', null), 'Signing', 'a signing failure stops the commit');
+      await t.throws(() => svc.commitChanges('Signed?', null), 'Signing', 'a signing failure stops the commit');
       t.equal(
         git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']),
         head,
         'the branch did not move',
       );
       fs.writeFileSync(globalConfig, '[user]\n\tname = Pc Owner\n\temail = owner@example.com\n');
-      service.pc.forget();
+      svc.pc.forget();
 
       t.section('a repository that points outside');
       const outside = t.dir('git-suite', 'outside');
@@ -388,7 +390,7 @@ export const gitSuite: Suite = {
         'reflog name and email lose control characters and <>',
       );
       fs.writeFileSync(path.join(gd, 'index.lock'), '');
-      await service.stage(['a.txt']).then(
+      await svc.stage(['a.txt']).then(
         () => t.check(false, 'an index.lock means busy'),
         (e: Error) =>
           t.check(/agent is using git/.test(e.message), 'an index.lock means an agent is using git, nothing changes'),
@@ -421,6 +423,7 @@ export const gitSuite: Suite = {
       const started = runner.started;
       t.check(started > 0, 'git processes were counted');
     } finally {
+      service?.close();
       if (savedEnv.g === undefined) delete process.env.GIT_CONFIG_GLOBAL;
       else process.env.GIT_CONFIG_GLOBAL = savedEnv.g;
       if (savedEnv.s === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;

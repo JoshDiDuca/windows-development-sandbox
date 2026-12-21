@@ -89,7 +89,11 @@ function audit(ctx: AppContext, text: string, project: string): void {
   }
 }
 
-export const gitStateRun = implement(gitState, (ctx, input) => gitServiceFor(ctx, input.project).state());
+export const gitStateRun = implement(gitState, (ctx, input) => {
+  const service = gitServiceFor(ctx, input.project);
+  // Nothing changed since last time: the answer is ready, no promise, no process.
+  return service.stateIfUnchanged() ?? service.state();
+});
 export const gitStatusRun = implement(gitStatus, (ctx, input) =>
   gitServiceFor(ctx, input.project).status(input.untracked),
 );

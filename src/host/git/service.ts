@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertNoLinks, fail } from '../../core/util/index.js';
 import { MAX_CODE_LINES, MAX_DIFF_LINES, type CodeBlock, type DiffFile } from '../../app/kernel/code.js';
+import { CatFile } from './catfile.js';
 import { GitCache } from './cache.js';
 import { PcGit, type PcIdentity, type SigningSetup } from './identity.js';
 import { locateRepo, type RepoPaths } from './locate.js';
@@ -22,7 +23,6 @@ import {
   parseUnifiedDiff,
   type ChangeKind,
   type LogEntry,
-  type NumstatEntry,
   type TreeEntry,
 } from './parse.js';
 import { assertRelFolder, assertRelPath, assertRev, STATUS_TIMEOUT_MS, type GitRunner } from './runner.js';
@@ -46,6 +46,7 @@ export interface StatusResult {
   untracked: string[];
   conflicted: string[];
   truncated: boolean;
+  updating: boolean;
   tookMs: number;
   branch: string | null;
   head: string | null;
@@ -95,10 +96,6 @@ export interface CommitView {
   diff: DiffFile[];
 }
 
-function numstatKind(e: NumstatEntry): ChangeKind {
-  return e.oldPath ? 'renamed' : 'modified';
-}
-
 export class GitService {
   private readonly shadow: ShadowRepo;
   readonly pc: PcGit;
@@ -109,9 +106,13 @@ export class GitService {
   ) {
     this.shadow = new ShadowRepo(path.join(runner.storage, 'projects'), projectDir);
     this.pc = new PcGit(runner);
+    this.cat = new CatFile(runner, this.shadow.dir);
   }
 
   readonly cache = new GitCache();
+  private readonly cat: CatFile;
+  private lastStatus: { at: number; result: StatusResult; slow: boolean } | null = null;
+  private refreshing: Promise<void> | null = null;
   private opened: { stamp: string; paths: RepoPaths; refs: MirroredRefs; ctx: WriteContext } | null = null;
   /** Changed-file counts of the last status (what state shows without running git again). */
   private lastCounts: { changed: number; conflicted: number } | null = null;
@@ -120,7 +121,18 @@ export class GitService {
    * A cheap fingerprint of the repository from stats only: HEAD, packed-refs, the ref folders' times, the index and
    * the config. Same stamp, same answers, and no git process.
    */
+  private stampMemo: { at: number; value: string } | null = null;
+
+  /** The stamp, looked at most once a second (a stat walk costs ms on a share); our own writes look again at once. */
   private stampOf(paths: RepoPaths): string {
+    const memo = this.stampMemo;
+    if (memo && Date.now() - memo.at < 1000) return memo.value;
+    const value = this.stampNow(paths);
+    this.stampMemo = { at: Date.now(), value };
+    return value;
+  }
+
+  private stampNow(paths: RepoPaths): string {
     const parts: string[] = [];
     const stat = (file: string): string => {
       try {
@@ -153,6 +165,11 @@ export class GitService {
     };
     for (const root of ['heads', 'remotes', 'tags']) walk(path.join(paths.commonDir, 'refs', root));
     return crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16);
+  }
+
+  /** Ends the long-lived git process of this project (it also ends after 60 s without a request). */
+  close(): void {
+    this.cat.close();
   }
 
   /** The repository and its mirrored refs; unchanged since the last call (same stamp) costs a few stats. */
@@ -213,7 +230,29 @@ export class GitService {
     }
   }
 
+  /**
+   * The changes. A run that took over 300 ms is not waited for again: the last result is returned at once (with
+   * `updating` set) while a new one is made in the background.
+   */
   async status(untracked: 'all' | 'no' = 'all'): Promise<StatusResult> {
+    const last = this.lastStatus;
+    if (last?.slow && untracked === 'all' && Date.now() - last.at < 60_000) {
+      this.refreshing ??= this.statusNow(untracked)
+        .then((r) => {
+          this.lastStatus = { at: Date.now(), result: r, slow: r.tookMs > 300 };
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          this.refreshing = null;
+        });
+      return { ...last.result, updating: true };
+    }
+    const result = await this.statusNow(untracked);
+    if (untracked === 'all') this.lastStatus = { at: Date.now(), result, slow: result.tookMs > 300 };
+    return result;
+  }
+
+  private async statusNow(untracked: 'all' | 'no'): Promise<StatusResult> {
     const { paths, refs, ctx } = await this.open();
     const t = treeArgs(ctx);
     const started = Date.now();
@@ -228,9 +267,21 @@ export class GitService {
           '--untracked-files=' + mode,
           '--ignore-submodules=all',
         ],
-        { env: 'read', extraEnv: t.env, config: t.config, timeoutMs: STATUS_TIMEOUT_MS },
+        {
+          env: 'read',
+          extraEnv: t.env,
+          config: [...t.config, 'core.preloadIndex=true', 'status.showUntrackedFiles=normal'],
+          timeoutMs: STATUS_TIMEOUT_MS,
+          // 2000 entries are shown: git is stopped once it has printed that much.
+          maxBytes: 768 * 1024,
+        },
       );
-      return { text: r.stdout.toString('utf8'), ok: r.code === 0 && !r.timedOut, truncated: r.truncated };
+      // A run stopped at the cap is a good answer (truncated), not a failure.
+      return {
+        text: r.stdout.toString('utf8'),
+        ok: (r.code === 0 || r.truncated) && !r.timedOut,
+        truncated: r.truncated,
+      };
     };
     let result = await run(untracked);
     let degraded = false;
@@ -254,8 +305,7 @@ export class GitService {
         return n ? { ...c, additions: n.additions, deletions: n.deletions } : c;
       });
     };
-    const staged = await withCounts(true, parsed.staged);
-    const unstaged = await withCounts(false, parsed.unstaged);
+    const [staged, unstaged] = await Promise.all([withCounts(true, parsed.staged), withCounts(false, parsed.unstaged)]);
     void paths;
     this.lastCounts = {
       changed: staged.length + unstaged.length + parsed.untracked.length,
@@ -267,7 +317,8 @@ export class GitService {
       unstaged,
       untracked: parsed.untracked,
       conflicted: parsed.conflicted,
-      truncated: parsed.truncated || degraded,
+      truncated: parsed.truncated || result.truncated || degraded,
+      updating: false,
       tookMs: Date.now() - started,
       branch: refs.head.ref?.replace(/^refs\/heads\//, '') ?? null,
       head: refs.head.oid,
@@ -275,6 +326,18 @@ export class GitService {
       ahead: parsed.ahead,
       behind: parsed.behind,
     };
+  }
+
+  /**
+   * The state when nothing changed since it was last made: a few stats and the cached object, no promise, no process.
+   * undefined when it has to be made (state()).
+   */
+  stateIfUnchanged(): StateResult | undefined {
+    const o = this.opened;
+    if (!o) return undefined;
+    if (this.stampOf(o.paths) !== o.stamp) return undefined;
+    const c = this.lastCounts;
+    return this.cache.get<StateResult>('state:' + o.stamp + ':' + (c ? c.changed + ',' + c.conflicted : '?'));
   }
 
   async state(): Promise<StateResult> {
@@ -365,6 +428,37 @@ export class GitService {
     return this.cache.through('commit:' + oid, () => this.commitUncached(oid));
   }
 
+  /** A commit object as git stores it: headers, a blank line, the message. */
+  private parseCommitObject(oid: string, raw: Buffer): Omit<CommitView, 'files' | 'diff'> {
+    const text = raw.toString('utf8');
+    const split = text.indexOf('\n\n');
+    const head = split < 0 ? text : text.slice(0, split);
+    const body = (split < 0 ? '' : text.slice(split + 2)).replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+    const parents: string[] = [];
+    let author = { name: '', email: '', when: 0 };
+    let committer = { name: '', email: '', when: 0 };
+    const who = (v: string): typeof author => {
+      const m = /^(.*?) <([^>]*)> (\d+) [+-]\d{4}$/.exec(v);
+      return m ? { name: clean(m[1], 200), email: clean(m[2], 200), when: Number(m[3]) } : author;
+    };
+    for (const line of head.split('\n')) {
+      if (line.startsWith('parent ') && isOid(line.slice(7))) parents.push(line.slice(7));
+      else if (line.startsWith('author ')) author = who(line.slice(7));
+      else if (line.startsWith('committer ')) committer = who(line.slice(10));
+    }
+    return {
+      oid,
+      parents: parents.slice(0, 8),
+      author: author.name,
+      email: author.email,
+      authored: author.when,
+      committer: committer.name,
+      committed: committer.when,
+      subject: clean(body.split('\n')[0] ?? ''),
+      body: clean(body, 64 * 1024),
+    };
+  }
+
   private async commitUncached(oid: string): Promise<CommitView> {
     const patchArgs = [
       'show',
@@ -379,47 +473,19 @@ export class GitService {
       '--no-color',
       oid,
     ];
-    // The three questions do not depend on each other: asked together.
-    const [headerOut, numstatOut, patchOut] = await Promise.all([
-      this.gitOut([
-        'show',
-        '-s',
-        '-z',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%B',
-        oid,
-      ]),
-      this.gitOut(['show', '--format=', '--numstat', '-z', '-M', '-m', '--first-parent', oid]),
-      this.gitOut(patchArgs, { timeoutMs: 10_000 }),
-    ]);
-    const header = headerOut.split('\0');
-    if (header.length < 8 || !isOid(header[0])) fail('That commit was not found.');
-    const numstat = parseNumstat(numstatOut, 2000);
-    const body = header[7].replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
-    const lines = numstat.reduce((n, e) => n + e.additions + e.deletions, 0);
-    const files = numstat.map((e) => ({
-      path: e.path,
-      ...(e.oldPath ? { oldPath: e.oldPath } : {}),
-      status: numstatKind(e),
-      additions: e.additions,
-      deletions: e.deletions,
+    // The header comes from the long-lived cat-file; one git process makes the patch (its counts give the file list).
+    const [raw, patchOut] = await Promise.all([this.cat.read(oid), this.gitOut(patchArgs, { timeoutMs: 10_000 })]);
+    if (!raw) fail('That commit was not found.');
+    const all = parseUnifiedDiff(patchOut, 2000);
+    const lines = all.reduce((n, d) => n + d.additions + d.deletions, 0);
+    const files = all.map((d) => ({
+      path: d.path,
+      ...(d.oldPath ? { oldPath: d.oldPath } : {}),
+      status: d.status,
+      additions: d.additions,
+      deletions: d.deletions,
     }));
-    // All files when the change is small, else the first one only.
-    const diff = parseUnifiedDiff(patchOut, lines > 2000 ? 1 : 300);
-    return {
-      oid,
-      parents: header[1].split(' ').filter(isOid).slice(0, 8),
-      author: clean(header[2], 200),
-      email: clean(header[3], 200),
-      authored: Number.parseInt(header[4], 10) || 0,
-      committer: clean(header[5], 200),
-      committed: Number.parseInt(header[6], 10) || 0,
-      subject: clean(body.split('\n')[0] ?? ''),
-      body: clean(body, 64 * 1024),
-      files,
-      diff,
-    };
+    return { ...this.parseCommitObject(oid, raw), files, diff: all.slice(0, lines > 2000 ? 1 : 300) };
   }
 
   async diff(
@@ -510,11 +576,15 @@ export class GitService {
 
   async stage(paths: readonly string[] | 'all'): Promise<number> {
     const { ctx } = await this.open();
+    this.stampMemo = null;
+    this.lastStatus = null;
     return stageFiles(ctx, paths);
   }
 
   async unstage(paths: readonly string[] | 'all'): Promise<number> {
     const { ctx, refs } = await this.open();
+    this.stampMemo = null;
+    this.lastStatus = null;
     return unstageFiles(ctx, paths, refs.head.oid === null);
   }
 
@@ -531,6 +601,8 @@ export class GitService {
     );
     if (!found) fail('This change moved.', 'Refresh and try again.');
     await applyHunk(ctx, file, found, unstage);
+    this.stampMemo = null;
+    this.lastStatus = null;
   }
 
   /** Whether the commit would be signed (the PC's own setup), for the commit box. */
@@ -570,6 +642,8 @@ export class GitService {
     } catch {
       // not merging
     }
+    this.stampMemo = null;
+    this.lastStatus = null;
     const made = await commitStaged(ctx, {
       headOid: refs.head.oid,
       ref: refs.head.ref,
@@ -580,6 +654,8 @@ export class GitService {
       unmerged,
       headTree,
     });
+    this.stampMemo = null;
+    this.lastStatus = null;
     return { ...made, branch: refs.head.ref.replace(/^refs\/heads\//, ''), signed: signing.on, identity: who };
   }
 }

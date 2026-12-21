@@ -52,6 +52,7 @@ export const GitStatusSchema = z.object({
   untracked: z.array(Short(1024)).max(2000),
   conflicted: z.array(Short(1024)).max(2000),
   truncated: z.boolean().describe('Some files are left out (too many, or untracked files skipped)'),
+  updating: z.boolean().describe('Showing the last result while a new one is made'),
   tookMs: z.number().int().min(0),
   branch: Short(256).nullable(),
   head: Oid.nullable(),
@@ -216,6 +217,7 @@ export const gitStatus = defineQuery({
       head,
       ...(lines.length ? lines : ['Nothing changed.']),
       ...(o.truncated ? ['Some files are left out.'] : []),
+      ...(o.updating ? ['updating…'] : []),
     ].join('\n');
   },
   cli: { name: 'git', action: 'status', json: true, flags: { untracked: { flag: '--untracked', value: 'all|no' } } },

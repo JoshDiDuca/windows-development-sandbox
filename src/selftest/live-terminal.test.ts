@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { encodeFrame, FrameType, HelloFlag, resizeFrame } from '../shared/pty/index.js';
+import { encodeFrame, FrameReader, FrameType, helloFrame, HelloFlag, resizeFrame } from '../shared/pty/index.js';
 import { SYSTEM } from '../shared/system.js';
 import { exeShimText, shimText } from '../guest/agents/agent-files.js';
 import { GateEventSchema, type GateEvent } from '../guest/governor/core.js';
@@ -981,6 +981,29 @@ export const liveTerminalSuite: Suite = {
             'late viewer: ' + JSON.stringify(late.output().slice(0, 300)),
           );
           late.close();
+          // The raw frames: CONSOLE, the modes and the replay, then REPLAYED, then live output.
+          const raw = net.connect(innerPort, '127.0.0.1');
+          const reader = new FrameReader();
+          const seen: { type: number; text: string }[] = [];
+          raw.on('error', () => undefined);
+          raw.on('data', (chunk: Buffer) => {
+            for (const f of reader.push(chunk)) seen.push({ type: f.type, text: f.payload.toString('latin1') });
+          });
+          raw.write(helloFrame('tok', 80, 24, HelloFlag.Watch));
+          await t.waitFor(() => seen.some((f) => f.type === FrameType.Replayed), WAIT.screen);
+          send('S');
+          await t.waitFor(() => seen.some((f) => f.type === FrameType.Output && f.text.includes('SIZE=')), WAIT.screen);
+          const at = (pick: (f: { type: number; text: string }) => boolean): number => seen.findIndex(pick);
+          const consoleAt = at((f) => f.type === FrameType.Console);
+          const replayedAt = at((f) => f.type === FrameType.Replayed);
+          const replayAt = at((f) => f.type === FrameType.Output && f.text.includes('CLEARED'));
+          const liveAt = at((f) => f.type === FrameType.Output && f.text.includes('SIZE='));
+          t.check(
+            consoleAt === 0 && replayAt > consoleAt && replayedAt > replayAt && liveAt > replayedAt,
+            'a late viewer gets CONSOLE, the replay, then REPLAYED, then live output',
+            JSON.stringify(seen.map((f) => f.type)),
+          );
+          raw.destroy();
         }
 
         if (kind) {

@@ -45,6 +45,10 @@ export type ClientMessage =
 export type ServerMessage =
   | { readonly t: 'ready'; readonly readOnly?: boolean }
   | { readonly t: 'restarting' }
+  /** Which console the session runs on: 'windows' repaints with a clear that is split from the repaint. */
+  | { readonly t: 'console'; readonly kind: 'conpty' | 'windows' }
+  /** The replay of the screen is complete: the output that follows is live. */
+  | { readonly t: 'replayed' }
   | { readonly t: 'exit'; readonly code: number }
   | { readonly t: 'error'; readonly message: string };
 

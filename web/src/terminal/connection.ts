@@ -7,8 +7,12 @@ export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'res
 export interface ConnectionEvents {
   state(state: ConnectionState, detail?: string): void;
   output(bytes: Uint8Array): void;
-  /** A fresh connection: the terminal clears itself, the session draws the screen again. */
-  reset(): void;
+  /** A fresh connection: what follows is the session's screen again (the terminal keeps showing the old one until it is complete). */
+  resync(): void;
+  /** The screen replay is complete (the session said so, or the page decided so). */
+  replayed(): void;
+  /** Which console the session runs on. */
+  console(kind: 'conpty' | 'windows'): void;
   readOnly(value: boolean): void;
 }
 
@@ -74,9 +78,13 @@ export class TerminalConnection {
         this.errorRetried = false;
         this.everReady = true;
         this.failuresBeforeReady = 0;
-        this.events.reset();
+        this.events.resync();
         this.events.readOnly(message.readOnly === true);
         this.events.state('connected');
+      } else if (message.t === 'replayed') {
+        this.events.replayed();
+      } else if (message.t === 'console') {
+        this.events.console(message.kind);
       } else if (message.t === 'restarting') {
         this.events.state('restarting', 'The session is restarting.');
       } else if (message.t === 'exit') {

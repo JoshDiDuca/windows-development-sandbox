@@ -29,6 +29,8 @@
 //                             through (real scrollback, no repaint on resize): a viewer that joins later is sent the
 //                             terminal modes in force (mouse tracking ...) and the output since the last screen clear
 //                             instead, and must not clear its screen on a resize.
+//                  22 REPLAYED (no payload) the replay after CONSOLE is complete; live output follows. Old viewers ignore it.
+//                  Consecutive OUTPUT frames waiting in a viewer's queue are written as one OUTPUT frame.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -368,7 +370,16 @@ sealed class Client
 {
     private const int OutboxFrames = 4096;
     private const int ActiveSeconds = 15;
+    /// <summary>The writer takes frames that are already queued until it holds this much, then writes them at once.</summary>
+    private const int MergeBytes = 64 << 10;
+    /// <summary>A write this soon after the previous one, of a frame under StreamingBytes, means output is streaming.</summary>
+    private const int StreamingGapMs = 2;
+    private const int StreamingBytes = 4 << 10;
+    /// <summary>A viewer with more than this queued (bytes, not only frames) has stopped reading and is dropped.</summary>
+    public const long MaxQueuedBytes = 8L << 20;
 
+    /// <summary>Bytes in Outbox (maintained with Interlocked by Send and the writer).</summary>
+    public long Queued;
     public readonly TcpClient Tcp;
     public readonly NetworkStream Stream;
     public readonly BlockingCollection<byte[]> Outbox = new BlockingCollection<byte[]>(OutboxFrames);
@@ -394,6 +405,19 @@ sealed class Client
         writer.Start();
     }
 
+    /// <summary>Writes the merged OUTPUT payload as one frame and empties it.</summary>
+    private static void FlushMerged(MemoryStream wire, MemoryStream merged)
+    {
+        if (merged.Length == 0)
+        {
+            return;
+        }
+        wire.WriteByte(Frame.Output);
+        wire.Write(BitConverter.GetBytes((int)merged.Length), 0, 4);
+        wire.Write(merged.GetBuffer(), 0, (int)merged.Length);
+        merged.SetLength(0);
+    }
+
     public void Seen()
     {
         Interlocked.Exchange(ref lastSeen, DateTime.UtcNow.Ticks);
@@ -409,9 +433,61 @@ sealed class Client
     {
         try
         {
-            foreach (byte[] frame in Outbox.GetConsumingEnumerable())
+            List<byte[]> batch = new List<byte[]>();
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            long lastWriteMs = -1000;
+            MemoryStream wire = new MemoryStream();
+            MemoryStream merged = new MemoryStream();
+            foreach (byte[] first in Outbox.GetConsumingEnumerable())
             {
-                Stream.Write(frame, 0, frame.Length);
+                // Everything already queued (up to MergeBytes) goes out in one write, and consecutive OUTPUT frames
+                // become one: a program printing line by line no longer costs a write and a frame per line.
+                batch.Clear();
+                batch.Add(first);
+                int total = first.Length;
+                byte[] next;
+                if (total < StreamingBytes && clock.ElapsedMilliseconds - lastWriteMs < StreamingGapMs)
+                {
+                    // Output is streaming (the last write ended a moment ago and this frame is small): wait a tick so
+                    // the frames behind it join this write. One wake-up and one socket write per line cost far more CPU
+                    // than the lines. An idle viewer never waits: its first frame goes out at once. The sleep lasts up to
+                    // one timer tick (about 15.6 ms at Windows' default resolution), only while output streams.
+                    Thread.Sleep(1);
+                }
+                while (total < MergeBytes && Outbox.TryTake(out next))
+                {
+                    batch.Add(next);
+                    total += next.Length;
+                }
+                Interlocked.Add(ref Queued, -total);
+                if (batch.Count == 1)
+                {
+                    Stream.Write(first, 0, first.Length);
+                    lastWriteMs = clock.ElapsedMilliseconds;
+                    continue;
+                }
+                wire.SetLength(0);
+                merged.SetLength(0);
+                foreach (byte[] frame in batch)
+                {
+                    if (frame[0] == Frame.Output)
+                    {
+                        int length = frame.Length - Frame.HeaderBytes;
+                        if (merged.Length > 0 && merged.Length + length > Frame.MaxPayload)
+                        {
+                            FlushMerged(wire, merged);
+                        }
+                        merged.Write(frame, Frame.HeaderBytes, length);
+                    }
+                    else
+                    {
+                        FlushMerged(wire, merged);
+                        wire.Write(frame, 0, frame.Length);
+                    }
+                }
+                FlushMerged(wire, merged);
+                Stream.Write(wire.GetBuffer(), 0, (int)wire.Length);
+                lastWriteMs = clock.ElapsedMilliseconds;
             }
         }
         catch (Exception)
@@ -559,6 +635,8 @@ sealed class ClientHub
                         Send(client, Frame.Output, part);
                     }
                 }
+                // The replay is complete: the viewer can show the screen it has built (live output follows).
+                Send(client, Frame.Replayed, new byte[0]);
             }
             lock (gate)
             {
@@ -605,6 +683,16 @@ sealed class ClientHub
     {
         if (client.ControlOnly || client.Watch)
         {
+            return;
+        }
+        bool unchanged;
+        lock (gate)
+        {
+            unchanged = sizeOwner == client && client.Cols == width && client.Rows == height;
+        }
+        if (unchanged)
+        {
+            // Already the owner at this size: Windows' ConPTY would repaint the whole screen twice for nothing.
             return;
         }
         client.Cols = width;
@@ -974,16 +1062,20 @@ sealed class ClientHub
     private void Send(Client client, byte type, byte[] payload)
     {
         bool queued;
+        byte[] frame = Frame.Encode(type, payload);
+        long queuedBytes = Interlocked.Add(ref client.Queued, frame.Length);
         try
         {
-            queued = client.Outbox.TryAdd(Frame.Encode(type, payload));
+            queued = queuedBytes <= Client.MaxQueuedBytes && client.Outbox.TryAdd(frame);
         }
         catch (InvalidOperationException)
         {
+            Interlocked.Add(ref client.Queued, -frame.Length);
             return;
         }
         if (!queued)
         {
+            Interlocked.Add(ref client.Queued, -frame.Length);
             Drop(client);
         }
     }
@@ -1721,7 +1813,8 @@ static class Frame
     public const byte Restarting = 19;
     public const byte Status = 20;
     public const byte Console = 21;
-    private const int HeaderBytes = 5;
+    public const byte Replayed = 22;
+    public const int HeaderBytes = 5;
     /// <summary>The longest frame any reader accepts. src/shared/pty/protocol.ts MAX_FRAME_BYTES must equal it.</summary>
     public const int MaxPayload = 1 << 20;
     /// <summary>A replay goes out in frames of this size, far under MaxPayload.</summary>

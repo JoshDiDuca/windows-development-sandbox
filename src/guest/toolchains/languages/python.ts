@@ -102,6 +102,8 @@ export async function setupPython(env: ToolEnv, config: Toolchains['python'], ve
   shimPair(shims, '3', py3);
   env.prepend.push(py3, mkdirp(path.join(py3, 'Scripts')), shims);
   env.vars.PYTHONIOENCODING = 'utf-8';
+  // pip's wheel and HTTP cache survives the wipe (it sat in %LOCALAPPDATA%, downloaded again every sandbox).
+  env.vars.PIP_CACHE_DIR = tool('pip-cache');
   env.summary.push(
     'python: ' + path.basename(py3).replace('python-', '') + ' (from ' + versions.python.source + '; py works too)',
   );

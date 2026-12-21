@@ -49,6 +49,7 @@ import { dartHints } from '../host/launch/hints/dart.js';
 import { engineHints } from '../host/launch/hints/engines.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
+import { planDebugTopUp, TOPUP_REVISION } from '../guest/toolchains/native/msvc/debug-topup.js';
 import { resolveTargetDir, stripBuildCaps } from '../guest/toolchains/native/cargo-config.js';
 import { pickTrim, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
 import type { Suite } from './support/suite.js';
@@ -91,6 +92,22 @@ export const toolchainsSuite: Suite = {
       stripBuildCaps('[profile.dev]\njobs = 2\n[build]\ntarget = "x"\n') === null &&
         stripBuildCaps(ownerConfig.replace(/\n/g, '\r\n'))?.includes('\r\n') === true,
       'only [build] counts; CRLF files stay CRLF',
+    );
+    const top = (hasCrt: boolean, hasUcrt: boolean, failedRevision: number | null = null) =>
+      planDebugTopUp({ hasCrt, hasUcrt, failedRevision });
+    t.check(
+      top(true, true) === null &&
+        top(false, true)?.msis.length === 0 &&
+        top(false, true)?.vsixParts.length === 1 &&
+        top(true, false)?.vsixParts.length === 0 &&
+        top(true, false)?.msis.length === 1 &&
+        top(false, false)?.vsixParts.length === 1 &&
+        top(false, false)?.msis.length === 1,
+      'the MSVC debug top-up fetches only the missing part',
+    );
+    t.check(
+      top(false, false, TOPUP_REVISION) === null && top(false, false, TOPUP_REVISION - 1) !== null,
+      'a top-up that failed is not tried again until the revision changes',
     );
     const rust = DEFAULTS.toolchains.rust;
     t.check(

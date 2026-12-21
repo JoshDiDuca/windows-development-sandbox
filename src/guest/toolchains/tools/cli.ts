@@ -81,6 +81,17 @@ const shimOpenssl = async (env: ToolEnv): Promise<void> => {
   env.summary.push("openssl: Git for Windows' copy");
 };
 
+/** Every tool the settings turn on is installed already (files only), so the step downloads nothing. */
+export function cliReady(settings: CliSettings, gitAccess: GitAccess, refresh: boolean): boolean {
+  if (refresh || dryRun) return false;
+  const decisions = decideCli(settings, { gitAccess, hasGithubDir: exists(path.join(projectWorkspace(), '.github')) });
+  return (CLI_TOOLS as readonly CliTool[]).every((entry) => {
+    if (!decisions[entry.name as CliName].on) return true;
+    const dir = tool('cli', entry.name);
+    return exists(path.join(entry.subdir ? path.join(dir, entry.subdir) : dir, entry.exe));
+  });
+}
+
 /**
  * Installs the tools toolchains.cli asks for. Settings still "auto" here (normally the host decides) use the same
  * rules on the workspace as the host would. The gh rule is enforced here again, whatever the host sent.

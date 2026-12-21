@@ -85,7 +85,7 @@ parallel task stopped during those stalls:
 | 13:30:12.8 | 0.7 | unnamed |
 | 13:30:15.6 | 2.5 | `new-shortcuts.ps1` (Apps: `src/guest/apps/shortcuts.ts:33`, sync `runScriptWithJson`, in `BLOCKING_DEBT`) |
 
-The label is the last program the detector saw, so check each one in the code before fixing it.
+The label is the last program the detector saw. Checked later: this boot ran a runtime older than 1.36.0, when version reads (cmake, rustc, gh) were still synchronous; they are async now. The sync spawns still on the path were the app shortcuts and the GitHub login (fixed on perf/boot-speed). Re-measure over 3 boots.
 
 The step scheduler runs 3 steps at once (`step-scheduler.ts:19`, `PARALLEL = 3`). Steps with nothing to do wait for a
 slot behind slow ones. These steps all found their tool already installed:

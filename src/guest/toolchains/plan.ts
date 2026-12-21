@@ -10,7 +10,7 @@ import { DATABASE_NAMES, setupDatabase } from '../databases/index.js';
 import { setupGit } from './tools/git.js';
 import { setupGo } from './languages/go.js';
 import { setupJava } from './languages/java.js';
-import { setupCli } from './tools/cli.js';
+import { cliReady, setupCli } from './tools/cli.js';
 import { setupPyenv, setupVolta, wantsPyenv, wantsVolta } from './managers.js';
 import { setupCpp } from './native/cpp.js';
 import { setupDotnet } from './native/dotnet.js';
@@ -236,6 +236,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
       name: 'CLI tools',
       enabled: Object.values(config.cli).some((v) => v !== false),
       after: ['Git'],
+      ready: () => cliReady(config.cli, o.gitAccess, o.refresh),
       install: (env) => setupCli(env, config.cli, o.gitAccess, o.refresh),
     },
     {

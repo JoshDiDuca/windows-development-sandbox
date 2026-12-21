@@ -286,7 +286,7 @@ class Launcher {
           launchId,
           // A new launch needs no sandbox running, so a lease held elsewhere is from one that stopped.
           isRunning: () => isSandboxRunning(),
-          pc: pcEnv(),
+          pc: pcEnv(ctx.storageRoot),
         });
     // Store apps (apps.install): their packages are fetched with this PC's own Store tooling.
     const store = generateOnly

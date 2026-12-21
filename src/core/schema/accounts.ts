@@ -22,6 +22,21 @@ function share(kind: ServiceKind, how: string): z.ZodObject<{ share: z.ZodBoolea
   });
 }
 
+function shareAndFromPc(
+  kind: ServiceKind,
+  how: string,
+): z.ZodObject<{ share: z.ZodBoolean; fromPc: z.ZodBoolean }, z.core.$strict> {
+  return z.strictObject({
+    share: share(kind, how).shape.share,
+    fromPc: z
+      .boolean()
+      .describe(
+        "Copy this PC's Perplexity app sign-in (its own Credential Manager entries and account file, nothing else) into each sandbox; needs share. " +
+          "Renewing it in a sandbox may sign this PC's app out. Yours only: a project file can only turn it off.",
+      ),
+  });
+}
+
 export const AccountsSchema = z
   .strictObject({
     epic: share('epic', "sign in to the launcher once in a sandbox, or take this PC's from Accounts"),
@@ -30,9 +45,9 @@ export const AccountsSchema = z
     cfx: share('cfx', 'type the key in Accounts'),
     perplexity: share('perplexity', 'type the API key in Accounts, or import it from a .env file'),
     comet: share('comet', 'sign in to Comet once in a sandbox: it cannot be taken from this PC'),
-    perplexityapp: share(
+    perplexityapp: shareAndFromPc(
       'perplexityapp',
-      'sign in to the Perplexity app once in a sandbox: it cannot be taken from this PC',
+      "sign in to the Perplexity app once in a sandbox, or turn on fromPc to copy this PC's",
     ),
   })
   .describe('Service sign-ins for sandboxes (game stores, engines, app signing, Perplexity). Manage them in Accounts.');

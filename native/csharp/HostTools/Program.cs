@@ -12,6 +12,7 @@
 //   minidump <file>            the exception, faulting module and stack modules of a crash dump, as JSON (MiniDump.cs)
 //   process-start --pid N      when process N started, as UTC ticks (ProcessStart.cs); empty when it is gone
 //   protect | unprotect        DPAPI for the current user (Protect.cs): base64 on stdin, base64 on stdout
+//   perplexity-vault           the Perplexity app's own Credential Manager entries (PerplexityVault.cs), read-only, as JSON
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -156,6 +157,8 @@ static class Program
                 return AgentSandbox.Protect.Run(true);
             case "unprotect":
                 return AgentSandbox.Protect.Run(false);
+            case "perplexity-vault":
+                return AgentSandbox.PerplexityVault.Run();
             default:
                 return Usage();
         }

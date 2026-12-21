@@ -449,7 +449,7 @@ The same works for every agent that keeps a login (`--agent codex` and so on). `
 
 Service sign-ins (Epic, Steam, Unity, a FiveM server key, Perplexity) are in Accounts too:
 `sandbox account status | import | login | logout <service>`, and `accounts.<service>.share` (default off) lets
-sandboxes have one. A project file can only turn sharing off. See [accounts](accounts.md).
+sandboxes have one (`accounts.perplexityapp.fromPc`, default off, also copies this PC's Perplexity app sign-in). A project file can only turn them off. See [accounts](accounts.md).
 A Claude account is one of three kinds, and `account list`, the menu and the web UI say which:
 
 - **subscription**: a Claude Pro, Max, Team or Enterprise login (`/login` with your Claude account).

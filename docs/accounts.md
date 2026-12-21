@@ -13,7 +13,7 @@ own.
 | `cfx`      | a FiveM / RedM server licence key (and a Steam Web API key)                   | `import cfx --from server.cfg`, or `login cfx` | the FiveM server                         |
 | `perplexity` | a Perplexity API key (`PERPLEXITY_API_KEY`, `pplx-...`)                   | `import perplexity` (this PC's variable), `--from .env`, or `login` | the Perplexity MCP app |
 | `comet`    | the perplexity.ai sign-in cookies of the Comet browser                        | sign in to Comet once in a sandbox (it can't be copied from this PC: Windows locks it to your PC account) | the Comet app |
-| `perplexityapp` | the perplexity.ai sign-in cookies of the Perplexity desktop app | sign in to the app once in a sandbox (it can't be copied from this PC: Windows locks it to your PC account) | the Perplexity desktop app |
+| `perplexityapp` | the perplexity.ai sign-in cookies of the Perplexity desktop app | sign in to the app once in a sandbox, or `accounts.perplexityapp.fromPc` to copy this PC's (its Credential Manager entries) | the Perplexity desktop app |
 
 Unity: see [unity.md](unity.md). Perplexity, Comet and the Perplexity desktop app: see [agents-web.md](agents-web.md).
 
@@ -37,9 +37,16 @@ Each service has a short page: **Shared** (on or off), **Sign-in** (saved with i
 (found or not found, for the ones your PC can give), and **Account** when one is saved. The names are short (Epic
 Games, Steam, Unity, FiveM key, Perplexity API, Comet, Perplexity app). The actions on the page are the ones that work
 for that service: *Take this PC's sign-in*, *Import from a file...*, *Type the sign-in...*, *Forget...* and the share
-toggle. Comet and the Perplexity app offer only the share toggle: sign in once inside a sandbox and it is kept for the
-next ones. The full warnings are asked before a sign-in is saved. Anything you change in the menu or the web UI shows on
+toggle. Comet offers only the share toggle: sign in once inside a sandbox and it is kept for the next ones. The Perplexity app
+can also take this PC's sign-in (`accounts.perplexityapp.fromPc`, see [agents-web](agents-web.md)). The full warnings are asked before a sign-in is saved. Anything you change in the menu or the web UI shows on
 every page straight away.
+
+## Perplexity app: if the PC app gets signed out
+
+Perplexity may allow one renewal per sign-in, so a copy renewed in a sandbox can sign the PC's app out. The app works in
+one sandbox at a time for that reason. To recover: `sandbox account forget perplexityapp`, sign in to the app again on
+the PC, and the next launch copies it. The Accounts page only checks that the PC app has an account file (it never reads
+a token) and only when `accounts.perplexityapp.fromPc` is on.
 
 ## Sharing
 

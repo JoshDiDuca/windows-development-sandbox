@@ -18,6 +18,10 @@ export interface PcEnv {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** A variable of this Windows user's saved environment (HKCU\Environment), or null when it is not set. */
   readonly userVariable?: (name: string) => string | null;
+  /** Host storage (where HostTools.exe is built): the Perplexity app's Credential Manager read needs it. */
+  readonly storageRoot?: string;
+  /** Test seam: the output of HostTools perplexity-vault (left out: the real tool runs). */
+  readonly readVault?: () => string | null;
   /** This PC's local drives ("D:\\"), asked only by the searches that look on every drive. */
   readonly drives?: () => readonly string[];
 }
@@ -45,6 +49,11 @@ function savedUserVariable(name: string): string | null {
 export interface HostSource<K extends ServiceKind> {
   /** This PC's program's sign-in (`from`: another folder to read it from), or null when it has none. */
   fromPc?(pc: PcEnv, from?: string): Payload<K> | null;
+  /**
+   * Whether this PC has a sign-in, WITHOUT reading any secret (and never blocking): kinds whose fromPc reads tokens
+   * give this, and lists (Accounts) use it instead of fromPc.
+   */
+  presentOnPc?(pc: PcEnv): Promise<boolean>;
   /** A file you named (its bytes, bounded by the caller) and the answers to the kind's fields. */
   fromFile?(bytes: Buffer, answers: Readonly<Record<string, string>>): Payload<K>;
   /** The answers to the kind's fields. */
@@ -54,9 +63,10 @@ export interface HostSource<K extends ServiceKind> {
 }
 
 /** This PC's folders from the environment (never HOME or USERPROFILE). */
-export function pcEnv(): PcEnv {
+export function pcEnv(storageRoot?: string): PcEnv {
   const env = process.env;
   return {
+    storageRoot,
     localAppData: env.LOCALAPPDATA ?? '',
     appData: env.APPDATA ?? '',
     programData: env.ProgramData ?? env.PROGRAMDATA ?? 'C:\\ProgramData',

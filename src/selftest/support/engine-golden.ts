@@ -80,6 +80,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/ClipboardEvents.cs',
   'sandbox/csharp/ClipboardText.cs',
   'sandbox/csharp/ClipboardWatch.cs',
+  'sandbox/csharp/CredVault.cs',
   'sandbox/csharp/Desktop.cs',
   'sandbox/csharp/EnvBroadcast.cs',
   'sandbox/csharp/GitShim.cs',

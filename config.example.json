@@ -111,7 +111,8 @@
       "share": false
     },
     "perplexityapp": {
-      "share": false
+      "share": false,
+      "fromPc": false
     }
   },
   "pcInstalls": {

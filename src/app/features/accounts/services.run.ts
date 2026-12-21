@@ -29,9 +29,11 @@ import { cancelled, type OperationIO } from '../../kernel/index.js';
 import { listServices, serviceImport, serviceLogin, serviceLogout, type ServiceRow } from './services.def.js';
 
 /** Does this PC have a sign-in to take? Only whether, never what: the payload is dropped at once. */
-function presentOnPc(kind: ServiceKind, pc: PcEnv | undefined): boolean | null {
+function presentOnPc(kind: ServiceKind, pc: PcEnv | undefined, known: boolean | null): boolean | null {
   const source = HOST_SOURCES[kind];
   if (!source.fromPc) return null;
+  // A kind whose fromPc reads tokens is never read for a list: it says what presentOnPc found, or nothing.
+  if (source.presentOnPc) return known;
   if (!pc) return false;
   try {
     return source.fromPc(pc) !== null;
@@ -47,6 +49,7 @@ export function serviceRow(
   store: ServiceAccountStore,
   leases: AccountLeases,
   pc?: PcEnv,
+  onPc: boolean | null = null,
 ): ServiceRow {
   const spec: ServiceSpec = SERVICE_SPECS[kind];
   const source = HOST_SOURCES[kind];
@@ -70,7 +73,7 @@ export function serviceRow(
     needsFile: Boolean(source.fromFile && !source.fromPc),
     fromPc: Boolean(source.fromPc),
     hasFileSource: Boolean(source.fromFile),
-    onPc: presentOnPc(kind, pc),
+    onPc: presentOnPc(kind, pc, onPc),
     sandboxOnly: !source.fromPc && !source.fromFile && !source.fromAnswers,
   };
 }
@@ -280,8 +283,15 @@ export const listServicesRun = implement(listServices, async (ctx, input) => {
   if (name !== undefined && name !== '' && !isServiceKind(name))
     fail('There is no service called "' + safeText(input.name ?? '') + '".', 'Use one of: ' + SERVICE_KINDS.join(', '));
   const kinds = name ? [name as ServiceKind] : [...SERVICE_KINDS];
-  const pc = pcEnv();
-  return { services: kinds.map((k) => serviceRow(k, ctx.loaded.config, store, leases, pc)) };
+  const pc = pcEnv(ctx.storageRoot);
+  // Kinds that give a token-free check are asked here, off the event loop, and only when their copy is turned on.
+  const found = new Map<ServiceKind, boolean>();
+  for (const k of kinds) {
+    const check = HOST_SOURCES[k].presentOnPc;
+    if (check && k === 'perplexityapp' && ctx.loaded.config.accounts.perplexityapp.fromPc)
+      found.set(k, await check(pc));
+  }
+  return { services: kinds.map((k) => serviceRow(k, ctx.loaded.config, store, leases, pc, found.get(k) ?? null)) };
 });
 
 export const serviceImportRun = implement(serviceImport, async (ctx, input, io) => {
@@ -295,7 +305,7 @@ export const serviceImportRun = implement(serviceImport, async (ctx, input, io) 
     input.from,
     {
       store: new ServiceAccountStore(ctx.storageRoot),
-      pc: pcEnv(),
+      pc: pcEnv(ctx.storageRoot),
       share: ctx.loaded.config.accounts[kind].share,
     },
     input.file ?? false,

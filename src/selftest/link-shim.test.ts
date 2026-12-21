@@ -131,6 +131,32 @@ export const linkShimSuite: Suite = {
     );
     t.equal(read(path.join(ubt, 'f.exe')), 'linked OUT', 'the linker wrote straight into the mapped folder');
 
+    t.section('called by dotnet');
+    const fakeDotnet = path.join(bin, 'dotnet.exe');
+    t.check(
+      !(await compile(
+        path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'link-shim', 'FakeParent.cs'),
+        fakeDotnet,
+      )),
+      'the fake dotnet compiles',
+    );
+    const viaDotnetUbt = under('dotnet-ubt');
+    await runProcess(fakeDotnet, [path.join(bin, 'link.exe'), '/OUT:g.exe', 'g.obj', '/note:UnrealBuildTool.dll'], {
+      cwd: viaDotnetUbt,
+      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '0', ...mappedEnv },
+    });
+    t.excludes(
+      recorded().split('--raw--')[0]!,
+      base,
+      'dotnet running UnrealBuildTool.dll as the caller: the arguments pass through',
+    );
+    const viaDotnetOther = under('dotnet-other');
+    await runProcess(fakeDotnet, [path.join(bin, 'link.exe'), '/OUT:h.exe', 'h.obj'], {
+      cwd: viaDotnetOther,
+      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '0', ...mappedEnv },
+    });
+    t.includes(recorded().split('--raw--')[0]!, base, 'dotnet running anything else: the shim is used');
+
     t.section('turned off');
     const off = under('off');
     const offRun = await run(off, ['/OUT:e.exe'], { ...mappedEnv, AGENT_LINK_SHIM: '0' });

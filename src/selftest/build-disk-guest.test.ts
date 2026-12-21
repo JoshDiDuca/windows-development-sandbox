@@ -14,7 +14,7 @@ import {
   suspects,
 } from '../guest/builddisk/recover.js';
 import { copyBack } from '../guest/builddisk/copy-back.js';
-import { buildProcesses, copyBackDelayMs } from '../guest/builddisk/build-running.js';
+import { buildProcesses, copyBackDelayMs, writtenRecently } from '../guest/builddisk/build-running.js';
 import { hasTrackedFiles } from '../guest/builddisk/git-tracked.js';
 import { findOnPath } from '../core/util/index.js';
 import { CSC } from './support/live.js';
@@ -208,7 +208,6 @@ export const buildDiskGuestSuite: Suite = {
       '"cl.exe","1300","Console","1","40,000 K"',
       '"CL.EXE","1301","Console","1","40,000 K"',
       '"node.exe","1400","Console","1","50,000 K"',
-      '"dotnet.exe","1500","Console","1","50,000 K"',
       '"clippy.exe","1600","Console","1","1 K"',
     ].join('\r\n');
     t.equal(buildProcesses(listing), ['cl', 'unrealbuildtool'], 'build programs are found once, case does not matter');
@@ -218,6 +217,15 @@ export const buildDiskGuestSuite: Suite = {
       'agents and dev servers are no build',
     );
     t.equal(buildProcesses(''), [], 'an empty list is no build');
+    t.equal(
+      buildProcesses('"dotnet.exe","9","Console","1","1 K"'),
+      ['dotnet'],
+      'dotnet UnrealBuildTool.dll (UE 5.x) shows as dotnet',
+    );
+    t.check(
+      writtenRecently(100_000, 130_000) && !writtenRecently(100_000, 160_000) && !writtenRecently(0, 1_000),
+      'a write in the last 60 s is recent',
+    );
     const gate = (sinceWriteMs: number, building: boolean): number =>
       copyBackDelayMs({ quietMs: 15_000, sinceWriteMs, building, recheckMs: 30_000 });
     t.check(

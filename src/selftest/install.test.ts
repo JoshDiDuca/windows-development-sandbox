@@ -160,7 +160,7 @@ function stubPackage(t: Harness, root: string, version: string, withScript?: str
   });
   const refuses = version === '9.0.1';
   t.write(
-    path.join(dir, 'dist', 'bin', 'sandbox.js'),
+    path.join(dir, 'dist/bin/sandbox.js'), // a stub, not the real bundle
     [
       "const fs = require('fs'); const path = require('path');",
       'const a = process.argv.slice(2);',

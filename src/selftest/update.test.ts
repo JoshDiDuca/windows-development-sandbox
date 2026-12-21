@@ -405,7 +405,7 @@ async function olderVersions(t: Harness): Promise<void> {
 
   // A version that does not start is never switched to: the pointers stay.
   t.write(
-    path.join(layout.packageDir('1.0.1'), 'dist', 'bin', 'sandbox.js'),
+    path.join(layout.packageDir('1.0.1'), 'dist/bin/sandbox.js'), // a stub, not the real bundle
     "console.error('broken'); process.exit(1);\n",
   );
   state.update((s) => ({ ...s, previous: '1.0.1' }));
@@ -432,7 +432,7 @@ async function settingsAcrossVersions(t: Harness): Promise<void> {
   const layout = await installFirst(t, root, 'user', true);
   // 1.0.0 refuses a config.json that sets git.attribution, as 1.36.0 does.
   t.write(
-    path.join(layout.packageDir('1.0.0'), 'dist', 'bin', 'sandbox.js'),
+    path.join(layout.packageDir('1.0.0'), 'dist/bin/sandbox.js'), // a stub, not the real bundle
     [
       "const fs = require('fs'); const path = require('path');",
       "if (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }",
@@ -672,7 +672,7 @@ async function holdOrdering(t: Harness): Promise<void> {
   new InstallRecordFile(root).setAutoUpdate(true);
   // It starts for the checks before the switch and answers wrongly through the shim after it (the third call).
   t.write(
-    path.join(layout.packageDir('1.0.2'), 'dist', 'bin', 'sandbox.js'),
+    path.join(layout.packageDir('1.0.2'), 'dist/bin/sandbox.js'), // a stub, not the real bundle
     [
       "const fs = require('fs'); const path = require('path');",
       "const f = path.join(__dirname, 'count.txt'); let n = 0;",

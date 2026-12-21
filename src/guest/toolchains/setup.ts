@@ -4,13 +4,13 @@
 // heavy steps (Visual Studio and what depends on it) can wait for a gate and run in the background.
 import type { Toolchains, ToolVersions } from '../../core/types.js';
 import fs from 'node:fs';
-import { log, runQuiet } from '../runtime/log.js';
+import { log, runQuiet, warn } from '../runtime/log.js';
 import { toolsDir } from '../runtime/paths.js';
 import { installedToolPaths } from '../setup/path-plan.js';
 import { mkdirp } from '../runtime/fs.js';
 import { tool, type ToolEnv } from './tool-env.js';
 import { plan } from './plan.js';
-import { findStrayWrappers, strayWrapperLine } from './stray-wrappers.js';
+import { disableStrayWrappers, findStrayWrappers } from './stray-wrappers.js';
 import type { ToolchainOptions } from './step.js';
 import { scheduler, type RunOptions } from './scheduler.js';
 import { mergeParts, nodeHeapVars, runSplit } from './split.js';
@@ -73,8 +73,9 @@ export async function setupToolchains(
   );
   result.append.push(...installed.append);
   result.prepend.unshift(...installed.prepend);
-  const stray = strayWrapperLine(tool('bin'), findStrayWrappers(tool('bin')));
-  if (stray) result.summary.push(stray);
+  const stray = await disableStrayWrappers(tool('bin'), findStrayWrappers(tool('bin')));
+  result.summary.push(...stray.lines);
+  for (const w of stray.warnings) warn(w);
   result.summary.push(...installed.summary);
   for (const [name, value] of Object.entries(installed.vars)) result.vars[name] ??= value;
   log(

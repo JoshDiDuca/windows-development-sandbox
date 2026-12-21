@@ -166,6 +166,8 @@ export function installedToolPaths(
   toolsDir: string,
   fsApi: ToolsFs,
   skip: ReadonlySet<'python' | 'rust'> = new Set(),
+  /** The environment the user's own settings are read from (injected so the function stays pure). */
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): {
   readonly append: string[];
   readonly prepend: string[];
@@ -188,6 +190,7 @@ export function installedToolPaths(
       const dir = join('python', 'python-' + newest);
       append.push(dir, join('python', 'python-' + newest, 'Scripts'));
       if (fsApi.exists(join('shims', 'py.cmd'))) append.push(join('shims'));
+      vars.PIP_CACHE_DIR = join('pip-cache');
       summary.push('python: ' + newest + ' (already installed here, on PATH for every project)');
     }
   }
@@ -199,7 +202,7 @@ export function installedToolPaths(
     // (link.exe writes zero-filled files on mapped folders, os error 1392) and the cargo shim (local targets).
     const lld = join('shims', 'lld-link.exe');
     const linkerVar = 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER';
-    const hasLld = fsApi.exists(lld) && !process.env[linkerVar];
+    const hasLld = fsApi.exists(lld) && !env[linkerVar];
     if (hasLld) vars[linkerVar] = lld;
     const realCargo = join('rust', 'cargo', 'bin', 'cargo.exe');
     const shimDir = join('shims', 'cargo');

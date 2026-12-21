@@ -11,3 +11,15 @@ export {
   hiddenInstallLine,
   takeHiddenInstallNotice,
 } from './copies.js';
+export {
+  saveSettingsSnapshot,
+  probeSettings,
+  refusedKeys,
+  findOwnSnapshot,
+  settingsProblem,
+  applySettingsOffer,
+  restoreAsideSettings,
+  snapshotsDir,
+  type ProbeResult,
+  type SettingsProblem,
+} from './settings-snapshot.js';

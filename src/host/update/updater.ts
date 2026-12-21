@@ -20,6 +20,14 @@ import type { InstallLayout } from '../install/layout.js';
 import { InstallRecordFile } from '../install/install-record.js';
 import { compareVersions } from '../install/layout.js';
 import { installRescue } from '../install/rescue.js';
+import {
+  applySettingsOffer,
+  probeSettings,
+  restoreAsideSettings,
+  saveSettingsSnapshot,
+  settingsProblem,
+  type SettingsProblem,
+} from '../install/settings-snapshot.js';
 import { readBins, writeShims } from '../install/shims.js';
 import { decideUpdate, type SkipReason } from './decision.js';
 import { HoldFile } from './hold.js';
@@ -42,6 +50,11 @@ export interface UpdaterOptions {
   downloader?: Downloader;
   /** The scheduled task of an all-users install: removed when a failed install or a hold turns automatic updates off. */
   task?: { remove(): void; register(): void } | null;
+  /**
+   * The user folder (config.json, migrations.json): copied before every switch and checked after a switch to an older
+   * version. Without it settings are left alone.
+   */
+  userDir?: string;
 }
 
 export interface RunOptions {
@@ -66,6 +79,10 @@ export type UpdateResult =
       held?: true;
       /** This ended a hold: automatic updates are back on, as they were before it. */
       endedHold?: true;
+      /** The older version refuses your settings: `fixSettings` can use the ones you had with it, or set them aside. */
+      settings?: SettingsProblem;
+      /** Settings from before a downgrade were not put back over ones you changed: where they are. */
+      settingsKeptAt?: string;
     }
   /** blocked: the version is recorded as failed and not tried again until a newer one exists. */
   | {
@@ -95,6 +112,9 @@ export class Updater {
   private readonly downloader: Downloader;
   private readonly task: { remove(): void; register(): void } | null;
   private readonly hold: HoldFile;
+  private readonly userDir: string | null;
+  private newSnapshot: string | null = null;
+  private problem: SettingsProblem | null = null;
 
   constructor(
     private readonly layout: InstallLayout,
@@ -107,6 +127,7 @@ export class Updater {
     this.minHours = options.minHoursBetweenChecks ?? 24;
     this.downloader = options.downloader ?? new Downloader();
     this.task = options.task ?? null;
+    this.userDir = options.userDir ?? null;
   }
 
   /** Looks for a newer release (unless the time gate says not yet) and installs it if it is verified. */
@@ -180,6 +201,7 @@ export class Updater {
     const bins = this.binsOf(target);
     let moved = false;
     try {
+      this.snapshot(current, target);
       // The shims of the target first (it may have other commands), then the pointers.
       if (bins) writeShims(this.layout, bins);
       this.layout.setActive(target, node);
@@ -192,7 +214,7 @@ export class Updater {
     }
     // The version we leave is now the one a second rollback returns to.
     this.state.update((s) => ({ ...s, previous: current }));
-    this.afterSwitch(target, newest, 'rollback');
+    this.afterSwitch(target, current, newest, 'rollback');
     return target;
   }
 
@@ -246,6 +268,7 @@ export class Updater {
         moveIntoPlace(work, this.layout.versionDir(version));
         created = true;
       }
+      this.snapshot(current, version);
       shimsWritten = true;
       writeShims(this.layout, newBins);
       this.checkEntry(version, node);
@@ -273,7 +296,7 @@ export class Updater {
       }
     }
     this.finish(version, current, sandboxRunning, previousBefore);
-    const outcome = this.afterSwitch(version, newest, why);
+    const outcome = this.afterSwitch(version, current, newest, why);
     return { kind: 'installed', version, previous: current, ...outcome };
   }
 
@@ -288,18 +311,33 @@ export class Updater {
     }
   }
 
+  /** config.json and migrations.json, copied before the pointers move (best effort: a switch goes on without). */
+  private snapshot(from: string, to: string): void {
+    if (this.userDir) this.newSnapshot = saveSettingsSnapshot(this.userDir, from, to, this.now());
+  }
+
   /**
    * After the pointers moved: a version below the newest release is a hold (automatic updates off, in install.json and
-   * for the scheduled task, remembered in hold.json); the newest ends it and puts automatic updates back as they were.
-   * The newest release not being known (`null`) counts a version below the current one as a hold, and anything else
-   * leaves the hold as it is. The rescue copy is brought up to date too. None of this fails the switch.
+   * for the scheduled task, remembered in hold.json); the newest ends it and puts automatic updates back as they were,
+   * and the settings put aside come back. The newest release not being known (`null`) counts a version below the one
+   * left as a hold, and anything else leaves the hold as it is. A version older than the one left is asked whether it
+   * accepts your settings. The rescue copy is brought up to date too. None of this fails the switch.
    */
-  private afterSwitch(version: string, newest: string | null, why: SwitchReason): { held?: true; endedHold?: true } {
+  private afterSwitch(
+    version: string,
+    left: string,
+    newest: string | null,
+    why: SwitchReason,
+  ): Pick<Extract<UpdateResult, { kind: 'installed' }>, 'held' | 'endedHold' | 'settings' | 'settingsKeptAt'> {
     const record = new InstallRecordFile(this.layout.root);
     const existing = this.hold.read();
-    let outcome: { held?: true; endedHold?: true } = {};
+    const outcome: Pick<
+      Extract<UpdateResult, { kind: 'installed' }>,
+      'held' | 'endedHold' | 'settings' | 'settingsKeptAt'
+    > = {};
+    this.problem = null;
     try {
-      const below = newest ? compareVersions(version, newest) < 0 : this.leftVersionIsNewer(version);
+      const below = newest ? compareVersions(version, newest) < 0 : compareVersions(version, left) < 0;
       if (below) {
         this.hold.set({
           version,
@@ -311,15 +349,36 @@ export class Updater {
         });
         record.setAutoUpdate(false);
         this.removeTask();
-        outcome = { held: true };
+        outcome.held = true;
       } else if (newest && existing) {
+        if (this.userDir) {
+          const back = restoreAsideSettings(this.userDir, existing);
+          if (back.keptAt) outcome.settingsKeptAt = back.keptAt;
+        }
         this.hold.clear();
         record.setAutoUpdate(existing.autoUpdateBefore);
-        if (existing.autoUpdateBefore) this.registerTask();
-        if (existing.autoUpdateBefore) outcome = { endedHold: true };
+        if (existing.autoUpdateBefore) {
+          this.registerTask();
+          outcome.endedHold = true;
+        }
       }
     } catch {
       // The version is in place and works; a hold that could not be written only means automatic updates are not held.
+    }
+    if (this.userDir && compareVersions(version, left) < 0) {
+      try {
+        const probe = probeSettings(
+          this.layout.nodeExe(this.layout.activeNode() ?? ''),
+          this.entryOf(version),
+          this.userDir,
+        );
+        if (probe.refused) {
+          this.problem = settingsProblem(this.userDir, version, probe);
+          outcome.settings = this.problem;
+        }
+      } catch {
+        // No answer from the older version about your settings: nothing is changed.
+      }
     }
     try {
       installRescue(this.layout, version);
@@ -329,10 +388,36 @@ export class Updater {
     return outcome;
   }
 
-  /** Version is older than the one that was active before this switch (state.previous is what we just left). */
-  private leftVersionIsNewer(version: string): boolean {
-    const left = this.state.read().previous;
-    return !!left && compareVersions(version, left) < 0;
+  /** The settings the last switch left refused by the older version, or null. */
+  settingsProblem(): SettingsProblem | null {
+    return this.problem;
+  }
+
+  /**
+   * Does what `settings` offers: the settings you had with that version are put in place (yours saved beside them), or
+   * config.json is set aside. The older version must accept them, else everything goes back. True when it worked.
+   */
+  fixSettings(problem: SettingsProblem): boolean {
+    const userDir = this.userDir;
+    const node = this.layout.activeNode();
+    if (!userDir || !node || this.layout.activeVersion() !== problem.version) return false;
+    const entry = this.entryOf(problem.version);
+    const hold = this.hold.read();
+    const aside = applySettingsOffer(
+      userDir,
+      problem,
+      this.newSnapshot,
+      () => probeSettings(this.layout.nodeExe(node), entry, userDir),
+      hold,
+    );
+    if (!aside) return false;
+    if (hold) this.hold.set({ ...hold, ...aside });
+    this.problem = null;
+    return true;
+  }
+
+  private entryOf(version: string): string {
+    return path.join(this.layout.packageDir(version), ENTRY);
   }
 
   private removeTask(): void {

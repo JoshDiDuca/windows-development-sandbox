@@ -1,0 +1,240 @@
+// Your settings across a version switch: config.json and migrations.json of the user folder are copied before every
+// switch (<user folder>\backups\versions\<from>-to-<to>-<stamp>), and after a switch to an OLDER version a probe asks it
+// whether it accepts them. Older versions refuse a key they do not know, so the probe can offer the settings you had
+// with that version, or put config.json aside while it runs. Nothing is ever deleted: the newer settings are kept and
+// come back when you update again, unless you changed settings meanwhile (then both files stay). The storage folder
+// (accounts, sign-ins, launches) is never read or moved here.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { assertNoLinks, isLink } from '../../core/util/index.js';
+import { JsonFile, safeRemove, writeJsonAtomic } from '../../shared/io/index.js';
+import { z } from 'zod';
+
+const FILES = ['config.json', 'migrations.json'] as const;
+const KEEP = 20;
+const PROBE_MS = 60 * 1000;
+
+const ManifestSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  at: z.string(),
+  files: z.array(z.string()),
+});
+export type SnapshotManifest = z.infer<typeof ManifestSchema>;
+
+/** <user folder>\backups\versions */
+export const snapshotsDir = (userDir: string): string => path.join(userDir, 'backups', 'versions');
+
+const two = (n: number): string => String(n).padStart(2, '0');
+
+/** yyyyMMddHHmmss in local time, like the installer's snapshot names. */
+export function stamp(now: Date): string {
+  return (
+    String(now.getFullYear()) +
+    two(now.getMonth() + 1) +
+    two(now.getDate()) +
+    two(now.getHours()) +
+    two(now.getMinutes()) +
+    two(now.getSeconds())
+  );
+}
+
+/**
+ * Copies config.json and migrations.json to a new snapshot folder and keeps the 20 newest folders. Returns the folder,
+ * or null when nothing could be saved (a link in the way, a read-only disk): a switch goes on without it.
+ */
+export function saveSettingsSnapshot(userDir: string, from: string | null, to: string, now: Date): string | null {
+  try {
+    const dir = path.join(snapshotsDir(userDir), (from ?? 'none') + '-to-' + to + '-' + stamp(now));
+    assertNoLinks(userDir, dir);
+    fs.mkdirSync(dir, { recursive: true });
+    const copied: string[] = [];
+    for (const name of FILES) {
+      const source = path.join(userDir, name);
+      if (!fs.existsSync(source) || isLink(source)) continue;
+      fs.copyFileSync(source, path.join(dir, name));
+      copied.push(name);
+    }
+    writeJsonAtomic(path.join(dir, 'manifest.json'), {
+      from: from ?? 'none',
+      to,
+      at: now.toISOString(),
+      files: copied,
+    } satisfies SnapshotManifest);
+    const root = snapshotsDir(userDir);
+    const folders = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort()
+      .reverse();
+    for (const old of folders.slice(KEEP)) {
+      try {
+        safeRemove(path.join(root, old), root);
+      } catch {
+        // In use or locked: it is pruned by a later switch.
+      }
+    }
+    return dir;
+  } catch {
+    return null;
+  }
+}
+
+/** What a probe of the older version said about your settings. */
+export interface ProbeResult {
+  /** It started and read the settings. */
+  readonly ok: boolean;
+  /** It refused them (`is not valid`): worth offering a way out. False for any other failure. */
+  readonly refused: boolean;
+  /** The settings it does not know, as `git.attribution`. */
+  readonly keys: string[];
+  /** The lines it listed for each problem (`  - git: Unrecognized key: "attribution"`). */
+  readonly lines: string[];
+}
+
+/** The keys named in a version's own "is not valid" output. Pure. */
+export function refusedKeys(text: string): string[] {
+  const keys: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s+-\s+([^:]*):\s+Unrecognized keys?:\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const where = match[1].trim();
+    for (const name of match[2].split(',').map((n) => n.trim().replace(/^"|"$/g, ''))) {
+      if (name) keys.push(where && where !== '(root)' ? where + '.' + name : name);
+    }
+  }
+  return keys;
+}
+
+/** Runs `config path` of that version against this user folder: exit 0 means its settings load. */
+export function probeSettings(nodeExe: string, entry: string, userDir: string): ProbeResult {
+  const run = spawnSync(nodeExe, [entry, 'config', 'path'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: PROBE_MS,
+    env: { ...process.env, AGENT_SANDBOX_HOME: userDir },
+  });
+  if (!run.error && run.status === 0) return { ok: true, refused: false, keys: [], lines: [] };
+  const text = (run.stderr ?? '') + '\n' + (run.stdout ?? '');
+  const refused = text.includes('is not valid');
+  return {
+    ok: false,
+    refused,
+    keys: refused ? refusedKeys(text) : [],
+    lines: refused ? text.split(/\r?\n/).filter((l) => l.startsWith('  - ')) : [],
+  };
+}
+
+/** The newest snapshot taken when `version` was left (`<version>-to-*`) that holds a config.json, with its day. */
+export function findOwnSnapshot(userDir: string, version: string): { dir: string; savedOn: string } | null {
+  const root = snapshotsDir(userDir);
+  let names: string[];
+  try {
+    names = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+  } catch {
+    return null;
+  }
+  const match = names
+    .filter((n) => n.startsWith(version + '-to-') && fs.existsSync(path.join(root, n, 'config.json')))
+    .sort()
+    .reverse()[0];
+  if (!match) return null;
+  const when = /-(\d{4})(\d{2})(\d{2})\d{6}$/.exec(match);
+  return { dir: path.join(root, match), savedOn: when ? when[1] + '-' + when[2] + '-' + when[3] : '' };
+}
+
+/** What can be done when the older version refused the settings. */
+export interface SettingsProblem {
+  readonly version: string;
+  readonly keys: string[];
+  readonly lines: string[];
+  /** snapshot: use the settings you had with it; aside: set config.json aside; none: no config.json to move. */
+  readonly offer: 'snapshot' | 'aside' | 'none';
+  /** The day of the snapshot (yyyy-MM-dd), for `offer: 'snapshot'`. */
+  readonly savedOn: string | null;
+}
+
+export function settingsProblem(userDir: string, version: string, probe: ProbeResult): SettingsProblem {
+  const own = findOwnSnapshot(userDir, version);
+  const offer = own ? 'snapshot' : fs.existsSync(path.join(userDir, 'config.json')) ? 'aside' : 'none';
+  return { version, keys: probe.keys, lines: probe.lines, offer, savedOn: own?.savedOn ?? null };
+}
+
+const sha256 = (file: string): string => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+/** What the hold remembers about settings put aside. */
+export interface AsideRecord {
+  settingsAside: string | null;
+  settingsPutHash: string | null;
+}
+
+/**
+ * Carries out the offer: the settings you had with that version are put in place and the current ones saved beside the
+ * snapshot, or config.json is moved into the new snapshot. `probeAgain` must then accept them, else everything goes back.
+ * Returns what the hold should remember (null: nothing was changed).
+ */
+export function applySettingsOffer(
+  userDir: string,
+  problem: SettingsProblem,
+  newSnapshot: string | null,
+  probeAgain: () => ProbeResult,
+  existing: AsideRecord | null,
+): AsideRecord | null {
+  const config = path.join(userDir, 'config.json');
+  let newer: string;
+  let undo: () => void;
+  if (problem.offer === 'snapshot') {
+    const own = findOwnSnapshot(userDir, problem.version);
+    if (!own) return null;
+    newer = path.join(own.dir, 'config.newer.json');
+    fs.copyFileSync(config, newer);
+    fs.copyFileSync(path.join(own.dir, 'config.json'), config);
+    undo = () => fs.copyFileSync(newer, config);
+  } else if (problem.offer === 'aside') {
+    const holder = newSnapshot ?? path.join(snapshotsDir(userDir), 'aside-' + stamp(new Date()));
+    fs.mkdirSync(holder, { recursive: true });
+    newer = path.join(holder, 'config.newer.json');
+    fs.renameSync(config, newer);
+    undo = () => fs.renameSync(newer, config);
+  } else return null;
+  if (!probeAgain().ok) {
+    undo();
+    return null;
+  }
+  return {
+    // The first settings put aside are the ones that come back; a second step down keeps them.
+    settingsAside: existing?.settingsAside ?? newer,
+    settingsPutHash: fs.existsSync(config) ? sha256(config) : 'none',
+  };
+}
+
+/**
+ * Ending a hold: the settings put aside come back when config.json is still the one put in place. If you changed
+ * settings meanwhile, both stay and the file's path is returned for the message. Never deletes.
+ */
+export function restoreAsideSettings(
+  userDir: string,
+  aside: AsideRecord,
+): { restored: boolean; keptAt: string | null } {
+  const from = aside.settingsAside;
+  if (!from || !fs.existsSync(from)) return { restored: false, keptAt: null };
+  const config = path.join(userDir, 'config.json');
+  const unchanged =
+    aside.settingsPutHash === 'none'
+      ? !fs.existsSync(config)
+      : fs.existsSync(config) && aside.settingsPutHash === sha256(config);
+  if (!unchanged) return { restored: false, keptAt: from };
+  fs.copyFileSync(from, config);
+  return { restored: true, keptAt: null };
+}
+
+/** The manifest of a snapshot folder, or null. */
+export function readManifest(dir: string): SnapshotManifest | null {
+  return new JsonFile(ManifestSchema, path.join(dir, 'manifest.json')).read();
+}

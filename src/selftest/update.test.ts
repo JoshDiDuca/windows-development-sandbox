@@ -256,6 +256,7 @@ export const updateSuite: Suite = {
     );
 
     await olderVersions(t);
+    await settingsAcrossVersions(t);
   },
 };
 
@@ -418,4 +419,98 @@ function pkg(version: string): { name: string; browser_download_url: string } {
     name: 'windows-development-sandbox-' + version + '.tgz',
     browser_download_url: 'https://example.invalid/' + version,
   };
+}
+
+/** Your settings through a rollback and the update back: copied first, the older version asked, nothing deleted. */
+async function settingsAcrossVersions(t: Harness): Promise<void> {
+  t.section('updater: settings across versions');
+  const root = t.dir('settings root');
+  const user = t.dir('settings user');
+  const layout = await installFirst(t, root, 'user', true);
+  // 1.0.0 refuses a config.json that sets git.attribution, as 1.36.0 does.
+  t.write(
+    path.join(layout.packageDir('1.0.0'), 'dist', 'bin', 'sandbox.js'),
+    [
+      "const fs = require('fs'); const path = require('path');",
+      "if (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }",
+      "const f = path.join(process.env.AGENT_SANDBOX_HOME || '', 'config.json');",
+      "if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes('attribution')) {",
+      '  console.error(\'config.json is not valid:\\n  - git: Unrecognized key: "attribution"\'); process.exit(1);',
+      '}',
+      '',
+    ].join('\n'),
+  );
+  const feed = t.at('settings feed');
+  publish(t, feed, '1.0.1', 'good');
+  const clock = { at: new Date('2026-12-11T10:00:00Z') };
+  const tick = (): Date => (clock.at = new Date(clock.at.getTime() + 60_000));
+  const updater = new Updater(layout, new FolderFeed(feed), {
+    now: () => clock.at,
+    minHoursBetweenChecks: 0,
+    userDir: user,
+  });
+  const config = path.join(user, 'config.json');
+  const refused = JSON.stringify({ git: { attribution: true } });
+  const typed = { sandboxRunning: false, force: true, explicit: true };
+
+  t.write(config, JSON.stringify({ ok: 1 }));
+  const up = await updater.run(typed);
+  const snapshots = fs.readdirSync(path.join(user, 'backups', 'versions'));
+  t.check(
+    up.kind === 'installed' &&
+      snapshots.length === 1 &&
+      snapshots[0].startsWith('1.0.0-to-1.0.1-') &&
+      fs.readFileSync(path.join(user, 'backups', 'versions', snapshots[0], 'config.json'), 'utf8') === '{"ok":1}' &&
+      fs.existsSync(path.join(user, 'backups', 'versions', snapshots[0], 'manifest.json')),
+    'the settings are copied to backups\\versions before the switch',
+    JSON.stringify(up) + snapshots.join(),
+  );
+
+  t.write(config, refused);
+  tick();
+  t.equal(updater.rollback(), '1.0.0', 'rollback goes back to 1.0.0');
+  const problem = updater.settingsProblem();
+  t.check(
+    problem?.offer === 'snapshot' && problem.keys.join() === 'git.attribution' && problem.savedOn !== null,
+    'the older version refused the settings: it names the key and offers the settings it had',
+    JSON.stringify(problem),
+  );
+  t.check(
+    problem !== null &&
+      updater.fixSettings(problem) &&
+      fs.readFileSync(config, 'utf8') === '{"ok":1}' &&
+      fs.readFileSync(path.join(user, 'backups', 'versions', snapshots[0], 'config.newer.json'), 'utf8') === refused &&
+      !!new HoldFile(root).read()?.settingsAside,
+    'the settings it had are put in place, yours are saved beside the snapshot, and the hold remembers where',
+  );
+
+  // Changed while on the old version: updating keeps both.
+  t.write(config, JSON.stringify({ mine: 2 }));
+  tick();
+  const kept = await updater.run(typed);
+  t.check(
+    kept.kind === 'installed' &&
+      kept.settingsKeptAt?.endsWith('config.newer.json') === true &&
+      fs.readFileSync(config, 'utf8') === '{"mine":2}' &&
+      !new HoldFile(root).read(),
+    'settings changed meanwhile stay; the earlier ones are kept and named',
+    JSON.stringify(kept),
+  );
+
+  // Untouched while on the old version: updating puts the newer settings back.
+  t.write(config, refused);
+  tick();
+  updater.rollback();
+  const again = updater.settingsProblem();
+  t.check(
+    again !== null && updater.fixSettings(again),
+    'the second time the newest snapshot of that version is offered',
+  );
+  tick();
+  const back = await updater.run(typed);
+  t.check(
+    back.kind === 'installed' && back.settingsKeptAt === undefined && fs.readFileSync(config, 'utf8') === refused,
+    'untouched since, the newer settings come back when you update',
+    JSON.stringify(back),
+  );
 }

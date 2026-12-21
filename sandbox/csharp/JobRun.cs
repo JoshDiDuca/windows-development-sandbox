@@ -13,6 +13,7 @@
 //                           prints its process id: for servers every session shares (databases)
 // The job of the agents is never given limits here: memgov (and ptyhost, when it creates the job) set them.
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -29,8 +30,18 @@ static class JobRun
     private const string SessionJobPrefix = "Local\\AgentSandboxSession-";
     private const int JobObjectExtendedLimitInformation = 9;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+    private const int ErrorAlreadyExists = 183;
+    private const int BasicProcessIdList = 3;
+    private const int MaxJobProcesses = 4096;
+    private const uint ProcessTerminate = 0x0001;
+    private const uint GwOwner = 4;
+    private const int WindowPollMs = 2000;
+    private const int DefaultWindowWaitMinutes = 60;
     private const uint CtrlCEvent = 0;
     private const uint CtrlBreakEvent = 1;
+    private const uint CtrlCloseEvent = 2;
+    private const uint CtrlLogoffEvent = 5;
+    private const uint CtrlShutdownEvent = 6;
     private const uint MoveReplaceExisting = 0x1;
     private const uint MoveWriteThrough = 0x8;
     private const uint ProcessQueryLimited = 0x1000;
@@ -113,6 +124,11 @@ static class JobRun
 
     private delegate bool ConsoleHandler(uint ctrlType);
 
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
+
+    /// <summary>The run's job, for the console handler (closing the tab ends the process before any finally block).</summary>
+    private static SessionJob currentJob;
+
     /// <summary>Kept in a field: the console calls it for as long as the process runs.</summary>
     private static ConsoleHandler ctrlHandler;
 
@@ -126,6 +142,30 @@ static class JobRun
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, int length, out int returned);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr window, uint command);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowTextLengthW(IntPtr window);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
@@ -294,9 +334,23 @@ static class JobRun
                 ? test + "-Session-" + id
                 : SessionJobPrefix + id;
             IntPtr job = NativeMethods.CreateJobObjectW(IntPtr.Zero, name);
+            int created = Marshal.GetLastWin32Error();
+            if (job != IntPtr.Zero && created == ErrorAlreadyExists)
+            {
+                // The name is taken (a job of another run): never use that one; one retry with a random name.
+                NativeMethods.CloseHandle(job);
+                name = name + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                job = NativeMethods.CreateJobObjectW(IntPtr.Zero, name);
+                created = Marshal.GetLastWin32Error();
+                if (job != IntPtr.Zero && created == ErrorAlreadyExists)
+                {
+                    NativeMethods.CloseHandle(job);
+                    job = IntPtr.Zero;
+                }
+            }
             if (job == IntPtr.Zero)
             {
-                Fail("CreateJobObject", Marshal.GetLastWin32Error());
+                Fail("CreateJobObject", created);
                 return null;
             }
             JobExtendedLimit info = new JobExtendedLimit();
@@ -349,13 +403,8 @@ static class JobRun
             }
         }
 
-        /// <summary>Deletes the marker, then closes the handle: the kernel ends what is left.</summary>
-        public void Close()
+        private void DeleteMarker()
         {
-            if (handle == IntPtr.Zero)
-            {
-                return;
-            }
             try
             {
                 File.Delete(markerFile);
@@ -368,14 +417,178 @@ static class JobRun
             {
                 // Same.
             }
+        }
+
+        private List<int> Members()
+        {
+            List<int> ids = new List<int>();
+            int size = 8 + IntPtr.Size * MaxJobProcesses;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                int returned;
+                if (NativeMethods.QueryInformationJobObject(handle, BasicProcessIdList, buffer, size, out returned))
+                {
+                    int count = Marshal.ReadInt32(buffer, 4);
+                    for (int i = 0; i < count && i < MaxJobProcesses; i++)
+                    {
+                        ids.Add((int)Marshal.ReadIntPtr(buffer, 8 + i * IntPtr.Size).ToInt64());
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+            return ids;
+        }
+
+        /// <summary>The ones of `ids` that own a visible top-level window (an editor the owner uses).</summary>
+        private static List<int> WindowOwners(List<int> ids)
+        {
+            List<int> owners = new List<int>();
+            if (ids.Count == 0)
+            {
+                return owners;
+            }
+            NativeMethods.EnumWindows(delegate(IntPtr window, IntPtr param)
+            {
+                int pid;
+                NativeMethods.GetWindowThreadProcessId(window, out pid);
+                if (ids.Contains(pid) && !owners.Contains(pid) && NativeMethods.IsWindowVisible(window) &&
+                    NativeMethods.GetWindow(window, GwOwner) == IntPtr.Zero && NativeMethods.GetWindowTextLengthW(window) > 0)
+                {
+                    owners.Add(pid);
+                }
+                return true;
+            }, IntPtr.Zero);
+            return owners;
+        }
+
+        private static string ImageName(int pid)
+        {
+            IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited, false, pid);
+            if (process == IntPtr.Zero)
+            {
+                return "process " + pid;
+            }
+            try
+            {
+                StringBuilder name = new StringBuilder(520);
+                int size = name.Capacity;
+                return NativeMethods.QueryFullProcessImageNameW(process, 0, name, ref size) ? Path.GetFileName(name.ToString()) : "process " + pid;
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(process);
+            }
+        }
+
+        /// <summary>
+        /// The program with a visible window is left running (no kill-on-close) and the rest of the job is ended now: the
+        /// terminal is going away and an editor with unsaved work must not go with it. True when something was spared.
+        /// </summary>
+        public bool SpareWindows()
+        {
+            lock (this)
+            {
+                if (handle == IntPtr.Zero)
+                {
+                    return false;
+                }
+                List<int> members = Members();
+                List<int> windowed = WindowOwners(members);
+                DeleteMarker();
+                if (windowed.Count == 0)
+                {
+                    return false;
+                }
+                JobExtendedLimit info = new JobExtendedLimit();
+                NativeMethods.SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(JobExtendedLimit)));
+                foreach (int pid in members)
+                {
+                    if (!windowed.Contains(pid))
+                    {
+                        IntPtr process = NativeMethods.OpenProcess(ProcessTerminate, false, pid);
+                        if (process != IntPtr.Zero)
+                        {
+                            NativeMethods.TerminateProcess(process, 1);
+                            NativeMethods.CloseHandle(process);
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Ends the job: the marker goes, a program with a visible window is waited for first (PTYHOST_WINDOW_WAIT_MINUTES,
+        /// default 60, 0 = no wait; then it is left running and the rest ends), the rest ends when the handle closes.
+        /// </summary>
+        public void Close()
+        {
+            if (handle == IntPtr.Zero)
+            {
+                return;
+            }
+            List<int> members = Members();
+            foreach (int pid in members)
+            {
+                string image = ImageName(pid);
+                if (SharedServers.Contains(image))
+                {
+                    Console.Error.WriteLine("jobrun: ended " + image + " (pid " + pid + ") with the session; shared servers are started outside it (sbx-db, or at boot)");
+                }
+            }
+            int minutes = DefaultWindowWaitMinutes;
+            int parsed;
+            if (int.TryParse(Environment.GetEnvironmentVariable("PTYHOST_WINDOW_WAIT_MINUTES"), out parsed) && parsed >= 0)
+            {
+                minutes = parsed;
+            }
+            List<int> windowed = minutes > 0 ? WindowOwners(members) : new List<int>();
+            if (windowed.Count > 0)
+            {
+                Console.Error.WriteLine("jobrun: waiting for " + ImageName(windowed[0]) + " (pid " + windowed[0] + ") to close before ending the rest (up to " + minutes + " min)");
+                DateTime end = DateTime.UtcNow.AddMinutes(minutes);
+                while (windowed.Count > 0 && DateTime.UtcNow < end)
+                {
+                    System.Threading.Thread.Sleep(WindowPollMs);
+                    windowed = WindowOwners(Members());
+                }
+                if (windowed.Count > 0)
+                {
+                    Console.Error.WriteLine("jobrun: " + ImageName(windowed[0]) + " is still open; it keeps running, the rest ended");
+                    SpareWindows();
+                }
+            }
+            DeleteMarker();
             NativeMethods.CloseHandle(handle);
             handle = IntPtr.Zero;
         }
     }
 
+    /// <summary>Servers meant to be shared by every session: one started inside a session ends with it, and jobrun says so.</summary>
+    private static readonly System.Collections.Generic.HashSet<string> SharedServers = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "postgres.exe", "pg_ctl.exe", "mysqld.exe", "mariadbd.exe", "redis-server.exe", "mongod.exe", "sccache.exe",
+        "sbx-netproxy.exe",
+    };
+
     /// <summary>Ctrl+C and Ctrl+Break reach the program (it shares the console), never this wrapper; closing the tab does.</summary>
     private static bool OnConsoleEvent(uint ctrlType)
     {
+        if (ctrlType == CtrlCloseEvent || ctrlType == CtrlLogoffEvent || ctrlType == CtrlShutdownEvent)
+        {
+            // The process ends right after this returns and no finally block runs: delete the marker now, and keep a
+            // program with a visible window (unsaved editor) out of the kill.
+            SessionJob job = currentJob;
+            if (job != null)
+            {
+                job.SpareWindows();
+            }
+            return false;
+        }
         return ctrlType == CtrlCEvent || ctrlType == CtrlBreakEvent;
     }
 
@@ -395,6 +608,16 @@ static class JobRun
                 ctrlHandler = OnConsoleEvent;
                 NativeMethods.SetConsoleCtrlHandler(ctrlHandler, true);
                 id = "t" + Process.GetCurrentProcess().Id + "-" + StartTime(NativeMethods.GetCurrentProcess());
+                // Build servers are reused inside this run and never across runs (this run's job ends them): MSBuild
+                // nodes get a handshake salt, Gradle a daemon registry folder of its own. The caches stay shared.
+                Environment.SetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT", id);
+                string daemons = Environment.GetEnvironmentVariable("SBX_GRADLE_DAEMONS");
+                if (!string.IsNullOrEmpty(daemons))
+                {
+                    string opts = Environment.GetEnvironmentVariable("GRADLE_OPTS");
+                    Environment.SetEnvironmentVariable("GRADLE_OPTS", (string.IsNullOrEmpty(opts) ? "" : opts + " ") +
+                        "-Dorg.gradle.daemon.registry.base=" + Path.Combine(daemons, id));
+                }
             }
             StartupInfo startup = new StartupInfo();
             startup.Cb = Marshal.SizeOf(typeof(StartupInfo));
@@ -426,6 +649,7 @@ static class JobRun
                     own.Close();
                     own = null;
                 }
+                currentJob = own;
             }
             if (NativeMethods.ResumeThread(thread) == 0xFFFFFFFF)
             {

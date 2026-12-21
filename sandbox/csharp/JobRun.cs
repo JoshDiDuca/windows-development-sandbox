@@ -166,6 +166,9 @@ static class JobRun
         public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern uint GetShortPathNameW(string path, StringBuilder buffer, uint size);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -266,8 +269,14 @@ static class JobRun
             }
             else
             {
-                int space = line.IndexOf(' ');
-                at = space < 0 ? line.Length : space;
+                // cmd passes the first token as typed (`claude -p "x"`): take it when it names this program (its file
+                // name with or without .exe, or its 8.3 path). Anything else is never guessed: no command, so the usage.
+                int space = 0;
+                while (space < line.Length && line[space] != ' ' && line[space] != '\t')
+                {
+                    space++;
+                }
+                at = IsOwnName(line.Substring(0, space), self) ? space : line.Length;
             }
         }
         while (at < line.Length && (line[at] == ' ' || line[at] == '\t'))
@@ -276,6 +285,43 @@ static class JobRun
         }
         // cmd.exe leaves a space before a redirection (`jobrun --in-job >> log`).
         return line.Substring(at).TrimEnd();
+    }
+
+    private static bool IsOwnName(string token, string self)
+    {
+        token = token.Trim('"');
+        if (token.Length == 0)
+        {
+            return false;
+        }
+        if (string.Equals(token, self, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        string name = token;
+        int slash = Math.Max(token.LastIndexOf('\\'), token.LastIndexOf('/'));
+        if (slash >= 0)
+        {
+            name = token.Substring(slash + 1);
+        }
+        string own = Path.GetFileName(self);
+        if (string.Equals(name, own, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, Path.GetFileNameWithoutExtension(self), StringComparison.OrdinalIgnoreCase))
+        {
+            // A bare name, or a path whose folder is ours; a path into another folder is not this program.
+            return slash < 0 || string.Equals(token, self, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Path.GetDirectoryName(token), Path.GetDirectoryName(self), StringComparison.OrdinalIgnoreCase) ||
+                IsShortPathOf(token, self);
+        }
+        return IsShortPathOf(token, self);
+    }
+
+    private static bool IsShortPathOf(string token, string self)
+    {
+        StringBuilder buffer = new StringBuilder(520);
+        uint length = NativeMethods.GetShortPathNameW(self, buffer, (uint)buffer.Capacity);
+        return length > 0 && length < buffer.Capacity &&
+            string.Equals(token, buffer.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     private static int InJob()

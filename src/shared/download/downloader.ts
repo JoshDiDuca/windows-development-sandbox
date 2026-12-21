@@ -41,6 +41,30 @@ export type DownloadWatcher = () => ((fraction: number) => void) | null;
 
 const RETRY_PAUSE_MS = 3000;
 
+const LEFTOVER_AGE_MS = 60 * 60 * 1000;
+
+/** Removes `<file>.<id>.part` and `<file>.old-<id>` left by a killed download, once over an hour old. */
+async function sweepLeftovers(destination: string): Promise<void> {
+  const folder = path.dirname(destination);
+  const base = path.basename(destination);
+  try {
+    for (const name of await fs.promises.readdir(folder)) {
+      if (!name.startsWith(base + '.') || !(name.endsWith('.part') || name.slice(base.length + 1).startsWith('old-'))) {
+        continue;
+      }
+      const file = path.join(folder, name);
+      try {
+        if (Date.now() - (await fs.promises.stat(file)).mtimeMs > LEFTOVER_AGE_MS)
+          await fs.promises.rm(file, { force: true });
+      } catch {
+        // In use or already gone: the next download tries again.
+      }
+    }
+  } catch {
+    // An unreadable folder only means nothing is swept.
+  }
+}
+
 /** A finished download that is not the file that was promised: never retried. */
 class ChecksumError extends Error {}
 
@@ -77,6 +101,7 @@ export class Downloader {
       );
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });
+    await sweepLeftovers(destination);
     // Written to a partial file of its own (two downloads of one file never share one) and moved into place only once
     // complete and verified, so an interrupted download never leaves a partial file under the real name.
     const partial = destination + '.' + process.pid + '-' + crypto.randomBytes(4).toString('hex') + '.part';

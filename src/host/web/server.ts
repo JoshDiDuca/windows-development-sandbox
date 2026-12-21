@@ -325,7 +325,7 @@ export class WebServer {
     const file = this.files.find(pathname);
     if (!file) throw new HttpFailure(404, 'Not found.');
     const accepted = String(req.headers['accept-encoding'] ?? '');
-    const encoding = file.br && /\bbr\b/.test(accepted) ? 'br' : file.gz && /\bgzip\b/.test(accepted) ? 'gzip' : null;
+    const encoding = file.br && accepts(accepted, 'br') ? 'br' : file.gz && accepts(accepted, 'gzip') ? 'gzip' : null;
     const source = (encoding === 'br' ? file.br : encoding === 'gzip' ? file.gz : file.file) ?? file.file;
     const size = fs.statSync(source).size;
     res.writeHead(
@@ -469,6 +469,16 @@ export class WebServer {
     if (this.options.gate?.isLan(req.socket) || !/^[0-9a-f]{32,128}$/.test(challenge)) return { ok: true };
     return { ok: true, proof: crypto.createHmac('sha256', this.options.token).update(challenge).digest('hex') };
   }
+}
+
+/** Whether an Accept-Encoding header offers `coding` (an entry with q=0 refuses it). */
+function accepts(header: string, coding: string): boolean {
+  return header.split(',').some((entry) => {
+    const [name, ...params] = entry.split(';').map((part) => part.trim().toLowerCase());
+    if (name !== coding) return false;
+    const q = params.find((part) => part.startsWith('q='));
+    return !q || Number(q.slice(2)) > 0;
+  });
 }
 
 function bounded(text: string | null, min: number, max: number, fallback: number): number {

@@ -234,6 +234,7 @@ same on its Activity page.
 | `sandbox config recommend [id ...] [--apply]` / `recommendations [--json]` | look at this PC and apply the settings worth changing (asks which; your old file is kept) / only list them ([details](configuration.md#your-settings)) |
 | `sandbox config defaults [setting] [--category <id>] [--scope project] [-y]` | put one setting, a group, a category or everything back to its default (asks first; your old file is kept)                          |
 | `sandbox config check [--workspace <dir>]`                           | check a project's `.sandbox-config.json` and list what it changes, without starting anything                                        |
+| `sandbox git [status\|state\|log\|show\|diff\|cat\|blame\|ls\|stage\|unstage\|stage-hunk\|commit\|message\|identity]` | a project's changes, history, files, staging and commits on this PC ([git](git.md))                                                |
 | `sandbox github [status\|login\|logout]`                             | a GitHub token for sandboxes ([GitHub token](configuration.md#github-token))                                                        |
 | `sandbox vpn [status\|login\|logout]`                                | **(Alpha)** the VPN login and status ([vpn](vpn.md))                                                                                |
 | `sandbox agent-commands [status\|on\|off]`                           | make `claude`, `codex` ... on this PC start in a hidden sandbox ([agent commands](configuration.md#agent-commands)) |

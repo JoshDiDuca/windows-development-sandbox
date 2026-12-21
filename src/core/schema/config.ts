@@ -27,6 +27,7 @@ import { ResumeSchema } from './resume.js';
 import { WebSchema } from './web.js';
 import { VpnSchema } from './vpn.js';
 import { GithubSchema } from './github.js';
+import { GitSettingsSchema } from './git.js';
 import { AccountsSchema } from './accounts.js';
 import { PcInstallsSchema } from './pc-installs.js';
 
@@ -121,6 +122,7 @@ export const ConfigSchema = z
     network: NetworkSchema,
     vpn: VpnSchema,
     github: GithubSchema,
+    git: GitSettingsSchema,
     accounts: AccountsSchema,
     pcInstalls: PcInstallsSchema,
     provisioning: ProvisioningSchema,

@@ -139,6 +139,10 @@ A program that calls it directly has full git on the mapped repository. With `wo
 
 `ssh` comes with Git, but no keys are copied in and your LAN is blocked, so deploys stay on your PC.
 
+## Git on this PC
+
+`sandbox git` reads and commits a project's repository on your PC, and the repository is the sandbox's. It never reads the project's git config, hooks or attribute drivers: every call runs in a git folder this tool owns, which borrows the project's objects; branches and tags are copied by this tool's own code with each name and value checked; a `.git` file, `commondir` or alternates entry pointing outside the project, and any link, are refused. Git is started by absolute path with hooks off, no system or global config for reads, only checked commit ids and relative paths as arguments, an 8 MB output and a 10 s limit (two at a time, below normal priority), and everything it prints is cleaned and bounded. Commits skip the repo's hooks and are signed only with your PC's own signing setup. Residual risk: git still parses the pack, index and commit-graph files the sandbox writes. See [git](git.md).
+
 ## GitHub CLI
 
 `gh` gets your PC's login only with `github.usePcLogin` (below); `GH_TOKEN` and `GITHUB_TOKEN` are always stripped. It is installed only with git access

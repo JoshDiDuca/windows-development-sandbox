@@ -1,0 +1,378 @@
+// The PC's git for a project: a hostile repository (hooks, fsmonitor, filter drivers, textconv, includes, alternates
+// and a .git that points outside) must never run anything on this PC while it is read, staged and committed; paths and
+// revisions are checked; the commit box starts with the right message; a branch that moved is never overwritten.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { findOnPath } from '../core/util/index.js';
+import {
+  GitRunner,
+  GitService,
+  locateRepo,
+  parseConfigIni,
+  parseStatusV2,
+  parseUnifiedDiff,
+  prefillMessage,
+  assertRelPath,
+  assertRev,
+  validRefName,
+  updateBranchRef,
+} from '../host/git/index.js';
+import { cleanMessage, patchForHunk } from '../app/kernel/index.js';
+import type { Suite } from './support/suite.js';
+
+export const gitSuite: Suite = {
+  name: 'git',
+  title:
+    "the PC's git for a project: hostile repos run nothing, paths are checked, the commit message prefill, commits",
+  live: true,
+  covers: ['docs/git.md'],
+  run: async (t) => {
+    const realGit = findOnPath(['git.exe']);
+    if (!realGit) {
+      t.skip('git (no git.exe on PATH)');
+      return;
+    }
+    const base = t.dir('git-suite');
+    const globalConfig = path.join(base, 'global.gitconfig');
+    fs.writeFileSync(globalConfig, '[user]\n\tname = Pc Owner\n\temail = owner@example.com\n');
+    const savedEnv = { g: process.env.GIT_CONFIG_GLOBAL, s: process.env.GIT_CONFIG_NOSYSTEM };
+    process.env.GIT_CONFIG_GLOBAL = globalConfig;
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
+    try {
+      const git = (cwd: string, args: string[]): string => {
+        const r = spawnSync(realGit, args, {
+          cwd,
+          encoding: 'utf8',
+          env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1' },
+        });
+        if (r.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + r.stderr);
+        return r.stdout.trim();
+      };
+
+      t.section('pure checks');
+      t.equal(
+        cleanMessage('# comment\n\n\nSubject  \n\n\n\nBody\n\n# more\n\n'),
+        'Subject\n\nBody',
+        'cleanMessage drops comments, trailing spaces and blank runs',
+      );
+      for (const bad of ['', '/abs', 'a/../b', '-x', 'a:b', 'a\u0000b', '.git/config', 'a//b'])
+        await t.throws(() => assertRelPath(bad), '', 'the path "' + JSON.stringify(bad).slice(0, 20) + '" is refused');
+      t.equal(assertRelPath('src\\a b.ts'), 'src/a b.ts', 'a normal path is kept, with forward slashes');
+      await t.throws(() => assertRev('HEAD'), 'commit id', 'a name is not a commit id');
+      await t.throws(() => assertRev('--upload-pack=x'), 'commit id', 'an option is not a commit id');
+      t.check(
+        validRefName('feature/x') && !validRefName('-x') && !validRefName('a..b') && !validRefName('a.lock'),
+        'ref names follow git rules',
+      );
+      const ini = parseConfigIni('[remote "origin"]\n\turl = https://x.test/a.git\n[include]\n\tpath = evil\n', (k) =>
+        k.startsWith('remote.'),
+      );
+      t.equal(
+        [...ini.values.entries()],
+        [['remote.origin.url', 'https://x.test/a.git']],
+        'the config reader takes the keys asked for',
+      );
+      t.check(ini.includes, 'the config reader notices include sections without reading them');
+      const st = parseStatusV2(
+        '# branch.oid ' +
+          'a'.repeat(40) +
+          '\0# branch.head main\0# branch.ab +2 -1\0' +
+          '1 .M N... 100644 100644 100644 ' +
+          'a'.repeat(40) +
+          ' ' +
+          'b'.repeat(40) +
+          ' sub dir/f.txt\0? new\x1b[31m.txt\0',
+      );
+      t.equal(
+        [st.branch, st.ahead, st.behind, st.unstaged[0]?.path, st.untracked[0]],
+        ['main', 2, 1, 'sub dir/f.txt', 'new.txt'],
+        'status v2 parses; control characters are cleaned',
+      );
+
+      const storage = t.dir('git-suite', 'storage');
+      const runner = new GitRunner({ storage });
+
+      t.section('a hostile project');
+      const project = t.dir('git-suite', 'hostile');
+      const marker = path.join(base, 'MARKER').replace(/\\/g, '/');
+      git(project, ['init', '-q', '-b', 'main']);
+      fs.writeFileSync(path.join(project, 'a.txt'), 'one\ntwo\nthree\n');
+      fs.writeFileSync(path.join(project, 'big.txt'), 'x\n');
+      git(project, ['add', '-A']);
+      git(project, ['commit', '-q', '-m', 'first']);
+      fs.writeFileSync(path.join(project, 'a.txt'), 'one\nTWO\nthree\n');
+      fs.writeFileSync(path.join(project, 'fresh.txt'), 'new file\n');
+      // Now the sandbox turns the repository hostile.
+      const touch = '"touch ' + marker + '"';
+      const hostile = [
+        '[core]',
+        '\thooksPath = hooks-evil',
+        '\tfsmonitor = ' + touch.slice(1, -1),
+        '\tsshCommand = touch ' + marker,
+        '\teditor = touch ' + marker,
+        '[filter "x"]',
+        '\tclean = touch ' + marker,
+        '\tsmudge = touch ' + marker,
+        '\trequired = true',
+        '[diff "x"]',
+        '\ttextconv = touch ' + marker,
+        '\tcommand = touch ' + marker,
+        '[include]',
+        '\tpath = ' + marker,
+        '[url "https://evil.test/"]',
+        '\tinsteadOf = https://github.com/',
+        '[credential]',
+        '\thelper = !touch ' + marker,
+        '[log]',
+        '\tshowSignature = true',
+        '[gpg]',
+        '\tprogram = touch ' + marker,
+        '[commit]',
+        '\tgpgsign = true',
+        '',
+      ].join('\n');
+      fs.appendFileSync(path.join(project, '.git', 'config'), hostile);
+      fs.writeFileSync(path.join(project, '.gitattributes'), '* filter=x diff=x\n');
+      const hookBody = '#!/bin/sh\ntouch ' + marker + '\n';
+      for (const dir of [path.join(project, '.git', 'hooks'), path.join(project, 'hooks-evil')]) {
+        fs.mkdirSync(dir, { recursive: true });
+        for (const name of [
+          'pre-commit',
+          'prepare-commit-msg',
+          'commit-msg',
+          'post-commit',
+          'reference-transaction',
+          'post-index-change',
+          'pre-push',
+        ])
+          fs.writeFileSync(path.join(dir, name), hookBody);
+      }
+      const service = new GitService(runner, project);
+      const state = await service.state();
+      t.equal([state.branch, state.changed >= 2], ['main', true], 'state shows the branch and the changed files');
+      const status = await service.status();
+      t.equal(
+        status.unstaged.map((c) => c.path),
+        ['a.txt'],
+        'status lists the changes',
+      );
+      t.check(status.untracked.includes('fresh.txt'), 'and the untracked files');
+      const log = await service.log({ ref: 'HEAD' });
+      t.equal(
+        log.commits.map((c) => c.subject),
+        ['first'],
+        'log lists the commit',
+      );
+      const first = log.commits[0].oid;
+      const shown = await service.commit(first);
+      t.equal(shown.files.map((f) => f.path).sort(), ['a.txt', 'big.txt'], 'a commit lists its files');
+      t.check((await service.diff({ against: 'unstaged', path: 'a.txt' })).additions === 1, 'diff of an unstaged file');
+      t.check(
+        (await service.diff({ against: 'untracked', path: 'fresh.txt' })).additions === 1,
+        'diff of an untracked file',
+      );
+      t.check((await service.diff({ oid: first, path: 'a.txt' })).additions === 3, 'diff of a file in a commit');
+      t.equal((await service.file('HEAD', 'a.txt')).lines, ['one', 'two', 'three'], 'file at HEAD');
+      t.equal((await service.file('worktree', 'a.txt')).lines, ['one', 'TWO', 'three'], 'file on disk');
+      t.equal(
+        (await service.blame('HEAD', 'a.txt')).blame?.map((b) => b.subject),
+        ['first', 'first', 'first'],
+        'blame',
+      );
+      t.equal((await service.tree('HEAD')).map((e) => e.name).sort(), ['a.txt', 'big.txt'], 'tree');
+      t.equal((await service.message()).from, 'none', 'no message prepared yet');
+      t.equal(await service.stage(['a.txt', 'fresh.txt']), 2, 'stage two files');
+      t.equal((await service.status()).staged.map((c) => c.path).sort(), ['a.txt', 'fresh.txt'], 'they are staged');
+      await service.unstage(['fresh.txt']);
+      t.equal(
+        (await service.status()).staged.map((c) => c.path),
+        ['a.txt'],
+        'unstage one',
+      );
+
+      t.section('hunks');
+      fs.writeFileSync(
+        path.join(project, 'big.txt'),
+        Array.from({ length: 40 }, (_v, i) => 'line ' + i).join('\n') + '\n',
+      );
+      await service.stage(['big.txt']);
+      fs.writeFileSync(
+        path.join(project, 'big.txt'),
+        Array.from({ length: 40 }, (_v, i) => (i === 2 || i === 35 ? 'CHANGED ' + i : 'line ' + i)).join('\n') + '\n',
+      );
+      const diff = await service.diff({ against: 'unstaged', path: 'big.txt' });
+      t.equal(diff.hunks.length, 2, 'two separate changes');
+      await service.stageHunk(
+        'big.txt',
+        { oldStart: diff.hunks[1].oldStart, newStart: diff.hunks[1].newStart, header: diff.hunks[1].header },
+        false,
+      );
+      const staged = await service.diff({ against: 'staged', path: 'big.txt' });
+      t.check(
+        staged.hunks.length === 1 && staged.hunks[0].lines.some((l) => l.text === 'CHANGED 35'),
+        'only the second change is staged',
+      );
+      t.check(patchForHunk(diff, diff.hunks[0]).includes('@@'), 'a hunk becomes a patch');
+      await t.throws(
+        () => service.stageHunk('big.txt', { oldStart: 99, newStart: 99, header: '@@ x @@' }, false),
+        'moved',
+        'a change that is not there is refused',
+      );
+      await service.unstage(['big.txt']);
+
+      t.section('commit: no hooks, the PC identity');
+      const before = git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']);
+      const made = await service.commitChanges('Change a\n\n# comment\n', null);
+      t.equal(
+        [made.identity.name, made.signed, made.subject, made.branch],
+        ['Pc Owner', false, 'Change a', 'main'],
+        'committed as the PC identity, unsigned',
+      );
+      const after = git(project, [
+        '-c',
+        'core.fsmonitor=false',
+        '-c',
+        'log.showSignature=false',
+        '-c',
+        'core.hooksPath=' + path.join(base, 'none'),
+        'log',
+        '-1',
+        '--format=%H%n%an%n%ae%n%P%n%B',
+      ]).split('\n');
+      t.equal(
+        [after[0] === made.oid, after[1], after[2], after[3] === before],
+        [true, 'Pc Owner', 'owner@example.com', true],
+        "the project's own git sees the commit",
+      );
+      const reflog = fs.readFileSync(path.join(project, '.git', 'logs', 'HEAD'), 'utf8');
+      t.check(reflog.includes('commit: Change a'), 'the reflog has the commit');
+      await t.throws(() => service.commitChanges('again', null), 'Nothing is staged', 'nothing staged is refused');
+      await service.stage(['fresh.txt']);
+      await t.throws(
+        () => service.commitChanges('# only a comment', null),
+        'commit message',
+        'an empty message is refused',
+      );
+      const other = await service.commitChanges('Second', { name: 'Saved Person', email: 'saved@example.com' });
+      t.equal(other.identity.name, 'Saved Person', 'a saved identity commits');
+      t.check(
+        !fs.existsSync(marker),
+        'NOTHING of the hostile repository ran on this PC (no hook, fsmonitor, filter, textconv, helper)',
+      );
+
+      t.section('signing');
+      fs.appendFileSync(
+        globalConfig,
+        '[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = ' +
+          path.join(base, 'no-such-key').replace(/\\/g, '/') +
+          '\n',
+      );
+      service.pc.forget();
+      t.check((await service.signing()).on, "the PC's own signing setup is read from its global config");
+      fs.writeFileSync(path.join(project, 'sign.txt'), 'x\n');
+      await service.stage(['sign.txt']);
+      const head = git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']);
+      await t.throws(() => service.commitChanges('Signed?', null), 'Signing', 'a signing failure stops the commit');
+      t.equal(
+        git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']),
+        head,
+        'the branch did not move',
+      );
+      fs.writeFileSync(globalConfig, '[user]\n\tname = Pc Owner\n\temail = owner@example.com\n');
+      service.pc.forget();
+
+      t.section('a repository that points outside');
+      const outside = t.dir('git-suite', 'outside');
+      git(outside, ['init', '-q']);
+      const pointer = t.dir('git-suite', 'pointer');
+      fs.writeFileSync(path.join(pointer, '.git'), 'gitdir: ' + path.join(outside, '.git') + '\n');
+      await t.throws(() => locateRepo(pointer), "isn't available", 'a .git file pointing outside is refused');
+      const alt = t.dir('git-suite', 'alt');
+      git(alt, ['init', '-q']);
+      fs.writeFileSync(
+        path.join(alt, '.git', 'objects', 'info', 'alternates'),
+        path.join(outside, '.git', 'objects') + '\n',
+      );
+      await t.throws(() => locateRepo(alt), 'alternates', 'an alternates entry outside the project is refused');
+      const linked = t.dir('git-suite', 'linked');
+      fs.symlinkSync(path.join(outside, '.git'), path.join(linked, '.git'), 'junction');
+      await t.throws(() => locateRepo(linked), 'link', 'a .git that is a link is refused');
+      await t.throws(
+        () => locateRepo(t.dir('git-suite', 'plain')),
+        'git repository',
+        'a folder without .git is refused',
+      );
+
+      t.section('the message prefill');
+      const repo = locateRepo(project);
+      const gd = repo.gitDir;
+      const head0 = { committedAt: Math.floor(Date.now() / 1000) - 3600, message: 'Old message' };
+      const put = (name: string, text: string, ageSeconds = 0): void => {
+        const f = path.join(gd, name);
+        fs.writeFileSync(f, text);
+        const when = new Date(Date.now() - ageSeconds * 1000);
+        fs.utimesSync(f, when, when);
+      };
+      for (const n of ['MERGE_MSG', 'SQUASH_MSG', 'COMMIT_EDITMSG']) fs.rmSync(path.join(gd, n), { force: true });
+      t.equal(prefillMessage(repo, head0).from, 'none', 'nothing prepared');
+      put('COMMIT_EDITMSG', 'Old message\n', 0);
+      t.equal(prefillMessage(repo, head0).from, 'none', 'COMMIT_EDITMSG equal to the last commit is ignored');
+      put('COMMIT_EDITMSG', 'Older text\n', 7200);
+      t.equal(prefillMessage(repo, head0).from, 'none', 'a COMMIT_EDITMSG older than the last commit is ignored');
+      put('COMMIT_EDITMSG', 'Prepared by an agent\n', 0);
+      t.equal(
+        [prefillMessage(repo, head0).from, prefillMessage(repo, head0).text],
+        ['prepared', 'Prepared by an agent\n'],
+        'a fresh, different COMMIT_EDITMSG is used',
+      );
+      put('SQUASH_MSG', 'Squashed\n');
+      t.equal(prefillMessage(repo, head0).from, 'squash', 'SQUASH_MSG comes before COMMIT_EDITMSG');
+      put('MERGE_MSG', 'Merge branch x\n');
+      t.equal(prefillMessage(repo, head0).from, 'merge', 'MERGE_MSG comes first');
+      for (const n of ['MERGE_MSG', 'SQUASH_MSG', 'COMMIT_EDITMSG']) fs.rmSync(path.join(gd, n), { force: true });
+      fs.writeFileSync(path.join(project, 'tpl.txt'), 'Template line\n');
+      fs.appendFileSync(path.join(gd, 'config'), '[commit]\n\ttemplate = tpl.txt\n');
+      t.equal(prefillMessage(repo, head0).from, 'template', 'the template comes last');
+      fs.appendFileSync(path.join(gd, 'config'), '[commit]\n\ttemplate = ../../outside.txt\n');
+      t.equal(prefillMessage(repo, head0).from, 'none', 'a template outside the project is not read');
+      put('MERGE_MSG', 'x'.repeat(200 * 1024));
+      t.check(prefillMessage(repo, head0).text.length <= 64 * 1024, 'a message file is read with a bound');
+
+      t.section('the branch moves only from where it was');
+      const ref = 'refs/heads/main';
+      const tip = git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']);
+      await t.throws(
+        () => updateBranchRef(repo, ref, 'f'.repeat(40), 'a'.repeat(40), { name: 'N', email: 'n@x.test' }, 's'),
+        'moved',
+        'a branch that moved is not overwritten',
+      );
+      t.check(!fs.existsSync(path.join(gd, ref + '.lock')), 'and its lock file is removed');
+      t.equal(
+        git(project, ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', 'rev-parse', 'HEAD']),
+        tip,
+        'the branch is unchanged',
+      );
+      fs.writeFileSync(path.join(gd, ref + '.lock'), '');
+      await t.throws(
+        () => updateBranchRef(repo, ref, tip, tip, { name: 'N', email: 'n@x.test' }, 's'),
+        'agent is using git',
+        'an existing lock means an agent is using git',
+      );
+      fs.rmSync(path.join(gd, ref + '.lock'));
+
+      t.section('limits');
+      t.check(
+        parseUnifiedDiff('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n+b\n').length === 1,
+        'a unified diff parses',
+      );
+      const started = runner.started;
+      t.check(started > 0, 'git processes were counted');
+    } finally {
+      if (savedEnv.g === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = savedEnv.g;
+      if (savedEnv.s === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+      else process.env.GIT_CONFIG_NOSYSTEM = savedEnv.s;
+    }
+  },
+};

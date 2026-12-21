@@ -78,7 +78,7 @@ Settings for one toolchain (MSVC, Unreal, Rust, Mesa, CLI tools, and the game on
 
 Many settings are **yours only**: a project's `.sandbox-config.json` cannot set them. These include storage, sharing,
 secrets, the audit log, the web UI, agent commands, agents (`harnesses`), the engine, the CPU and memory limits,
-`projects.*`, `resume.*`, `github.*`, `pcInstalls`, most of `network` and the agent add-ons. A project can only turn
+`projects.*`, `resume.*`, `github.*`, `git.*`, `pcInstalls`, most of `network` and the agent add-ons. A project can only turn
 off `accounts.*.share` and never accept a licence (`toolchains.*.acceptLicense`). See [project settings](#project-settings).
 
 ## Paths
@@ -240,6 +240,16 @@ account can: a fine-grained token is safer. Only github.com is copied.
 The token is given only to sandboxes whose git access is `full`; otherwise the launch says why not. **The agent can read
 the token** and use it for everything it allows. `sandbox github logout` deletes it from this PC; revoke it on GitHub
 too. How it is kept and handed over: [security](security.md#github-cli).
+
+## Git (commits and push from this PC)
+
+The web UI and the menu can show a project's history and changes and commit staged files on this PC (see [git](git.md)). These settings are yours only; a project file cannot set them.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `git.identities` | none | names and emails you can commit as, besides your PC's own: `{ "id": "work", "name": "...", "email": "..." }` (up to 20) |
+| `git.projectIdentity` | none | which identity each project (folder on this PC) commits as; `"pc"` is your PC's own |
+| `git.trustedPushHosts` | none | hosts you push to without being asked about the address each time, besides `github.com` |
 
 ## Agent settings
 

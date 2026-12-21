@@ -61,6 +61,25 @@ import {
   removeProject,
 } from './projects/projects.def.js';
 import { listLogs, logsView, tailLog } from './logs/logs.def.js';
+import {
+  gitState,
+  gitStatus,
+  gitLog,
+  gitCommit,
+  gitDiff,
+  gitFile,
+  gitBlame,
+  gitTree,
+  gitMessage,
+  gitIdentities,
+  gitStage,
+  gitUnstage,
+  gitStageHunk,
+  gitCommitChanges,
+  gitIdentityAdd,
+  gitIdentityRemove,
+  gitIdentityUse,
+} from './git/git.def.js';
 import { auditView, listAudit } from './audit/audit.def.js';
 import { closeSession, listSessions, restartSessions, sessionsView, startShell } from './sessions/sessions.def.js';
 import { agentCommandsOff, agentCommandsOn, agentCommandsStatus } from './agent-commands/agent-commands.def.js';
@@ -132,6 +151,13 @@ export type { AccessStatus } from './access/access.def.js';
 export type { WebUsers } from './access/users.def.js';
 
 export const OPERATIONS = [
+  gitStage,
+  gitUnstage,
+  gitStageHunk,
+  gitCommitChanges,
+  gitIdentityAdd,
+  gitIdentityRemove,
+  gitIdentityUse,
   cleanEngine,
   showWindow,
   hideWindow,
@@ -211,6 +237,16 @@ export const OPERATIONS = [
   removeEditorBridge,
 ] as const;
 export const QUERIES = [
+  gitState,
+  gitStatus,
+  gitLog,
+  gitCommit,
+  gitDiff,
+  gitFile,
+  gitBlame,
+  gitTree,
+  gitMessage,
+  gitIdentities,
   sandboxStatus,
   listSessions,
   listAgents,

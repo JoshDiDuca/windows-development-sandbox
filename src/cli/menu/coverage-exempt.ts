@@ -34,6 +34,10 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   'agent-commands': { place: 'Agents > Agent commands' },
   vpn: { place: 'Settings > Network > VPN' },
   github: { place: 'Accounts > GitHub (and Settings > Security)' },
+  git: {
+    exempt:
+      'the menu pages for git (history, changes, commit) come with the git menu package; the commands are complete',
+  },
   'host-claude': { place: 'Agents > On this PC' },
   host: { place: 'Agents > On this PC' },
   menu: { exempt: 'it is the menu' },
@@ -66,6 +70,23 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
  * with a menu exemption that is not here fails the coverage test.
  */
 export const MENU_EXEMPT: Readonly<Record<string, string>> = {
+  'git.state': 'the menu pages for git come with the git menu package',
+  'git.status': 'the menu pages for git come with the git menu package',
+  'git.log': 'the menu pages for git come with the git menu package',
+  'git.commit': 'the menu pages for git come with the git menu package',
+  'git.diff': 'the menu pages for git come with the git menu package',
+  'git.file': 'the menu pages for git come with the git menu package',
+  'git.blame': 'the menu pages for git come with the git menu package',
+  'git.tree': 'the menu pages for git come with the git menu package',
+  'git.message': 'the menu pages for git come with the git menu package',
+  'git.identities': 'the menu pages for git come with the git menu package',
+  'git.stage': 'the menu pages for git come with the git menu package',
+  'git.unstage': 'the menu pages for git come with the git menu package',
+  'git.stageHunk': 'the menu pages for git come with the git menu package',
+  'git.commitChanges': 'the menu pages for git come with the git menu package',
+  'git.identity.use': 'the menu pages for git come with the git menu package',
+  'git.identity.add': 'the menu pages for git come with the git menu package',
+  'git.identity.remove': 'the menu pages for git come with the git menu package',
   'agents.start': 'the menu starts agents with launch, which can boot the sandbox and attach this terminal',
   'engine.check': 'the Engine category shows every engine and its check with the fixes (engine.status)',
   'files.browse': 'the menu asks for a path as text and checks it',

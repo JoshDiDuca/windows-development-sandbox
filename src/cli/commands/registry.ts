@@ -7,6 +7,7 @@ import { attach, db, exec } from './sessions/index.js';
 import { agentCommandsStatus } from '../../app/features/agent-commands/index.js';
 import { listAccounts } from '../../app/features/accounts/index.js';
 import { buildDiskStatus, containedStatus, showStorage } from '../../app/features/storage/index.js';
+import { gitStatus } from '../../app/features/git/index.js';
 import { listProjects } from '../../app/features/projects/index.js';
 import { unrealOverview } from '../../app/features/unreal/index.js';
 import { unityOverview } from '../../app/features/unity/index.js';
@@ -33,6 +34,8 @@ export const HANDLERS: Readonly<Partial<Record<string, Handler>>> = {
   account: definitionHandler(listAccounts),
   // The bare command lists; its actions (add, remove, roots ...) are the operations' hints.
   projects: definitionHandler(listProjects),
+  // The bare command shows the changes; its actions (log, show, stage, commit ...) are the operations' hints.
+  git: definitionHandler(gitStatus),
   sync: sync,
   logs: logs,
   config: config,

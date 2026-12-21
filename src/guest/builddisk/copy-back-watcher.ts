@@ -7,11 +7,14 @@ import fs from 'node:fs';
 import { errMsg } from '../../core/util/errors.js';
 import { heavy } from '../runtime/pools.js';
 import { copyBack, copyBackSummary } from './copy-back.js';
+import { copyBackDelayMs } from './build-running.js';
 
 /** No write for this long: the build is taken as finished (and a file younger than this is still being written). */
 const QUIET_MS = 15_000;
 /** A folder waiting for a held DLL is looked at again this often (the PC's editor may close it any time). */
 const BUSY_RETRY_MS = 60_000;
+/** While a build program runs, the folder is looked at again this often. */
+const BUILD_RECHECK_MS = 30_000;
 const MAX_FILES = 20_000;
 const MAX_COPIES = 2000;
 
@@ -30,6 +33,8 @@ interface Watch {
   /** Files known to match the share, so a quiet pass costs no share stats. */
   readonly memo: Map<string, string>;
   timer: NodeJS.Timeout | null;
+  /** When the last write was seen (0: none since the watch started). */
+  lastWrite: number;
   running: boolean;
   again: boolean;
 }
@@ -45,6 +50,8 @@ export class CopyBackWatcher {
     private readonly say: (line: string) => void,
     private readonly warn: (line: string) => void,
     private readonly paused: () => boolean = () => false,
+    /** Whether a build program runs now (one process list per call). */
+    private readonly building: () => Promise<boolean> = () => Promise.resolve(false),
   ) {}
 
   /** Whether the daemon should call runAll now and then (a watcher could not be started or broke). */
@@ -66,7 +73,7 @@ export class CopyBackWatcher {
       if (this.watches.has(key)) continue;
       let watcher: fs.FSWatcher | null = null;
       try {
-        watcher = fs.watch(target.from, { recursive: true }, () => this.touched(key));
+        watcher = fs.watch(target.from, { recursive: true }, () => this.wrote(key));
         watcher.on('error', () => {
           this.blind = true; // the periodic pass catches up
         });
@@ -75,7 +82,15 @@ export class CopyBackWatcher {
         this.blind = true;
         this.warn('Build disk: not watching ' + target.name + ' (' + errMsg(e) + '); it is copied at session end');
       }
-      this.watches.set(key, { target, watcher, memo: new Map(), timer: null, running: false, again: false });
+      this.watches.set(key, {
+        target,
+        watcher,
+        memo: new Map(),
+        timer: null,
+        lastWrite: 0,
+        running: false,
+        again: false,
+      });
       this.touched(key);
     }
   }
@@ -102,6 +117,12 @@ export class CopyBackWatcher {
     w.timer = null;
   }
 
+  private wrote(key: string): void {
+    const w = this.watches.get(key);
+    if (w) w.lastWrite = Date.now();
+    this.touched(key);
+  }
+
   private touched(key: string, delayMs = QUIET_MS): void {
     const w = this.watches.get(key);
     if (!w || this.stopping) return;
@@ -118,6 +139,27 @@ export class CopyBackWatcher {
       return;
     }
     if (this.paused()) return; // the drive is nearly full: the next change or session end tries again
+    if (!stop) {
+      // Only at the end of a build: quiet for a while and no build program running (a gap between two links is not
+      // the end: the manifest is written last).
+      w.running = true;
+      let wait = 0;
+      try {
+        wait = copyBackDelayMs({
+          quietMs: QUIET_MS,
+          sinceWriteMs: Date.now() - w.lastWrite,
+          building: await this.building(),
+          recheckMs: BUILD_RECHECK_MS,
+        });
+      } finally {
+        w.running = false;
+      }
+      if (wait > 0) {
+        w.again = false;
+        if (!this.stopping) this.touched(key, wait);
+        return;
+      }
+    }
     w.running = true;
     if (w.timer) clearTimeout(w.timer);
     w.timer = null;

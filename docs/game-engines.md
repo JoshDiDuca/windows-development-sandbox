@@ -103,18 +103,21 @@ the shared project folder; the disk survives the sandbox, so the next build is i
   `storage.buildDisk.folders` adds folders (for example `node_modules`) for any project that has them.
 - **The first time**, a folder that already has files on the PC (checked-in DLLs, an earlier build) is copied to the disk
   once, then shown from the disk. Folders that need no copy are shown from the disk before the first session starts.
-  A copy runs in the background and the folder stays on the share until it ends: before the first build of a big
-  project wait for `C:\BuildDisk\.builddisk\ready`. With `copyBinaries` off, the files are in
+  A copy runs in the background and the folder stays on the share until it ends. A folder is never moved while a build
+  program runs (UnrealBuildTool, cl, link, MSBuild, cargo, rustc ...): it waits until none does. Before the first build
+  of a big project wait for `C:\BuildDisk\.builddisk\ready`. With `copyBinaries` off, the files are in
   `C:\BuildDisk\p\<project>-<hash>`.
 - **Binaries are copied back.** The PC's editor looks in the project's own `Binaries`, which the disk hides from the
-  sandbox. Only after a build ends (15 seconds without a write; never during one) and at shutdown, changed files of each
+  sandbox. Only after a build ends (15 seconds without a write and no build program running) and at shutdown, changed files of each
   bound `Binaries` folder are copied to the real folder on the PC. A folder is copied whole or not at all: if a DLL in
   it is being written or the PC's editor has it loaded, the folder waits and the `.modules` manifest goes in last. A
   file that is newer on the PC is never overwritten, nothing is ever deleted, and each file goes in under a temporary
   name and is then moved in. One log line per pass. `storage.buildDisk.copyBinaries: false`
   turns it off.
 - **After a sandbox that was killed**, the next one removes the build files written in the last minute before the
-  disk's last flush (the disk is flushed within 30 seconds of a write, never when idle); they are rebuilt. A disk that
+  disk's last flush (the disk is flushed within 30 seconds of a write, never when idle); they are rebuilt. That check
+  walks the whole disk, so it runs in the background and nothing is moved to the disk until it is done (builds before
+  `ready` go to the project folder). A disk that
   is slow or offline is never deleted: the sandbox starts without it. Only a disk with a wrong layout or no readable
   file system, or errors chkdsk cannot fix, is made new. If a build then fails oddly, `sandbox build-disk
   reset` on the PC starts the disk from scratch.

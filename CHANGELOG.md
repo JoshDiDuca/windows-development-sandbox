@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- **Build disk, second review:** the cleanup after an unclean end runs in the background (the boot no longer waits for it); a folder is never moved to the disk, and Binaries never copied back, while a build program runs; one `git ls-files` answers all folders of a repository and is remembered while its index is unchanged. If you made the build disk file before this release, reset it once (`sandbox build-disk reset`) so it gets the new size limit.
 - **Build disk, reviewed:** binds happen before the first session can build; recovery runs beside the toolchains and a dirty disk is checked in the background; the disk is flushed only after a write, with a state record that is never ahead of the data; copy back never overwrites newer files, copies each Binaries folder whole and only after a build; a slow or offline disk is never deleted; a new file is sized to leave minFreeGb free and copying pauses when the PC drive is nearly full.
 
 ## 1.38.1 (2026-12-21)

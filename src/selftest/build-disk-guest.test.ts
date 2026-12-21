@@ -14,6 +14,7 @@ import {
   suspects,
 } from '../guest/builddisk/recover.js';
 import { copyBack } from '../guest/builddisk/copy-back.js';
+import { buildProcesses, copyBackDelayMs } from '../guest/builddisk/build-running.js';
 import { hasTrackedFiles } from '../guest/builddisk/git-tracked.js';
 import { findOnPath } from '../core/util/index.js';
 import { CSC } from './support/live.js';
@@ -199,6 +200,33 @@ export const buildDiskGuestSuite: Suite = {
         'no repository at all: nothing is tracked',
       );
     }
+
+    t.section('a running build');
+    const listing = [
+      '"System","4","Services","0","140 K"',
+      '"UnrealBuildTool.exe","1200","Console","1","90,000 K"',
+      '"cl.exe","1300","Console","1","40,000 K"',
+      '"CL.EXE","1301","Console","1","40,000 K"',
+      '"node.exe","1400","Console","1","50,000 K"',
+      '"dotnet.exe","1500","Console","1","50,000 K"',
+      '"clippy.exe","1600","Console","1","1 K"',
+    ].join('\r\n');
+    t.equal(buildProcesses(listing), ['cl', 'unrealbuildtool'], 'build programs are found once, case does not matter');
+    t.equal(
+      buildProcesses('"node.exe","1","Console","1","1 K"\r\n"claude.exe","2","Console","1","1 K"'),
+      [],
+      'agents and dev servers are no build',
+    );
+    t.equal(buildProcesses(''), [], 'an empty list is no build');
+    const gate = (sinceWriteMs: number, building: boolean): number =>
+      copyBackDelayMs({ quietMs: 15_000, sinceWriteMs, building, recheckMs: 30_000 });
+    t.check(
+      gate(60_000, true) === 30_000 &&
+        gate(1_000, false) === 14_000 &&
+        gate(60_000, false) === 0 &&
+        gate(1_000, true) === 30_000,
+      'copy back waits while a build runs, however quiet the folder is, and runs only when quiet with no build',
+    );
 
     t.section('copy back');
     const disk = t.dir('cb-disk');

@@ -40,6 +40,7 @@ const PURE_GUEST = [
   'guest/builddisk/recover.js',
   'guest/builddisk/copy-back.js',
   'guest/builddisk/git-tracked.js',
+  'guest/builddisk/build-running.js',
   'guest/runtime/log-line.js',
   'guest/toolchains/split.js',
   'guest/toolchains/step-scheduler.js',

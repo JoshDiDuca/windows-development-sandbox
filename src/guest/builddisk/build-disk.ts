@@ -46,7 +46,8 @@ import {
   type FileTimes,
 } from './recover.js';
 import { buildDiskMounted, readBuildDiskStatus, writeBuildDiskStatus } from './status.js';
-import { hasTrackedFiles } from './git-tracked.js';
+import { trackedFolders } from './git-tracked.js';
+import { buildProcesses } from './build-running.js';
 import { CopyBackWatcher } from './copy-back-watcher.js';
 
 const GIB = 1024 ** 3;
@@ -210,6 +211,14 @@ export class BuildDisk {
   private remade = false;
   /** The disk is attached but was dirty: the background task runs chkdsk and the recovery before anything binds. */
   private needsRepair = false;
+  /** The last sandbox did not close the disk: the walk that removes suspect files runs in the background. */
+  private needsRecovery = false;
+  /** What recovery judges by (the state of the last sandbox); null when none is needed. */
+  private recoveryState: DiskState | null = null;
+  /** When this boot attached; files written after it are never suspects. */
+  private attachedAt = 0;
+  /** This boot's state record exists: only then may a flush write one. */
+  private recorded = false;
   private flushing = false;
   private flushTimer: NodeJS.Timeout | null = null;
   private watcher: fs.FSWatcher | null = null;
@@ -240,6 +249,7 @@ export class BuildDisk {
       (line) => log(line),
       (line) => warn(line),
       () => this.paused,
+      async () => (await this.buildBusy()).length > 0,
     );
   }
 
@@ -378,10 +388,8 @@ export class BuildDisk {
       if (outcome === 'ready') {
         const created = r.out.includes('"created":true');
         this.mounted = true;
-        if ((await this.recover(created)) === 'remake') {
-          if (this.remade || !(await this.remakeNow())) return this.giveUp('The build disk could not be made new.', 0);
-          continue;
-        }
+        await this.beginRecovery(created);
+        if (this.needsRecovery) await this.report('preparing', 'Cleaning the build disk after the last sandbox ended');
         log('Build disk: attached at ' + mount + (created ? ' (new)' : ''));
         if (this.remade) notice('The build disk was damaged and was made new; the next builds start from scratch.');
         await this.checkSpace();
@@ -391,7 +399,7 @@ export class BuildDisk {
         // Attached and mounted, but dirty: the agent must not wait for chkdsk. It runs in the background first.
         this.mounted = true;
         this.needsRepair = true;
-        await this.prepareMeta();
+        await this.beginRecovery(false);
         await this.report('preparing', 'Checking the build disk before it is used');
         log('Build disk: it was not closed cleanly; it is checked in the background before anything is bound');
         return true;
@@ -444,6 +452,10 @@ export class BuildDisk {
   private async remakeNow(): Promise<boolean> {
     this.remade = true;
     this.mounted = false;
+    this.needsRepair = false;
+    this.needsRecovery = false;
+    this.recoveryState = null;
+    this.recorded = false;
     this.stopWatching();
     await this.helper(['detach', this.paths.image, this.paths.mount]).catch(() => undefined);
     try {
@@ -504,42 +516,59 @@ export class BuildDisk {
   }
 
   /**
-   * Recovery after an unclean end: removes the files whose times say they may not have reached the disk. A disk with
-   * no readable state is judged by when `.builddisk` last changed (never "delete everything"). When more than half of a
-   * big disk would go, 'remake' says to start a fresh one instead. A dirty disk waits for chkdsk.
+   * What the boot does about an earlier sandbox, without touching the files: reads the state records and decides
+   * whether the recovery walk is needed. A clean disk (or a new one) is marked open at once; an unclean one is only
+   * marked `needsRecovery`: the walk over every file can take a minute, so it runs in the background (`runRecovery`)
+   * and nothing is bound on this disk until it is done. The old record stays as it was until then.
    */
-  private async recover(created: boolean): Promise<'ok' | 'remake'> {
-    const attachedAt = Date.now();
+  private async beginRecovery(created: boolean): Promise<void> {
+    this.attachedAt = Date.now();
     const metaStat = created ? null : await fs.promises.stat(this.meta).catch(() => null);
     await this.prepareMeta();
     const { picked, slot } = await this.readState();
     this.slot = slot;
-    if (!created) {
-      const state = effectiveState(picked, metaStat?.mtimeMs ?? null);
-      if (!state) log('Build disk: no record of an earlier sandbox was found, so nothing was removed');
-      else if (!state.clean) {
-        if (!picked) log('Build disk: its state record was unreadable; judging by when it was last used');
-        const files = await walkTimes(this.paths.mount);
-        const bad = suspects(files, state, attachedAt);
-        if (remakeInstead(bad.length, files.length)) return 'remake';
-        const removed = await removeFiles(bad);
-        await this.noteRemoved(bad);
-        if (removed)
-          notice(
-            'The last sandbox ended without closing the build disk; ' +
-              removed +
-              ' recent build files were removed and will be rebuilt.',
-          );
-      }
+    const state = created ? null : effectiveState(picked, metaStat?.mtimeMs ?? null);
+    if (!created && !state) log('Build disk: no record of an earlier sandbox was found, so nothing was removed');
+    if (state && !state.clean) {
+      if (!picked) log('Build disk: its state record was unreadable; judging by when it was last used');
+      this.recoveryState = state;
+      this.needsRecovery = true;
+      return;
     }
-    writeJsonAtomic(this.bindsFile, { binds: [] });
+    await this.recordOpen();
+  }
+
+  /** Starts the new state record (this boot's time) and saves it with a flush. */
+  private async recordOpen(): Promise<void> {
     // Everything now on the disk was read (and the rest removed): the new record starts here, and this flush saves it.
-    this.lastDataFlush = attachedAt;
-    this.writtenFlushedAt = attachedAt;
-    await this.writeState({ clean: false, flushedAt: attachedAt });
+    this.lastDataFlush = this.attachedAt;
+    this.writtenFlushedAt = this.attachedAt;
+    this.recorded = true;
+    await this.writeState({ clean: false, flushedAt: this.attachedAt });
     await this.helper(['flush', this.paths.mount]).catch(() => undefined);
-    // The daemon (another process) writes the record from here on: two writers could overwrite each other's copy.
-    this.ownsState = false;
+  }
+
+  /**
+   * Recovery after an unclean end (background): removes the files whose times say they may not have reached the disk,
+   * only ones older than this boot. When more than half of a big disk would go, 'remake' says to start a fresh one.
+   */
+  private async runRecovery(): Promise<'ok' | 'remake'> {
+    const state = this.recoveryState;
+    if (state) {
+      const files = await walkTimes(this.paths.mount);
+      const bad = suspects(files, state, this.attachedAt);
+      if (remakeInstead(bad.length, files.length)) return 'remake';
+      const removed = await removeFiles(bad);
+      await this.noteRemoved(bad);
+      if (removed)
+        notice(
+          'The last sandbox ended without closing the build disk; ' +
+            removed +
+            ' recent build files were removed and will be rebuilt.',
+        );
+    }
+    this.recoveryState = null;
+    await this.recordOpen();
     return 'ok';
   }
 
@@ -556,7 +585,7 @@ export class BuildDisk {
   /** Flushes the volume when something was written (or the state record still trails); never two at once. */
   async flush(force = false): Promise<void> {
     if (this.flushing || !this.mounted) return;
-    const settle = this.ownsState && this.writtenFlushedAt !== this.lastDataFlush;
+    const settle = this.ownsState && this.recorded && this.writtenFlushedAt !== this.lastDataFlush;
     if (!force && !this.dirty && !settle) return;
     this.flushing = true;
     const began = Date.now();
@@ -565,10 +594,10 @@ export class BuildDisk {
     try {
       // The record of the previous flush goes in first, so THIS flush saves it: a kill never leaves a record that
       // claims more than the disk holds. It trails by one flush; the settling flush after a burst catches it up.
-      if (this.ownsState) await this.writeState({ clean: false, flushedAt: this.lastDataFlush });
+      if (this.ownsState && this.recorded) await this.writeState({ clean: false, flushedAt: this.lastDataFlush });
       const r = await this.helper(['flush', this.paths.mount]);
       if (r.code === 0) {
-        if (this.ownsState) this.writtenFlushedAt = this.lastDataFlush;
+        if (this.ownsState && this.recorded) this.writtenFlushedAt = this.lastDataFlush;
         if (hadData) this.lastDataFlush = began;
       } else {
         this.dirty = true;
@@ -594,14 +623,35 @@ export class BuildDisk {
 
   /** Whether the folder holds git-tracked files, or this cannot be told (fail closed). Asked once per folder. */
   private async tracked(root: string, rel: string): Promise<boolean> {
-    const folder = path.join(root, rel);
-    const known = this.trackedCache.get(folder.toLowerCase());
-    if (known !== undefined) return known;
+    const folder = path.join(root, rel).toLowerCase();
+    if (!this.trackedCache.has(folder)) await this.prefetchTracked(root, [rel]);
+    return this.trackedCache.get(folder) ?? true;
+  }
+
+  /** One git call per repository answers every folder at once (and the answer is kept while its index is unchanged). */
+  private async prefetchTracked(root: string, rels: readonly string[]): Promise<void> {
+    const todo = rels.filter((rel) => !this.trackedCache.has(path.join(root, rel).toLowerCase()));
+    if (!todo.length) return;
     const git = path.join(tool('git'), 'cmd', 'git.exe');
-    const answer =
-      !(await exists(git)) || !(await exists(path.dirname(folder))) ? true : await hasTrackedFiles(git, folder);
-    this.trackedCache.set(folder.toLowerCase(), answer);
-    return answer;
+    const failClosed = !(await exists(git));
+    const answers = failClosed
+      ? new Map<string, boolean>()
+      : await trackedFolders(git, root, todo, path.join(this.meta, 'tracked.json'));
+    for (const rel of todo) this.trackedCache.set(path.join(root, rel).toLowerCase(), answers.get(rel) ?? true);
+  }
+
+  /** Folders wait for a running build to end: the daemon looks again every tick. */
+  private waiting = false;
+  private busyAt = 0;
+  private busyNow: string[] = [];
+
+  /** The build programs running now (one process list, remembered for a few seconds); empty when it cannot be told. */
+  async buildBusy(): Promise<string[]> {
+    if (Date.now() - this.busyAt < 3000) return this.busyNow;
+    const r = await capture(SYSTEM.tasklist(), ['/NH', '/FO', 'CSV'], 20_000);
+    this.busyNow = r.code === 0 ? buildProcesses(r.out) : [];
+    this.busyAt = Date.now();
+    return this.busyNow;
   }
 
   /** Copies a folder of the share to the disk (heavy pool); `onlyMissing` adds what the disk lacks, changes nothing. */
@@ -731,7 +781,7 @@ export class BuildDisk {
 
   /** Binds this project's output folders (at boot, and when one joins). `copy`: first copies may run now. */
   async bindProject(project: BoundProject, copy = true): Promise<BindResult> {
-    if (!this.mounted || this.needsRepair) return { bound: 0, pending: 0 };
+    if (!this.mounted || this.needsRepair || this.needsRecovery) return { bound: 0, pending: 0 };
     const root = realPath(project.workspace, this.substDrives);
     this.projects.set(project.name.toLowerCase(), { name: project.name, workspace: root });
     const release = await this.lock(60_000);
@@ -745,11 +795,26 @@ export class BuildDisk {
     }
     let count = 0;
     let pending = 0;
+    const ready = await exists(this.readyFile);
     try {
-      await this.report('preparing', 'Moving build folders of ' + project.name + ' to the disk');
+      if (!ready) await this.report('preparing', 'Moving build folders of ' + project.name + ' to the disk');
       const known = new Set(this.readBinds().map((b) => b.root.toLowerCase()));
-      for (const folder of await outputFolders(root, listDir, this.settings.folders)) {
-        if (known.has(path.join(root, folder.rel).toLowerCase())) continue;
+      const folders = (await outputFolders(root, listDir, this.settings.folders)).filter(
+        (f) => !known.has(path.join(root, f.rel).toLowerCase()),
+      );
+      await this.prefetchTracked(
+        root,
+        folders.map((f) => f.rel),
+      );
+      // Never move a folder under a running build: the build would write half its files to the share and half to the
+      // disk. It waits (the daemon looks again) until no build program runs.
+      const busy = copy && folders.length ? await this.buildBusy() : [];
+      if (busy.length) log('Build disk: waiting for the build to end (' + busy.join(', ') + ') before moving folders');
+      for (const folder of folders) {
+        if (busy.length) {
+          pending++;
+          continue;
+        }
         try {
           const record = await this.bindFolder(root, folder, project.name, copy);
           if (record === 'later') pending++;
@@ -763,7 +828,10 @@ export class BuildDisk {
       }
     } finally {
       release();
-      await this.report('preparing', count ? count + ' folders of ' + project.name + ' on the disk' : 'Working');
+      const text = count ? count + ' folders of ' + project.name + ' on the disk' : 'Working';
+      if (!ready) await this.report('preparing', text);
+      else if (count || pending)
+        await this.report('ready', pending ? 'Ready; ' + pending + ' folders wait for the build to end' : 'Ready');
     }
     if (count) log('Build disk: ' + count + ' build folders of ' + project.name + ' now live on the disk');
     return { bound: count, pending };
@@ -782,16 +850,29 @@ export class BuildDisk {
   async finishBoot(project: BoundProject): Promise<void> {
     if (!this.mounted) return;
     if (this.needsRepair && !(await this.finishRepair())) return;
-    await this.bindProject(project, true);
+    if (this.needsRecovery) {
+      await this.report('preparing', 'Cleaning the build disk after the last sandbox ended');
+      if (!(await this.finishRecovery())) return;
+    }
+    this.waiting = (await this.bindProject(project, true)).pending > 0;
     this.projects.set(project.name.toLowerCase(), {
       name: project.name,
       workspace: realPath(project.workspace, this.substDrives),
     });
     await this.clearRemoved();
     await this.flush(true);
+    // From here the daemon (another process) owns the state record: two writers could overwrite each other's copy.
+    this.ownsState = false;
     await fs.promises.writeFile(this.readyFile, new Date().toISOString());
     const n = this.readBinds().length;
-    await this.report('ready', n ? 'Ready' : 'Ready; no build folders to move yet');
+    await this.report(
+      'ready',
+      this.waiting
+        ? 'Ready; some folders wait for the build to end'
+        : n
+          ? 'Ready'
+          : 'Ready; no build folders to move yet',
+    );
   }
 
   private async finishRepair(): Promise<boolean> {
@@ -806,12 +887,6 @@ export class BuildDisk {
     }
     if (result === 'fixed') {
       this.needsRepair = false;
-      if ((await this.recover(false)) === 'remake') {
-        if (!(await this.remakeNow())) return this.fail('The build disk could not be made new.');
-        this.needsRepair = false;
-        this.mounted = await this.attach();
-        return this.mounted;
-      }
       return true;
     }
     return this.fail(
@@ -819,6 +894,17 @@ export class BuildDisk {
         ? 'The build disk was damaged and could not be made new.'
         : 'The build disk could not be checked; this sandbox runs without it.',
     );
+  }
+
+  /** The background walk of an unclean end; a disk that would lose most of its files is made new instead. */
+  private async finishRecovery(): Promise<boolean> {
+    if ((await this.runRecovery()) === 'remake') {
+      if (this.remade || !(await this.remakeNow())) return this.fail('The build disk could not be made new.');
+      this.mounted = await this.attach();
+      return this.mounted;
+    }
+    this.needsRecovery = false;
+    return true;
   }
 
   private async fail(message: string): Promise<false> {
@@ -857,12 +943,9 @@ export class BuildDisk {
       name: primary.name,
       workspace: realPath(primary.workspace, this.substDrives),
     });
-    // From here this process owns the state files; the record continues from what the boot left.
-    const { picked, slot } = await this.readState();
-    this.slot = slot;
-    this.lastDataFlush = picked?.flushedAt ?? Date.now();
-    this.writtenFlushedAt = this.lastDataFlush;
-    this.ownsState = true;
+    // The boot writes the state record until the disk is ready; then this process takes it over (see takeOver).
+    this.ownsState = false;
+    this.waiting = true;
     this.dirty = true;
     this.watchWrites();
     this.flushTimer = setInterval(
@@ -899,7 +982,27 @@ export class BuildDisk {
     this.watcher = null;
   }
 
+  /** The boot is done with the state record (the ready marker exists): the daemon continues it from there. */
+  private async takeOver(): Promise<void> {
+    if (this.ownsState || !(await exists(this.readyFile))) return;
+    const { picked, slot } = await this.readState();
+    this.slot = slot;
+    this.lastDataFlush = picked?.flushedAt ?? Date.now();
+    this.writtenFlushedAt = this.lastDataFlush;
+    this.recorded = true;
+    this.ownsState = true;
+    this.dirty = true;
+  }
+
   private async tick(): Promise<void> {
+    await this.takeOver();
+    // Folders that waited for a build (or the boot's first pass) are moved as soon as no build runs.
+    if (this.waiting && this.ownsState) {
+      this.waiting = false;
+      const results = [];
+      for (const p of [...this.projects.values()]) results.push(await this.bindProject(p));
+      this.waiting = results.some((r) => r.pending > 0);
+    }
     await this.checkSpace();
     if (this.blindFlush) this.dirty = true;
     await this.flush();

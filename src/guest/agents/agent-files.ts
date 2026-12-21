@@ -124,6 +124,17 @@ export function posixPath(windowsPath: string): string {
   return m ? '/' + m[1].toLowerCase() + '/' + m[2].replace(/\\/g, '/') : windowsPath.replace(/\\/g, '/');
 }
 
+/**
+ * The text of `<command>.shim`, read by the copy of jobrun.exe named `<command>.exe` (one line each: the program, the
+ * .cmd shim, the update word, the flags). Typed in cmd or PowerShell, `claude` finds that .exe before the .cmd, so no
+ * batch file runs while the agent does (cmd asks "Terminate batch job (Y/N)?" on Ctrl+C in a running batch file).
+ * Null for agents that need the .cmd's own setup (opencode sets its data path).
+ */
+export function exeShimText(shim: AgentShim, cmdFile: string): string | null {
+  if (shim.command === 'opencode') return null;
+  return [shim.target, cmdFile, SELF_UPDATE[shim.command] ?? '', (shim.arguments ?? []).join(' '), ''].join('\r\n');
+}
+
 /** A word for sh: single-quoted. */
 function shellQuote(text: string): string {
   return "'" + text.replace(/'/g, "'\\''") + "'";

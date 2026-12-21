@@ -13,7 +13,14 @@ const START_MS = 30000;
 export function quoteArg(arg: string): string {
   if (arg !== '' && !/[\s"&|<>^()%!]/.test(arg)) return arg;
   // Inside quotes cmd still expands %VAR%: a doubled % keeps it text.
-  return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1').replace(/%/g, '%%') + '"';
+  return (
+    '"' +
+    arg
+      .replace(/(\\*)"/g, '$1$1\\"')
+      .replace(/(\\+)$/, '$1$1')
+      .replace(/%/g, '%%') +
+    '"'
+  );
 }
 
 /**

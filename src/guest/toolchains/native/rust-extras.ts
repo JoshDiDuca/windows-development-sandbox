@@ -123,7 +123,12 @@ export async function startSccacheServer(env: ToolEnv): Promise<void> {
     SCCACHE_DIR: cache,
     SCCACHE_IDLE_TIMEOUT: '0',
   });
-  if (started) log('sccache: one server for every session, outside the session jobs (log: ' + path.join(logsDir, 'sccache.log') + ')');
+  if (started)
+    log(
+      'sccache: one server for every session, outside the session jobs (log: ' +
+        path.join(logsDir, 'sccache.log') +
+        ')',
+    );
 }
 
 /** Once per config.toml: writes the backup (never over an existing one), then the text without the caps. */

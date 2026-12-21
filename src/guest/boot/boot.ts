@@ -12,6 +12,7 @@ import {
   agentArguments,
   agentShims,
   codexArguments,
+  exeShimText,
   sbxAgentText,
   shellShimText,
   shimText,
@@ -57,7 +58,7 @@ import { installPools } from '../runtime/pools.js';
 import { primaryProject, saveProjectStatus } from './project-status.js';
 import { dryRun, isWin, localDir, logsDir, run, toolsDir } from '../runtime/paths.js';
 import { currentTask, log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
-import { mkdirp } from '../runtime/fs.js';
+import { exists, mkdirp } from '../runtime/fs.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
 import { refreshShims } from '../agents/agent-account.js';
 import { applyBootEnvironment, BOOT_SECRETS_VARIABLE, takeSecrets } from '../runtime/secrets.js';
@@ -159,6 +160,19 @@ async function writeAgentCommands(dir: string): Promise<void> {
     const cmdFile = path.join(dir, shim.command + '.cmd');
     fs.writeFileSync(cmdFile, shimText(wrapped, install));
     fs.writeFileSync(path.join(dir, shim.command), shellShimText(wrapped, cmdFile));
+    const sidecar = jobrun ? exeShimText(shim, cmdFile) : null;
+    if (jobrun && sidecar) {
+      // claude.exe before claude.cmd: no batch file runs while the agent does (see exeShimText).
+      const exe = path.join(dir, shim.command + '.exe');
+      fs.writeFileSync(path.join(dir, shim.command + '.shim'), sidecar);
+      try {
+        // A copy that is running now cannot be replaced (Windows locks it): the one there is the same program.
+        if (!exists(exe) || fs.statSync(exe).size !== fs.statSync(jobrun).size) fs.copyFileSync(jobrun, exe);
+      } catch (e) {
+        warn(shim.command + '.exe could not be written (' + errMsg(e) + '); the .cmd runs it instead');
+        fs.rmSync(path.join(dir, shim.command + '.shim'), { force: true });
+      }
+    }
   }
   fs.writeFileSync(path.join(dir, 'sbx-agent.cmd'), sbxAgentText(install));
 }

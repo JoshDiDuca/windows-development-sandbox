@@ -155,7 +155,7 @@ PowerShell processes an agent left behind, and anything started detached (`start
 | The agent exits or the session is closed (daemon sessions) | everything the agent started, when ptyhost closes the job (`ptyhost-<id>.log` says `session job closed`) |
 | You close the Windows Terminal tab of a `claude` you started there, or kill it | everything it started, within a second or two |
 | You close only a viewer (`sandbox attach`, the menu's terminal) | nothing: the session goes on and can be opened again |
-| Ctrl+C inside the agent | nothing new: it behaves as before (the wrapper ignores it itself; the agent still sees it) |
+| Ctrl+C inside the agent | nothing new: it behaves as before (the wrapper ignores it itself; the agent still sees it). `claude` is a small `claude.exe` beside `claude.cmd`, so no batch file runs and cmd never asks "Terminate batch job (Y/N)?" |
 
 - **Dev servers an agent started end with its session.** To keep one, start it from a terminal you keep open, or use
   `sbx-db` for databases: databases (and the web UI of DynamoDB) are started outside every session and keep running.

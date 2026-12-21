@@ -757,8 +757,61 @@ static class JobRun
         }
     }
 
+    /// <summary>
+    /// `claude.exe`, `codex.exe` ...: a copy of this program with a `.shim` file beside it (target program, the .cmd shim,
+    /// the word that updates the agent, flags). A real program instead of a batch file: cmd turns Ctrl+C in a running
+    /// batch file into "Terminate batch job (Y/N)?", a question that repeats while the key is held. The install on first
+    /// use, a waiting update and the update word are left to the .cmd; everything else starts the agent in a session job.
+    /// </summary>
+    private static int RunShim(string sidecar)
+    {
+        string[] lines = File.ReadAllLines(sidecar);
+        if (lines.Length < 2 || lines[0].Length == 0 || lines[1].Length == 0)
+        {
+            Console.Error.WriteLine("jobrun: unreadable shim file " + sidecar);
+            return ExitUsage;
+        }
+        string target = lines[0];
+        string cmdFile = lines[1];
+        string updateWord = lines.Length > 2 ? lines[2] : "";
+        string flags = lines.Length > 3 ? lines[3] : "";
+        string args = ChildCommandLine();
+        string rest;
+        string first = TakeToken(args, out rest);
+        bool viaBatch = !File.Exists(target) || File.Exists(target + ".new") ||
+            (updateWord.Length > 0 && string.Equals(first, updateWord, StringComparison.OrdinalIgnoreCase));
+        try
+        {
+            if (viaBatch)
+            {
+                string comspec = Environment.GetEnvironmentVariable("ComSpec");
+                if (string.IsNullOrEmpty(comspec))
+                {
+                    comspec = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                }
+                return Run("\"" + comspec + "\" /d /c \"\"" + cmdFile + "\" " + args + "\"", false);
+            }
+            return Run("\"" + target + "\"" + (flags.Length > 0 ? " " + flags : "") + (args.Length > 0 ? " " + args : ""),
+                Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") != "0");
+        }
+        catch (Win32Exception e)
+        {
+            Console.Error.WriteLine("jobrun: could not run the command: " + e.Message);
+            return ExitFailed;
+        }
+    }
+
     static int Main(string[] args)
     {
+        string self = Process.GetCurrentProcess().MainModule.FileName;
+        if (!string.Equals(Path.GetFileNameWithoutExtension(self), "jobrun", StringComparison.OrdinalIgnoreCase))
+        {
+            string sidecar = Path.ChangeExtension(self, ".shim");
+            if (File.Exists(sidecar))
+            {
+                return RunShim(sidecar);
+            }
+        }
         string commandLine = ChildCommandLine();
         if (commandLine.Length == 0)
         {

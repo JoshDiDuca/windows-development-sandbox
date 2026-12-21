@@ -11,7 +11,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { encodeFrame, FrameType, HelloFlag, resizeFrame } from '../shared/pty/index.js';
 import { SYSTEM } from '../shared/system.js';
-import { shimText } from '../guest/agents/agent-files.js';
+import { exeShimText, shimText } from '../guest/agents/agent-files.js';
 import { GateEventSchema, type GateEvent } from '../guest/governor/core.js';
 import { CSC, openViewer, tail, WAIT, type Viewer } from './support/live.js';
 import type { Suite } from './support/suite.js';
@@ -495,36 +495,53 @@ export const liveTerminalSuite: Suite = {
           'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("AGENT-EXIT"); process.exit(0); }\n' +
             '  console.log("AGENT-HINT");\n});\nconsole.log("AGENT-READY");\nsetInterval(() => {}, 1000);\n',
         );
+        const shim = {
+          name: 'ctrlc',
+          command: 'ctrlc',
+          target: process.execPath,
+          arguments: ['"' + agentJs + '"'],
+          jobrun,
+        };
         const shimFile = t.at('ctrlc.cmd');
+        fs.writeFileSync(shimFile, shimText(shim, { node: process.execPath, script: t.at('unused.js') }));
+        // What the boot writes beside the .cmd: a copy of jobrun named ctrlc.exe and its .shim file. Typed without an
+        // extension, cmd takes the .exe before the .cmd, so no batch file is running while the agent is.
+        fs.copyFileSync(jobrun, t.at('ctrlc.exe'));
+        fs.writeFileSync(t.at('ctrlc.shim'), exeShimText(shim, shimFile) ?? '');
+        // The runner may have been started with Ctrl+C ignored (children inherit that): a launcher turns it back
+        // on, as it is in a real terminal, before it starts the shell.
         fs.writeFileSync(
-          shimFile,
-          shimText(
-            {
-              name: 'ctrlc',
-              command: 'ctrlc',
-              target: process.execPath,
-              arguments: ['"' + agentJs + '"'],
-              jobrun,
-            },
-            { node: process.execPath, script: t.at('unused.js') },
-          ),
+          t.at('ctrlc-on.cs'),
+          'using System;\nusing System.Diagnostics;\nusing System.Runtime.InteropServices;\nstatic class P {\n' +
+            '  [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);\n' +
+            '  static int Main(string[] a) {\n    SetConsoleCtrlHandler(IntPtr.Zero, false);\n' +
+            '    Console.CancelKeyPress += delegate(object s, ConsoleCancelEventArgs e) { e.Cancel = true; };\n' +
+            '    Process p = Process.Start(new ProcessStartInfo(a[0]) { UseShellExecute = false });\n    p.WaitForExit();\n    return p.ExitCode;\n  }\n}\n',
         );
+        const launcher = t.at('ctrlc-on.exe');
+        const launcherErrors = compile(t.at('ctrlc-on.cs'), launcher);
+        t.check(!launcherErrors, 'the Ctrl+C launcher compiles', launcherErrors);
         const ctrlPort = await freePort();
-        const shell = spawn(ptyhost, [String(ctrlPort), 'tok', '100', '30', t.at('ctrlc-host.log'), SYSTEM.cmd()], {
-          env: sessionEnv('ctrlc'),
-          stdio: 'ignore',
-          windowsHide: true,
-        });
+        const shell = spawn(
+          ptyhost,
+          [String(ctrlPort), 'tok', '100', '30', t.at('ctrlc-host.log'), '"' + launcher + '" "' + SYSTEM.cmd() + '"'],
+          {
+            env: sessionEnv('ctrlc'),
+            stdio: 'ignore',
+            windowsHide: true,
+          },
+        );
         let viewer: Viewer | null = null;
         try {
           viewer = await openViewer({ addresses: ['127.0.0.1'], port: ctrlPort, token: 'tok' });
-          viewer.type('"' + shimFile + '"\r');
+          await t.waitFor(() => /[A-Za-z]>\s*$/.test(viewer!.output()), WAIT.screen);
+          viewer.type('"' + t.at('ctrlc') + '"');
           const ready = await t.waitFor(() => viewer!.output().includes('AGENT-READY'), WAIT.screen);
           t.check(Boolean(ready), 'the agent behind the shim starts', tail(viewer.output()));
           if (ready) {
             // Held or spammed: five presses in a second.
             for (let i = 0; i < 5; i++) {
-              viewer.type('\x03');
+              viewer.socket.write(encodeFrame(FrameType.Input, Buffer.from('\x03')));
               await new Promise((r) => setTimeout(r, 200));
             }
             await t.waitFor(() => viewer!.output().includes('AGENT-EXIT'), WAIT.screen);

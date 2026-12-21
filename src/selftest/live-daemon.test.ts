@@ -265,8 +265,8 @@ export const liveDaemonSuite: Suite = {
             t.check(
               Boolean(gone) &&
                 daemon.status('shell2')?.phase === 'exited' &&
-                /session host was ended from outside; ended [1-9]\d* process\(es\)/.test(daemon.diagnostics()),
-              'when its ptyhost is killed, the daemon ends what the session left running (and forgets the record)',
+                /session host was ended from outside; ended \d+ process\(es\)/.test(daemon.diagnostics()),
+              'when its ptyhost is killed, what the session left running ends (by its job or by the daemon) and the record is forgotten',
               'probe running: ' + probeRunning() + ', record: ' + fs.existsSync(record) + '\n' + daemon.diagnostics(),
             );
           }

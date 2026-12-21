@@ -44,8 +44,8 @@ export function mapKey(e: KeyInput, state: KeyState): KeyAction {
   if (key === 'v') return { kind: 'drop' }; // the browser pastes; xterm's paste handling does the bracketing
   if (e.shiftKey)
     return key === 'c' && state.hasSelection ? { kind: 'copy' } : key === 'c' ? { kind: 'drop' } : { kind: 'xterm' };
-  // Ctrl+C is as in Windows Terminal: it copies when xterm has a selection (and clears it), otherwise it is always sent,
-  // with no hint of ours, whatever the timing and whatever the program copied. Ctrl+D, Ctrl+Z and Ctrl+\ keep the
+  // Ctrl+C is as in Windows Terminal: it copies when xterm has a selection (and clears it), otherwise it is always
+  // sent, with no hint of ours, whatever the timing and whatever the program copied. Ctrl+D, Ctrl+Z and Ctrl+\ keep the
   // earlier rule: not sent (they end or suspend a program), with a hint.
   if (key === 'c') return state.hasSelection ? { kind: 'copy' } : { kind: 'xterm' };
   if (key !== 'd' && key !== 'z' && key !== '\\') return { kind: 'xterm' };

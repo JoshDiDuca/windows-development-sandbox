@@ -7,8 +7,8 @@ const ESC = '\x1b';
 /**
  * What a full reset does without ESC c (it makes the renderer clear its rows at once: a blank frame): soft reset (it
  * also ends synchronized output, so it comes first), synchronized output on (xterm draws nothing until it ends), mouse,
- * paste and focus modes off, scrollback and screen erased, cursor home. The screen buffer is never switched here: xterm clears
- * its rows at once on a switch, even in synchronized output; the replay carries the program's own ?1049 state.
+ * paste and focus modes off, scrollback and screen erased, cursor home. The screen buffer is never switched here: xterm
+ * clears its rows at once on a switch, even in synchronized output; the replay carries the program's own ?1049 state.
  */
 function resetSequence(): string {
   const off = ['1000', '1002', '1003', '1005', '1006', '1015', '1004', '2004', '9001', '1'];
@@ -43,6 +43,13 @@ export class Resync {
 
   get active(): boolean {
     return this.resyncing;
+  }
+
+  /** The reset that opens the resync, once (a size change can come before the first output and must be inside it). */
+  start(): Uint8Array[] {
+    if (!this.resyncing || this.started) return [];
+    this.started = true;
+    return [this.reset];
   }
 
   /** What to write to the terminal for this chunk of output. */

@@ -1004,6 +1004,40 @@ export const liveTerminalSuite: Suite = {
             JSON.stringify(seen.map((f) => f.type)),
           );
           raw.destroy();
+
+          // A real resize leaves a size mark: a viewer joining later gets the replay cut there, each part after a SIZE
+          // frame (the sizes it was written at), the parts concatenating to the replay.
+          const sizer = await openViewer(
+            { addresses: ['127.0.0.1'], port: innerPort, token: 'tok' },
+            { cols: 71, rows: 19 },
+          );
+          viewers.push(sizer);
+          sizer.socket.write(resizeFrame(71, 19));
+          const probe = (): void => {
+            sizer.socket.write(encodeFrame(FrameType.Input, Buffer.from('S')));
+          };
+          await t.waitFor(() => /SIZE=71x19/.test(screen()) || (probe(), false), WAIT.screen);
+          const cut: { type: number; payload: Buffer }[] = [];
+          const raw2 = net.connect(innerPort, '127.0.0.1');
+          const reader2 = new FrameReader();
+          raw2.on('error', () => undefined);
+          raw2.on('data', (chunk: Buffer) => {
+            for (const f of reader2.push(chunk)) cut.push({ type: f.type, payload: f.payload });
+          });
+          raw2.write(helloFrame('tok', 80, 24, HelloFlag.Watch));
+          await t.waitFor(() => cut.some((f) => f.type === FrameType.Replayed), WAIT.screen);
+          const sizes = cut
+            .filter((f) => f.type === FrameType.Size)
+            .map((f) => f.payload.readInt16LE(0) + 'x' + f.payload.readInt16LE(2));
+          const firstOutput = cut.findIndex((f) => f.type === FrameType.Output && f.payload.includes('CLEARED'));
+          const firstSize = cut.findIndex((f) => f.type === FrameType.Size);
+          t.check(
+            sizes.length >= 2 && sizes[sizes.length - 1] === '71x19' && firstSize >= 0 && firstSize < firstOutput,
+            'a late viewer gets the replay cut at each resize, SIZE before every part',
+            JSON.stringify(sizes),
+          );
+          raw2.destroy();
+          sizer.close();
         }
 
         if (kind) {

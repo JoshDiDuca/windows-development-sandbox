@@ -112,6 +112,11 @@ export class LiveTerminal {
   private queuedCount = 0;
   private endAtFlush = false;
   private deferredEnd: Uint8Array[] | null = null;
+  /** The size last sent to the server (and so the one it knows). */
+  private sentSize = { cols: 0, rows: 0 };
+  private suppressResize = false;
+  /** A replay is resizing the terminal: no fitting until it is over. */
+  private sizing = false;
   private dropReplies = false;
   private pendingBytes = 0;
   private paused = false;
@@ -152,6 +157,7 @@ export class LiveTerminal {
       readOnly: (value) => this.onReadOnly(value),
       output: (bytes) => this.onOutput(bytes),
       resync: () => this.onResync(),
+      size: (cols, rows) => this.onSize(cols, rows),
       replayed: () => this.onReplayed(),
       console: (kind) => this.joiner.setEnabled(kind === 'windows'),
     });
@@ -239,7 +245,11 @@ export class LiveTerminal {
     this.installInput();
     this.disposables.push(
       term.onResize(({ cols, rows }) => {
+        // The replay resizes the terminal through the sizes it was written at: the server is not told.
+        if (this.suppressResize) return;
         this.lastOwnAt = Date.now();
+        if (cols === this.sentSize.cols && rows === this.sentSize.rows) return;
+        this.sentSize = { cols, rows };
         this.connection.resize(cols, rows);
       }),
       term.onRender(() => {
@@ -264,6 +274,7 @@ export class LiveTerminal {
       window.requestAnimationFrame(() => {
         if (this.disposed) return;
         this.fitter.fit();
+        this.sentSize = { cols: term.cols, rows: term.rows };
         this.connection.open(term.cols, term.rows);
         if (!term.textarea?.readOnly) term.focus();
       }),
@@ -358,6 +369,7 @@ export class LiveTerminal {
     this.lastState = { state, detail };
     if (state === 'ended' || state === 'failed') this.ended = true;
     if (state !== 'connected') {
+      this.sizing = false;
       this.canType = false;
       this.term.options.disableStdin = true;
     } else {
@@ -396,6 +408,41 @@ export class LiveTerminal {
 
   // ---- output: resync, clear joining, one write per animation frame ----
 
+  /** During a replay: what follows was written at this size. The terminal is resized to it, in order with the output
+   * (the resize runs between two writes), inside the synchronized output; the server is not told. */
+  private onSize(cols: number, rows: number): void {
+    if (!this.resync.active) return;
+    const opening = this.resync.start();
+    this.flushNow();
+    this.sizing = true;
+    if (opening.length > 0) {
+      // The first size: resize while the old screen is still up. A resize after the reset blanks it, even in synchronized output.
+      // (Output still waiting to be parsed is the old screen's, which the reset erases.)
+      this.resizeSilently(cols, rows);
+      for (const part of opening) this.enqueue(part, 0);
+      this.flushNow();
+      return;
+    }
+    this.term.write('', () => this.resizeSilently(cols, rows));
+  }
+
+  private resizeSilently(cols: number, rows: number): void {
+    this.suppressResize = true;
+    try {
+      this.term.resize(cols, rows);
+    } finally {
+      this.suppressResize = false;
+    }
+  }
+
+  /** The replay is over: back to the size of this page (once, still inside the synchronized output). */
+  private finishSizing(): void {
+    this.sizing = false;
+    const next = this.fitter.proposeDimensions();
+    // Not fitter.fit(): it clears the rows first (a blank frame), and the replay's screen must stay up.
+    if (next && (next.cols !== this.term.cols || next.rows !== this.term.rows)) this.term.resize(next.cols, next.rows);
+  }
+
   private onResync(): void {
     this.resync.begin(performance.now());
     this.dropReplies = true;
@@ -406,6 +453,10 @@ export class LiveTerminal {
     window.clearTimeout(this.resyncTimer);
     const parts = this.resync.replayed();
     if (parts.length === 0) return;
+    if (this.sizing) {
+      this.flushNow();
+      this.term.write('', () => this.finishSizing());
+    }
     this.endAtFlush = true;
     // With Windows' ConPTY the first output can be a lone clear (held by the joiner): the replay ends with the repaint.
     if (this.joiner.holding) {
@@ -471,6 +522,12 @@ export class LiveTerminal {
     else this.frame = window.requestAnimationFrame(() => this.flush());
   }
 
+  private flushNow(): void {
+    window.cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.frame);
+    this.flush();
+  }
+
   private flush(): void {
     this.frame = 0;
     const bytes = this.batcher.take();
@@ -533,7 +590,7 @@ export class LiveTerminal {
   private refit(wait: number = FIT_SETTLE_MS): void {
     window.clearTimeout(this.fitTimer);
     this.fitTimer = window.setTimeout(() => {
-      if (!this.element.isConnected) return;
+      if (!this.element.isConnected || this.sizing) return;
       const next = this.fitter.proposeDimensions();
       if (next && (next.cols !== this.term.cols || next.rows !== this.term.rows)) this.fitter.fit();
     }, wait);

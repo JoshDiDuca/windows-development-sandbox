@@ -8,6 +8,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- Web terminal: the chat no longer repeats after the window was resized. A reconnect or reload replays the session at the sizes it was written at (ptyhost marks each resize; the page resizes its terminal to each part inside synchronized output, without telling the sandbox), so it ends up exactly as the live page looked.
 - Web terminal: no more blinking. A reconnect (and coming back to the page) keeps the old screen up until the new one is complete, the terminal stays alive when you leave its page, the cursor no longer blinks, output is drawn once per frame, WebGL loads after the first output and gives up for good after two context losses, clicking into the terminal no longer resizes the session, and Windows' ConPTY clear-then-repaint no longer flashes. Shift+Enter is a newline in Claude Code's prompt, Ctrl+C is sent like in a local terminal (a selection still copies), and the page takes no key while the terminal has focus. ptyhost tells a viewer when the replay ends, writes queued output in one go (a program printing line by line costs far less CPU), and drops a viewer by queued bytes, not only frames.
 
 ## 1.40.0 (2026-12-21)

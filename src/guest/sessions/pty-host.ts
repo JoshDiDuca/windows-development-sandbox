@@ -69,6 +69,25 @@ const conptyDll = (): string | null => {
 };
 
 /**
+ * Build servers are reused inside one session and never across sessions (the session's job ends them, which would
+ * break another session's build): MSBuild nodes get a handshake salt of the session's id, and Gradle's daemon registry
+ * is a folder of the session's own (`jobrun --session` does the same for a terminal tab).
+ */
+export function sessionBuildEnv(id: string, env: NodeJS.ProcessEnv): Record<string, string> {
+  const daemons = env.SBX_GRADLE_DAEMONS;
+  return {
+    MSBUILDNODEHANDSHAKESALT: id,
+    ...(daemons
+      ? {
+          GRADLE_OPTS: [env.GRADLE_OPTS, '-Dorg.gradle.daemon.registry.base=' + path.join(daemons, id)]
+            .filter(Boolean)
+            .join(' '),
+        }
+      : {}),
+  };
+}
+
+/**
  * Starts ptyhost detached, so closing a terminal tab never kills the agent; when the agent exits, ptyhost closes the
  * session's job and everything it started ends.
  */
@@ -83,6 +102,7 @@ export function startPtyHost(o: PtyHostOptions): ChildProcess {
     PTYHOST_SESSION_KIND: o.kind,
     PTYHOST_END_PROCESSES: session.hygiene?.endSessionProcesses === false ? '0' : '1',
   };
+  Object.assign(env, sessionBuildEnv(o.id, env));
   delete env.PTYHOST_CONPTY;
   const dll = conptyDll();
   if (dll) env.PTYHOST_CONPTY = dll;

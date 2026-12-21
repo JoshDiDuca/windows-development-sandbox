@@ -43,6 +43,7 @@ import { setupKotlin } from './languages/kotlin.js';
 import {
   rustHost,
   rustCaches,
+  startSccacheServer,
   cargoDefaults,
   cargoShim,
   linkGate,
@@ -150,6 +151,7 @@ export function plan(config: Toolchains, versions: ToolVersions, o: ToolchainOpt
           await cargoShim(env, rust);
           await linkGate(env, rust, rustHost(config));
           await lldLink(env, rust, rustHost(config));
+          await startSccacheServer(env);
         }
       },
     },

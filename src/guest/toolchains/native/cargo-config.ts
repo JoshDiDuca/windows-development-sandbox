@@ -46,3 +46,6 @@ export function stripBuildCaps(text: string): string | null {
   });
   return kept.join(eol);
 }
+
+/** The build disk's Rust folder (a folder per checkout, like `C:\nvm\cargo-target`). */
+export const DISK_CARGO_TARGETS = 'C:\\BuildDisk\\cargo-target';

@@ -51,7 +51,7 @@ import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
 import { planDebugTopUp, TOPUP_REVISION } from '../guest/toolchains/native/msvc/debug-topup.js';
 import { resolveTargetDir, stripBuildCaps } from '../guest/toolchains/native/cargo-config.js';
-import { pickTrim, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
+import { pickTrim, trimLimits, TRIM_MIN_AGE_MS, type BuildFolder } from '../guest/daemon/build-trim-rules.js';
 import type { Suite } from './support/suite.js';
 
 export const toolchainsSuite: Suite = {
@@ -137,6 +137,15 @@ export const toolchainsSuite: Suite = {
       ['a', 'b', 'edge'],
       'pickTrim returns everything old enough when that is not enough',
     );
+
+    const gb = 1024 ** 3;
+    t.equal(trimLimits(100 * gb, false), { below: 8 * gb, target: 12 * gb }, 'C: trims under 8 GB free, to 12 GB');
+    t.equal(
+      trimLimits(256 * gb, true),
+      { below: 256 * gb * 0.06, target: 256 * gb * 0.1 },
+      'the build disk trims against its own size: 6 % free, down to 10 %',
+    );
+    t.equal(trimLimits(16 * gb, true), { below: 8 * gb, target: 8 * gb }, 'a small build disk asks for at most half');
 
     t.section('version pickers');
     const releases = [

@@ -122,6 +122,11 @@ export const liveNetworkSuite: Suite = {
         '        Console.WriteLine(CargoShim.TargetOf(@"C:\\Projects\\a\\game", @"C:\\Local\\cargo-target"));',
         '        Console.WriteLine(CargoShim.TargetOf(@"c:\\projects\\a\\game\\", @"C:\\Local\\cargo-target"));',
         '        Console.WriteLine(CargoShim.TargetOf(@"C:\\Projects\\b\\game", @"C:\\Local\\cargo-target"));',
+        '        Console.WriteLine(CargoShim.PickTarget(true, "D", "L") + CargoShim.PickTarget(false, "D", "L"));',
+        '        string ok = "{\\"state\\": \\"ready\\", \\"launchId\\": \\"abc\\"}";',
+        '        Console.WriteLine(CargoShim.StatusUsable(ok, "abc") + " " + CargoShim.StatusUsable(ok, "abd") + " " +',
+        '            CargoShim.StatusUsable(ok.Replace("ready", "preparing"), "abc") + " " +',
+        '            CargoShim.StatusUsable(ok.Replace("}", ", \\"paused\\": true}"), "abc"));',
         '        return 0;',
         '    }',
         '}',
@@ -152,6 +157,8 @@ export const liveNetworkSuite: Suite = {
       shimLines[1],
       'local: the same checkout always gets the same folder (case and slash agnostic)',
     );
+    t.equal(shimLines[4], 'DL', 'build disk: the disk once ready, the sandbox disk before (decided on every run)');
+    t.equal(shimLines[5], 'True False False False', "build disk: only this launch's ready, unpaused status counts");
     t.check(
       shimLines[3] !== shimLines[1],
       'local: two checkouts with the same name get different folders',

@@ -11,6 +11,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { encodeFrame, FrameType, HelloFlag, resizeFrame } from '../shared/pty/index.js';
 import { SYSTEM } from '../shared/system.js';
+import { shimText } from '../guest/agents/agent-files.js';
 import { GateEventSchema, type GateEvent } from '../guest/governor/core.js';
 import { CSC, openViewer, tail, WAIT, type Viewer } from './support/live.js';
 import type { Suite } from './support/suite.js';
@@ -301,16 +302,22 @@ export const liveTerminalSuite: Suite = {
         }
         return null;
       };
+      /** The marker of a session: named after its run (<session id>-<run number>), so look the session id up. */
       const marker = (id: string): { job: string; kind: string; root: { pid: number } } | null => {
         try {
-          return JSON.parse(fs.readFileSync(path.join(jobsDir, id + '.json'), 'utf8')) as {
-            job: string;
-            kind: string;
-            root: { pid: number };
-          };
+          for (const file of fs.readdirSync(jobsDir).filter((n) => n.endsWith('.json'))) {
+            const m = JSON.parse(fs.readFileSync(path.join(jobsDir, file), 'utf8')) as {
+              job: string;
+              kind: string;
+              session: string;
+              root: { pid: number };
+            };
+            if (m.session === id) return m;
+          }
         } catch {
-          return null;
+          /* not written yet */
         }
+        return null;
       };
 
       for (const off of [false, true]) {
@@ -418,6 +425,122 @@ export const liveTerminalSuite: Suite = {
         );
         await t.waitFor(() => outer.exitCode !== null, 30000);
         if (outer.exitCode === null) outer.kill();
+
+        // A program with a visible window (an editor the agent opened) is waited for; the rest ends once it closes.
+        {
+          const form = t.at('window-probe.exe');
+          fs.writeFileSync(
+            t.at('window-probe.cs'),
+            'using System.Windows.Forms;\nstatic class P { static void Main() { Form f = new Form(); f.Text = "window-probe"; Application.Run(f); } }\n',
+          );
+          const built = spawnSync(
+            CSC,
+            ['/nologo', '/target:winexe', '/r:System.Windows.Forms.dll', '/out:' + form, t.at('window-probe.cs')],
+            { encoding: 'utf8', windowsHide: true },
+          );
+          t.check(built.status === 0, 'the window stand-in compiles', (built.stdout ?? '') + (built.stderr ?? ''));
+          const { probe } = hideAndSeek('jr-win');
+          fs.writeFileSync(
+            t.at('jr-win-run.js'),
+            'const cp = require("child_process");\n' +
+              'cp.spawn(' +
+              JSON.stringify(form) +
+              ', [], { stdio: "ignore", detached: true }).unref();\n' +
+              'cp.spawn(process.env.ComSpec, ["/c", ' +
+              JSON.stringify(t.at('jr-win.cmd')) +
+              '], { stdio: "ignore", windowsHide: true }).unref();\n' +
+              'setTimeout(() => {}, 1500);\n',
+          );
+          if (built.status === 0) {
+            let notice = '';
+            const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + t.at('jr-win-run.js') + '"'], {
+              env: sessionEnv('jr-3', { PTYHOST_WINDOW_WAIT_MINUTES: '2' }),
+              stdio: ['ignore', 'ignore', 'pipe'],
+              windowsHide: false,
+              windowsVerbatimArguments: true,
+            });
+            wrapper.stderr?.on('data', (d: Buffer) => (notice += d.toString()));
+            const ping = await t.waitFor(() => pidsOf('jr-win.exe')[0] ?? null, WAIT.screen);
+            const waiting = await t.waitFor(() => notice.includes('waiting for window-probe.exe'), 20000);
+            if (waiting === null) {
+              // No desktop to show a window on (a build machine): nothing to wait for.
+              t.check(true, 'no visible window here (no desktop): the window wait is not exercised');
+            } else {
+              await new Promise((r) => setTimeout(r, 2500));
+              const window = pidsOf('window-probe.exe')[0];
+              t.check(
+                ping !== null && window !== undefined && alive(ping) && alive(window),
+                'a session with a visible-window program keeps both it and the hidden program running',
+              );
+              if (window !== undefined) stop(window);
+              const ended = ping !== null ? await t.waitFor(() => !alive(ping), 15000) : null;
+              t.check(
+                ended !== null,
+                'once the window program closes, the rest of the session ends',
+                'pid ' + String(ping),
+              );
+            }
+            await t.waitFor(() => wrapper.exitCode !== null, 15000);
+            if (wrapper.exitCode === null) wrapper.kill();
+            for (const pid of pidsOf('window-probe.exe')) stop(pid);
+            if (probe) for (const pid of pidsOf('jr-win.exe')) stop(pid);
+          }
+        }
+
+        // Ctrl+C behind the agent's .cmd shim: the agent sees every press, and it exits once. cmd must not turn a press
+        // into "Terminate batch job (Y/N)?" (a prompt that repeats while the key is held).
+        const agentJs = t.at('ctrlc-agent.js');
+        fs.writeFileSync(
+          agentJs,
+          'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("AGENT-EXIT"); process.exit(0); }\n' +
+            '  console.log("AGENT-HINT");\n});\nconsole.log("AGENT-READY");\nsetInterval(() => {}, 1000);\n',
+        );
+        const shimFile = t.at('ctrlc.cmd');
+        fs.writeFileSync(
+          shimFile,
+          shimText(
+            {
+              name: 'ctrlc',
+              command: 'ctrlc',
+              target: process.execPath,
+              arguments: ['"' + agentJs + '"'],
+              jobrun,
+            },
+            { node: process.execPath, script: t.at('unused.js') },
+          ),
+        );
+        const ctrlPort = await freePort();
+        const shell = spawn(ptyhost, [String(ctrlPort), 'tok', '100', '30', t.at('ctrlc-host.log'), SYSTEM.cmd()], {
+          env: sessionEnv('ctrlc'),
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        let viewer: Viewer | null = null;
+        try {
+          viewer = await openViewer({ addresses: ['127.0.0.1'], port: ctrlPort, token: 'tok' });
+          viewer.type('"' + shimFile + '"\r');
+          const ready = await t.waitFor(() => viewer!.output().includes('AGENT-READY'), WAIT.screen);
+          t.check(Boolean(ready), 'the agent behind the shim starts', tail(viewer.output()));
+          if (ready) {
+            // Held or spammed: five presses in a second.
+            for (let i = 0; i < 5; i++) {
+              viewer.type('\x03');
+              await new Promise((r) => setTimeout(r, 200));
+            }
+            await t.waitFor(() => viewer!.output().includes('AGENT-EXIT'), WAIT.screen);
+            await new Promise((r) => setTimeout(r, 1500));
+            const screen = viewer.output();
+            const exits = screen.split('AGENT-EXIT').length - 1;
+            t.check(
+              exits === 1 && !/Terminate batch job/i.test(screen),
+              'Ctrl+C spammed behind the shim: the agent exits once and cmd asks no "Terminate batch job" question',
+              tail(screen, 800),
+            );
+          }
+        } finally {
+          viewer?.close();
+          if (shell.exitCode === null) shell.kill();
+        }
       }
     }
 

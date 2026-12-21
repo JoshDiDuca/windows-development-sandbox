@@ -176,6 +176,25 @@ const unpackedToolset = (): string | undefined => {
     .pop();
 };
 
+/**
+ * The 64-bit Universal CRT Tools msi unpacks ucrtbased.dll into the root of the target folder; Debug programs and
+ * addDebugRuntime look for it in the SDK's bin\<sdk>\x64\ucrt.
+ */
+const placeUcrtDebug = (): void => {
+  const stray = path.join(ROOT, 'ucrtbased.dll');
+  if (!exists(stray)) return;
+  const bin = path.join(ROOT, 'Windows Kits', '10', 'bin');
+  const sdk = fs
+    .readdirSync(bin)
+    .filter((d) => /^10\./.test(d))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .pop();
+  if (!sdk) throw new Error('ucrtbased.dll was unpacked but the SDK has no bin\<version> folder');
+  const to = mkdirp(path.join(bin, sdk, 'x64', 'ucrt'));
+  fs.copyFileSync(stray, path.join(to, 'ucrtbased.dll'));
+  fs.rmSync(stray, { force: true });
+};
+
 /** Downloads and unpacks MSVC and the Windows SDK into tools\msvc; resolves with the toolset and SDK folder names. */
 export async function installPackages(config: Toolchains['msvc']): Promise<{ msvc: string; sdk: string }> {
   const { ids, pick } = catalogue(await manifest());
@@ -200,7 +219,9 @@ export async function installPackages(config: Toolchains['msvc']): Promise<{ msv
   if (!sdkPackage?.payloads) throw new Error('the Windows SDK ' + sdk.build + ' package has no payloads');
   log('Downloading the Windows SDK ' + sdk.build + ' (headers, libraries; the biggest part) ...');
   const payload = (name: string): Payload | undefined =>
-    sdkPackage.payloads!.find((p) => p.fileName.toLowerCase() === ('installers\\' + name).toLowerCase());
+    sdkPackage.payloads!.find(
+      (p) => p.fileName.replace(/\\/g, '/').toLowerCase() === ('installers/' + name).toLowerCase(),
+    );
   const msis: string[] = [];
   for (const name of SDK_MSIS) {
     const p = payload(name);
@@ -217,6 +238,7 @@ export async function installPackages(config: Toolchains['msvc']): Promise<{ msv
   // msiexec /a also copies every .msi into the target; they are not needed.
   for (const name of fs.readdirSync(ROOT).filter((n) => n.toLowerCase().endsWith('.msi')))
     fs.rmSync(path.join(ROOT, name), { force: true });
+  placeUcrtDebug();
   safeRemove(work, ROOT);
 
   const sdkVersion = fs
@@ -251,7 +273,9 @@ export async function installDebugRuntime(config: Toolchains['msvc'], plan: TopU
     const sdkPackage = pick(Object.keys(pick(sdk.componentId)?.dependencies ?? {})[0] ?? '');
     if (!sdkPackage?.payloads) throw new Error('the Windows SDK ' + sdk.build + ' package has no payloads');
     const payload = (name: string): Payload | undefined =>
-      sdkPackage.payloads!.find((p) => p.fileName.toLowerCase() === ('installers\\' + name).toLowerCase());
+      sdkPackage.payloads!.find(
+        (p) => p.fileName.replace(/\\/g, '/').toLowerCase() === ('installers/' + name).toLowerCase(),
+      );
     for (const name of plan.msis) {
       const p = payload(name);
       if (!p) throw new Error('the Windows SDK package has no ' + name);
@@ -264,6 +288,7 @@ export async function installDebugRuntime(config: Toolchains['msvc'], plan: TopU
     }
     for (const name of fs.readdirSync(ROOT).filter((n) => n.toLowerCase().endsWith('.msi')))
       fs.rmSync(path.join(ROOT, name), { force: true });
+    placeUcrtDebug();
   }
   safeRemove(work, ROOT);
 }

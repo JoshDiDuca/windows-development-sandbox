@@ -90,6 +90,9 @@ static class Os
         public static extern bool GetProcessIoCounters(IntPtr process, out IoCounters counters);
 
         [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CheckRemoteDebuggerPresent(IntPtr process, out bool present);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -267,6 +270,25 @@ static class Os
             usage.Cpu = kernel + user;
             usage.Io = io.ReadTransferCount + io.WriteTransferCount + io.OtherTransferCount;
             return usage;
+        }
+        finally
+        {
+            Close(process);
+        }
+    }
+
+    /// <summary>True when a debugger is attached to the process; false when not or when it cannot be asked.</summary>
+    public static bool IsDebugged(int pid)
+    {
+        IntPtr process = NativeMethods.OpenProcess(ProcessQueryLimited, false, pid);
+        if (process == IntPtr.Zero)
+        {
+            return false;
+        }
+        try
+        {
+            bool present;
+            return NativeMethods.CheckRemoteDebuggerPresent(process, out present) && present;
         }
         finally
         {

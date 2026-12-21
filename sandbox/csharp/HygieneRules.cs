@@ -5,8 +5,9 @@
 // Never a candidate: the session's root, a process that listens, owns a visible window, a shared server, a debugger
 // (ending one can end the program it debugs), a watcher (nodemon, cargo watch, --watch ...), a console host, the
 // hygiene/hook helpers, or anything with such a process below it (or anything still working below it).
-// Build drivers (MSBuild, UnrealBuildTool, cargo, ninja, npm run ...) wait on locks and other sessions for hours: the
-// stray time is 4 times longer for a tree that holds one.
+// Build drivers (MSBuild, UnrealBuildTool, cargo, ninja, npm run ...) wait on locks and other sessions' builds for
+// hours, and idle CPU cannot tell that from hung: a tree holding one is never ended, only reported.
+// A process a debugger is attached to is spared too (it sits idle at a breakpoint).
 using System;
 using System.Collections.Generic;
 
@@ -66,13 +67,10 @@ static class Reaper
     private static readonly string[] BuildNames =
     {
         "msbuild.exe", "cargo.exe", "rustc.exe", "ninja.exe", "cmake.exe", "make.exe", "mingw32-make.exe", "link.exe", "cl.exe",
-        "lld-link.exe", "dotnet.exe", "shadercompileworker.exe", "unrealeditor-cmd.exe", "npm.cmd", "pnpm.exe", "pnpm.cmd",
-        "yarn.cmd", "yarn.exe", "npx.cmd",
+        "lld-link.exe", "dotnet.exe", "shadercompileworker.exe", "unrealeditor-cmd.exe", "pnpm.exe",
     };
     private static readonly string[] BuildPrefixes = { "unrealbuildtool", "gradle" };
     private static readonly string[] RunWords = { "run", "test", "build", "install", "ci", "exec" };
-    /// <summary>A build driver's tree waits this many times the stray time before it counts as hung.</summary>
-    public const double BuildFactor = 4;
 
     public static bool IsConsoleHost(Proc p)
     {
@@ -154,7 +152,7 @@ static class Reaper
     }
 
     /// <summary>Shared servers, debuggers, watchers, the helpers, the agent itself, listeners and programs with a window.</summary>
-    private static bool SparedSelf(Proc p, Func<Proc, string> commandOf)
+    private static bool SparedSelf(Proc p, Func<Proc, string> commandOf, Func<Proc, bool> isDebugged)
     {
         string name = Lower(p.Name);
         if (p.IsRoot || p.Listener || p.Window || Array.IndexOf(SharedNames, name) >= 0 || Array.IndexOf(HelperNames, name) >= 0)
@@ -173,37 +171,37 @@ static class Reaper
         {
             return true;
         }
-        return IsWatcher(p, commandOf);
+        return IsWatcher(p, commandOf) || isDebugged(p);
     }
 
-    /// <summary>1, or BuildFactor when the process or anything below it is a build driver.</summary>
-    private static double Factor(Proc p, Func<Proc, string> commandOf, Dictionary<Proc, double> memo)
-    {
-        double known;
-        if (memo.TryGetValue(p, out known))
-        {
-            return known;
-        }
-        double result = IsBuildDriver(p, commandOf) ? BuildFactor : 1;
-        for (int i = 0; result < BuildFactor && i < p.Children.Count; i++)
-        {
-            result = Math.Max(result, Factor(p.Children[i], commandOf, memo));
-        }
-        memo[p] = result;
-        return result;
-    }
-
-    private static bool SparedTree(Proc p, Func<Proc, string> commandOf, Dictionary<Proc, bool> memo)
+    private static bool SparedTree(Proc p, Func<Proc, string> commandOf, Func<Proc, bool> isDebugged, Dictionary<Proc, bool> memo)
     {
         bool known;
         if (memo.TryGetValue(p, out known))
         {
             return known;
         }
-        bool result = SparedSelf(p, commandOf);
+        bool result = SparedSelf(p, commandOf, isDebugged);
         for (int i = 0; !result && i < p.Children.Count; i++)
         {
-            result = SparedTree(p.Children[i], commandOf, memo);
+            result = SparedTree(p.Children[i], commandOf, isDebugged, memo);
+        }
+        memo[p] = result;
+        return result;
+    }
+
+    /// <summary>True when the process or anything below it is a build driver.</summary>
+    private static bool HoldsBuild(Proc p, Func<Proc, string> commandOf, Dictionary<Proc, bool> memo)
+    {
+        bool known;
+        if (memo.TryGetValue(p, out known))
+        {
+            return known;
+        }
+        bool result = IsBuildDriver(p, commandOf);
+        for (int i = 0; !result && i < p.Children.Count; i++)
+        {
+            result = HoldsBuild(p.Children[i], commandOf, memo);
         }
         memo[p] = result;
         return result;
@@ -265,13 +263,13 @@ static class Reaper
     /// What to do with the processes of one session. `isOrphan` says whether the parent is gone (or its id was
     /// reused); `commandOf` reads the command line (only asked for java.exe and for the log).
     /// </summary>
-    public static List<Verdict> Decide(List<Proc> procs, Proc root, Policy policy, Func<Proc, bool> isOrphan, Func<Proc, string> commandOf)
+    public static List<Verdict> Decide(List<Proc> procs, Proc root, Policy policy, Func<Proc, bool> isOrphan, Func<Proc, string> commandOf, Func<Proc, bool> isDebugged)
     {
         List<Verdict> verdicts = new List<Verdict>();
         Link(procs);
         Dictionary<Proc, bool> spared = new Dictionary<Proc, bool>();
         Dictionary<Proc, double> idle = new Dictionary<Proc, double>();
-        Dictionary<Proc, double> factors = new Dictionary<Proc, double>();
+        Dictionary<Proc, bool> builds = new Dictionary<Proc, bool>();
         double least = Math.Min(policy.StrayMinutes.HasValue ? policy.StrayMinutes.Value : double.MaxValue, policy.NoticeMinutes.HasValue ? policy.NoticeMinutes.Value : double.MaxValue);
         foreach (Proc p in procs)
         {
@@ -281,12 +279,13 @@ static class Reaper
             }
             // Cheap checks first: command lines are only read for trees that have been idle long enough to matter.
             double tree = TreeIdle(p, idle);
-            if (tree < 0 || tree < least || SparedTree(p, commandOf, spared))
+            if (tree < 0 || tree < least || SparedTree(p, commandOf, isDebugged, spared))
             {
                 continue;
             }
-            double stray = policy.StrayMinutes.HasValue ? policy.StrayMinutes.Value * Factor(p, commandOf, factors) : 0;
-            if (policy.StrayMinutes.HasValue && tree >= stray && p.AgeMinutes >= stray && isOrphan(p))
+            // A build may be waiting for another session's build: it is told about, never ended.
+            double stray = policy.StrayMinutes.HasValue ? policy.StrayMinutes.Value : 0;
+            if (policy.StrayMinutes.HasValue && tree >= stray && p.AgeMinutes >= stray && !HoldsBuild(p, commandOf, builds) && isOrphan(p))
             {
                 Verdict kill = new Verdict();
                 kill.Proc = p;

@@ -402,7 +402,7 @@ sealed class Scanner
             // An unreadable parent counts as alive: in doubt, nothing ends.
             return parentStart != 0 && parentStart > p.Start;
         };
-        foreach (Verdict verdict in Reaper.Decide(procs, root, policy, isOrphan, commandOf))
+        foreach (Verdict verdict in Reaper.Decide(procs, root, policy, isOrphan, commandOf, delegate(Proc p) { return Os.IsDebugged(p.Pid); }))
         {
             Proc p = verdict.Proc;
             if (verdict.Kill)
@@ -456,6 +456,7 @@ static class Hygiene
         policy.NoticeMinutes = map.TryGetValue("noticeMinutes", out value) && value != null ? (double?)Convert.ToDouble(value, CultureInfo.InvariantCulture) : null;
         List<Proc> procs = new List<Proc>();
         Dictionary<int, bool> orphans = new Dictionary<int, bool>();
+        Dictionary<int, bool> debugged = new Dictionary<int, bool>();
         Dictionary<int, string> commands = new Dictionary<int, string>();
         Proc root = null;
         foreach (object item in (System.Collections.ArrayList)map["processes"])
@@ -473,6 +474,7 @@ static class Hygiene
             p.Listener = row.ContainsKey("listener") && (bool)row["listener"];
             p.Window = row.ContainsKey("window") && (bool)row["window"];
             p.IsRoot = row.ContainsKey("root") && (bool)row["root"];
+            debugged[p.Pid] = row.ContainsKey("debugged") && (bool)row["debugged"];
             orphans[p.Pid] = row.ContainsKey("orphan") && (bool)row["orphan"];
             commands[p.Pid] = row.ContainsKey("command") ? Convert.ToString(row["command"], CultureInfo.InvariantCulture) : "";
             if (p.IsRoot)
@@ -481,7 +483,7 @@ static class Hygiene
             }
             procs.Add(p);
         }
-        List<Verdict> verdicts = Reaper.Decide(procs, root, policy, delegate(Proc p) { return orphans[p.Pid]; }, delegate(Proc p) { return commands[p.Pid]; });
+        List<Verdict> verdicts = Reaper.Decide(procs, root, policy, delegate(Proc p) { return orphans[p.Pid]; }, delegate(Proc p) { return commands[p.Pid]; }, delegate(Proc p) { return debugged[p.Pid]; });
         verdicts.Sort(delegate(Verdict a, Verdict b) { return a.Proc.Pid.CompareTo(b.Proc.Pid); });
         foreach (Verdict v in verdicts)
         {

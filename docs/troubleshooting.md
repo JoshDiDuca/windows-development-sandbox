@@ -197,9 +197,9 @@ two counters per program: it costs next to nothing.
   ends the program it debugs), watchers (`--watch`, `-w`, `cargo watch`, nodemon, watchexec), console hosts
   (`conhost.exe`), anything whose tree has a working, listening or spared program in it, and anything not measured for
   a full minute yet. When the sandbox cannot list sockets or windows, nothing is ended.
-- **Builds wait longer.** A tree holding a build driver (UnrealBuildTool, MSBuild, dotnet, cargo, cmake, ninja,
-  `npm run`, ShaderCompileWorker ...) is only ended after 4 times the stray time (4 hours by default): such builds
-  wait on locks and on other sessions (`-WaitMutex`). It is still reported after the notice time.
+- **Builds are never ended.** A tree holding a build driver (UnrealBuildTool, MSBuild, dotnet, cargo, cmake, ninja,
+  `npm run`, ShaderCompileWorker ...) is only reported after the notice time: such builds wait on locks and on other
+  sessions' builds (`-WaitMutex`), which idle CPU cannot tell from hung. The program a debugger is attached to is spared.
 - **Limits.** A finished agent's strays live until its window closes (a program with a window holds the session's job
   open, see above); the end of the session then ends them. Servers on named pipes (build servers, turbo) are not
   "listening" in this sense: when orphaned and idle for the stray time they are ended, and start again when needed.
@@ -210,7 +210,8 @@ two counters per program: it costs next to nothing.
   `C:\Windows\Temp` entries untouched for 12 h (not `claude`, `agent-sandbox`, `codex`, `opencode`, `wsbx-*`; not
   any folder with a `.git` folder or file at any depth), crash dumps and error reports older than 1 h, and download
   caches (pip, NuGet, Yarn, npm, INetCache) untouched for 1 h. A folder is renamed first and deleted only when the rename
-  works: one with a file open is left whole. The growth sample skips the build folders (`C:\nvm\cargo-target`,
+  works: one with a file open is left whole (not when a Node program holds it: Node shares deletes, so only the
+  "untouched for 12 h" rule protects that). The growth sample skips the build folders (`C:\nvm\cargo-target`,
   `msbuild`, ...), which the build trimmer owns.
   Links are never followed; project, mapped, build (`C:\nvm`), `.cargo` and `.nuget\packages` folders are never touched.
 

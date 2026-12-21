@@ -48,6 +48,7 @@ interface Row {
   known?: boolean;
   orphan?: boolean;
   listener?: boolean;
+  debugged?: boolean;
   window?: boolean;
   root?: boolean;
   command?: string;
@@ -118,13 +119,25 @@ export const hygieneSuite: Suite = {
           idleMinutes: 250,
           ageMinutes: 300,
         },
+        // however long it waits, another session's build may hold the lock: told about, never ended
+        {
+          pid: 82,
+          parent: 92,
+          name: 'node.exe',
+          orphan: true,
+          command: 'node npm-cli.js run build',
+          idleMinutes: 250,
+          ageMinutes: 300,
+        },
+        // the program a debugger is attached to (it is not below the debugger)
+        { pid: 83, parent: 91, name: 'UnrealEditor.exe', orphan: true, debugged: true, ...idle },
       ];
       const fixture = t.writeJson(t.at('decide.json'), { strayMinutes: 60, noticeMinutes: 120, processes: rows });
       const lines = ask('--decide', fixture).split(/\r?\n/);
       t.equal(
         lines.map((l) => l.split(' ').slice(0, 2).join(' ')),
-        ['kill 10', 'tell 60', 'tell 80', 'kill 81'],
-        'only the hung orphan is ended; busy trees, servers, windows, console hosts, debuggers, watchers and young or unmeasured programs are not; a waiting build is ended after 4 times as long',
+        ['kill 10', 'tell 60', 'tell 80', 'tell 81', 'tell 82'],
+        'only the hung orphan is ended; busy trees, servers, windows, console hosts, debuggers, watchers and young or unmeasured programs are not; a build (it may wait for a build in another session) or a debugged program is not',
       );
       const off = t.writeJson(t.at('decide-off.json'), { strayMinutes: null, noticeMinutes: null, processes: rows });
       t.equal(ask('--decide', off), '', 'with both rules off nothing is ended or reported');

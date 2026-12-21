@@ -421,14 +421,19 @@ sealed class Cleaner
     /// All or nothing: the folder is renamed first, and a rename fails while any file in it is open (a program is using
     /// it). Only the renamed folder is deleted, so a folder in use is never left half deleted.
     /// </summary>
-    private static bool RemoveWhole(string folder)
+    private bool RemoveWhole(string folder)
     {
         string renamed = folder + ".hygiene-delete-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         if (!Os.Rename(folder, renamed))
         {
             return false;
         }
-        TreeWalk.DeleteTree(renamed);
+        // The rename only protects against files open WITHOUT share-delete. Node (libuv) opens with share-delete, so a
+        // folder a Node program is using renames fine: what protects that is the "untouched for N hours" check above.
+        if (!TreeWalk.DeleteTree(renamed))
+        {
+            log.Write("left " + renamed + " (a file was opened after the rename); a later pass removes it");
+        }
         return true;
     }
 

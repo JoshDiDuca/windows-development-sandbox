@@ -110,6 +110,11 @@ export const setSettingRun = implement(setSetting, (ctx, input) => {
   // saved there: *** is how secrets are shown, never a value to save.
   const value = keepShownSecrets(file.valueInFile(key), valueFor(node, input.value));
   const problem = node.check(value);
+  if (problem !== true && typeof value === 'string' && value.toLowerCase() === 'auto' && /\.max\w*Mb$/.test(input.key))
+    fail(
+      'auto only works for sandbox.memoryMb. ' + input.key + ' is its upper limit in MB.',
+      'Reset ' + input.key + ' to restore the default.',
+    );
   if (problem !== true) {
     const typed = typeof input.value === 'string' ? input.value : JSON.stringify(masked(key, input.value));
     fail('"' + typed + '" does not work for ' + input.key + ': ' + problem, allowedText(node));

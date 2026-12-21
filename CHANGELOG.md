@@ -6,6 +6,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## 1.38.1 (2026-12-21)
+
+- Sandboxes start again on PCs with vGPU and a large memory limit (1.38.0 left the host too little memory, and Windows answered "not enough resources"). The PC keeps 25 % of its RAM again.
+- The crash report says to lower `sandbox.maxMemoryMb` or turn vGPU off when Hyper-V could not allocate the VM's memory.
+- `sandbox config set sandbox.maxMemoryMb auto` explains that `auto` only works for `sandbox.memoryMb`.
+
 ## 1.38.0 (2026-12-20)
 
 - Unreal builds: the VC++ runtime follows the newest installer (kept or the engine's), vctip.exe is removed from the kept Visual Studio, and the boot summary names the GPU.

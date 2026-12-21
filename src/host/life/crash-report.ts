@@ -109,6 +109,17 @@ export function findingLines(events: readonly StopEvent[]): string[] {
     );
   if (has((e) => lower(e).startsWith('hyper-v')))
     lines.push("Hyper-V events: the sandbox's virtual machine (or the service that runs it) reported a problem.");
+  if (
+    has(
+      (e) =>
+        lower(e).includes('hyper-v-worker') &&
+        ((e.id === 3275 && /direct map allocation/i.test(e.process)) ||
+          (e.id === 3122 && /not enough memory in the system/i.test(e.process))),
+    )
+  )
+    lines.push(
+      'Windows could not give the sandbox VM the memory it asked for. Lower sandbox.maxMemoryMb (or sandbox.memoryMb), or turn vGPU off.',
+    );
   const isAppCrash = (e: StopEvent): boolean => /^(application error|windows error reporting)$/i.test(e.provider);
   if (has((e) => isAppCrash(e) && /vmwp\.exe/i.test(e.process)))
     lines.push(

@@ -155,8 +155,12 @@ export const heavyLoadSuite: Suite = {
     t.check(
       residentCapMb({ ...MB_SANDBOX, vGpu: false }, 32768) === 24576 &&
         residentCapMb({ ...MB_SANDBOX, vGpu: true }, 32768) === 20480 &&
-        residentCapMb({ ...MB_SANDBOX, vGpu: false }, 65536) === 57344,
-      'what this PC can keep in RAM for the sandbox: its RAM minus max(reserve, 12.5 %), 4 GB more with vGPU',
+        residentCapMb({ ...MB_SANDBOX, vGpu: false }, 65536) === 49152,
+      'what this PC can keep in RAM for the sandbox: its RAM minus max(reserve, 25 %), 4 GB more with vGPU',
+    );
+    t.check(
+      decideMemory({ ...MB_SANDBOX, vGpu: true, maxMemoryMb: 46000 }, 40000, 63170, null).mb <= 43008,
+      'a 63 GB PC with vGPU and maxMemoryMb 46000 stays at 42 GB or less (1.38.0 gave 44 GB and Hyper-V could not start the VM)',
     );
     t.check(
       cappedMemoryMb(32768, { ...MB_SANDBOX, vGpu: true }, 32768) === 20480 &&

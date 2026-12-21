@@ -8,6 +8,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- .NET Framework tests (net48) run in project folders: `.dll` files there no longer get the "from the internet" mark, which made .NET Framework refuse to load them (the tests ran 0 tests and passed). Every other risky file type keeps the mark.
+- Typing `.\claude` (a relative path) in cmd runs Claude instead of printing the usage; the link shim checks for a mapped folder first, so links outside them pay nothing extra.
 - **A hung or forgotten program in a live agent session is ended, and the disk is watched.** `hygiene.exe` (60 s scan, one process snapshot) ends an orphaned program whose whole tree has been idle for 60 minutes (never one with a listening port or a window, a shared server, a console host or a working tree) and logs why in `hygiene.log`; idle-for-2-hours programs are only reported. Below 8 GB free on C: the folders that grow are named; below 4 GB only old temp files, crash dumps and download caches are cleaned. Debuggers (and the programs they debug), watchers and builds are never ended, only reported, and so is a shell that has polled in a loop for 2 hours (more than 20 programs a minute). The agent guide tells agents not to wait in `until ... sleep` loops. A headless sandbox now stays up while an agent runs in a Windows Terminal tab. See docs/troubleshooting.md#hung-or-forgotten-programs-and-the-disk.
 
 ## 1.39.0 (2026-12-21)

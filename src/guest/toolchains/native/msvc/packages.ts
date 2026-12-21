@@ -44,6 +44,8 @@ const MSVC_PARTS = [
   'crt.source.base',
   'asan.headers.base',
   'pgo.headers.base',
+  // Holds the debug runtime (vcruntime140d.dll & co.) that /MDd programs load.
+  'crt.redist.x64.base',
 ] as const;
 /** Without these the compiler is unusable; the other parts are taken when the manifest has them. */
 const REQUIRED_PARTS = ['tools', 'crt.headers', 'crt.x64.desktop'] as const;
@@ -54,6 +56,8 @@ const SDK_MSIS = [
   'Windows SDK for Windows Store Apps Headers OnecoreUap-x86_en-us.msi',
   'Windows SDK for Windows Store Apps Libs-x86_en-us.msi',
   'Universal CRT Headers Libraries and Sources-x86_en-us.msi',
+  // Holds ucrtbased.dll (the redistributable msi does not).
+  'Universal CRT Tools x64-x64_en-us.msi',
   'Windows SDK Desktop Headers x86-x86_en-us.msi',
   'Windows SDK Desktop Headers x64-x86_en-us.msi',
   'Windows SDK Desktop Libs x64-x86_en-us.msi',

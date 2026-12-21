@@ -9,6 +9,7 @@ import { safeRemove } from '../../../../shared/io/safe-remove.js';
 import { dryRun } from '../../../runtime/paths.js';
 import { exists } from '../../../runtime/fs.js';
 import { log } from '../../../runtime/log.js';
+import { addDebugRuntime } from '../vcruntime.js';
 import type { ToolEnv } from '../../tool-env.js';
 import { installVswhere, removeTelemetry, vcvars, writeVcvars, type VcEnv } from './environment.js';
 import { linkShimStep } from '../link-shim.js';
@@ -54,5 +55,6 @@ export async function setupMsvc(env: ToolEnv, config: Toolchains['msvc']): Promi
   await installVswhere(done.msvc);
   Object.assign(env.vars, vc.vars);
   env.prepend.push(...vc.path);
+  addDebugRuntime(env, ROOT);
   env.summary.push('msvc: ' + done.msvc + ', Windows SDK ' + done.sdk + ' (cl, link; vcvars64.bat and vswhere work)');
 }

@@ -216,6 +216,7 @@ export function addDebugRuntime(env: ToolEnv, visualStudioDir: string): void {
   if (crt && exists(path.join(crt, 'vcruntime140d.dll'))) found.push(crt);
   const kits = [
     path.join(path.dirname(visualStudioDir), 'WindowsKits10'),
+    path.join(visualStudioDir, 'Windows Kits', '10'), // the portable MSVC tree
     path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Windows Kits', '10'),
   ];
   for (const kit of kits) {

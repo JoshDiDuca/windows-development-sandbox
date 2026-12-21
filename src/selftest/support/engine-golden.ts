@@ -109,6 +109,8 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/scripts/install-store-package.ps1',
   'sandbox/scripts/link-profile-dirs.ps1',
   'sandbox/scripts/new-shortcuts.ps1',
+  'sandbox/scripts/pnpm/config.yaml',
+  'sandbox/scripts/pnpm/rc',
   'sandbox/scripts/repair-wmi-services.ps1',
   'sandbox/scripts/restore-visual-studio.ps1',
   'sandbox/scripts/save-visual-studio.ps1',

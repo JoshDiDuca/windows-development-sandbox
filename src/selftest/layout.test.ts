@@ -46,6 +46,7 @@ const PURE_GUEST = [
   'guest/builddisk/build-running.js',
   'guest/runtime/log-line.js',
   'guest/toolchains/split.js',
+  'guest/toolchains/languages/pnpm-rc.js',
   'guest/toolchains/step-scheduler.js',
   'guest/audit/parse.js',
   'guest/sessions/cmdline.js',

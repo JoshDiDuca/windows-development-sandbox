@@ -1,0 +1,6 @@
+; pnpm's global settings in the sandbox (every pnpm from 7 to 11 reads this file).
+; Mapped project folders cannot hold pnpm's store (pnpm 11 fails there with a SQLite disk I/O error), allow no
+; symlinks (hoisted node_modules) and are another volume than the store (copy instead of hard links).
+store-dir=@STORE_DIR@
+node-linker=hoisted
+package-import-method=copy

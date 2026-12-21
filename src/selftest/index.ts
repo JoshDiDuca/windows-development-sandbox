@@ -42,6 +42,7 @@ import { cliSuite } from './cli.test.js';
 import { agentPathsSuite } from './agent-paths.test.js';
 import { agentSettingsSuite } from './agent-settings.test.js';
 import { cmdlineSuite } from './cmdline.test.js';
+import { pnpmRcSuite } from './pnpm-rc.test.js';
 import { configSuite } from './config.test.js';
 import { clipboardSuite } from './clipboard.test.js';
 import { migrateSuite } from './migrate.test.js';
@@ -178,6 +179,7 @@ export const SUITES: Suite[] = [
   networkSuite,
   personalizationSuite,
   cmdlineSuite,
+  pnpmRcSuite,
   agentPathsSuite,
   agentSettingsSuite,
   setupSuite,

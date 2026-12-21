@@ -17,6 +17,8 @@ import { installOnce } from '../package-ledger.js';
 import { resolveCached } from '../version-cache.js';
 import { duringSession } from '../../runtime/project-context.js';
 import { session } from '../../runtime/session.js';
+import { sandboxScriptsDir } from '../../../shared/scripts.js';
+import { mergeRc } from './pnpm-rc.js';
 import { pickNodeVersion, pickSpreadVersions, type NodeRelease } from '../../../core/detect/versions.js';
 
 const NVM_HOME = tool('nvm');
@@ -197,6 +199,34 @@ export async function setupNode(env: ToolEnv, versions: ToolVersions, config: To
   await packageManagers(env, config, main);
 }
 
+/**
+ * pnpm's global settings files: its store on the sandbox disk (mapped folders cannot hold it), and copies instead
+ * of hard links. pnpm 7 to 10 read `rc`, pnpm 11 reads `config.yaml` (and ignores the rc). The flat node_modules
+ * (mapped folders allow no symlinks) is pnpm_config_node_linker, which both read and 11 refuses in its global file.
+ * Lines the user's files already have stay; XDG_CONFIG_HOME, if the user set it, says where the files are.
+ */
+const pnpmGlobalConfig = (env: ToolEnv): void => {
+  if (dryRun) return;
+  try {
+    const xdg = process.env.XDG_CONFIG_HOME;
+    const dir = xdg ? path.join(xdg, 'pnpm') : path.join(process.env.LOCALAPPDATA ?? '', 'pnpm', 'config');
+    const store = path.join(localDir, 'pnpm-store');
+    for (const name of ['rc', 'config.yaml']) {
+      const file = path.join(dir, name);
+      const wanted = fs
+        .readFileSync(path.join(sandboxScriptsDir(), 'pnpm', name), 'utf8')
+        .replace('@STORE_DIR@', store);
+      const merged = mergeRc(exists(file) ? fs.readFileSync(file, 'utf8') : '', wanted);
+      if (merged === null) continue;
+      mkdirp(dir);
+      fs.writeFileSync(file, merged);
+    }
+    env.summary.push('pnpm store: ' + store + " (local; mapped folders cannot hold pnpm's store)");
+  } catch (e) {
+    warn('pnpm global config not written: ' + errMsg(e));
+  }
+};
+
 /** Global npm packages (per Node version, like nvm keeps them) and pnpm/yarn through corepack. */
 const packageManagers = async (env: ToolEnv, config: Toolchains['node'], version: string): Promise<void> => {
   const dir = path.join(NVM_HOME, 'v' + version);
@@ -214,13 +244,16 @@ const packageManagers = async (env: ToolEnv, config: Toolchains['node'], version
   );
   if (!config.corepack) return;
   // Without a packageManager pin, corepack's own known-good versions: the newest pnpm can be one this corepack cannot
-  // start. Mapped folders allow no symlinks, so pnpm uses a flat (hoisted) node_modules instead of its linked layout.
+  // start. yarn berry keeps its download cache with the tools, so it survives the next sandbox.
   Object.assign(env.vars, {
     COREPACK_HOME: tool('corepack'),
     COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
     COREPACK_DEFAULT_TO_LATEST: '0',
-    npm_config_node_linker: 'hoisted',
+    YARN_GLOBAL_FOLDER: tool('yarn-berry'),
+    // Every pnpm from 9 reads this one, and npm does not (npm_config_node_linker made npm warn on every command).
+    pnpm_config_node_linker: 'hoisted',
   });
+  pnpmGlobalConfig(env);
   // The shims are shared by every session: a project added later keeps the ones made at boot.
   if (duringSession() && exists(tool('bin', 'pnpm.cmd'))) {
     env.summary.push('pnpm, yarn: via corepack');

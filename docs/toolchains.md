@@ -176,9 +176,14 @@ PC's own cache) is no longer trimmed by the sandbox: the PC's editor owns it.
 ### Mapped folders
 
 The workspace and `C:\AgentData` are folders shared from your PC, and Windows Sandbox allows no symlinks or junctions
-in them. So the sandbox sets pnpm to a flat `node_modules`, keeps Bun's cache on its own disk and turns off Gradle's
-file watching. npm workspaces with `file:` links, Deno's `node_modules` mode and saving Bun's lockfile still fail
-there: use a folder on `C:\` outside them.
+in them. So the sandbox sets pnpm to a flat `node_modules` (`pnpm_config_node_linker`) and writes pnpm's global
+settings (`rc` for pnpm 7 to 10, `config.yaml` for 11): copies instead of hard links, and the store in `C:\nvm\pnpm-store`
+on the sandbox disk, because pnpm 11 fails with a SQLite disk I/O error when its store is on a mapped folder. yarn
+berry's download cache is `C:\AgentData\tools\yarn-berry` (kept between sandboxes), Bun's cache is on local disk and
+Gradle's file watching is off. npm workspaces with `file:` links and Deno's `node_modules` mode still fail there: use a
+folder on `C:\` outside them. Bun cannot save its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`): use
+`bun install --no-save`, or create `bun.lock` in a folder on `C:\` and copy it in (an unchanged lockfile is not
+rewritten, so `bun install` and `--frozen-lockfile` work with it; `bun add` still fails).
 
 ### PATH
 

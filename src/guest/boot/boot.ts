@@ -527,8 +527,8 @@ export class Boot {
                 (e.noSlot
                   ? ' (nothing to install: ran without a slot)'
                   : e.slotWaitMs !== undefined && e.slotWaitMs >= 500
-                  ? ' (waited ' + duration(e.slotWaitMs) + ' for a slot)'
-                  : ''),
+                    ? ' (waited ' + duration(e.slotWaitMs) + ' for a slot)'
+                    : ''),
             );
         },
         // Headroom is installed by the Apps step on a first boot: start it as soon as that step is done.

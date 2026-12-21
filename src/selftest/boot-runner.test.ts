@@ -10,12 +10,7 @@ import { type ToolEnv } from '../guest/toolchains/tool-env.js';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  CHECKED_MAX_AGE_MS,
-  markChecked,
-  programStamp,
-  recentlyChecked,
-} from '../guest/agents/checked-marker.js';
+import { CHECKED_MAX_AGE_MS, markChecked, programStamp, recentlyChecked } from '../guest/agents/checked-marker.js';
 import {
   Limiter,
   asBackground,

@@ -206,7 +206,8 @@ export class AgentInstaller {
       log('Update check for ' + name + ' runs in the background; it starts with the installed version.');
       void this.update(name, harness, env, true).then(
         (what) => log(what),
-        (e: unknown) => warn('Could not update ' + name + ' (' + errMsg(e) + '); it starts with the installed version.'),
+        (e: unknown) =>
+          warn('Could not update ' + name + ' (' + errMsg(e) + '); it starts with the installed version.'),
       );
       return;
     }

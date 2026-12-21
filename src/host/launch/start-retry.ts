@@ -32,12 +32,21 @@ export function vgpuCappedMb(askedMb: number, freeMb: number): number {
   return Math.max(Math.min(askedMb, cap), Math.min(askedMb, MIN_MB));
 }
 
-/** Does this event say Hyper-V could not give the VM its memory at start? (pure) */
-export function isStartMemoryFailure(e: StopEvent): boolean {
-  if (!e.provider.toLowerCase().startsWith('microsoft-windows-hyper-v')) return false;
+const isHyperV = (e: StopEvent): boolean => e.provider.toLowerCase().startsWith('microsoft-windows-hyper-v');
+
+/** Is this the event that says Hyper-V could not give the VM its memory? (3275 direct map, 3122 not enough memory) */
+function isMemoryEvent(e: StopEvent): boolean {
+  if (!isHyperV(e)) return false;
   if (e.id === 3275) return /direct map allocation/i.test(e.process);
-  if (e.id === 3122) return /not enough memory in the system/i.test(e.process);
-  return e.id === 12050 || e.id === 12080;
+  return e.id === 3122 && /not enough memory in the system/i.test(e.process);
+}
+
+/**
+ * Did Hyper-V refuse the VM's memory at start? (pure) 12050 "failed to restore" and 12080 (a vSMB folder failed to
+ * restore) also come from other faults, so they only count next to a 3275 or 3122.
+ */
+export function isStartMemoryFailure(events: readonly StopEvent[]): boolean {
+  return events.some(isMemoryEvent);
 }
 
 /** The next size after a failed start with `currentMb`, or null when the retries are used up or 4 GB is reached. */

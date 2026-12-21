@@ -53,8 +53,18 @@ export function hostToolsSources(packageRoot: string = PACKAGE_ROOT): string[] {
  * cannot be built (no csc, a compile error): the caller then runs the PowerShell fallback. A plain name and full file
  * properties (AssemblyInfo.cs), so antivirus software does not take a nameless, random-looking exe for malware.
  */
+const builtHostTools = new Map<string, string>();
+
 export function hostToolsExe(storageRoot: string): string | null {
   refuseInSelfTest('build HostTools.exe');
+  const known = builtHostTools.get(storageRoot);
+  if (known && fs.existsSync(known)) return known;
+  const built = buildHostTools(storageRoot);
+  if (built) builtHostTools.set(storageRoot, built);
+  return built;
+}
+
+function buildHostTools(storageRoot: string): string | null {
   const sources = hostToolsSources();
   if (sources.length === 0) return null;
   const hash = crypto.createHash('sha256');

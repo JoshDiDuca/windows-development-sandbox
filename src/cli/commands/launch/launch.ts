@@ -52,7 +52,7 @@ import {
   LifeRecord,
   pageFileRisk,
   readHostMemory,
-  readStopEvents,
+  readStopEventsAsync,
   SessionLedger,
   takePageFileHint,
   vmDumpsNote,
@@ -395,22 +395,24 @@ class Launcher {
       let outcome: StartOutcome;
       try {
         await engine.start(generated.enginePlan);
+        console.log('Starting the sandbox (checking that Windows can give it its memory with vGPU) ...');
         outcome = await watchStart(dataPath, storageRoot, generated.launchId, since);
       } catch (e) {
         // Windows Sandbox closed at once: a memory refusal is retried, anything else is the error it always was.
-        if (!readStopEvents(since, storageRoot).some(isStartMemoryFailure)) throw e;
+        if (!isStartMemoryFailure(await readStopEventsAsync(since, storageRoot))) throw e;
         outcome = 'memory-failed';
       }
       if (outcome !== 'memory-failed') {
         const remembered = memory.read();
-        const freeMb = Math.floor(os.freemem() / 1048576);
+        // The free memory from before the start: the sandbox itself uses most of it once it runs.
+        const freeMb = generated.freeMbAtStart ?? Math.floor(os.freemem() / 1048576);
         if (retries > 0) {
           memory.remember(generated.memoryMb, freeMb, Date.now());
           console.log(c.yellow(retryNote(generated.memoryMb, askedMb)));
         } else if (remembered && generated.memoryMb > remembered.mb) memory.forget();
         return generated;
       }
-      closeFailedStart();
+      await closeFailedStart();
       const next = nextRetryMb(generated.memoryMb, retries);
       if (next === null)
         fail(

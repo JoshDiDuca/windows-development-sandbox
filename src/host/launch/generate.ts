@@ -239,6 +239,7 @@ export function generateSandbox(
     launchId,
     sessionPath,
     memoryMb,
+    freeMbAtStart: freeMb,
     memoryNote:
       residentNote(askedMb, residentMb) ??
       (memoryMb < residentMb

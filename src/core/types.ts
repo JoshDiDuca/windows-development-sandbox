@@ -179,6 +179,8 @@ export interface Generated {
   launchId: string;
   sessionPath: string;
   memoryMb: number;
+  /** The free memory (MB) the size was worked out from, measured before the start. */
+  freeMbAtStart?: number;
   /** Plain words when the PC's commit made the memory much smaller than free RAM allowed. */
   memoryNote: string | null;
   /** The config the sandbox boots with: the launch folder's plus what the other projects mapped at boot want. */

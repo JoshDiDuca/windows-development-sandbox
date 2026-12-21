@@ -204,12 +204,20 @@ export const heavyLoadSuite: Suite = {
       process,
     });
     t.check(
-      isStartMemoryFailure(startEv(3275, 'unable to restore direct map allocation')) &&
-        isStartMemoryFailure(startEv(3122, 'Not enough memory in the system to start the virtual machine')) &&
-        isStartMemoryFailure(startEv(12050, 'failed to restore')) &&
-        !isStartMemoryFailure(startEv(3275, 'something else')) &&
-        !isStartMemoryFailure(startEv(3122, 'Not enough memory in the system', 'Microsoft-Windows-Kernel-Power')),
-      'only the Hyper-V memory refusals count as a failed start',
+      isStartMemoryFailure([startEv(3275, 'unable to restore direct map allocation')]) &&
+        isStartMemoryFailure([startEv(3122, 'Not enough memory in the system to start the virtual machine')]) &&
+        isStartMemoryFailure([
+          startEv(12050, 'failed to restore'),
+          startEv(3275, 'unable to restore direct map allocation'),
+        ]) &&
+        !isStartMemoryFailure([startEv(12050, 'failed to restore')]) &&
+        !isStartMemoryFailure([
+          startEv(12080, 'Virtual SMB Device failed to restore'),
+          startEv(12050, 'failed to restore'),
+        ]) &&
+        !isStartMemoryFailure([startEv(3275, 'something else')]) &&
+        !isStartMemoryFailure([startEv(3122, 'Not enough memory in the system', 'Microsoft-Windows-Kernel-Power')]),
+      'a refusal is 3275 (direct map) or 3122; 12050 and 12080 alone are other faults and never retry the memory',
     );
     t.equal(
       [
@@ -225,6 +233,15 @@ export const heavyLoadSuite: Suite = {
     );
     const day = 24 * 3600 * 1000;
     const kept = { mb: 41000, freeMb: 48000, at: 1000 };
+    const afterRetry = { mb: 42 * 1024, freeMb: 48 * 1024, at: 1000 };
+    t.equal(
+      [
+        startSizeMb(44 * 1024, 49 * 1024, afterRetry, 1000 + day),
+        startSizeMb(44 * 1024, 53 * 1024, afterRetry, 1000 + day),
+      ],
+      [42 * 1024, 44 * 1024],
+      'a size remembered with the free memory from before its start is used on the next launch at about that free memory, and probed upward when more is free',
+    );
     t.equal(
       [
         startSizeMb(43008, 48000, kept, 1000 + day),

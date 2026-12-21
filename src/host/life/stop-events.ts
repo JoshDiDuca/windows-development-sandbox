@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { z } from 'zod';
 import { SYSTEM } from '../../shared/system.js';
 import { isWin } from '../../core/util/index.js';
@@ -257,6 +257,26 @@ export function readStopEvents(since: Date, storageRoot: string): StopEvent[] {
   } catch {
     return [];
   }
+}
+
+/** readStopEvents without blocking the event loop (a launch that shows a spinner while it watches). */
+export function readStopEventsAsync(since: Date, storageRoot: string): Promise<StopEvent[]> {
+  if (!isWin) return Promise.resolve([]);
+  refuseInSelfTest('read the Windows event log');
+  const tools = hostToolsExe(storageRoot);
+  const file = tools ?? SYSTEM.powershell();
+  const args = tools
+    ? ['stop-events', '--since', since.toISOString()]
+    : nativeScript('stop-events.ps1', ['-Since', since.toISOString()]);
+  return new Promise((resolve) => {
+    execFile(file, args, { encoding: 'utf8', windowsHide: true, timeout: 60000 }, (_error, stdout) => {
+      try {
+        resolve(StopEventsSchema.parse(JSON.parse(stdout || '[]')));
+      } catch {
+        resolve([]);
+      }
+    });
+  });
 }
 
 /** Looking back from the last time the sandbox was seen running (a minute between checks, plus margin). */

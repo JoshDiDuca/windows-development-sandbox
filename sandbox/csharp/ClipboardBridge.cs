@@ -331,7 +331,8 @@ public static class SbxClipboardBridge
             return;
         }
         // Windows keeps what was handed over, so it would answer the next paste: the promise is renewed as soon as the
-        // program closes the clipboard.
+        // program closes the clipboard. Until then (10 ms or more: a timer) another paste gets the same text again, also
+        // when the PC has a newer copy: Windows does not ask for a format it already has.
         promiseOnlyOver = true;
         promiseAt = Clock.ElapsedMilliseconds + 1;
         Schedule();

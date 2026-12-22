@@ -83,6 +83,8 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
   was copied, but not what, or how often. While the window is in front, any program in the sandbox can read the text, as
   with every clipboard. Only text up to 1 MB is copied, and nothing logs the text: refusals are counted. Text the bridge
   puts on your clipboard carries a marker, so the Ctrl+C guard does not take it for a copy.
+- Windows keeps a pasted text on the sandbox's clipboard for a few hundredths of a second, until the helper takes it
+  back; a second paste within that time gives the same text.
 - No file is used for it. Your PC connects to a helper in the sandbox, never the other way round, with a random port and
   token per launch. The sandbox gets the token in the secrets file that it reads and deletes, and its firewall lets only
   its own subnet (your PC's Hyper-V adapter) reach that helper. The connection is not encrypted: it stays on this PC's

@@ -17,7 +17,10 @@ const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64
 /** A pasting program waits at most this long for the PC (AnswerMs in ClipboardBridge.cs), with room for a busy PC. */
 const PASTE_LIMIT_MS = 2000;
 const MAX_BYTES = 1024 * 1024;
-/** Before every copy: far quicker than hands, and longer than the promise needs to be renewed after a paste. */
+/**
+ * Before every copy. Windows keeps a pasted text until the promise is renewed (a timer, 10 ms or more), so a copy and
+ * paste within that time still gives the text before it: without this pause these tests fail. Hands are far slower.
+ */
 const HANDS_MS = 60;
 /** How slow the PC's answers are (ms), and how many random copies and pastes are tried at that speed. */
 const TRIALS: readonly (readonly [number, number])[] = [

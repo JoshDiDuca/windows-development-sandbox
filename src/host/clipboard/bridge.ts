@@ -74,12 +74,13 @@ export class HostClipboardBridge {
     this.timer.unref();
   }
 
-  stop(): void {
+  /** `keepFiles`: the clipboard folder now belongs to a newer launch (or the caller clears it itself). */
+  stop(keepFiles = false): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.port?.stop();
     this.port = null;
-    clearClipboardFiles(this.o.dataPath);
+    if (!keepFiles) clearClipboardFiles(this.o.dataPath);
     this.o.note(
       'copied ' +
         this.copied +

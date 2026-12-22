@@ -90,13 +90,21 @@ export function syncBack(dataPath: string, final: boolean): SyncSummary {
   return summary;
 }
 
-/** syncBack for the background watcher: the history part does not block and only moves what grew. */
-export async function syncBackAsync(dataPath: string, final: boolean, history: HistoryOut): Promise<SyncSummary> {
+/**
+ * syncBack for the background watcher: the history part does not block and only moves what grew. `finishing` runs what
+ * follows it (claude-mem, the state file), or not at all when a newer launch owns the data folder by then.
+ */
+export async function syncBackAsync(
+  dataPath: string,
+  final: boolean,
+  history: HistoryOut,
+  finishing: (work: () => void) => void = (work) => work(),
+): Promise<SyncSummary> {
   const state = startSyncBack(dataPath, final);
   const summary: SyncSummary = { history: 0, claudeMem: 'disabled' };
   if (!state) return summary;
   if (state.syncHistory) summary.history = await history.run(toPaths(state, dataPath));
-  finishSyncBack(dataPath, state, final, summary);
+  finishing(() => finishSyncBack(dataPath, state, final, summary));
   return summary;
 }
 

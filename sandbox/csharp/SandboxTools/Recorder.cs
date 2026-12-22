@@ -24,6 +24,8 @@ sealed class RecorderSetup
     public bool AddFirewallRule;
     /// <summary>Test seam: see Mirror.</summary>
     public Action BeforeDataWrite;
+    /// <summary>Test seam: see ProgramTable.</summary>
+    public Func<int, string> ReadCommand;
     public List<KeyValuePair<string, Action<Action<string>>>> Beats = new List<KeyValuePair<string, Action<Action<string>>>>();
 }
 
@@ -72,7 +74,7 @@ sealed class Recorder
         {
             beats.Add(new Beat(beat.Key, beat.Key == "new process" ? 10000 : 1000, beat.Value));
         }
-        programs = new Programs(line => Say(line, false));
+        programs = new Programs(line => Say(line, false), setup.ReadCommand);
         if (setup.OffReason == null)
         {
             outside = new Outside(setup.Bind, setup.AddFirewallRule, setup.LaunchId, Status, line => Say(line, true));
@@ -303,9 +305,11 @@ sealed class Recorder
         status["type"] = "status";
         status["launchId"] = setup.LaunchId;
         status["upSeconds"] = clock / 1000;
+        status["utc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
         status["programsAgeMs"] = programs.Age;
         status["programs"] = programs.Count;
         status["threads"] = programs.Threads;
+        status["changes"] = programs.Offered();
         status["beats"] = beats.Select(b =>
         {
             BeatState s = b.State();

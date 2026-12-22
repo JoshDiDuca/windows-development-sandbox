@@ -1,45 +1,21 @@
-// The programs: which started and ended in the last minute (a ring, on a thread of its own), and on request a snapshot
-// of every one with what its threads wait for. Command lines are blanked of credentials. No WMI, no counters. C# 5.
+// The programs: which started and ended (ProgramTable, looked at every second on a thread of its own), and on request a
+// snapshot of every one with what its threads wait for. No WMI, no counters. C# 5.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 
 sealed class Programs
 {
     private const int EveryMs = 1000;
-    private const int KeepSeconds = 60;
-    private const int MaxRecent = 600;
-    private const int MaxCommand = 200;
     private const int MaxSnapshot = 700;
     private const int MaxLine = 500;
     private const int ThreadEveryRounds = 5;
-    private const uint QueryLimited = 0x1000;
-    private const int CommandLineClass = 60;
-
-    [DllImport("psapi.dll", SetLastError = true)]
-    private static extern bool EnumProcesses([Out] int[] ids, int bytes, out int used);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
-
-    [DllImport("kernel32.dll")]
-    private static extern bool CloseHandle(IntPtr handle);
-
-    [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr buffer, int length, out int returned);
 
     private readonly object gate = new object();
-    private readonly Queue<KeyValuePair<long, string>> recent = new Queue<KeyValuePair<long, string>>();
-    private readonly Dictionary<int, string> known = new Dictionary<int, string>();
+    private readonly ProgramTable table;
     private readonly Action<string> say;
     private List<string> snapshot = new List<string>();
     private int snapshots;
@@ -48,13 +24,23 @@ sealed class Programs
     private long lastRound;
     private Dictionary<string, int> threads = new Dictionary<string, int>();
 
-    public Programs(Action<string> say)
+    public Programs(Action<string> say, Func<int, string> readCommand)
     {
         this.say = say;
+        table = new ProgramTable(readCommand);
         Start(Watch);
     }
 
-    public int Count { get; private set; }
+    public int Count
+    {
+        get { return table.Count; }
+    }
+
+    /// <summary>The starts and ends of the last two minutes, for the PC.</summary>
+    public object[] Offered()
+    {
+        return table.Offered();
+    }
 
     /// <summary>How long ago the watching thread last got round.</summary>
     public long Age
@@ -87,7 +73,7 @@ sealed class Programs
         }
     }
 
-    /// <summary>Every program now, then what started or ended in the last minute. On a thread of its own.</summary>
+    /// <summary>Every program now, on a thread of its own. Starts and ends travel separately (Offered).</summary>
     public void TakeSnapshot()
     {
         lock (gate)
@@ -132,6 +118,7 @@ sealed class Programs
         try
         {
             Process[] all = Process.GetProcesses();
+            table.NoteWaits(WaitsOf(all));
             Keep("snapshot: " + all.Length + " programs, with what their threads are doing");
             foreach (Process process in all)
             {
@@ -139,7 +126,7 @@ sealed class Programs
                 {
                     try
                     {
-                        Keep("  " + process.Id + " " + process.ProcessName + Started(process) + " [" + Waits(process) + "] " + CommandOf(process.Id));
+                        Keep("  " + process.Id + " " + process.ProcessName + Started(process) + " [" + Waits(process) + "] " + table.CommandOf(process.Id));
                     }
                     catch (Exception)
                     {
@@ -147,15 +134,9 @@ sealed class Programs
                     }
                 }
             }
-            List<string> before;
-            lock (gate)
+            foreach (string line in table.Lines())
             {
-                before = recent.Select(r => r.Value).ToList();
-            }
-            Keep("programs started (+) or ended (-) in the last " + KeepSeconds + " s:");
-            foreach (string line in before)
-            {
-                Keep("  " + line);
+                say("  " + line);
             }
         }
         catch (Exception e)
@@ -222,64 +203,32 @@ sealed class Programs
         return string.Join(" ", waits.OrderByDescending(w => w.Value).Select(w => w.Key + "=" + w.Value));
     }
 
-    private static string CommandOf(int id)
+    /// <summary>What each program's threads wait for, from the one list Windows already gave.</summary>
+    private static Dictionary<int, string> WaitsOf(Process[] all)
     {
-        IntPtr process = OpenProcess(QueryLimited, false, id);
-        if (process == IntPtr.Zero)
+        Dictionary<int, string> found = new Dictionary<int, string>();
+        foreach (Process process in all)
         {
-            return "";
-        }
-        IntPtr buffer = Marshal.AllocHGlobal(65536);
-        try
-        {
-            int returned;
-            if (NtQueryInformationProcess(process, CommandLineClass, buffer, 65536, out returned) != 0)
+            try
             {
-                return "";
+                found[process.Id] = Waits(process);
             }
-            // A UNICODE_STRING: length in bytes, then (pointer-aligned) the address of the text.
-            int length = (ushort)Marshal.ReadInt16(buffer);
-            string text = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length / 2);
-            string safe = Redact.CommandLine(text.Replace('\r', ' ').Replace('\n', ' '));
-            return safe.Length > MaxCommand ? safe.Substring(0, MaxCommand) + "..." : safe;
+            catch (InvalidOperationException)
+            {
+                // It ended while being read.
+            }
         }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-            CloseHandle(process);
-        }
-    }
-
-    private static string NameOf(int id)
-    {
-        IntPtr process = OpenProcess(QueryLimited, false, id);
-        if (process == IntPtr.Zero)
-        {
-            return "?";
-        }
-        try
-        {
-            StringBuilder path = new StringBuilder(1024);
-            int size = path.Capacity;
-            return QueryFullProcessImageName(process, 0, path, ref size) ? Path.GetFileName(path.ToString()) : "?";
-        }
-        finally
-        {
-            CloseHandle(process);
-        }
+        return found;
     }
 
     private void Watch()
     {
-        int[] ids = new int[8192];
-        bool first = true;
         int round = 0;
         while (true)
         {
             try
             {
-                Round(ids, first);
-                first = false;
+                Round();
                 if (round++ % ThreadEveryRounds == 0)
                 {
                     CountThreads();
@@ -293,49 +242,14 @@ sealed class Programs
         }
     }
 
-    private void Round(int[] ids, bool first)
+    private void Round()
     {
-        int used;
-        if (!EnumProcesses(ids, ids.Length * 4, out used))
-        {
-            return;
-        }
-        HashSet<int> now = new HashSet<int>(ids.Take(used / 4));
-        string time = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-        List<string> changes = new List<string>();
-        foreach (int id in now)
-        {
-            if (known.ContainsKey(id))
-            {
-                continue;
-            }
-            string name = NameOf(id);
-            known[id] = name;
-            if (!first)
-            {
-                changes.Add(time + " + " + id + " " + name + " " + CommandOf(id));
-            }
-        }
-        foreach (int id in known.Keys.Where(k => !now.Contains(k)).ToList())
-        {
-            changes.Add(time + " - " + id + " " + known[id]);
-            known.Remove(id);
-        }
+        List<string> changes = table.Round();
         bool tell;
-        long clock = Recorder.Clock.ElapsedMilliseconds;
         lock (gate)
         {
-            Count = now.Count;
-            lastRound = clock;
+            lastRound = Recorder.Clock.ElapsedMilliseconds;
             tell = live;
-            foreach (string change in changes)
-            {
-                recent.Enqueue(new KeyValuePair<long, string>(clock, change));
-            }
-            while (recent.Count > 0 && (recent.Count > MaxRecent || clock - recent.Peek().Key > KeepSeconds * 1000))
-            {
-                recent.Dequeue();
-            }
         }
         if (tell)
         {

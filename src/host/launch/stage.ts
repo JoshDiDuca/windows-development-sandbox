@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { userDir } from '../../core/config/index.js';
 import { dirExists, ensureDir, fail, fileExists, homeDir } from '../../core/util/index.js';
+import { GUEST_ENTRIES } from '../../shared/guest-entries.js';
 
 const HOOK_STAGES = ['pre-provision', 'pre-agent', 'post-agent'] as const;
 
@@ -33,19 +34,8 @@ export function stageScripts(target: string, scripts: readonly string[]): void {
   });
 }
 
-/** Every guest entry scripts/bundle.mjs builds (the `agent-accounts` suite compares the two): what is not copied here
- *  does not exist in the sandbox. */
-export const RUNTIME_FILES = [
-  'main.js',
-  'daemon.js',
-  'view.js',
-  'gitguard.js',
-  'db.js',
-  'netproxy.js',
-  'agent.js',
-  'agent-account.js',
-  'tool.js',
-];
+/** The bundled guest entries, as files of dist/runtime. */
+export const RUNTIME_FILES: readonly string[] = GUEST_ENTRIES.map((name) => name + '.js');
 
 /** The bundled sandbox runtime (dist/runtime: one self-contained file per entry point) and the sandbox/ scripts. */
 export function copyRuntime(packageRoot: string, launchPath: string): void {

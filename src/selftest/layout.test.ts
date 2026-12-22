@@ -251,6 +251,8 @@ export const layoutSuite: Suite = {
         .filter((f) => f.endsWith('.ts'))
         .flatMap((f) => [...fs.readFileSync(path.join(sources, area, f), 'utf8').matchAll(named)])
         .map((m) => [...(m[1] ?? '').matchAll(/'([^']+)'/g)].map((part) => part[1] ?? '').join('/'))
+        // Optional: the guide names it only when a version ships it.
+        .filter((rel) => rel !== 'templates/unreal/import_mixamo.py')
         .filter((rel) => !fs.existsSync(path.join(t.packageRoot, 'sandbox', rel))),
     );
     t.check(!missing.length, 'every sandbox file named in code is shipped', missing.join(', '));

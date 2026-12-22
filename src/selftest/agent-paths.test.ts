@@ -379,7 +379,8 @@ export const agentPathsSuite: Suite = {
       'c:\\t\\shims\\cargo\\cargo.exe',
     ]);
     const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
-    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    // {}: this sandbox itself sets the linker variable, which would count as the user's own.
+    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']), {});
     t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
     t.check(
       wired.vars.AGENT_REAL_CARGO === 'C:\\T\\rust\\cargo\\bin\\cargo.exe' &&

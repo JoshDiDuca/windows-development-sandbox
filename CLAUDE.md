@@ -12,7 +12,7 @@ docs/development.md. Designs: docs/design/.
 - The repo is on a mapped share: no bulk deletes or copies, no parallel `npm ci`/`npm install`. Builds and tests take a
   heavy-I/O slot first: `mkdir "%TEMP%\wsbx-heavy-1.lock"` (or `-2.lock`; if both exist, wait), `rmdir` it when done.
   A lock older than 60 minutes is stale: take it over. The test runner and the npm, pnpm, yarn and bun install verbs take
-  their own slot, so never take one by hand for them.
+  their own slot, so never take one by hand for them; after taking a slot by hand, `export WSBX_HEAVY_SLOT=<folder>`.
 - Commit every finished change and bump the version (patch for fixes, minor for features) in `package.json`,
   `package-lock.json`, the three `native/csharp/*/AssemblyInfo.cs` and `CHANGELOG.md`. No bump for doc-only changes.
   CI releases when the version on master changes.

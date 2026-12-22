@@ -2,6 +2,7 @@
 // compiled and run in front of a fake npm and a fake BuildDisk that record how they were called. Critical logic only:
 // which projects get a bound node_modules, that every other verb passes straight through, the bounded walk and the
 // bounded read. BfSetupFilter itself runs only in acceptance.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Suite } from './support/suite.js';
@@ -57,24 +58,22 @@ export const nodeBindSuite: Suite = {
     };
     // Every shim run gets its own TEMP, so its heavy-I/O slots (HeavySlot.cs) are private to the test.
     const slotTemp = fs.realpathSync.native(t.dir('slot temp'));
+    const shimEnv = (logFile: string, env: Record<string, string>): NodeJS.ProcessEnv => ({
+      ...process.env,
+      AGENT_REAL_NPM: path.join(bin, 'fake-npm.exe'),
+      AGENT_REAL_PNPM: path.join(bin, 'fake-npm.exe'),
+      AGENT_BUILD_DISK_EXE: path.join(bin, 'fake-bd.exe'),
+      AGENT_MAPPED_ROOTS: mappedRoot,
+      FAKE_PM_LOG: logFile,
+      TEMP: slotTemp,
+      TMP: slotTemp,
+      WSBX_HEAVY_SLOT: '',
+      AGENT_HEAVY_WAIT_MS: '3000',
+      ...env,
+    });
     const run = async (cwd: string, args: string[], env: Record<string, string> = {}, exe = 'npm.exe') => {
       fs.rmSync(log, { force: true });
-      const r = await runProcess(path.join(bin, exe), args, {
-        cwd,
-        env: {
-          ...process.env,
-          AGENT_REAL_NPM: path.join(bin, 'fake-npm.exe'),
-          AGENT_REAL_PNPM: path.join(bin, 'fake-npm.exe'),
-          AGENT_BUILD_DISK_EXE: path.join(bin, 'fake-bd.exe'),
-          AGENT_MAPPED_ROOTS: mappedRoot,
-          FAKE_PM_LOG: log,
-          TEMP: slotTemp,
-          TMP: slotTemp,
-          WSBX_HEAVY_SLOT: '',
-          AGENT_HEAVY_WAIT_MS: '3000',
-          ...env,
-        },
-      });
+      const r = await runProcess(path.join(bin, exe), args, { cwd, env: shimEnv(log, env) });
       const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
       return { ...r, calls };
     };
@@ -199,6 +198,9 @@ export const nodeBindSuite: Suite = {
       const line = calls.find((c) => c.startsWith('watch|{'));
       return line ? (JSON.parse(line.slice(6)) as { pid: number; tool: string; cwd: string }) : undefined;
     };
+    // A live process that is not an ancestor of the shim (the test itself is: the shim's parent).
+    const stranger = spawn(process.execPath, ['-e', 'setInterval(() => undefined, 1000)'], { stdio: 'ignore' });
+    const alive = stranger.pid ?? 0;
     const dead = Number((await runProcess(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'])).out);
 
     freeSlots();
@@ -211,29 +213,39 @@ export const nodeBindSuite: Suite = {
     );
     t.check(!fs.existsSync(slotDir(1)) && !fs.existsSync(slotDir(2)), 'and both slots are gone after the run');
 
-    hold(1, process.pid);
-    hold(2, process.pid);
+    hold(1, alive);
+    hold(2, alive);
     const busy = await run(root, ['install']);
     t.includes(busy.err, 'waiting for a heavy-I/O slot', 'both slots held by a live process: the shim says it waits');
     t.includes(busy.err, 'running without one', 'and runs without one after the wait');
     t.equal(busy.calls[busy.calls.length - 1], 'fake-npm.exe|' + root + '|install', 'the real tool still runs');
-    t.check(ownerPid(1) === process.pid && ownerPid(2) === process.pid, 'the other process keeps both slots');
+    t.check(ownerPid(1) === alive && ownerPid(2) === alive, 'the other process keeps both slots');
 
     freeSlots();
     hold(1, dead);
-    hold(2, process.pid);
+    hold(2, alive);
     const takeover = await run(root, ['install'], watch);
     t.check(!takeover.err.includes('waiting'), 'a slot held by a dead pid is taken over at once');
     const taken = watched(takeover.calls);
     t.check(!!taken && taken.pid !== dead, 'with the shim as its new owner');
     t.check(
-      !fs.existsSync(slotDir(1)) && ownerPid(2) === process.pid,
+      !fs.existsSync(slotDir(1)) && ownerPid(2) === alive,
       'and given back, while the live holder keeps its slot',
     );
 
     freeSlots();
     hold(1, process.pid);
     hold(2, process.pid);
+    const byAncestor = await run(root, ['install']);
+    t.check(
+      !byAncestor.err.includes('waiting') && !byAncestor.err.includes('running without one'),
+      'slots held by an ancestor of the shim (a shell that took them by hand): no wait',
+    );
+    t.equal(
+      byAncestor.calls[byAncestor.calls.length - 1],
+      'fake-npm.exe|' + root + '|install',
+      'and the real tool runs',
+    );
     const outer = t.dir('outer slot');
     t.check(
       !(await run(root, ['install'], { WSBX_HEAVY_SLOT: outer })).err.includes('waiting'),
@@ -244,6 +256,42 @@ export const nodeBindSuite: Suite = {
       !(await run(root, ['install'], { SANDBOX_NODEPM_SHIM: '1' })).err.includes('waiting'),
       'a nested install (SANDBOX_NODEPM_SHIM=1) never waits',
     );
+    freeSlots();
+
+    // Two shims race for one stale slot (slot 2 is held by a live process): exactly one may hold slot 1 at a time.
+    freeSlots();
+    hold(1, dead);
+    hold(2, alive);
+    const release = path.join(t.dir('race'), 'release');
+    const racers = [1, 2].map((n) => {
+      const logFile = path.join(t.dir('race'), 'pm' + n + '.log');
+      const raceEnv = {
+        FAKE_PM_WATCH: path.join(slotDir(1), 'owner.json'),
+        FAKE_PM_HOLD: release,
+        AGENT_HEAVY_WAIT_MS: '30000',
+      };
+      return {
+        logFile,
+        done: runProcess(path.join(bin, 'npm.exe'), ['install'], { cwd: root, env: shimEnv(logFile, raceEnv) }),
+      };
+    });
+    const started = (logFile: string): boolean =>
+      fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes('watch|');
+    const first = await t.waitFor(() => racers.find((r) => started(r.logFile)), 20000);
+    const second = racers.find((r) => r !== first);
+    t.check(!!first && !!second && !started(second.logFile), 'two racers: only one starts while it holds the slot');
+    fs.writeFileSync(release, 'go');
+    const results = await Promise.all(racers.map((r) => r.done));
+    t.check(
+      results.every((r) => r.status === 0),
+      'and the other one gets the slot when it is given back',
+    );
+    t.check(
+      racers.every((r) => started(r.logFile)),
+      'so both installs ran, one after the other',
+    );
+    t.check(!fs.existsSync(slotDir(1)) && ownerPid(2) === alive, 'and the live holder still has its slot');
+    stranger.kill();
     freeSlots();
 
     t.section('pass-through');

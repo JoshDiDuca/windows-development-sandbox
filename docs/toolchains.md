@@ -206,7 +206,10 @@ mapped project wait for a heavy-I/O slot first: the `%TEMP%\wsbx-heavy-1.lock` a
 agents use by hand, with an `owner.json` (pid, start time, folder, command) and the same stale rule (a lock without an
 owner is stale after 60 minutes; one with an owner when its process is gone or after 45 minutes). It polls every 2 s,
 says what it waits for at once and every minute, and after 10 minutes (`AGENT_HEAVY_WAIT_MS`) runs without a slot.
-Ctrl+C while waiting exits 130 without starting the tool. Everything the install starts (lifecycle scripts, a nested
+A slot whose owner is still running is taken over after 45 minutes (the rule `npm test` uses too), so an install that runs
+longer can lose its slot; its release then leaves the new holder's slot alone. A takeover is an atomic rename, so
+only one of several waiters wins. A shim started from a shell that holds a slot by hand (its pid is an ancestor, at most
+16 levels up) does not wait. Ctrl+C while waiting exits 130 without starting the tool. Everything the install starts (lifecycle scripts, a nested
 npm) runs with `WSBX_HEAVY_SLOT` set and never waits; `run`, `exec`, `x`, `test` and `start` never wait, and neither does
 an install outside the mapped folders.
 

@@ -24,8 +24,25 @@ static class HeavySlot
     /// <summary>Set by the console's Ctrl+C handler: a shim that is still waiting then exits 130 without starting the tool.</summary>
     public static volatile bool Interrupted;
 
+    // What Create wrote into owner.json: Release deletes a slot only while owner.json still says this.
+    static string ownStarted;
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateDirectoryW(string path, IntPtr attributes);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessBasicInformation
+    {
+        public IntPtr ExitStatus;
+        public IntPtr PebBaseAddress;
+        public IntPtr AffinityMask;
+        public IntPtr BasePriority;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref ProcessBasicInformation info, int size, out int returned);
 
     /// <summary>
     /// Waits for a free slot and claims it; returns the slot folder, or null when none is needed (WSBX_HEAVY_SLOT names an
@@ -56,6 +73,10 @@ static class HeavySlot
                 cancelled = true;
                 return null;
             }
+            if (HeldByAncestor(slots))
+            {
+                return null; // an agent took the slot by hand and ran us from its own shell: it is ours to use
+            }
             double waited = (DateTime.UtcNow - begin).TotalMilliseconds;
             if (waited >= waitMs)
             {
@@ -71,21 +92,85 @@ static class HeavySlot
         }
     }
 
-    /// <summary>Gives the slot back: owner.json first, then the folder. Anything that fails is left for the stale rule.</summary>
+    /// <summary>
+    /// Gives the slot back, but only while owner.json still names this process and the start time Create wrote: a slot
+    /// someone else took over in the meantime is left alone. Anything that fails is left for the stale rule.
+    /// </summary>
     public static void Release(string dir)
     {
-        if (string.IsNullOrEmpty(dir))
+        if (string.IsNullOrEmpty(dir) || ownStarted == null)
         {
             return;
         }
         try
         {
+            Dictionary<string, object> owner = ReadOwner(dir);
+            object pid;
+            if (owner == null || !owner.TryGetValue("pid", out pid) || !(pid is int) || (int)pid != CurrentPid() || Text(owner, "started") != ownStarted)
+            {
+                return;
+            }
             File.Delete(Path.Combine(dir, "owner.json"));
             Directory.Delete(dir);
         }
         catch (Exception)
         {
-            // someone else already took it over, or it is in use: the pid rule frees it
+            // in use or already gone: the pid rule frees it
+        }
+    }
+
+    static int CurrentPid()
+    {
+        return Process.GetCurrentProcess().Id;
+    }
+
+    /// <summary>Whether a slot's owner.json names a process this one descends from (at most 16 parent levels).</summary>
+    static bool HeldByAncestor(string[] slots)
+    {
+        List<int> owners = new List<int>();
+        foreach (string dir in slots)
+        {
+            Dictionary<string, object> owner = ReadOwner(dir);
+            object pid;
+            if (owner != null && owner.TryGetValue("pid", out pid) && pid is int)
+            {
+                owners.Add((int)pid);
+            }
+        }
+        int current = CurrentPid();
+        for (int level = 0; level < 16 && owners.Count > 0; level++)
+        {
+            current = ParentOf(current);
+            if (current <= 0)
+            {
+                return false;
+            }
+            if (owners.Contains(current))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static int ParentOf(int pid)
+    {
+        try
+        {
+            using (Process p = Process.GetProcessById(pid))
+            {
+                ProcessBasicInformation info = new ProcessBasicInformation();
+                int returned;
+                if (NtQueryInformationProcess(p.Handle, 0, ref info, Marshal.SizeOf(typeof(ProcessBasicInformation)), out returned) != 0)
+                {
+                    return 0;
+                }
+                return info.InheritedFromUniqueProcessId.ToInt32();
+            }
+        }
+        catch (Exception)
+        {
+            return 0; // gone, or no access: stop walking
         }
     }
 
@@ -123,18 +208,40 @@ static class HeavySlot
             {
                 continue;
             }
+            // Take over by an atomic rename: of several processes that see the slot stale only one move succeeds.
+            string moved = dir + ".stale-" + CurrentPid() + "-" + DateTime.UtcNow.Ticks;
             try
             {
-                File.Delete(Path.Combine(dir, "owner.json"));
-                Directory.Delete(dir);
+                Directory.Move(dir, moved);
             }
             catch (Exception)
             {
-                continue; // not ours to remove: keep waiting
+                continue; // someone else won (or it is in use): keep waiting
+            }
+            if (!IsStale(moved))
+            {
+                // A fresh claim slipped in between the check and the move: put it back.
+                try
+                {
+                    Directory.Move(moved, dir);
+                }
+                catch (Exception)
+                {
+                    // the slot was claimed again meanwhile; the moved folder is left for the stale rule's folder name to be ignored
+                }
+                continue;
+            }
+            try
+            {
+                Directory.Delete(moved, true);
+            }
+            catch (Exception)
+            {
+                // a leftover folder named .stale-... is harmless
             }
             if (Create(dir, label, cwd))
             {
-                return dir; // a failed claim means another process won
+                return dir;
             }
         }
         return null;
@@ -147,13 +254,15 @@ static class HeavySlot
             return false;
         }
         Dictionary<string, object> owner = new Dictionary<string, object>();
-        owner["pid"] = Process.GetCurrentProcess().Id;
-        owner["started"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        owner["pid"] = CurrentPid();
+        string started = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        owner["started"] = started;
         owner["cwd"] = cwd;
         owner["tool"] = label;
         try
         {
             File.WriteAllText(Path.Combine(dir, "owner.json"), new JavaScriptSerializer().Serialize(owner));
+            ownStarted = started;
         }
         catch (Exception)
         {

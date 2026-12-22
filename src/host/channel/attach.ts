@@ -1,7 +1,5 @@
 // Attaching this terminal to an agent session inside the sandbox. Only addresses on this PC's own Hyper-V network are
 // trusted, and everything the sandbox reports is printed through safeText.
-import net from 'node:net';
-import os from 'node:os';
 import type { SessionStatus } from '../../core/types.js';
 import { fail, safeText, sleep } from '../../core/util/index.js';
 import {
@@ -12,29 +10,9 @@ import {
   type Endpoint,
   type Viewers,
 } from '../../shared/pty/index.js';
+import { isSandboxAddress } from './address.js';
 import { SandboxChannel } from './channel.js';
 import { insideSandbox } from '../sandbox/index.js';
-
-const ipToInt = (ip: string): number => ip.split('.').reduce((n: number, part: string) => n * 256 + Number(part), 0);
-
-/**
- * True only for IPv4 addresses inside the subnet of one of this PC's Hyper-V adapters ("vEthernet ..."), which is
- * where Windows Sandbox lives. Stops a compromised sandbox from pointing the host (and your keystrokes) anywhere else.
- */
-export function isSandboxAddress(ip: string, interfaces = os.networkInterfaces()): boolean {
-  if (!net.isIPv4(ip)) return false;
-  // WSL's adapter is a Hyper-V adapter too, but no sandbox lives there: keystrokes must never go to a WSL VM.
-  return Object.entries(interfaces).some(
-    ([name, list]) =>
-      /^vEthernet/i.test(name) &&
-      !/WSL/i.test(name) &&
-      (list ?? []).some((i) => {
-        if (i.family !== 'IPv4' || i.internal) return false;
-        const mask = ipToInt(i.netmask);
-        return mask !== 0 && (ipToInt(i.address) & mask) === (ipToInt(ip) & mask) && i.address !== ip;
-      }),
-  );
-}
 
 /** Where this PC may connect for a session: only addresses on its own Hyper-V network (null if there are none). */
 export const hostEndpoint = (session: SessionStatus): Endpoint | null => {

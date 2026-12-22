@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { dirExists, fileExists, isLink } from '../../../core/util/index.js';
+import { parseWatcherPid } from '../../../host/helpers/index.js';
 
 /**
  * Interrupted downloads and copies: `<name>.staging-<hex>` and `node-staging`, in tools\ and one folder down
@@ -119,7 +120,6 @@ export function globalPackages(json: string): string[] {
   }
 }
 
-const PidSchema = z.coerce.number().int().positive();
 export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -135,8 +135,8 @@ export function deadPidFiles(runDir: string, alive: (pid: number) => boolean = p
     .map((n) => path.join(runDir, n))
     .filter((f) => {
       try {
-        const pid = PidSchema.safeParse(fs.readFileSync(f, 'utf8').trim());
-        return !pid.success || !alive(pid.data);
+        const id = parseWatcherPid(fs.readFileSync(f, 'utf8'));
+        return id === null || !alive(id.pid);
       } catch {
         return false;
       }

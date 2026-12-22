@@ -102,7 +102,7 @@ sandbox unbinds Ctrl+X Ctrl+K ("stop all subagents"). `attach.confirmCtrlC` off 
 | Codex says its local database is damaged (disk I/O error, code 8714)                      | SQLite cannot run in the shared data folder, so Codex runs its databases from the sandbox's disk (`harnesses.codex.localState`). If your settings pin your own `harnesses.codex`, add that key                                                                                                            |
 | Codex's commands hang and never print anything                                            | Codex's own command sandbox was setting itself up (minutes, every boot). Boot now turns it off (`sandbox_mode = "danger-full-access"` in the sandbox's Codex `config.toml`): Windows Sandbox already contains Codex, which reaches what the other agents reach. A `sandbox_mode` you set yourself is kept |
 | The sandbox's disk is full and agents stop working                                        | The disk is about 40 GB and cannot grow. It holds the paging file and every build (Visual Studio is kept on the data disk once it is saved). Put big build folders (a Cargo target, game files) under `C:\AgentData` or the workspace, which live on your PC's disk                                                                   |
-| Node.js still running after the sandbox closed                                            | The background watcher stops within 3 minutes of the sandbox closing                                                                                                                                                                                                                                      |
+| Node.js still running after the sandbox closed                                            | The background watcher stops within 3 minutes of the sandbox closing (`<storage>\logs\host-sync-<data folder>.log` says when each one started, ended and why)                                                                                                                                                                                                                                      |
 | The sandbox slows my PC down                                                              | Lower `sandbox.cpuLimit` (e.g. `50`) and `sandbox.maxMemoryPercent`. They apply from the next start                                                                                                                                                                                                       |
 | "PROTECTION MISSING: attach: the firewall rule for the session host could not be created" | The rest of the sandbox works, but `sandbox attach` may not connect. Restart the sandbox, and report it with `logs\guest-*.log` if it repeats                                                                                                                                                             |
 | "App shortcuts could not be created"                                                      | Only the shortcuts are missing; the apps are in `tools\apps`. The message ends with PowerShell's own error                                                                                                                                                                                                |
@@ -254,6 +254,18 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
 - **Memory.** Inside the sandbox, `C:\AgentData\logs\memory-*.log` samples memory every 30 seconds (every 5 when it is
   high), and `memory-pressure.txt` says ok, high or critical. Fewer builds at once (cargo `build.jobs`) helps. See
   [heavy load](#the-sandbox-closes-under-heavy-load).
+- **It stopped answering.** A recorder in the sandbox (`SandboxTools memory-log`) times a tiny file operation on its
+  own disk, the data folder and the project folders, a process start and a read of a Windows file, and writes to
+  `C:\AgentData\logs\memory-*.log`. So that your PC still hears from it when no folder answers, it listens on one TCP
+  port (chosen by Windows at each start): it takes a token and answers with its status text, nothing else. With
+  `attach.enabled` and `sandbox.networking` on, the inbound firewall rule `AgentSandbox-Recorder` allows that program
+  from the sandbox's own subnet; with either off there is no port and no rule, and the log says so. The port and token
+  are in the data folder's `run\recorder.json`. Your PC asks every 10 seconds (every second for a minute after a
+  missed answer) and notes it in `<storage>\logs\host-flight-<data>.log`; the crash report quotes its last lines.
+  The verdict there is in plain words and the crash report repeats it: "the sandbox still answers, its shared folders
+  do not"; "the sandbox does not answer at all" (either the connection opened and nothing came, so its network still
+  runs, or no connection after earlier replies, so the VM or its network stopped); or "never reached", which says
+  nothing about the sandbox.
 - **It just vanished.** When Windows logged nothing, but the sandbox was working and left no word of leaving, it counts
   as a crash ("ended suddenly while it was working"; the guest cannot tell a closed window from a crash). The report
   says what it was doing in its last seconds, and also reads graphics driver resets (Display 4101, GPU live kernel
@@ -296,8 +308,10 @@ read, now and then, or every time on a folder shared with this PC (the workspace
 - **What the sandbox does.** On the MSVC host, Rust links with lld (`rust.linker` `"lld"`, the default; the boot
   summary says `rust linking: lld`). If it still happens, check `rust.linker` is not `"gnu"` and that no
   `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` or `.cargo\config.toml` sets `link.exe` again.
-- **Other build tools** that run `link.exe` (CMake, MSBuild, `cl /link`) have no such switch: build into the sandbox's own
-  disk (`rust.targetDir` `"local"`, or an output folder under `C:\`) and copy the result into the workspace.
+- **Other build tools** that run `link.exe` (CMake, MSBuild, `cl /link`, Unreal) get the sandbox's stand-in for it: it
+  links on the sandbox's own disk and copies the result back, and a copy that is not whole fails the link. The boot
+  summary line `MSVC linking:` says whether it is in place. If that line is a WARNING, build into the sandbox's own disk
+  (`C:\nvm\work\<project>`) and restart the sandbox.
 - **Nothing to do on your PC**: this is not caused by disk health or AV on the host.
 
 ## The PC froze or restarted during heavy builds

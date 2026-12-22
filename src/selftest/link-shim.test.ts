@@ -1,12 +1,17 @@
 // The MSVC link shim (sandbox/csharp/LinkShim.cs): the real C# is compiled and run in front of a fake link.real.exe
 // that records its arguments. Critical logic only: which outputs count as mapped, response files, the copy back, and
-// that exit codes and untouched arguments pass through.
+// that exit codes and untouched arguments pass through. Then the installer on fake MSVC trees: what every boot does.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { installShim, shimSummary, type ShimSource } from '../guest/toolchains/native/link-shim-install.js';
+import type { Harness } from './support/harness.js';
 import type { Suite } from './support/suite.js';
 import { runProcess } from './support/spawn.js';
 
-const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+const windows = process.env.WINDIR ?? 'C:\\Windows';
+const system32 = path.join(windows, 'System32');
+const CSC = path.join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 
 export const linkShimSuite: Suite = {
   name: 'link-shim',
@@ -15,17 +20,15 @@ export const linkShimSuite: Suite = {
   covers: ['sandbox/csharp/LinkShim.cs', 'src/selftest/fixtures/link-shim/'],
   run: async (t) => {
     const bin = t.dir('bin');
-    const compile = async (source: string, out: string): Promise<string> => {
-      const r = await runProcess(CSC, ['/nologo', '/optimize', '/out:' + out, source]);
+    const compile = async (source: string, out: string, options: string[] = []): Promise<string> => {
+      const args = ['/nologo', '/optimize', ...options, '/out:' + out, path.join(t.packageRoot, source)];
+      const r = await runProcess(CSC, args);
       return r.status === 0 ? '' : r.out + r.err;
     };
     t.section('build');
     const failed = [
-      await compile(path.join(t.packageRoot, 'sandbox', 'csharp', 'LinkShim.cs'), path.join(bin, 'link.exe')),
-      await compile(
-        path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'link-shim', 'FakeLink.cs'),
-        path.join(bin, 'link.real.exe'),
-      ),
+      await compile('sandbox/csharp/LinkShim.cs', path.join(bin, 'link.exe'), ['/platform:x64']),
+      await compile('src/selftest/fixtures/link-shim/FakeLink.cs', path.join(bin, 'link.real.exe')),
     ].filter(Boolean);
     t.check(!failed.length, 'LinkShim.cs and the fake linker compile', failed.join('\n'));
     if (failed.length) return;
@@ -67,6 +70,9 @@ export const linkShimSuite: Suite = {
       'no temp copies are left',
     );
 
+    await run(mapped, ['/LIB', '/OUT:out\\a.lib', 'a.obj'], mappedEnv);
+    t.excludes(recorded(), 'PDBALTPATH', 'link.exe /LIB is not given an option only the linker knows');
+
     t.section('a UTF-16 response file');
     const spaced = under('my project');
     const rsp = path.join(spaced, 'link.rsp');
@@ -88,6 +94,7 @@ export const linkShimSuite: Suite = {
     t.equal(viaRsp.status, 0, 'exit code 0');
     t.equal(read(path.join(spaced, 'b.dll')), 'linked OUT', 'the dll named in the response file is copied back');
     t.equal(read(path.join(spaced, 'b.lib')), 'linked IMPLIB', 'the import library is copied back');
+    t.equal(read(path.join(spaced, 'b.exp')), 'exp', 'the .exp the linker adds beside it is copied back');
     t.includes(recorded(), '/NOLOGO', 'the other lines of the response file arrive');
     t.excludes(recorded(), path.join(spaced, 'b.dll'), 'the rewritten response file names the local output');
     t.includes(fs.readFileSync(rsp, 'utf8').replace(/\0/g, ''), 'b.dll', 'the original response file is left alone');
@@ -112,55 +119,187 @@ export const linkShimSuite: Suite = {
     t.equal(bad.status, 7, 'the linker exit code is the shim exit code');
     t.equal(read(path.join(broken, 'd.exe')), '<missing>', 'nothing is copied back');
 
-    t.section('called by UnrealBuildTool');
-    const fakeUbt = path.join(bin, 'UnrealBuildTool.exe');
-    t.check(
-      !(await compile(path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'link-shim', 'FakeParent.cs'), fakeUbt)),
-      'the fake UnrealBuildTool compiles',
-    );
-    const ubt = under('ubt');
-    const viaUbt = await runProcess(fakeUbt, [path.join(bin, 'link.exe'), '/OUT:f.exe', 'f.obj'], {
-      cwd: ubt,
-      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '0', ...mappedEnv },
-    });
-    t.equal(viaUbt.status, 0, 'exit code 0');
-    t.includes(
-      recorded().split('--raw--')[1]!,
-      '/OUT:f.exe',
-      'UnrealBuildTool as the caller: the arguments pass through',
-    );
-    t.equal(read(path.join(ubt, 'f.exe')), 'linked OUT', 'the linker wrote straight into the mapped folder');
+    t.section('a damaged or impossible copy');
+    const zeros = under('zeros');
+    const zeroRun = await run(zeros, ['/OUT:z.exe', 'z.obj'], { ...mappedEnv, FAKE_LINK_ZEROS: '1' });
+    t.equal(zeroRun.status, 1, 'an output that is all zeros fails the link');
+    t.includes(zeroRun.err, 'all zeros', 'the message says so');
+    t.equal(read(path.join(zeros, 'z.exe')), '<missing>', 'the damaged file does not stay');
+    fs.writeFileSync(path.join(zeros, 'blocked'), 'a file where the output folder should be');
+    const blocked = await run(zeros, ['/OUT:blocked\\y.exe', 'y.obj'], mappedEnv);
+    t.equal(blocked.status, 1, 'an output that cannot be copied back fails the link');
+    t.includes(blocked.err, 'could not copy', 'the message names the copy');
+    const unplanned = await run(zeros, ['/OUT:a|b.exe', 'y.obj'], mappedEnv);
+    t.equal(unplanned.status, 1, 'a link the shim cannot plan fails instead of running onto the mapped folder');
 
-    t.section('called by dotnet');
-    const fakeDotnet = path.join(bin, 'dotnet.exe');
-    t.check(
-      !(await compile(
-        path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'link-shim', 'FakeParent.cs'),
-        fakeDotnet,
-      )),
-      'the fake dotnet compiles',
+    t.section('under Unreal Build Accelerator');
+    // UbaDetours.dll in the process is what counts; UBA knows the linker by the name link.exe only.
+    const uba = t.dir('uba');
+    fs.mkdirSync(path.join(uba, 'sandbox-real'));
+    fs.copyFileSync(path.join(bin, 'link.exe'), path.join(uba, 'link.exe'));
+    fs.copyFileSync(path.join(bin, 'link.real.exe'), path.join(uba, 'link.real.exe'));
+    fs.copyFileSync(path.join(bin, 'link.real.exe'), path.join(uba, 'sandbox-real', 'link.exe'));
+    fs.copyFileSync(path.join(system32, 'version.dll'), path.join(uba, 'UbaDetours.dll'));
+    const fakeUba = await compile('src/selftest/fixtures/link-shim/FakeUba.cs', path.join(uba, 'FakeUba.dll'), [
+      '/target:library',
+    ]);
+    t.equal(fakeUba, '', 'the fake UBA compiles');
+    fs.writeFileSync(
+      path.join(uba, 'link.exe.config'),
+      '<configuration><runtime><appDomainManagerType value="FakeUba"/><appDomainManagerAssembly value="FakeUba, ' +
+        'Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"/></runtime></configuration>',
     );
-    const viaDotnetUbt = under('dotnet-ubt');
-    await runProcess(fakeDotnet, [path.join(bin, 'link.exe'), '/OUT:g.exe', 'g.obj', '/note:UnrealBuildTool.dll'], {
-      cwd: viaDotnetUbt,
-      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '0', ...mappedEnv },
+    const ubaOut = under('uba-out');
+    const viaUba = await runProcess(path.join(uba, 'link.exe'), ['/OUT:f.exe', 'f.obj'], {
+      cwd: ubaOut,
+      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '5', ...mappedEnv },
     });
-    t.excludes(
-      recorded().split('--raw--')[0]!,
-      base,
-      'dotnet running UnrealBuildTool.dll as the caller: the arguments pass through',
+    t.equal(viaUba.status, 5, 'the exit code passes through ' + viaUba.err);
+    t.includes(read(path.join(uba, 'sandbox-real', 'args.txt')), '--raw--', 'the real tool named link.exe ran');
+    t.includes(
+      read(path.join(uba, 'sandbox-real', 'args.txt')).split('--raw--')[1] ?? '',
+      '/OUT:f.exe',
+      'with the arguments unchanged: UBA writes the outputs itself',
     );
-    const viaDotnetOther = under('dotnet-other');
-    await runProcess(fakeDotnet, [path.join(bin, 'link.exe'), '/OUT:h.exe', 'h.obj'], {
-      cwd: viaDotnetOther,
-      env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '0', ...mappedEnv },
-    });
-    t.includes(recorded().split('--raw--')[0]!, base, 'dotnet running anything else: the shim is used');
+    t.equal(read(path.join(uba, 'args.txt')), '<missing>', 'link.real.exe, which UBA has no rules for, did not run');
 
     t.section('turned off');
     const off = under('off');
     const offRun = await run(off, ['/OUT:e.exe'], { ...mappedEnv, AGENT_LINK_SHIM: '0' });
     t.equal(offRun.status, 0, 'exit code 0');
     t.includes(recorded().split('--raw--')[1]!, '/OUT:e.exe', 'AGENT_LINK_SHIM=0 passes the arguments through');
+
+    await installChecks(t, bin);
   },
 };
+
+/** The installer on fake trees. Windows' own programs stand in for Microsoft's tools: they are native programs too. */
+async function installChecks(t: Harness, bin: string): Promise<void> {
+  const REAL = path.join(system32, 'where.exe');
+  const UPDATED = path.join(system32, 'whoami.exe');
+  const REAL_LIB = path.join(system32, 'hostname.exe');
+  const newShim = path.join(bin, 'link.exe');
+  // The 1.42.2 shim was the same program built as AnyCPU; any .NET program built that way stands in for it.
+  const oldShim = path.join(bin, 'link.real.exe');
+  const same = (a: string, b: string): boolean =>
+    fs.existsSync(a) && fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
+  const folder = (root: string, version = '14.44.1', host = 'Hostx64'): string =>
+    path.join(root, 'VC', 'Tools', 'MSVC', version, 'bin', host, 'x64');
+  const addFresh = (dir: string): void => {
+    fs.mkdirSync(path.join(dir, '1033'), { recursive: true });
+    fs.copyFileSync(REAL, path.join(dir, 'link.exe'));
+    fs.copyFileSync(REAL_LIB, path.join(dir, 'lib.exe'));
+    for (const name of ['mspdbcore.dll', 'c2.dll', 'c1xx.dll', 'cvtres.exe', 'cl.exe', '1033/linkui.dll'])
+      fs.writeFileSync(path.join(dir, name), name);
+  };
+  /** What 1.42.2 leaves in the kept Visual Studio. */
+  const addOld = (dir: string): void => {
+    addFresh(dir);
+    fs.renameSync(path.join(dir, 'link.exe'), path.join(dir, 'link.real.exe'));
+    fs.renameSync(path.join(dir, 'lib.exe'), path.join(dir, 'lib.real.exe'));
+    for (const name of ['link.exe', 'lib.exe']) fs.copyFileSync(oldShim, path.join(dir, name));
+    fs.writeFileSync(path.join(dir, 'link.shim.json'), JSON.stringify({ shimHash: 'a', realHash: 'b' }));
+  };
+  let builds = 0;
+  const warnings: string[] = [];
+  const good: ShimSource = {
+    source: 'v2',
+    build: () => {
+      builds++;
+      return Promise.resolve(newShim);
+    },
+    warn: (m) => warnings.push(m),
+  };
+  const broken: ShimSource = { ...good, source: 'v3', build: () => Promise.reject(new Error('csc failed')) };
+  const complete = (dir: string, link = REAL): string[] => {
+    const wrong: string[] = [];
+    const expect = (name: string, from: string): void => {
+      if (!same(path.join(dir, name), from)) wrong.push(name);
+    };
+    expect('link.exe', newShim);
+    expect('lib.exe', newShim);
+    expect('link.real.exe', link);
+    expect('lib.real.exe', REAL_LIB);
+    expect('sandbox-real/link.exe', link);
+    expect('sandbox-real/lib.exe', REAL_LIB);
+    for (const name of ['mspdbcore.dll', 'c2.dll', 'cvtres.exe', '1033/linkui.dll'])
+      expect('sandbox-real/' + name, path.join(dir, name));
+    return wrong;
+  };
+
+  t.section('install: a fresh Visual Studio or portable MSVC');
+  const fresh = t.dir('fresh');
+  addFresh(folder(fresh));
+  addFresh(folder(fresh, '14.44.1', 'Hostx86'));
+  t.equal(await installShim(fresh, good), 'installed', 'the shim goes in');
+  t.equal(complete(folder(fresh)), [], 'the shim, the real tools and their DLLs are in place');
+  t.check(!fs.existsSync(path.join(folder(fresh), 'sandbox-real', 'c1xx.dll')), 'compiler-only files are not copied');
+  t.check(same(path.join(folder(fresh, '14.44.1', 'Hostx86'), 'link.exe'), newShim), 'the 32-bit host gets it too');
+  t.equal(builds, 1, 'one build for all folders');
+
+  t.section('install: the next boot');
+  const stamp = path.join(folder(fresh), 'link.shim.json');
+  const written = fs.statSync(stamp).mtimeMs;
+  t.equal(await installShim(fresh, good), 'current', 'nothing to do');
+  t.equal(builds, 1, 'the shim is not built again');
+  t.equal(fs.statSync(stamp).mtimeMs, written, 'nothing is written');
+  fs.rmSync(path.join(folder(fresh), 'sandbox-real', 'mspdbcore.dll'));
+  t.equal(await installShim(fresh, good), 'installed', 'a lost DLL is put back');
+  t.equal(complete(folder(fresh)), [], 'and the folder is whole again');
+
+  t.section('install: a new MSVC version and a Visual Studio update');
+  addFresh(folder(fresh, '14.45.2'));
+  t.equal(await installShim(fresh, good), 'installed', 'a later version folder gets the shim');
+  t.equal(complete(folder(fresh, '14.45.2')), [], 'completely');
+  fs.copyFileSync(UPDATED, path.join(folder(fresh), 'link.exe'));
+  t.equal(await installShim(fresh, good), 'installed', 'a real link.exe put back by an update is noticed');
+  t.equal(complete(folder(fresh), UPDATED), [], 'it becomes the real tool in both places');
+
+  t.section('install: over the 1.42.2 shim');
+  const old = t.dir('old');
+  addOld(folder(old));
+  t.equal(await installShim(old, good), 'installed', 'the old shim is replaced');
+  t.equal(complete(folder(old)), [], 'and never taken for the real linker');
+  fs.writeFileSync(path.join(folder(old), 'link.exe'), Buffer.alloc(16384));
+  t.equal(await installShim(old, good), 'installed', 'a link.exe full of zeros (a crash) is replaced');
+  t.equal(complete(folder(old)), [], 'and never taken for the real linker either');
+
+  t.section('install: the shim cannot be built');
+  t.equal(await installShim(old, broken), 'older', 'a shim that works stays');
+  t.equal(complete(folder(old)), [], 'untouched');
+  const oldBroken = t.dir('old-broken');
+  addOld(folder(oldBroken));
+  t.equal(await installShim(oldBroken, broken), 'removed', 'the 1.42.2 shim does not stay');
+  t.check(same(path.join(folder(oldBroken), 'link.exe'), REAL), "link.exe is Microsoft's own again");
+  t.check(same(path.join(folder(oldBroken), 'lib.exe'), REAL_LIB), "lib.exe is Microsoft's own again");
+  t.includes(shimSummary('removed') ?? '', 'WARNING', 'the boot summary warns');
+  t.check(
+    warnings.some((w) => w.includes('csc failed')),
+    'the boot log has the reason',
+  );
+  t.equal(await installShim(oldBroken, good), 'installed', 'the next boot that can build it repairs the folder');
+  t.equal(complete(folder(oldBroken)), [], 'completely');
+  const anyCpu = t.dir('any-cpu');
+  addFresh(folder(anyCpu));
+  const wrongBuild = { ...good, build: () => Promise.resolve(oldShim) };
+  t.equal(await installShim(anyCpu, wrongBuild), 'removed', 'a shim that is not a 64-bit program is refused');
+  t.check(same(path.join(folder(anyCpu), 'link.exe'), REAL), 'and the real linker stays');
+
+  t.section('install: while a link runs');
+  const busy = t.dir('busy');
+  addFresh(folder(busy));
+  const waiting = path.join(system32, 'more.com'); // waits for its input until it is closed
+  fs.copyFileSync(waiting, path.join(folder(busy), 'link.exe'));
+  const running = spawn(path.join(folder(busy), 'link.exe'), [], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+    windowsHide: true,
+  });
+  const ended = new Promise<void>((resolve) => running.once('close', () => resolve()));
+  t.equal(await installShim(busy, good), 'failed', 'a linker in use is not swapped');
+  t.check(same(path.join(folder(busy), 'link.exe'), waiting), 'it is still whole');
+  t.check(!fs.existsSync(path.join(folder(busy), 'link.exe.new')), 'no half swap is left');
+  running.stdin.end();
+  await ended;
+  t.equal(await installShim(busy, good), 'installed', 'the next boot swaps it');
+  t.equal(complete(folder(busy), waiting), [], 'completely');
+}

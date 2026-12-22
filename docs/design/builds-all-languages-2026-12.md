@@ -96,7 +96,8 @@ MSVC into the workspace either fails or, worse, succeeds and leaves an empty pro
 - cargo when the rust step did not run (3.2).
 - node-gyp: the same path (not run here).
 
-UBT's DLLs come out intact, and the cause of that difference is not known. The measured fix is to link to the local
+UBT's DLLs came out intact in that run because Unreal Build Accelerator wrote them, not the linker (3.1c). The measured
+fix is to link to the local
 disk and copy the result (the gta project already ships its own `link-via-temp.exe` for this, in `tools\bin`).
 
 **Fix (package A): a link.exe shim inside the sandbox's own MSVC trees.**
@@ -126,24 +127,24 @@ What the shim does:
    - if it exits 0, copy every output that exists back to its real path. Copy through a temp name next to the target,
      then delete and rename, because mapped folders refuse rename-over. Keep the last-write time;
    - exit with the linker's code.
-5. Pass the error through untouched, and never leave a half copy. If a copy fails, delete that target, then exit 1
-   with `link shim: could not copy <file>: <reason>`.
+5. Pass the error through untouched, and never leave a half copy. If a copy fails, differs from the linker's file or is
+   all zeros, delete that target, then exit 1 with `link shim: could not copy <file>: <reason>`. A link that cannot be
+   planned fails too.
 6. `AGENT_LINK_SHIM=0` turns it into pure pass-through.
+7. Who the caller is does not matter. Only Unreal Build Accelerator changes what happens (3.1c).
 
-Install code: a new `src/guest/toolchains/native/link-shim.ts`.
+Install code: `link-shim-install.ts` (the rules, tested on fake trees) and `link-shim.ts` (the call from the boot).
 
-- `installLinkShim(msvcRoot: string): Promise<'installed' | 'current' | 'skipped'>` swaps in place.
-- A stamp file `link.shim.json` holds `{ shimHash, realHash }`, so a VS update that replaces link.exe is noticed, and
-  the new real exe is renamed again.
-- It is idempotent, and safe if interrupted: copy the real exe to `link.real.exe` first, and only then overwrite
-  `link.exe`.
-- It is called after the persisted VS is put back (`visual-studio.ts`, after `vs-persist` restores) and after the
-  portable MSVC is set up (`msvc/index.ts`).
-- Both call sites are one line. Checked on 2026-12-21 against perf/boot-speed 9dd1104c and every other local branch:
-  none of them touches `visual-studio.ts` or `native/msvc/index.ts`, so package A adds them now. Boot-speed's fix 8
-  (VS in the background) is not built; whoever builds it later keeps the shim call after the put-back.
-- `sandbox doctor` / the boot summary line: `MSVC linking: through the sandbox's link shim (link.exe writes empty
-  files into mapped folders)`.
+- It runs on every boot that uses MSVC, after Visual Studio is put back (`visual-studio.ts`) and after the portable MSVC
+  is set up (`msvc/index.ts`), for every MSVC version folder found.
+- `link.shim.json` holds the shim's source hash, the installed file's hash and what `sandbox-real\` was copied from. When
+  they match, nothing is built or written.
+- A .NET program is a shim (of any version), a native one is Microsoft's, and a file that is no whole program is
+  damaged. So a shim or a file of zeros is never kept as `link.real.exe`, and a linker a Visual Studio update puts back is.
+- Order: `link.real.exe`, then `sandbox-real\`, then the shim, then the stamp. Each file is copied beside its target,
+  checked, and swapped by delete and rename. A linker in use cannot be deleted: that folder is left as it was.
+- When the shim cannot be built, one of this layout stays; an older one (it damages Unreal builds) is taken out and
+  Microsoft's linker put back. Both are said in the boot summary.
 
 Tests (critical logic only, in a new `src/selftest/link-shim.test.ts`; no new rows in `toolchains.test.ts`, which
 build-disk-rust-extras changes):
@@ -158,6 +159,31 @@ build-disk-rust-extras changes):
 Acceptance, by hand in a sandbox, all on the share: `.vcxproj` Debug and Release run; CMake+cl configure and build;
 pip and uv C extensions import; a UBT incremental build of a small project still works and takes no more than 10 %
 longer.
+
+### 3.1c The link shim under Unreal Build Accelerator (2026-12-22)
+
+Unreal builds got zero-filled `.lib` and `.dll` files in two steps:
+
+1. UBA loads `UbaDetours.dll` into every program it runs. It crashed in AnyCPU .NET programs (0xc0000005 at
+   `UbaDetours.dll`+0x42ec0; UBA says 9666), or not, by the layout of the file: of 18 AnyCPU test programs that differ
+   only in size 10 crashed, of 18 built with `/platform:x64` none. The disassembly there walks an import table in 8-byte
+   entries; an AnyCPU program has 4-byte ones, so two are read as one address. Native images do not matter.
+2. UnrealBuildTool then ran the link again without UBA, and the shim passed calls from UnrealBuildTool straight to the
+   real linker, which left zeros. That rule was wrong: only links that UBA runs come out whole.
+
+The real linker, tested with UbaCli 5.8.1 and an output on the workspace share:
+
+| Run as | Result |
+| --- | --- |
+| `link.exe`, no UBA | zeros |
+| `link.exe` under UBA | whole |
+| `link.real.exe` under UBA | zeros: UBA picks its rules by the program's file name |
+| `sandbox-real\link.exe` under UBA, its DLLs in the folder above (`SetDllDirectory`, `PATH`) | LNK1171, `mspdbcore.dll` not found |
+| `sandbox-real\link.exe` under UBA, its DLLs beside it | whole |
+
+So the shim is built with `/platform:x64` (the installer refuses any other), looks for `UbaDetours.dll` in its own process
+and then runs `sandbox-real\link.exe`, a copy of Microsoft's tools with the DLLs they load (36 MB per 64-bit folder).
+A native front was not needed: a 64-bit .NET program runs under UBA, and one C# file keeps all the rules.
 
 ### 3.1b MSVC Debug programs cannot start: no debug CRT in the sandbox (critical)
 

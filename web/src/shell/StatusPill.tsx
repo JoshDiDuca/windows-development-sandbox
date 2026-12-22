@@ -3,7 +3,7 @@
 // SandboxMenu. While the socket reconnects it says so and dims, and nothing else moves.
 import { Skeleton } from '@mantine/core';
 import { forwardRef } from 'react';
-import { queryById, type SandboxStatus } from '../../../src/app/features/defs';
+import { queryById, syncProblem, type SandboxStatus } from '../../../src/app/features/defs';
 import { ago } from '../../../src/app/kernel/index';
 import { useQueryData } from '../rpc/hooks';
 import type { RpcConnectionState } from '../rpc/client';
@@ -26,6 +26,8 @@ export function describeState(status: SandboxStatus): SandboxState {
   if (!s.running) return { tone: 'muted', text: 'Stopped', busy: false };
   const ready = s.phase === 'ready';
   if (!ready) return { tone: 'warn', text: s.phase.charAt(0).toUpperCase() + s.phase.slice(1) + '…', busy: true };
+  const problem = syncProblem(s);
+  if (problem) return { tone: 'warn', text: 'Running · ' + problem.short, busy: false };
   return { tone: 'ok', text: 'Running' + (s.startedAt ? ' · ' + minutes(s.startedAt) : ''), busy: false };
 }
 

@@ -2,7 +2,7 @@
 // state file, and removes it again when the server stops.
 import type { RpcHost } from '../../app/kernel/index.js';
 import type { RemoteGate } from '../remote/index.js';
-import { fail } from '../../core/util/index.js';
+import { fail, sleep } from '../../core/util/index.js';
 import { keepTasklistFresh } from '../sandbox/index.js';
 import type { WebBackend } from './backend.js';
 import { newToken } from './auth.js';
@@ -22,6 +22,9 @@ export interface WebRunOptions {
   /** Other Windows users and devices (docs/design/remote-access.md); none: the owner only. */
   readonly gate?: RemoteGate;
 }
+
+/** A browser that does not close its socket must not keep a stopped server's process. */
+const STOP_DEADLINE_MS = 10_000;
 
 export class WebRunner {
   private readonly store: WebStore;
@@ -81,8 +84,8 @@ export class WebRunner {
       await stopped;
     } finally {
       stopTasklist();
-      this.store.clear();
-      await server.stop();
+      if (this.store.read()?.pid === process.pid) this.store.clear();
+      await Promise.race([server.stop(), sleep(STOP_DEADLINE_MS)]);
     }
   }
 }

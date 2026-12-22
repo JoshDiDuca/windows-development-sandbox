@@ -9,6 +9,7 @@ import {
   GuestResponseSchema,
   HeartbeatSchema,
   IdSchema,
+  RecorderEndpointSchema,
   PressureStatusSchema,
   ProjectStatusSchema,
   BuildDiskStatusSchema,
@@ -23,6 +24,7 @@ import type {
   Heartbeat,
   PressureStatus,
   ProjectStatus,
+  RecorderEndpoint,
   SandboxStatus,
   SessionStatus,
   VpnStatus,
@@ -107,6 +109,8 @@ export class RunDir {
    * itself ended left running).
    */
   readonly treesDir: string;
+  /** The flight recorder's port and token (RecorderEndpointSchema). */
+  readonly recorderFile: string;
   /** One-shot secrets the host hands over (see secrets.ts). Next to run, not in it: shared-use users can change run. */
   readonly secretsDir: string;
   /** Live folders (live.ts): signed host requests, and the daemon's replies. */
@@ -129,6 +133,7 @@ export class RunDir {
     this.projectsDir = path.join(this.root, 'projects');
     this.auditDir = path.join(this.root, 'audit');
     this.treesDir = path.join(this.root, 'trees');
+    this.recorderFile = path.join(this.root, 'recorder.json');
     this.secretsDir = path.join(dataDir, 'secrets');
     this.liveDir = path.join(this.root, 'live');
     this.liveRepliesDir = path.join(this.root, 'live-replies');
@@ -175,6 +180,9 @@ export class RunDir {
   }
   readPressure(): PressureStatus | null {
     return readGuestValid(PressureStatusSchema, this.pressureFile);
+  }
+  readRecorder(): RecorderEndpoint | null {
+    return readGuestValid(RecorderEndpointSchema, this.recorderFile);
   }
   readHeartbeat(): Heartbeat | null {
     return readGuestValid(HeartbeatSchema, this.heartbeatFile);

@@ -44,10 +44,13 @@ export function isMarked(file: string): boolean {
 export function watchAndMark(
   projects: readonly string[],
   note: (message: string) => void = () => undefined,
+  /** Runs a marking round (the watcher times it). */
+  round: (work: () => void) => void = (work) => work(),
 ): () => void {
   const pending = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
-  const flush = (): void => {
+  const flush = (): void => round(markPending);
+  const markPending = (): void => {
     timer = undefined;
     const marked = [...pending].filter(markFromSandbox);
     pending.clear();

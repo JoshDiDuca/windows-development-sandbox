@@ -97,7 +97,10 @@ export default tseslint.config(
   { ignores: ['dist/**', 'node_modules/**', 'schemas/**', 'hooks/**', 'sandbox/templates/**', '.worktrees/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
-  { files: ['scripts/**/*.mjs', '*.mjs'], languageOptions: { globals: NODE_GLOBALS } },
+  {
+    files: ['scripts/**/*.mjs', 'src/selftest/fixtures/**/*.mjs', '*.mjs'],
+    languageOptions: { globals: NODE_GLOBALS },
+  },
   {
     files: ['native/scripts/*.cjs'],
     languageOptions: { sourceType: 'commonjs', globals: NODE_GLOBALS },

@@ -6,7 +6,15 @@ import { packageVersion } from '../../../core/package-info.js';
 import { fail, failWith, sleep } from '../../../core/util/index.js';
 import { requireOnPc } from '../../../cli/commands/context.js';
 import { spawnDetached } from '../../../host/sandbox/index.js';
-import { openBrowser, WebControl, WebStore, type WebState } from '../../../host/web/index.js';
+import {
+  openBrowser,
+  stopWebServer,
+  WebControl,
+  webServerHeld,
+  WebStore,
+  type WebState,
+} from '../../../host/web/index.js';
+import { processExists } from '../../../host/helpers/index.js';
 import type { OperationIO } from '../../kernel/index.js';
 import { implement, type AppContext } from '../../context.js';
 import { openWeb, startWeb, stopWeb, webStatus } from './web.def.js';
@@ -19,17 +27,22 @@ function controlOf(ctx: AppContext): WebControl {
 
 /**
  * The running server when it is this version's. A server of another version (one left running across an update) is
- * stopped, so the page and the server always match; a state file without a server is removed.
+ * stopped, so the page and the server always match, and so is one that runs but does not answer.
  */
-export async function currentServer(control: WebControl): Promise<WebState | null> {
-  const before = await control.status();
-  if (before.running && before.state && before.state.version === packageVersion()) return before.state;
-  if (before.running && before.state) {
-    await control.stop(before.state);
-    for (const started = Date.now(); Date.now() - started < START_WAIT_MS; await sleep(300))
-      if (!(await control.status()).running) break;
+export async function currentServer(storageRoot: string, control: WebControl): Promise<WebState | null> {
+  const usable = async (): Promise<WebState | null> => {
+    const { running, state } = await control.status();
+    return running && state?.version === packageVersion() ? state : null;
+  };
+  let now = await usable();
+  // There, but no answer yet: it is starting, or this PC is busy.
+  for (const started = Date.now(); !now && webServerHeld(storageRoot); now = await usable()) {
+    if ((await control.status()).running || Date.now() - started >= START_WAIT_MS) break;
+    await sleep(300);
   }
-  if (before.state) control.clear();
+  if (now) return now;
+  if (webServerHeld(storageRoot) || (await control.status()).running)
+    await stopWebServer(storageRoot, control, START_WAIT_MS);
   return null;
 }
 
@@ -72,12 +85,8 @@ export async function stopOtherWebServer(
     timer.unref();
     return { ran: state.version ?? 'an older version', restarting: true };
   }
-  if (running) {
-    await control.stop(state);
-    for (const started = Date.now(); Date.now() - started < START_WAIT_MS; await sleep(300))
-      if (!(await control.status()).running) break;
-  }
-  control.clear();
+  if (running || webServerHeld(ctx.storageRoot)) await stopWebServer(ctx.storageRoot, control, START_WAIT_MS);
+  else control.clear();
   return { ran: state.version ?? 'an older version', restarting: false };
 }
 
@@ -90,7 +99,7 @@ interface Started {
 
 /** Starts the background server (when it is not running) and waits until it answers. */
 async function startServer(ctx: AppContext, io: OperationIO, control: WebControl): Promise<Started> {
-  const running = await currentServer(control);
+  const running = await currentServer(ctx.storageRoot, control);
   if (running)
     return {
       port: running.port,
@@ -162,8 +171,17 @@ export const stopWebRun = implement(stopWeb, async (ctx) => {
   requireOnPc('web');
   const control = controlOf(ctx);
   const { running, state } = await control.status();
-  if (!state) return { stopped: false, message: 'The web UI is not running.' };
-  if (!running || (await control.stop(state))) control.clear();
-  else return fail('The web UI did not stop.', 'End the process ' + state.pid + ' in Task Manager.');
+  const held = webServerHeld(ctx.storageRoot);
+  if (!state && !held) return { stopped: false, message: 'The web UI is not running.' };
+  if (running || held) {
+    if (!(await stopWebServer(ctx.storageRoot, control, START_WAIT_MS)))
+      return fail(
+        'The web UI did not stop.',
+        state ? 'End the process ' + state.pid + ' in Task Manager.' : 'End its node.exe in Task Manager.',
+      );
+  } else if (state && processExists(state.pid))
+    // Perhaps an older version's server too busy to answer: its state file is the only way to reach it.
+    return fail('The web UI does not answer.', 'Try again, or end the process ' + state.pid + ' in Task Manager.');
+  else control.clear();
   return { stopped: true, message: 'The web UI stopped.' };
 });

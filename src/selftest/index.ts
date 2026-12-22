@@ -97,6 +97,7 @@ import { liveNetworkSuite } from './live-network.test.js';
 import { clipboardLiveSuite } from './clipboard-live.test.js';
 import { liveTerminalSuite } from './live-terminal.test.js';
 import { hygieneSuite } from './hygiene.test.js';
+import { agentNoticeSuite } from './agent-notice.test.js';
 import { appSuite } from './app.test.js';
 import { uiTextSuite } from './ui-text.test.js';
 import { menuCoverageSuite } from './menu-coverage.test.js';
@@ -214,6 +215,7 @@ export const SUITES: Suite[] = [
   clipboardLiveSuite,
   liveTerminalSuite,
   hygieneSuite,
+  agentNoticeSuite,
 ];
 
 /** Windows Sandbox (its user is always WDAGUtilityAccount) or a GitHub Actions runner: never someone's PC. */

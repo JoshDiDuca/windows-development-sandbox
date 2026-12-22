@@ -652,7 +652,7 @@ export const toolchainsSuite: Suite = {
         gitOnly?.hooks === undefined &&
         gitOnly?.permissions?.deny.length === 1 &&
         both?.permissions?.deny.length === 1 &&
-        both.hooks?.PreToolUse.length === 1 &&
+        both.hooks?.PreToolUse?.length === 1 &&
         withRtk?.permissions === undefined,
       'rtk: no hook when it is off; the git deny rules stay beside it; nothing to write when neither',
     );
@@ -770,7 +770,7 @@ export const toolchainsSuite: Suite = {
       routed?.env?.ANTHROPIC_BASE_URL === 'http://127.0.0.1:8787' &&
         claudeManagedSettings([], exe)?.env === undefined &&
         claudeManagedSettings(['Bash(git push:*)'], null)?.env === undefined &&
-        claudeManagedSettings(['Bash(git push:*)'], exe, headroomUrl())?.hooks?.PreToolUse.length === 1,
+        claudeManagedSettings(['Bash(git push:*)'], exe, headroomUrl())?.hooks?.PreToolUse?.length === 1,
       "headroom: Claude Code is pointed at the proxy only while it runs (the sandbox's managed settings env)",
     );
 

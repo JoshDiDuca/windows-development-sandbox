@@ -218,6 +218,16 @@ two counters per program: it costs next to nothing.
   `msbuild`, ...), which the build trimmer owns.
   Links are never followed; project, mapped, build (`C:\nvm`), `.cargo` and `.nuget\packages` folders are never touched.
 
+### Disk space numbers
+
+Inside the sandbox, bare `df`, `Get-PSDrive`, `Get-Volume` and `fsutil` report C:'s numbers (the sandbox's own 40 GB
+disk) for every drive letter, mapped folders included. The real space of a folder on the PC is `df -h <folder>` (Git
+Bash) or `dir <folder>` (cmd). Claude agents are told this at the start of every session and subagent (with live
+numbers), and after a shell command when C: runs low. Claude's Write and Edit tools refuse paths outside project
+folders, `C:\AgentData` (not `secrets\`), `%TEMP%`, `C:\nvm\work`, `C:\nvm\cargo-target` and `C:\nvm\msbuild`; turn
+that off with `sandbox.keepAgentsInProjects: false`. Shell commands are never refused. If the hooks are missing, the
+boot log says "Agent notice hooks left out" and why.
+
 ## The sandbox was gone in the morning
 
 The next launch says why, from Windows' own logs. A crash report (what Windows logged, blue screens, the last memory

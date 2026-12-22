@@ -6,7 +6,16 @@ import { claudeDir, session, stateDir, workspace } from '../runtime/session.js';
 import { dataDir, launchDir, logsDir, toolsDir } from '../runtime/paths.js';
 import { addonGuideLine, APPS, headroomGuideLine, RTK_GUIDE_LINE } from '../../shared/apps/index.js';
 import { installedAddon, installedRtk } from '../setup/agent-addons.js';
-import { pcLogsGuideLine, projectFolderLines, toolLines, type GuideProject, type MappedFolder } from './guide-lines.js';
+import {
+  diskLines,
+  pcLogsGuideLine,
+  projectFolderLines,
+  toolLines,
+  type GuideProject,
+  type MappedFolder,
+} from './guide-lines.js';
+import { currentLocations, refreshLocations } from '../hygiene/locations.js';
+import { freeBytesAt } from '../../shared/io/disk.js';
 import { sandboxScriptsDir } from '../../shared/scripts.js';
 import { findUproject, unrealGuideLines } from '../../shared/unreal/index.js';
 import { DISK } from '../toolchains/engines/unreal-engines.js';
@@ -32,6 +41,28 @@ const mirrorLine = (): string[] => {
       drives.map((d) => d.target).join('`, `') +
       '`; real-path tools may print that form).',
   ];
+};
+
+/** The disk lines: free space (and C:'s size) as of this boot for C: and the mapped folders. */
+const diskGuideLines = (): string[] => {
+  const totalGb = ((): number | null => {
+    try {
+      const s = fs.statfsSync('C:\\');
+      return (s.blocks * s.bsize) / 1073741824;
+    } catch {
+      return null; // not a Windows disk (a test): the size is left out
+    }
+  })();
+  const places = currentLocations().locations.map((l) => {
+    const free = freeBytesAt(l.guest);
+    return {
+      guest: l.guest,
+      label: l.label,
+      freeGb: free === null ? null : free / 1073741824,
+      ...(/^c:\\?$/i.test(l.guest) ? { totalGb } : {}),
+    };
+  });
+  return diskLines(places, session.hygiene?.keepInProjects !== false);
 };
 
 /** Folders mapped for other projects at boot; launch folders from before mappedProjects only list the guest side. */
@@ -114,6 +145,7 @@ export function sandboxGuide(
       '`',
     '- RO: `' + launchDir + "` (this boot's scripts) · lost on close: everything else, incl. `C:\\nvm` (Node symlink)",
     ...mirrorLine(),
+    ...diskGuideLines(),
     ...pcLogsGuideLine(launchDir, fs.existsSync),
     ...toolLines(session.project, toolSummary, projects),
     ...unrealLines(projects),
@@ -123,7 +155,7 @@ export function sandboxGuide(
     ...addons,
     '- To prepare a commit message for the owner, write it to .git/COMMIT_EDITMSG.',
     '- Persistent installs: `npm i -g` (per nvm version), `pip`, `cargo install`, `dotnet tool -g`, `uv tool`, `bun add -g`. Real installers must re-run each boot via a hook (ask the user).',
-    "- Mapped folders (workspace, C:\\AgentData) allow NO symlinks or junctions: pnpm runs hoisted (set), npm workspaces / `file:` deps and deno node_modules dirs fail there (use a folder on C:\\ outside them). `bun install/add/remove/update` write bun.lock through the sandbox's bun shim (resolved on C:\\, copied back); with a `file:`/`link:` dependency outside the project it runs `--no-save` instead (AGENT_BUN_SHIM=0 turns the shim off). Bun workspace member links need symlinks and fail there.",
+    "- Mapped folders (workspace, C:\\AgentData) allow NO symlinks or junctions: pnpm runs hoisted (set), npm workspaces / `file:` deps and deno node_modules dirs fail there (use `C:\\nvm\\work\\<project>`, local disk, wiped on close). `bun install/add/remove/update` write bun.lock through the sandbox's bun shim (resolved on C:\\, copied back); with a `file:`/`link:` dependency outside the project it runs `--no-save` instead (AGENT_BUN_SHIM=0 turns the shim off). Bun workspace member links need symlinks and fail there.",
     '- Network: ' +
       (lan === 'offline'
         ? 'OFF'
@@ -186,6 +218,8 @@ export function writeGuides(
   projects: GuideProject[] = [],
 ): string {
   const guide = sandboxGuide(toolSummary, lan, projects, addonLines());
+  // Projects registered since boot: Claude's file fence must allow their folders too.
+  if (projects.length) refreshLocations(projects.map((p) => p.guest));
   const managed = managedClaudeMd();
   fs.mkdirSync(path.dirname(managed), { recursive: true });
   fs.writeFileSync(managed, guide + '\n', 'utf8');

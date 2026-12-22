@@ -81,3 +81,49 @@ export function pcLogsGuideLine(launchDir: string, exists: (dir: string) => bool
     ? ['- PC crash reports and logs (this project only, read-only, never commit them): `' + dir + '`']
     : [];
 }
+
+/** One place whose free space the disk line names (`totalGb` only for C:, the sandbox's own disk). */
+export interface DiskPlace {
+  readonly guest: string;
+  readonly label: string;
+  readonly freeGb: number | null;
+  readonly totalGb?: number | null;
+}
+
+const gbText = (gb: number): string => (gb >= 100 ? String(Math.round(gb)) : gb.toFixed(1)) + ' GB';
+
+/**
+ * The disk lines: which disk is which, the numbers at boot, which tools lie about them, and (keepInProjects) where
+ * Claude's file tools may write. The live numbers come from the SessionStart hook.
+ */
+export function diskLines(locations: readonly DiskPlace[], keepInProjects: boolean): string[] {
+  const own = locations.find((l) => /^c:\\?$/i.test(l.guest));
+  const others = locations.filter((l) => l !== own);
+  const ownText =
+    "C: is this sandbox's own " +
+    (own?.totalGb ? Math.round(own.totalGb) + ' GB ' : '') +
+    'disk' +
+    (own?.freeGb !== null && own?.freeGb !== undefined ? ' (' + gbText(own.freeGb) + ' free at boot)' : '') +
+    ', wiped on close.';
+  const mapped = others.length
+    ? " Mapped folders live on the PC's disks: " +
+      others
+        .map((l) => {
+          const detail = [l.label, l.freeGb !== null ? gbText(l.freeGb) + ' free' : ''].filter(Boolean).join(', ');
+          return '`' + l.guest + '`' + (detail ? ' (' + detail + ')' : '');
+        })
+        .join(', ') +
+      '.'
+    : '';
+  return [
+    '- Disk: ' +
+      ownText +
+      mapped +
+      " Bare df, Get-PSDrive, Get-Volume and fsutil show C:'s numbers for every drive letter (F: too); ask per folder: `df -h <folder>`.",
+    ...(keepInProjects
+      ? [
+          "- Claude's file tools write only in project folders, `C:\\AgentData`, %TEMP% and `C:\\nvm\\work\\<project>` (local disk, wiped on close: for what cannot live on a mapped folder). Install tools into `C:\\AgentData\\tools` (kept).",
+        ]
+      : []),
+  ];
+}

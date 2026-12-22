@@ -107,7 +107,7 @@ export const guestBootSuite: Suite = {
       guestState.mcpServers?.github?.command === 'npx' &&
         manifest.includes('DISPOSABLE Windows Sandbox') &&
         manifest.includes(f.workA) &&
-        manifest.split('\n').length < 16 &&
+        manifest.split('\n').length < 18 &&
         fs.readFileSync(path.join(claudeState, 'CLAUDE.md'), 'utf8') === 'my rules' &&
         fs.existsSync(path.join(data1, 'SANDBOX.md')) &&
         // Attribution is off by default, so the file exists but holds no deny rules.

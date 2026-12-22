@@ -33,7 +33,7 @@ import { agentEnv, persistEnvironment } from '../setup/environment.js';
 import { hasHooks, runHooks } from '../setup/hooks.js';
 import { applyAllowOnly, proxyEnv } from '../network/allow-only.js';
 import { applyNetworkPolicy, networkProblems, type LanState } from '../network/firewall.js';
-import { writeManagedSettings } from '../setup/managed-policy.js';
+import { prepareAgentNotice, writeManagedSettings } from '../setup/managed-policy.js';
 import { writeAddonMcpServers } from '../setup/addon-mcp.js';
 import { awaitHeadroom, probeHeadroom, spawnHeadroom } from '../setup/headroom.js';
 import { applyPersonalization } from '../setup/desktop.js';
@@ -510,6 +510,7 @@ export class Boot {
       managedSettings: async () => {
         // Never waits for the proxy: if it is not up yet, the first session goes straight to the API.
         this.headroom = await probeHeadroom(this.headroomAgentEnv());
+        await prepareAgentNotice();
         writeManagedSettings(this.gitAccess, this.headroom);
         if (!this.headroom && installedAddon('headroom') && session.harnessName === 'claude')
           log('Headroom is still starting: the first session talks to the API directly; later sessions use it');

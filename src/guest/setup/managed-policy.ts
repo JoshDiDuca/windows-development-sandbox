@@ -13,8 +13,30 @@ import { claudeManagedSettings, type MappedPlace } from '../../shared/apps/index
 import { gitDenyRules } from './git-rules.js';
 import { managedClaudeMd } from '../boot/guide.js';
 import { installedRtk } from './agent-addons.js';
-import { log } from '../runtime/log.js';
+import { noticeDueFile, writeLocations } from '../hygiene/locations.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
+import { log, warn } from '../runtime/log.js';
+import { isWin, testMode } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
+import { errMsg } from '../../core/util/errors.js';
+
+/** AgentNotice.exe once prepared (null: not compiled or not on Windows: the managed settings carry no notice hooks). */
+let noticeExe: string | null = null;
+
+/**
+ * Compiles AgentNotice.exe and writes the locations file it reads, before the managed settings name it. A failure
+ * leaves the hooks out (one warning): a broken helper must never keep a session from starting.
+ */
+export async function prepareAgentNotice(): Promise<void> {
+  if (!isWin || testMode) return;
+  try {
+    noticeExe = await ensureCompiledAsync('agentnotice');
+    writeLocations();
+  } catch (e) {
+    noticeExe = null;
+    warn('Agent notice hooks left out: ' + errMsg(e));
+  }
+}
 
 export function managedSettingsFile(): string {
   return path.join(path.dirname(managedClaudeMd()), 'managed-settings.json');
@@ -39,6 +61,7 @@ export function writeManagedSettings(
     headroom,
     !allowAttribution,
     autoModeContext ? { gitFull: access === 'full', folders } : null,
+    noticeExe ? { exe: noticeExe, fence: session.hygiene?.keepInProjects !== false, dueFlag: noticeDueFile() } : null,
   );
   if (!settings) {
     fs.rmSync(file, { force: true });

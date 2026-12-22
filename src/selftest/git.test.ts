@@ -415,6 +415,63 @@ export const gitSuite: Suite = {
         process.env.PATH = pathBefore;
       }
 
+      t.section('log: unpushed commits without a second process');
+      const up = t.dir('git-suite', 'upstream-proj');
+      git(up, ['init', '-q', '-b', 'main']);
+      const commitFile = (name: string): string => {
+        fs.writeFileSync(path.join(up, name), name + '\n');
+        git(up, ['add', name]);
+        git(up, ['commit', '-q', '-m', 'add ' + name]);
+        return git(up, ['rev-parse', 'HEAD']);
+      };
+      const base0 = commitFile('a');
+      git(up, ['update-ref', 'refs/remotes/origin/main', base0]);
+      fs.appendFileSync(
+        path.join(up, '.git', 'config'),
+        '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n',
+      );
+      const c2 = commitFile('b');
+      const c3 = commitFile('c');
+      const upSvc = new GitService(runner, up);
+      try {
+        const flags = async (): Promise<[string, boolean][]> =>
+          (await upSvc.log({ ref: 'HEAD' })).commits.map((c) => [c.oid, c.pushed]);
+        await upSvc.state();
+        const procs = runner.started;
+        t.equal(
+          await flags(),
+          [
+            [c3, false],
+            [c2, false],
+            [base0, true],
+          ],
+          'a plain chain: the two newest are not pushed',
+        );
+        t.equal(runner.started - procs, 1, 'and one git process made the page (not two)');
+        // A merge among the unpushed commits: the count is not a chain, git is asked.
+        git(up, ['checkout', '-q', '-b', 'side', base0]);
+        const side = commitFile('side');
+        git(up, ['checkout', '-q', 'main']);
+        git(up, ['merge', '-q', '--no-ff', '-m', 'merge side', 'side']);
+        const merged = git(up, ['rev-parse', 'HEAD']);
+        upSvc.invalidate();
+        await upSvc.state();
+        const procs2 = runner.started;
+        const second = await flags();
+        t.equal(
+          [
+            second.find(([o]) => o === merged)?.[1],
+            second.find(([o]) => o === side)?.[1],
+            second.find(([o]) => o === base0)?.[1],
+          ],
+          [false, false, true],
+          'with a merge the unpushed commits still include the side branch',
+        );
+        t.equal(runner.started - procs2, 2, 'and the second process is used');
+      } finally {
+        upSvc.close();
+      }
+
       t.section('limits');
       t.check(
         parseUnifiedDiff('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n+b\n').length === 1,

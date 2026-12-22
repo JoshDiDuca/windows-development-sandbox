@@ -25,7 +25,14 @@ import {
   type LogEntry,
   type TreeEntry,
 } from './parse.js';
-import { assertRelFolder, assertRelPath, assertRev, STATUS_TIMEOUT_MS, type GitRunner } from './runner.js';
+import {
+  assertRelFolder,
+  assertRelPath,
+  assertRev,
+  STATUS_TIMEOUT_MS,
+  type GitRunner,
+  type RunResult,
+} from './runner.js';
 import { ShadowRepo, type MirroredRefs } from './shadow.js';
 import { applyHunk, commitStaged, stageFiles, treeArgs, unstageFiles, type WriteContext } from './write.js';
 
@@ -165,6 +172,12 @@ export class GitService {
     };
     for (const root of ['heads', 'remotes', 'tags']) walk(path.join(paths.commonDir, 'refs', root));
     return crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16);
+  }
+
+  /** Looks at the repository again at the next call (something outside this service changed it). */
+  invalidate(): void {
+    this.stampMemo = null;
+    this.lastStatus = null;
   }
 
   /** Ends the long-lived git process of this project (it also ends after 60 s without a request). */
@@ -406,18 +419,32 @@ export class GitService {
     if (q.path) args.push('--follow');
     if (q.path) args.push('--', assertRelPath(q.path));
     const up = this.upstreamOf(paths, refs);
-    // Everything git can reach that the remote does not have yet (asked at the same time as the page).
+    // Which commits the remote does not have yet. A page at the top of the current branch whose newest `ahead`
+    // commits are a plain single-parent chain needs no second git process: those are the unpushed ones.
     const unpushed = new Set<string>();
-    const [logOut, notPushed] = await Promise.all([
-      this.gitOut(args, { timeoutMs: 10_000 }),
+    const quick = up && refs.head.oid && q.ref === 'HEAD' && cursor === 0 && !q.path && !q.text && !q.author;
+    const ahead = quick ? this.stateIfUnchanged()?.ahead : undefined;
+    const notPushed = (): Promise<RunResult> =>
       this.runner.run(
         [...this.gitDirArgs(), 'rev-list', '--max-count=10000', '--all', '--not', ...(up ? [up.oid] : ['--remotes'])],
         { timeoutMs: 10_000 },
-      ),
-    ]);
-    const entries = parseLog(logOut, limit + 1);
-    if (notPushed.code === 0)
-      for (const l of notPushed.stdout.toString('utf8').split('\n')) if (isOid(l)) unpushed.add(l);
+      );
+    // Without a known `ahead` the second process runs at the same time as the log.
+    const second = ahead === undefined ? notPushed() : null;
+    const entries = parseLog(await this.gitOut(args, { timeoutMs: 10_000 }), limit + 1);
+    const top = entries.slice(0, limit);
+    const chained =
+      ahead !== undefined &&
+      top[0]?.oid === refs.head.oid &&
+      top
+        .slice(0, ahead)
+        .every((c, i) => c.parents.length === 1 && (i + 1 >= ahead || top[i + 1]?.oid === c.parents[0]));
+    if (chained && ahead !== undefined) for (const c of top.slice(0, ahead)) unpushed.add(c.oid);
+    else {
+      // A merge among them (or no known count): ask git.
+      const r = await (second ?? notPushed());
+      if (r.code === 0) for (const l of r.stdout.toString('utf8').split('\n')) if (isOid(l)) unpushed.add(l);
+    }
     const page = entries.slice(0, limit).map((e) => ({ ...e, pushed: !unpushed.has(e.oid) }));
     return { commits: page, next: entries.length > limit ? cursor + limit : null };
   }

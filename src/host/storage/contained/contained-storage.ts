@@ -161,8 +161,8 @@ export class ContainedStorage {
   }
 
   /** Lets go; dismounts when nobody else holds it and no sandbox runs. Never throws: a stuck mount is for doctor. */
-  async release(id: string): Promise<ReleaseResult> {
-    this.stateFile.update((s) => pruneHolders(removeHolder(s, this.set, id), this.set, this.alive));
+  async release(id: string, pid?: number): Promise<ReleaseResult> {
+    this.stateFile.update((s) => pruneHolders(removeHolder(s, this.set, id, pid), this.set, this.alive));
     return this.dismountIfIdle();
   }
 

@@ -80,6 +80,7 @@ const PURE_GUEST = [
   'guest/governor/core.js',
   'guest/daemon/live-folders.js',
   'guest/daemon/clipboard-bridge.js',
+  'guest/toolchains/native/link-shim-install.js',
   'guest/toolchains/native/vs-request.js',
   'guest/toolchains/native/vs-persist.js',
   'guest/toolchains/native/vs-dotnet.js',

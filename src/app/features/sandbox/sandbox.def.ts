@@ -37,6 +37,9 @@ const StateSchema = z.object({
   daemon: z.string().describe("The sandbox helper's answer"),
   account: z.string().nullable().describe('The Claude login it uses'),
   syncWatcher: z.boolean().describe('The background history sync runs'),
+  sync: z
+    .enum(['serving', 'off', 'silent', 'unknown'])
+    .describe("This sandbox's background sync: off = it stopped while the sandbox runs, silent = it hangs"),
 });
 
 export const SandboxStatusSchema = z.object({
@@ -90,6 +93,21 @@ export function helperText(answer: string): string {
   return 'responding, ' + plural(Number(sessions[1]), 'session') + ' running';
 }
 
+/** The running sandbox has no working background sync: what every surface says about it. Null when all is well. */
+export function syncProblem(
+  s: Pick<SandboxStatus['sandbox'], 'running' | 'sync'>,
+): { readonly short: string; readonly text: string } | null {
+  if (!s.running || (s.sync !== 'off' && s.sync !== 'silent')) return null;
+  const what = s.sync === 'off' ? 'has stopped' : 'does not respond';
+  return {
+    short: 'background sync ' + (s.sync === 'off' ? 'stopped' : 'not responding'),
+    text:
+      'The background sync ' +
+      what +
+      ' while the sandbox runs: no clipboard, history copy, audit or git-hook guard. Run sandbox start to start it again.',
+  };
+}
+
 /** How long it has been up ("3 h"), or null. */
 function uptime(s: SandboxStatus['sandbox']): string | null {
   return s.running && s.startedAt ? ago(s.startedAt).replace(' ago', '') : null;
@@ -123,6 +141,7 @@ export const sandboxStatus = defineQuery({
           daemon: s.daemon,
           account: s.account,
           syncWatcher: s.syncWatcher,
+          sync: s.sync,
         },
         here: o.here,
         roots: o.roots,
@@ -297,7 +316,10 @@ function facts(o: SandboxStatus): Fact[] {
         ]
       : []),
     fact('account', 'Account', s.account ?? 'none selected', { valueKind: 'sentence' }),
-    fact('sync', 'Background sync', s.syncWatcher ? 'on' : 'off', { valueKind: 'sentence' }),
+    fact('sync', 'Background sync', syncProblem(s)?.text ?? (s.syncWatcher ? 'on' : 'off'), {
+      valueKind: 'sentence',
+      ...(syncProblem(s) ? { tone: 'warn' as const } : {}),
+    }),
   ];
 }
 
@@ -341,12 +363,15 @@ function guardSection(o: SandboxStatus): Section {
 
 /** The status page: the facts, the window and stop actions, the projects, and the repo guard. */
 export function sandboxPage(o: SandboxStatus): Page {
+  const problem = syncProblem(o.sandbox);
   const notice = o.shared
     ? {
         text: o.shared.line + (o.shared.limited ? '' : '. Its window is on their desktop; use its agents here.'),
         tone: 'accent' as const,
       }
-    : undefined;
+    : problem
+      ? { text: problem.text, tone: 'warn' as const }
+      : undefined;
   if (o.shared?.limited) return { title: 'Sandbox', notice, sections: [] };
   const running = o.sandbox.running;
   const status: Section = {

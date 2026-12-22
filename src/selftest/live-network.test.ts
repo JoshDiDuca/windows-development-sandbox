@@ -197,14 +197,17 @@ export const liveNetworkSuite: Suite = {
     );
     t.check(builtTools.status === 0, 'SandboxTools compiles (C# 5)', builtTools.stdout + builtTools.stderr);
     const memoryDir = t.dir('memory-log');
-    spawnSync(sandboxTools, ['memory-log', '--once', '--dir', memoryDir], { timeout: 60000 });
+    // No session.json: no firewall rule, no listener and nothing published from a test.
+    const noSession = path.join(memoryDir, 'no-session.json');
+    spawnSync(sandboxTools, ['memory-log', '--once', '--dir', memoryDir, '--session', noSession], { timeout: 60000 });
     const logs = fs.readdirSync(memoryDir).filter((n) => /^memory-\d{8}-\d{6}\.log$/.test(n));
     const lines = logs.length ? fs.readFileSync(path.join(memoryDir, logs[0]), 'utf8').trim().split(/\r?\n/) : [];
     t.check(
-      lines.length === 2 &&
-        lines[0].startsWith('time     | RAM used/total MB') &&
-        /^\d\d:\d\d:\d\d \| \d+\/\d+ \| \d+\/\d+ \| \d+\/\d+ \| share \d+ ms \| \d+ processes; /.test(lines[1]),
-      'memory-log --once writes the header and one sample',
+      lines[0].includes('time     | RAM used/total MB') &&
+        lines.some((l) =>
+          /^\d\d:\d\d:\d\d \| \d+\/\d+ \| \d+\/\d+ \| \d+\/\d+ \| local disk \d+ ms, .* \| \d+ processes; /.test(l),
+        ),
+      'memory-log --once writes the header and a sample with the heartbeats',
       lines.join('\n'),
     );
     const pressure = fs.existsSync(path.join(memoryDir, 'memory-pressure.txt'))
@@ -270,6 +273,21 @@ export const liveNetworkSuite: Suite = {
       { encoding: 'utf8' },
     );
     t.check(builtHost.status === 0, 'HostTools compiles (C# 5)', builtHost.stdout + builtHost.stderr);
+    const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    const ofSleeper = ['--pid', String(sleeper.pid)];
+    const born = spawnSync(hostTools, ['process-start', ...ofSleeper], { encoding: 'utf8' }).stdout.trim();
+    const wrong = spawnSync(hostTools, ['process-end', ...ofSleeper, '--start', String(BigInt(born || 0) + 1n)]).status;
+    const stillThere = spawnSync(hostTools, ['process-start', ...ofSleeper], { encoding: 'utf8' }).stdout.trim();
+    const right = spawnSync(hostTools, ['process-end', ...ofSleeper, '--start', born]).status;
+    sleeper.kill();
+    t.equal(
+      [wrong, stillThere === born && born !== '', right],
+      [3, true, 0],
+      'HostTools process-end ends a process only when it started when the record says',
+    );
     const events = spawnSync(hostTools, ['stop-events', '--since', new Date(Date.now() - 86400000).toISOString()], {
       encoding: 'utf8',
       timeout: 60000,

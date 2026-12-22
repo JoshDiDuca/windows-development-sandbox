@@ -358,9 +358,10 @@ export class WorkspaceView {
 
   /**
    * Keeps both sides in step while it runs: file events from both, batched every 300 ms, plus a full pass every
-   * `fullEveryMs` to catch anything an event missed. Returns a function that stops it.
+   * `fullEveryMs` to catch anything an event missed. Returns a function that stops it; `abandon` drops what is not
+   * synced yet (a newer launch keeps the view).
    */
-  watch(fullEveryMs = 60000): () => void {
+  watch(fullEveryMs = 60000): (abandon?: boolean) => void {
     const pending = new Set<string>();
     let timer: NodeJS.Timeout | undefined;
     const flush = (): void => {
@@ -386,11 +387,11 @@ export class WorkspaceView {
         this.o.note?.('full sync failed: ' + (e instanceof Error ? e.message : String(e)));
       }
     }, fullEveryMs);
-    return () => {
+    return (abandon) => {
       watchers.forEach((w) => w.close());
       clearInterval(full);
       clearTimeout(timer);
-      if (pending.size) flush();
+      if (pending.size && !abandon) flush();
     };
   }
 }

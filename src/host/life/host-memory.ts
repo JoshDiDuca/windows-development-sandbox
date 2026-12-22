@@ -11,6 +11,14 @@ import { SYSTEM } from '../../shared/system.js';
 import { hostToolsExe, nativeScript } from '../native.js';
 import { selfTestRunning } from '../test-guard.js';
 
+/** A VM process of this PC and the CPU time it has used so far. */
+const VmProcessSchema = z.object({
+  name: z.string().max(100),
+  pid: z.number().int().nonnegative(),
+  cpuMs: z.number().nonnegative(),
+});
+export type VmProcess = z.output<typeof VmProcessSchema>;
+
 export const HostMemorySchema = z.object({
   totalMb: z.number().int().nonnegative(),
   availableMb: z.number().int().nonnegative(),
@@ -22,6 +30,8 @@ export const HostMemorySchema = z.object({
   pageFileMaxMb: z.number().int().nonnegative().catch(0),
   /** The disks' queue length now (all disks together); absent when this PC has no such counter. */
   diskQueue: z.number().nonnegative().max(100000).optional().catch(undefined),
+  /** vmmem* and vmwp (HostTools only). */
+  vm: z.array(VmProcessSchema).max(16).optional().catch(undefined),
 });
 export type HostMemory = z.output<typeof HostMemorySchema>;
 
@@ -172,7 +182,10 @@ export function hostMemoryLine(memory: HostMemory, at: Date = new Date()): strin
     memory.commitLimitMb +
     ' | page file ' +
     memory.pageFile +
-    (memory.diskQueue === undefined ? '' : ' | disk queue ' + memory.diskQueue)
+    (memory.diskQueue === undefined ? '' : ' | disk queue ' + memory.diskQueue) +
+    (memory.vm === undefined
+      ? ''
+      : ' | VM CPU s ' + memory.vm.map((p) => p.name + ' ' + Math.round(p.cpuMs / 1000)).join(', '))
   );
 }
 

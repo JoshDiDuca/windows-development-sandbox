@@ -12,10 +12,10 @@ import { dirExists, ensureDir, fail, writeJson } from '../../core/util/index.js'
 import { engineFor, realLiveFolders, type EnginePlan, type SandboxEngine } from '../engines/index.js';
 import { capturePersonalization, stageClaudeProfile, stageSandboxLayer } from '../profile/index.js';
 import { resolveClipboard } from '../../core/clipboard.js';
-import { saveClipboardSettings } from '../clipboard/index.js';
+import { newClipboardLink } from '../../shared/clipboard/index.js';
+import { removeOldClipboardFolder, saveClipboardSettings } from '../clipboard/index.js';
 import { clearSecrets, writeSecrets } from '../secrets/index.js';
 import { clearBuildDiskStatus } from '../storage/build-disk/index.js';
-import { clearClipboardFiles } from '../clipboard/index.js';
 import { githubTokenAllowed } from '../github/index.js';
 import { folderAttachment } from '../storage/providers/index.js';
 import { assertTestWritable } from '../test-guard.js';
@@ -159,7 +159,7 @@ export function generateSandbox(
   // maps it read-only and it is kept for days). Leftovers of earlier launches go first.
   ensureDir(dataPath);
   clearSecrets(storageRoot, dataPath);
-  clearClipboardFiles(dataPath);
+  removeOldClipboardFolder(dataPath);
   clearBuildDiskStatus(dataPath);
   ensureDir(launchPath);
   const mappingNotes: string[] = [];
@@ -205,7 +205,9 @@ export function generateSandbox(
     reserveHostMb: config.sandbox.reserveHostMb,
     pressureResponse: config.sandbox.pressureResponse,
   });
-  saveClipboardSettings(storageRoot, dataPath, clipboard);
+  // A new port and token per launch: the sandbox gets them in the one-shot file, the watcher from the host-only one.
+  const clipboardLink = clipboard.bridge ? newClipboardLink() : undefined;
+  saveClipboardSettings(storageRoot, dataPath, clipboard, clipboardLink);
   // Live folders through HCS (opt-in alpha, Windows Sandbox only): a new key per launch, sealed on this side and handed
   // over in the one-shot file; without the setting, an earlier launch's record goes.
   const live = realLiveFolders(storageRoot, dataPath);
@@ -214,6 +216,7 @@ export function generateSandbox(
   if (!liveFoldersKey) live.clear();
   writeSecrets(dataPath, launchId, {
     ...(liveFoldersKey ? { liveFoldersKey } : {}),
+    ...(clipboardLink ? { clipboard: clipboardLink } : {}),
     ...(harness && Object.keys(harness.environment).length ? { harnessEnvironment: harness.environment } : {}),
     ...(claudeCredentials ? { claudeCredentials } : {}),
     ...(o.vpn?.credentials ? { vpn: o.vpn.credentials } : {}),

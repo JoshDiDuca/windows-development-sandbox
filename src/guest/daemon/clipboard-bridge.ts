@@ -1,150 +1,100 @@
-// The sandbox side of sandbox.clipboard "text": a copy here goes to <data>\clipboard\to-pc.json (the PC's watcher
-// decides whether it may land on the PC); the PC's text arrives in to-sandbox.json and is put on this clipboard.
-// Pure with ports (clipboard.ts has the real helper). Never logs or keeps the text; log lines carry counts only.
-import type { RunDir } from '../../shared/channel/run-dir.js';
-import {
-  clipboardFile,
-  OTHER_FILE,
-  putClipboardFileAsync,
-  takeClipboardFileAsync,
-  type ClipboardFile,
-} from '../../shared/clipboard/index.js';
+// The sandbox side of sandbox.clipboard "text": keeps ClipboardBridge.exe running, which listens for the PC's helper
+// and does the copying. Pure with ports (clipboard.ts has the real helper). No text passes here; log lines are counts.
 
 export interface GuestClipboardHelper {
-  onChange(listener: (text: string | null) => void): void;
-  write(text: string): Promise<boolean>;
+  onLine(listener: (line: string) => void): void;
   onExit(listener: () => void): void;
   stop(): void;
 }
 
 export interface GuestBridgeOptions {
-  readonly run: RunDir;
-  readonly toPc: boolean;
-  readonly toSandbox: boolean;
   readonly open: () => GuestClipboardHelper | null;
-  /** True while the helper is still being compiled: a null open() then is a wait, not a failure. */
-  readonly building?: () => boolean;
   readonly log: (line: string) => void;
   /** Wait before opening the helper again (default 60 s; tests use a short one). */
   readonly reopenMs?: number;
-  /** Wait before asking again while the helper is still being compiled (default 1 s). */
-  readonly buildWaitMs?: number;
+  /** How long the PC may take to connect before the log says so (default 2 minutes). */
+  readonly expectMs?: number;
 }
 
-const POLL_MS = 50;
 const REOPEN_MS = 60000;
-const BUILD_WAIT_MS = 1000;
+const EXPECT_MS = 120000;
 const MAX_REOPENS = 5;
 /** Each kind of problem is logged at most this often. */
 const LOG_EVERY_MS = 10 * 60 * 1000;
 
 export class GuestClipboardBridge {
   private helper: GuestClipboardHelper | null = null;
-  private timer: NodeJS.Timeout | null = null;
   private reopenTimer: NodeJS.Timeout | null = null;
+  private expectTimer: NodeJS.Timeout | null = null;
   private ends = 0;
   private stopped = false;
-  private busy = false;
-  /** Copies go to the PC one at a time, so an older copy can never land after a newer one. */
-  private sending: Promise<unknown> = Promise.resolve();
-  private handOffFailures = 0;
-  private setFailures = 0;
-  private lastHandOffLog = -Infinity;
-  private lastSetLog = -Infinity;
+  private readonly missed = { late: 0, nolink: 0 };
+  private readonly lastLog = { late: -Infinity, nolink: -Infinity };
 
   constructor(private readonly o: GuestBridgeOptions) {}
 
   start(): void {
+    this.expectPc();
     this.openHelper();
-    this.timer = setInterval(() => void this.tick(), POLL_MS);
-    this.timer.unref();
   }
 
   stop(): void {
     this.stopped = true;
-    if (this.timer) clearInterval(this.timer);
     if (this.reopenTimer) clearTimeout(this.reopenTimer);
-    this.timer = null;
-    this.reopenTimer = null;
+    if (this.expectTimer) clearTimeout(this.expectTimer);
     this.helper?.stop();
     this.helper = null;
   }
 
-  /** The PC's text, if it sent some: put on this clipboard. */
-  async take(): Promise<boolean> {
-    // Without a helper the file stays where it is (the PC's text is not thrown away while the helper restarts).
-    const helper = this.helper;
-    if (!helper || !this.o.toSandbox) return false;
-    const taken = await takeClipboardFileAsync(this.o.run.clipboardToSandboxFile);
-    if (!taken || taken.kind !== 'text') return false;
-    const ok = await helper.write(taken.text);
-    if (!ok) {
-      this.setFailures++;
-      if (Date.now() - this.lastSetLog >= LOG_EVERY_MS) {
-        this.lastSetLog = Date.now();
-        this.o.log('Clipboard: the helper could not set this clipboard (' + this.setFailures + ').');
-      }
-    }
-    return ok;
+  /** Says once when the PC does not connect (its helper does not run, or is of another version). */
+  private expectPc(): void {
+    if (this.expectTimer) clearTimeout(this.expectTimer);
+    this.expectTimer = setTimeout(
+      () =>
+        this.o.log(
+          "Clipboard: this PC's clipboard helper is not connected, so nothing is copied between the PC and the sandbox. Copy and paste inside the sandbox works.",
+        ),
+      this.o.expectMs ?? EXPECT_MS,
+    );
+    this.expectTimer.unref();
   }
 
-  /** A change of this clipboard (null: no text, too big or unreadable: the PC is told it is something else now). */
-  changed(text: string | null): void {
-    if (!this.o.toPc) return;
-    const file: ClipboardFile = (text === null ? null : clipboardFile(text)) ?? OTHER_FILE;
-    this.sending = this.sending.then(() => this.hand(file));
+  private line(line: string): void {
+    if (line === 'linked' && this.expectTimer) clearTimeout(this.expectTimer);
+    else if (line === 'unlinked') this.expectPc();
+    else if (line === 'stat late') this.pasteMissed('late', 'the PC did not answer in time');
+    else if (line === 'stat nolink') this.pasteMissed('nolink', 'the PC is not connected');
   }
 
-  private async hand(file: ClipboardFile): Promise<void> {
-    const ok = await putClipboardFileAsync(this.o.run.clipboardToPcFile, file).catch(() => false);
-    if (ok) return;
-    this.handOffFailures++;
-    if (Date.now() - this.lastHandOffLog >= LOG_EVERY_MS) {
-      this.lastHandOffLog = Date.now();
-      this.o.log('Clipboard: a copy could not be handed to the PC (' + this.handOffFailures + ').');
-    }
-  }
-
-  private async tick(): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    try {
-      await this.take();
-    } catch {
-      // Skipped; the next look tries again.
-    } finally {
-      this.busy = false;
-    }
+  private pasteMissed(kind: 'late' | 'nolink', why: string): void {
+    this.missed[kind]++;
+    if (Date.now() - this.lastLog[kind] < LOG_EVERY_MS) return;
+    this.lastLog[kind] = Date.now();
+    this.o.log('Clipboard: a paste got nothing, because ' + why + ' (' + this.missed[kind] + ').');
   }
 
   private openHelper(): void {
     if (this.stopped) return;
     const helper = this.o.open();
     if (!helper) {
-      if (this.o.building?.()) {
-        // Still compiling: ask again soon, and it does not count as a failure.
-        this.scheduleReopen(this.o.buildWaitMs ?? BUILD_WAIT_MS);
-        return;
-      }
-      this.ends++;
-      this.o.log('Clipboard: the helper did not start (' + this.ends + ').');
-      this.scheduleReopen(this.o.reopenMs ?? REOPEN_MS);
+      this.ended('did not start');
       return;
     }
-    helper.onChange((text) => this.changed(text));
+    this.helper = helper;
+    helper.onLine((line) => this.line(line));
     helper.onExit(() => {
       if (this.helper !== helper) return;
       this.helper = null;
-      this.ends++;
-      this.o.log('Clipboard: the helper ended (' + this.ends + ').');
-      this.scheduleReopen(this.o.reopenMs ?? REOPEN_MS);
+      this.expectPc();
+      this.ended('ended');
     });
-    this.helper = helper;
   }
 
-  private scheduleReopen(waitMs: number): void {
-    if (this.ends > MAX_REOPENS || this.stopped) return;
-    this.reopenTimer = setTimeout(() => this.openHelper(), waitMs);
+  private ended(what: string): void {
+    this.ends++;
+    this.o.log('Clipboard: the helper ' + what + ' (' + this.ends + ').');
+    if (this.ends > MAX_REOPENS) return;
+    this.reopenTimer = setTimeout(() => this.openHelper(), this.o.reopenMs ?? REOPEN_MS);
     this.reopenTimer.unref();
   }
 }

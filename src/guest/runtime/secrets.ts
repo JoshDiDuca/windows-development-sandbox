@@ -41,25 +41,27 @@ export function applyBootEnvironment(environment: Record<string, string> | undef
 
 /**
  * The daemon takes what main.js passed it, and removes it from its own environment before any session starts. Returns
- * the live-folder key, if the launch made one (the daemon keeps it in its own state).
+ * what the daemon itself uses: the live-folder key (it keeps it in its own state) and the clipboard's port and token.
  */
-export function adoptBootSecrets(): string | undefined {
+export function adoptBootSecrets(): Pick<SecretsFile, 'liveFoldersKey' | 'clipboard'> {
   const text = process.env[BOOT_SECRETS_VARIABLE];
   delete process.env[BOOT_SECRETS_VARIABLE];
-  if (!text) return undefined;
+  if (!text) return {};
   try {
-    const parsed = SecretsFileSchema.pick({ harnessEnvironment: true, liveFoldersKey: true }).safeParse(
-      JSON.parse(text),
-    );
+    const parsed = SecretsFileSchema.pick({
+      harnessEnvironment: true,
+      liveFoldersKey: true,
+      clipboard: true,
+    }).safeParse(JSON.parse(text));
     if (parsed.success) {
       applyBootEnvironment(parsed.data.harnessEnvironment);
-      return parsed.data.liveFoldersKey;
+      return parsed.data;
     }
   } catch {
     // Reported below.
   }
   warn('The boot secrets given to the daemon were not valid.');
-  return undefined;
+  return {};
 }
 
 /** A request with the agent environment values that travelled in its own secrets file put back (in memory only). */

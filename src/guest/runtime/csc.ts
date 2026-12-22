@@ -41,10 +41,20 @@ const SOURCES = {
   hygiene: ['Hygiene.cs', 'HygieneOs.cs', 'HygieneRules.cs', 'HygieneDisk.cs'],
   agentnotice: ['AgentNotice.cs'],
   eventwatch: ['EventWatch.cs'],
-  clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs', 'ClipboardEvents.cs'],
+  clipboardbridge: [
+    'ClipboardBridge.cs',
+    'ClipboardText.cs',
+    'ClipboardWatch.cs',
+    'ClipboardEvents.cs',
+    'ClipboardLink.cs',
+    'ClipboardOffer.cs',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type Helper = keyof typeof SOURCES;
+
+/** Helpers that must be 64-bit programs from their headers on, not AnyCPU (LinkShim.cs says why). */
+const X64_ONLY: readonly Helper[] = ['linkshim'];
 
 /** Set by the daemon (null in the boot process, which exits): every helper that is ready gets a native image. */
 let nativeImages: { enqueue(exe: string): void } | null = null;
@@ -59,6 +69,7 @@ function sourceOf(name: Helper): string[] {
 function sourceHash(name: Helper): string {
   const hash = crypto.createHash('sha256');
   for (const file of sourceOf(name)) hash.update(fs.readFileSync(file));
+  if (X64_ONLY.includes(name)) hash.update('x64');
   return hash.digest('hex').slice(0, 12);
 }
 
@@ -71,6 +82,7 @@ function compileArgs(name: Helper, out: string, target = 'exe', references: read
     '/nologo',
     '/optimize',
     '/target:' + target,
+    ...(X64_ONLY.includes(name) ? ['/platform:x64'] : []),
     '/out:' + out,
     ...references.map((r) => '/r:' + r),
     ...sourceOf(name),

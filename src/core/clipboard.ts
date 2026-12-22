@@ -65,12 +65,15 @@ export const SHARED_PC_NOTE =
   'Protected Client is off for this sandbox: it blocks the shared clipboard (sandbox.clipboard "shared"; "text" keeps it on).';
 export const HCS_CLIPBOARD_NOTE = 'The HCS engine has no shared clipboard: text is copied through attached terminals.';
 
+export const NETWORK_CLIPBOARD_NOTE =
+  'sandbox.networking is off, and the text clipboard needs it: nothing is copied between this PC and the sandbox.';
+
 export function sharedDirectionNote(d: ClipboardDirection): string {
   return 'sandbox.clipboardDirection "' + d + '" uses the text clipboard: the shared one always works both ways.';
 }
 
 export function resolveClipboard(
-  s: Pick<Config['sandbox'], 'engine' | 'clipboard' | 'clipboardDirection' | 'protectedClient'>,
+  s: Pick<Config['sandbox'], 'engine' | 'clipboard' | 'clipboardDirection' | 'protectedClient' | 'networking'>,
 ): ClipboardPlan {
   const none: ClipboardPlan = {
     mode: 'off',
@@ -85,6 +88,8 @@ export function resolveClipboard(
   if (s.clipboard === 'off') return none;
   const hcs = s.engine === 'hcs';
   const sides = sidesOf(s.clipboardDirection);
+  // The two helpers talk over a connection (HCS has none: there, text is copied through attached terminals).
+  const offline: ClipboardPlan | null = hcs || s.networking ? null : { ...none, note: NETWORK_CLIPBOARD_NOTE };
   const text = (note: string | null): ClipboardPlan => ({
     mode: 'text',
     direction: s.clipboardDirection,
@@ -95,9 +100,9 @@ export function resolveClipboard(
     toSandbox: sides.toSandbox,
     note,
   });
-  if (s.clipboard === 'text') return text(null);
+  if (s.clipboard === 'text') return offline ?? text(null);
   if (hcs) return text(HCS_CLIPBOARD_NOTE);
-  if (s.clipboardDirection !== 'both') return text(sharedDirectionNote(s.clipboardDirection));
+  if (s.clipboardDirection !== 'both') return offline ?? text(sharedDirectionNote(s.clipboardDirection));
   return {
     mode: 'shared',
     direction: 'both',

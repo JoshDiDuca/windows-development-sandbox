@@ -26,7 +26,7 @@ process.on('uncaughtException', (e) => warn('daemon: unexpected error (continuin
 process.on('unhandledRejection', (e) => warn('daemon: unexpected error (continuing): ' + errMsg(e)));
 
 installPools();
-const liveKey = adoptBootSecrets();
+const secrets = adoptBootSecrets();
 log('Session daemon started (pid ' + process.pid + ').');
 safely('leftover processes', () => sessions.sweepLeftovers());
 // The first request is answered at once; what compiles a helper starts in the background (the memory governor first:
@@ -34,9 +34,9 @@ safely('leftover processes', () => sessions.sweepLeftovers());
 new Daemon().start();
 safelyAsync('memory governor', () => governor.start());
 log('Memory governor: ' + governor.describe());
-safelyAsync('live folders', () => startLiveFolders(liveKey));
+safelyAsync('live folders', () => startLiveFolders(secrets.liveFoldersKey));
 safely('port forwards', startRelays);
-safelyAsync('clipboard', startClipboardBridge);
+safelyAsync('clipboard', () => startClipboardBridge(secrets.clipboard));
 safely('audit and event tail', () =>
   startEventWatch([...processSubscriptions(() => sessions.roots()), ...startEventTail()]),
 );

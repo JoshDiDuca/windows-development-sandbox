@@ -30,6 +30,9 @@ export const NOISE = new Set([
   'musnotification.exe',
 ]);
 
+/** The flight recorder's process-creation heartbeat (SandboxTools/Beats.cs): never runs, so it is not audited. */
+const HEARTBEAT = 'cmd.exe /d /c rem sandbox-heartbeat';
+
 /** A session's ptyhost: everything it starts (and what those start) is that session's. */
 export interface SessionRoot {
   readonly session: string;
@@ -107,13 +110,14 @@ export function parseProcessEvents(
       attribution && pid && ppid
         ? attribution.attributor.attribute({ pid, ppid, t: Date.parse(t) || Date.now() }, attribution.roots)
         : undefined;
-    if (!program || NOISE.has(path.win32.basename(program).toLowerCase())) continue;
+    const command = field(event, 'CommandLine');
+    if (!program || NOISE.has(path.win32.basename(program).toLowerCase()) || command === HEARTBEAT) continue;
     lines.push(
       JSON.stringify({
         t,
         k: 'proc',
         p: program.slice(0, 1024),
-        c: field(event, 'CommandLine').slice(0, 2000),
+        c: command.slice(0, 2000),
         pp: field(event, 'ParentProcessName').slice(0, 1024),
         ...(session ? { s: session } : {}),
       }),

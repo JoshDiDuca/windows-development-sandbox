@@ -1,6 +1,7 @@
 # Clipboard fix (plan, 2026-12-20)
 
-Status: done in 1.37.0 (packages A and B).
+Status: done in 1.37.0 (packages A and B). The file-based bridge it describes was replaced later in 2026-12 by a direct
+connection between the two helpers (see the note at the top of [clipboard.md](clipboard.md)).
 
 Owner's complaint: "the clipboard, its annoying as fuck, its completely glitchy and broken, even when I allow
 clipboard, it doesnt work properly, ctrl + c kills the agent sometimes too" and "Copy that never arrives, sometimes ill

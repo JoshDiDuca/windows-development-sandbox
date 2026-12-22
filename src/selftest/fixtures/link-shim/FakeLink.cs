@@ -1,5 +1,6 @@
 // Stand-in for link.real.exe in the link-shim test: records its arguments (response files expanded), writes every
-// output file it is told about (and the .pdb and .ilk beside /OUT), and exits with FAKE_LINK_EXIT.
+// output file it is told about (and the .ilk beside /OUT, the .exp beside /IMPLIB), and exits with FAKE_LINK_EXIT.
+// FAKE_LINK_ZEROS=1 writes /OUT as zeros.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -39,7 +40,12 @@ static class FakeLink
             string file = a.Substring(colon + 1);
             if (name == "OUT" || name == "PDB" || name == "IMPLIB")
             {
-                File.WriteAllText(file, "linked " + name);
+                bool zeros = name == "OUT" && Environment.GetEnvironmentVariable("FAKE_LINK_ZEROS") == "1";
+                File.WriteAllText(file, zeros ? new string('\0', 5000) : "linked " + name);
+            }
+            if (name == "IMPLIB")
+            {
+                File.WriteAllText(Path.ChangeExtension(file, ".exp"), "exp");
             }
             if (name == "OUT")
             {

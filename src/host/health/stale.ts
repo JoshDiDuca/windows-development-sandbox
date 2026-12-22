@@ -3,8 +3,8 @@
 // remove through the safe helpers. Everything takes its folders as arguments, so tests use temp folders.
 import fs from 'node:fs';
 import path from 'node:path';
-import { z } from 'zod';
 import { dirExists, isLink } from '../../core/util/index.js';
+import { helperRecord, legacyWatchers, recordedSlots, slotName } from '../helpers/index.js';
 import { RunDir } from '../../shared/channel/index.js';
 import type { ActiveSandbox, TaskRow } from '../sharing/index.js';
 
@@ -77,15 +77,18 @@ export function staleLaunchFolders(
 
 export interface WatcherInfo {
   readonly file: string;
-  readonly pid: number | null;
+  readonly pid: number;
+  /** When that process started ('' when the record does not say): a pid alone is reused. */
+  readonly start: string;
   readonly ageMs: number;
   /** How long ago the watcher's log was written; null when there is none. */
   readonly logAgeMs: number | null;
 }
 
-const PidSchema = z.coerce.number().int().positive();
-
-/** The history-sync watcher records in <storage>\run (watcher-<data set>.pid) with the age of each and of its log. */
+/**
+ * The history-sync watcher records in <storage>\run with the age of each and of its log: the ones of watchers that run
+ * (host/helpers) and the watcher-<data set>.pid files of older versions.
+ */
 export function watcherRecords(storageRoot: string, now: number): WatcherInfo[] {
   const dir = path.join(storageRoot, 'run');
   if (!dirExists(dir) || isLink(dir)) return [];
@@ -96,33 +99,29 @@ export function watcherRecords(storageRoot: string, now: number): WatcherInfo[] 
       return null;
     }
   };
-  return fs
-    .readdirSync(dir)
-    .map((name) => ({ name, m: /^watcher-(.+)\.pid$/i.exec(name) }))
-    .flatMap(({ name, m }) => {
-      if (!m) return [];
-      const file = path.join(dir, name);
-      let pid: number | null = null;
-      try {
-        const parsed = PidSchema.safeParse(fs.readFileSync(file, 'utf8').trim());
-        pid = parsed.success ? parsed.data : null;
-      } catch {
-        return [];
-      }
-      return [
-        {
-          file,
-          pid,
-          ageMs: age(file) ?? 0,
-          logAgeMs: age(path.join(storageRoot, 'logs', 'host-sync-' + m[1] + '.log')),
-        },
-      ];
-    });
+  const root = slotName('watch', storageRoot);
+  const current = recordedSlots(storageRoot, root).flatMap((slot) => {
+    const { file } = helperRecord(storageRoot, slot);
+    const was = helperRecord(storageRoot, slot).read();
+    return was ? [{ file, pid: was.pid, start: was.start, data: was.data }] : [];
+  });
+  const older = legacyWatchers(storageRoot).map((w) => ({
+    ...w,
+    data: path
+      .basename(w.file)
+      .replace(/^watcher-/i, '')
+      .replace(/\.pid$/i, ''),
+  }));
+  return [...current, ...older].map(({ data, ...w }) => ({
+    ...w,
+    ageMs: age(w.file) ?? 0,
+    logAgeMs: age(path.join(storageRoot, 'logs', 'host-sync-' + data + '.log')),
+  }));
 }
 
 /**
- * Watchers that run with no sandbox to watch: the process is alive and is a Node program (a recycled pid is somebody
- * else's), no sandbox runs, and neither its record nor its log has changed for a while (a finishing watcher is spared).
+ * Watchers that run with no sandbox to watch: their record can prove which process it is, it is alive and a Node
+ * program, no sandbox runs, and neither its record nor its log has changed for a while (a finishing watcher is spared).
  */
 export function orphanWatchers(
   infos: readonly WatcherInfo[],
@@ -131,7 +130,7 @@ export function orphanWatchers(
   if (o.running) return [];
   return infos.filter(
     (w) =>
-      w.pid !== null &&
+      w.start !== '' &&
       o.alive(w.pid) &&
       o.image(w.pid)?.toLowerCase() === 'node.exe' &&
       w.ageMs > WATCHER_MIN_AGE_MS &&

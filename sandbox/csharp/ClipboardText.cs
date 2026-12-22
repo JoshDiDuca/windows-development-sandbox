@@ -1,7 +1,6 @@
-// Text on the Windows clipboard (CF_UNICODETEXT) for the clipboard bridge and the clipboard watch: read and write with retries (another program may hold it open), and a marker format on what the bridge writes, so neither side takes it for a copy. Also the helpers' request protocol (Answer): requests "get ID" and "set ID BASE64", answers "got ID BASE64", "none ID", "too-big ID", "ok ID", "fail ID". user32 only (no OLE clipboard, so no STA thread is needed). C# 5.
+// Text on the Windows clipboard (CF_UNICODETEXT) for the clipboard bridge and the clipboard watch: read and write with retries (another program may hold it open), and a marker format on what the bridge writes, so neither side takes it for a copy. user32 only (no OLE clipboard, so no STA thread is needed). C# 5.
 using System;
 using System.ComponentModel;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -14,7 +13,6 @@ public static class SbxClipboardText
     private const int OpenAttempts = 10;
     private const int OpenRetryMs = 30;
     private const int CharBytes = 2;
-    private const int MaxIdDigits = 10;
     private static readonly IntPtr HwndMessage = new IntPtr(-3);
 
     private static class NativeMethods
@@ -71,6 +69,51 @@ public static class SbxClipboardText
         return NativeMethods.GetClipboardSequenceNumber();
     }
 
+    public static uint Register(string formatName)
+    {
+        uint format = NativeMethods.RegisterClipboardFormatW(formatName);
+        if (format == 0)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        return format;
+    }
+
+    public static uint MarkerFormat()
+    {
+        return Register(MarkerFormatName);
+    }
+
+    /// <summary>A format's bytes while the clipboard is open; null when there are none or more than maxBytes.</summary>
+    public static byte[] BytesOf(uint format, int maxBytes)
+    {
+        IntPtr handle = NativeMethods.GetClipboardData(format);
+        if (handle == IntPtr.Zero)
+        {
+            return null;
+        }
+        ulong size = NativeMethods.GlobalSize(handle).ToUInt64();
+        if (size == 0 || size > (ulong)maxBytes)
+        {
+            return null;
+        }
+        IntPtr pointer = NativeMethods.GlobalLock(handle);
+        if (pointer == IntPtr.Zero)
+        {
+            return null;
+        }
+        try
+        {
+            byte[] bytes = new byte[(int)size];
+            Marshal.Copy(pointer, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally
+        {
+            NativeMethods.GlobalUnlock(handle);
+        }
+    }
+
     /// <summary>True when what is on the clipboard was put there by the bridge (it carries the marker format).</summary>
     public static bool HasMarker()
     {
@@ -111,34 +154,8 @@ public static class SbxClipboardText
         }
     }
 
-    /// <summary>
-    /// What a listener does after a change: the clipboard text, or null when the change is the bridge's own write
-    /// (marked is true: checked while the clipboard is open, so it is the same clipboard as the text), has no text or
-    /// is too big (tooBig). Throws Win32Exception when the clipboard stays locked.
-    /// </summary>
-    public static string ReadChange(int maxBytes, out bool tooBig, out bool marked)
-    {
-        tooBig = false;
-        marked = false;
-        Open(IntPtr.Zero);
-        try
-        {
-            uint format = NativeMethods.RegisterClipboardFormatW(MarkerFormatName);
-            marked = format != 0 && NativeMethods.IsClipboardFormatAvailable(format);
-            if (marked)
-            {
-                return null;
-            }
-            return ReadOpen(maxBytes, out tooBig);
-        }
-        finally
-        {
-            NativeMethods.CloseClipboard();
-        }
-    }
-
     /// <summary>Reads the text while the clipboard is open (see Read).</summary>
-    private static string ReadOpen(int maxBytes, out bool tooBig)
+    public static string ReadOpen(int maxBytes, out bool tooBig)
     {
         tooBig = false;
         if (!NativeMethods.IsClipboardFormatAvailable(CfUnicodeText))
@@ -180,91 +197,20 @@ public static class SbxClipboardText
         return text;
     }
 
-    /// <summary>
-    /// Answers one request line of the helper protocol (v2): "get ID" gives "got ID BASE64", "none ID", "too-big ID" or
-    /// "fail ID"; "set ID BASE64" gives "ok ID" or "fail ID". ID is 1-10 decimal digits. Null for a line to ignore (bad
-    /// id, unknown verb).
-    /// </summary>
-    public static string Answer(string line, int maxBytes)
-    {
-        string trimmed = line.Trim();
-        int verbEnd = trimmed.IndexOf(' ');
-        if (verbEnd < 0)
-        {
-            return null;
-        }
-        string verb = trimmed.Substring(0, verbEnd);
-        string rest = trimmed.Substring(verbEnd + 1).TrimStart();
-        int idEnd = rest.IndexOf(' ');
-        string idText = idEnd < 0 ? rest : rest.Substring(0, idEnd);
-        string argument = idEnd < 0 ? "" : rest.Substring(idEnd + 1).Trim();
-        uint id;
-        if (idText.Length < 1 || idText.Length > MaxIdDigits
-            || !uint.TryParse(idText, NumberStyles.None, CultureInfo.InvariantCulture, out id))
-        {
-            return null;
-        }
-        string tag = id.ToString(CultureInfo.InvariantCulture);
-        if (verb == "get" && argument.Length == 0)
-        {
-            return AnswerGet(tag, maxBytes);
-        }
-        if (verb == "set")
-        {
-            return AnswerSet(tag, argument, maxBytes);
-        }
-        return null;
-    }
-
-    private static string AnswerGet(string tag, int maxBytes)
-    {
-        try
-        {
-            bool tooBig;
-            string text = Read(maxBytes, out tooBig);
-            if (tooBig)
-            {
-                return "too-big " + tag;
-            }
-            return text == null ? "none " + tag : "got " + tag + " " + Encode(text);
-        }
-        catch (Win32Exception)
-        {
-            return "fail " + tag;
-        }
-    }
-
-    private static string AnswerSet(string tag, string base64, int maxBytes)
-    {
-        string text = Decode(base64);
-        if (text == null || text.IndexOf((char)0) >= 0 || Encoding.UTF8.GetByteCount(text) > maxBytes)
-        {
-            return "fail " + tag;
-        }
-        try
-        {
-            Write(text);
-            return "ok " + tag;
-        }
-        catch (Win32Exception)
-        {
-            return "fail " + tag;
-        }
-    }
-
     /// <summary>The text as base64 of its UTF-8 bytes.</summary>
     public static string Encode(string text)
     {
         return Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
     }
 
-    /// <summary>The text of a base64 UTF-8 argument, or null when it is not valid.</summary>
-    private static string Decode(string base64)
+    /// <summary>The text of a base64 UTF-8 argument, or null when it is not valid, holds a NUL or is over maxBytes.</summary>
+    public static string Decode(string base64, int maxBytes)
     {
         try
         {
             byte[] bytes = Convert.FromBase64String(base64);
-            return new UTF8Encoding(false, true).GetString(bytes);
+            string text = new UTF8Encoding(false, true).GetString(bytes);
+            return bytes.Length > maxBytes || text.IndexOf((char)0) >= 0 ? null : text;
         }
         catch (FormatException)
         {
@@ -277,7 +223,7 @@ public static class SbxClipboardText
     }
 
     /// <summary>Puts a block of global memory filled with data on the clipboard; frees it when the clipboard refuses it.</summary>
-    private static void Put(uint format, byte[] data, int length)
+    public static void Put(uint format, byte[] data, int length)
     {
         IntPtr memory = NativeMethods.GlobalAlloc(GmemMoveable, new UIntPtr((uint)length));
         if (memory == IntPtr.Zero)
@@ -326,11 +272,7 @@ public static class SbxClipboardText
         }
         try
         {
-            uint marker = NativeMethods.RegisterClipboardFormatW(MarkerFormatName);
-            if (marker == 0)
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
+            uint marker = MarkerFormat();
             byte[] bytes = new byte[(text.Length + 1) * CharBytes];
             Encoding.Unicode.GetBytes(text, 0, text.Length, bytes, 0);
             Open(window);

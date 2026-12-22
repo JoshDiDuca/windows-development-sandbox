@@ -136,6 +136,7 @@ export function buildFirewallCommands(exemptIps: string[]): string[][] {
 }
 
 export const ATTACH_RULE = 'AgentSandbox-Attach';
+export const CLIPBOARD_RULE = 'AgentSandbox-Clipboard';
 
 /** A netsh command failed when it exits non-zero, except a `delete` (the rule may not exist yet). */
 export function netshFailed(command: readonly string[], status: number | null): boolean {
@@ -150,23 +151,32 @@ export function hasShortName(file: string): boolean {
   return file.split(/[/\\]/).some((part) => /~\d/.test(part));
 }
 
-/** Inbound rule for ptyhost only, and only from the sandbox's own subnet (where the host's Hyper-V adapter is). */
+/** Inbound rule for ptyhost only. */
 export function attachRuleCommands(ptyHostExe: string): string[][] {
+  return hostRuleCommands(ATTACH_RULE, ptyHostExe);
+}
+
+/**
+ * Inbound rule for one program (or one port of it), only from the sandbox's own subnet (where the host's Hyper-V
+ * adapter is).
+ */
+export function hostRuleCommands(name: string, program: string, port?: number): string[][] {
   return [
-    ['advfirewall', 'firewall', 'delete', 'rule', 'name=' + ATTACH_RULE],
+    ['advfirewall', 'firewall', 'delete', 'rule', 'name=' + name],
     [
       'advfirewall',
       'firewall',
       'add',
       'rule',
-      'name=' + ATTACH_RULE,
+      'name=' + name,
       'dir=in',
       'action=allow',
       'enable=yes',
       'profile=any',
       'protocol=tcp',
       'remoteip=LocalSubnet',
-      'program=' + ptyHostExe,
+      'program=' + program,
+      ...(port ? ['localport=' + port] : []),
     ],
   ];
 }

@@ -1,5 +1,10 @@
 # Clipboard modes: design and work plan
 
+> **Later in 2026-12:** the text no longer goes through files. The two helpers talk over a connection of their own, and a
+> paste in the sandbox asks the PC for its newest text (`sandbox/csharp/ClipboardBridge.cs` and
+> `native/csharp/HostTools/HostClipboard.cs` hold the rules). What this page says about `<data>\clipboard\`, polling and
+> request ids is history; the modes and directions still hold.
+
 > **2026-12 fix** ([clipboard-fix-2026-12.md](clipboard-fix-2026-12.md)): the helpers are event-driven (a clipboard listener
 > window and a foreground hook, no 150 ms polling), their protocol has request ids (v2), the bridge files are claimed by
 > rename (no copy is deleted unread) and a non-text clipboard in the sandbox is reported as an `other` file. While the

@@ -1,5 +1,6 @@
 // Windows Sandbox behind the engine interface: the .wsb file, and the existing start / wait / running code.
 import path from 'node:path';
+import { resolveClipboard } from '../../../core/clipboard.js';
 import type { Config } from '../../../core/types.js';
 import { fail, isWin } from '../../../core/util/index.js';
 import {
@@ -27,7 +28,7 @@ export class WindowsSandboxEngine implements SandboxEngine {
   capabilities(): EngineCapabilities {
     return {
       desktop: true,
-      textClipboard: this.sandbox.clipboard !== 'off',
+      textClipboard: resolveClipboard(this.sandbox).mode !== 'off',
       gpu: this.sandbox.vGpu,
       clipboard: this.sandbox.clipboard === 'shared',
       audio: this.sandbox.audioInput,

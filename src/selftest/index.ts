@@ -36,6 +36,7 @@ import { vpnSuite } from './vpn.test.js';
 import { githubSuite } from './github.test.js';
 import { agentCommandsSuite } from './agent-commands.test.js';
 import { fileLockSuite } from './file-lock.test.js';
+import { ownershipSuite } from './ownership.test.js';
 import { agentAccountsSuite } from './agent-accounts.test.js';
 import { channelSuite } from './channel.test.js';
 import { heavyLoadSuite } from './heavy-load.test.js';
@@ -96,6 +97,7 @@ import { eventFeedSuite } from './event-feed.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
 import { linkShimSuite } from './link-shim.test.js';
+import { flightRecorderSuite } from './flight-recorder.test.js';
 import { webSuite } from './web.test.js';
 import { remoteSuite } from './remote.test.js';
 import { workspaceSuite } from './workspace.test.js';
@@ -184,6 +186,7 @@ export const SUITES: Suite[] = [
   bootConsoleSuite,
   toolchainsSuite,
   linkShimSuite,
+  flightRecorderSuite,
   persistedInstallsSuite,
   steamSuite,
   enginesSuite,
@@ -222,6 +225,7 @@ export const SUITES: Suite[] = [
   agentCommandsSuite,
   agentAccountsSuite,
   fileLockSuite,
+  ownershipSuite,
   // every command as its own process
   hostSimSuite,
   // real processes

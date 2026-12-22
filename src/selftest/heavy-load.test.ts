@@ -1431,6 +1431,8 @@ export const heavyLoadSuite: Suite = {
       sandboxCs('ClipboardText.cs'),
       sandboxCs('ClipboardWatch.cs'),
       sandboxCs('ClipboardEvents.cs'),
+      sandboxCs('ClipboardLink.cs'),
+      sandboxCs('ClipboardOffer.cs'),
     ]);
     const memgov = build('memgov', [sandboxCs('MemGov.cs')]);
     const tools = build('HostTools', hostToolsSources(t.packageRoot));
@@ -1443,19 +1445,19 @@ export const heavyLoadSuite: Suite = {
     );
     const bridgeUsage = spawnSync(clipboardBridge, [], { encoding: 'utf8', windowsHide: true });
     t.check(bridgeUsage.status === 2, 'clipboardbridge without a command is a usage error');
-    const hostBridge = spawnSync(tools, ['clipboard-bridge', '--max-bytes', '1024'], {
+    const hostBridge = spawnSync(tools, ['clipboard-link', '--max-bytes', '1024'], {
       encoding: 'utf8',
       windowsHide: true,
       input: '',
       timeout: 5000,
     });
     t.check(
-      /^fg [01]$/.test((hostBridge.stdout ?? '').split(/\r?\n/)[0] ?? '') && hostBridge.status === 0,
-      'HostTools clipboard-bridge prints the window state first and leaves its message loop when its input closes (within 5 s)',
+      /^ready\r?\nfg [01]\r?\n/.test(hostBridge.stdout ?? '') && hostBridge.status === 0,
+      'HostTools clipboard-link says ready and leaves its message loop when its input closes (within 5 s)',
       hostBridge.stdout,
     );
-    const hostBridgeUsage = spawnSync(tools, ['clipboard-bridge'], { encoding: 'utf8', windowsHide: true });
-    t.check(hostBridgeUsage.status === 2, 'HostTools clipboard-bridge without --max-bytes is a usage error');
+    const hostBridgeUsage = spawnSync(tools, ['clipboard-link'], { encoding: 'utf8', windowsHide: true });
+    t.check(hostBridgeUsage.status === 2, 'HostTools clipboard-link without --max-bytes is a usage error');
     const usage = spawnSync(memgov, [], { encoding: 'utf8', windowsHide: true });
     t.check(usage.status === 2, 'memgov without a command is a usage error (it starts nothing)');
     const served = spawnSync(memgov, ['serve', '--interval', '1'], {

@@ -1,0 +1,172 @@
+// The flight recorder (sandbox/csharp/SandboxTools) and the PC's side of it (host/life/flight-watch.ts): the real C#
+// is compiled and run over temp folders on loopback. Its harness can make a heartbeat and the data folder's writer stop
+// answering. No firewall rule, no mapped folder, no real share stall.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { redactCommandLine } from '../host/audit/index.js';
+import {
+  askRecorder,
+  FlightWatch,
+  flightLogFile,
+  flightVerdict,
+  HostLog,
+  type RecorderReply,
+} from '../host/life/index.js';
+import { RunDir, type RecorderEndpoint } from '../shared/channel/index.js';
+import type { Suite } from './support/suite.js';
+import { runProcess } from './support/spawn.js';
+
+const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+
+const loopback = (): boolean => true;
+const read = (file: string): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+
+export const flightRecorderSuite: Suite = {
+  name: 'flight-recorder',
+  title: 'Flight recorder: answers the PC over TCP while folders hang, and the PC keeps the states apart',
+  live: true,
+  covers: ['sandbox/csharp/SandboxTools/', 'src/selftest/support/RecorderHarness.cs'],
+  run: async (t) => {
+    t.section('the host log folds repeats');
+    const folded = new HostLog(t.at('fold.log'));
+    for (let i = 0; i < 3; i++) folded.line('again');
+    folded.line('next');
+    t.matches(
+      read(t.at('fold.log')),
+      /again\n.* same as above, 2 times\n.* next\n$/,
+      'a repeat is counted, not repeated',
+    );
+
+    t.section('build');
+    const exe = path.join(t.dir('bin'), 'recorder.exe');
+    const sources = path.join(t.packageRoot, 'sandbox', 'csharp', 'SandboxTools');
+    const built = await runProcess(CSC, [
+      '/nologo',
+      '/target:winexe',
+      '/main:RecorderHarness',
+      '/out:' + exe,
+      ...fs.readdirSync(sources).map((n) => path.join(sources, n)),
+      path.join(t.packageRoot, 'src', 'selftest', 'support', 'RecorderHarness.cs'),
+    ]);
+    t.check(built.status === 0, 'the recorder and its harness compile (C# 5)', built.out + built.err);
+    if (built.status !== 0) return;
+
+    t.section('credentials are blanked as the audit log blanks them');
+    const cases = [
+      'git push https://user:hunter2hunter2@example.com/a.git',
+      'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwx" https://x.test/?token=abcdefgh12345678',
+      'tool --password hunter2 --port 80 API_KEY=abc123 $env:GH_TOKEN="ghp_abcdefghijklmnopqrstuvwxyz012345"',
+      'mysql -psecretpw -u root:pw123 app',
+      'docker login -u me -p s3cr3tvalue registry.test',
+      'node build.js --out dist',
+    ];
+    const input = t.write(t.at('cases.txt'), cases.join('\n') + '\n');
+    await runProcess(exe, ['redact', input, t.at('redacted.txt')]);
+    t.equal(
+      read(t.at('redacted.txt')).trim().split(/\r?\n/),
+      cases.map(redactCommandLine),
+      'the same text as redact.ts',
+    );
+
+    const root = t.dir('recorder');
+    fs.mkdirSync(path.join(root, 'project'));
+    const child = spawn(exe, [root], { stdio: 'ignore', windowsHide: true });
+    try {
+      const endpoint = await t.waitFor<RecorderEndpoint>(() => {
+        const text = read(path.join(root, 'recorder.json'));
+        return text ? { ...(JSON.parse(text) as RecorderEndpoint), addresses: ['127.0.0.1'] } : null;
+      });
+      t.check(endpoint !== null, 'the port and token are published');
+      if (!endpoint) return;
+
+      // The PC's watcher over temp folders, told of this recorder.
+      const dataPath = t.dir('pc', 'data', 'default');
+      const storageRoot = t.dir('pc', 'storage');
+      t.write(new RunDir(dataPath).recorderFile, JSON.stringify(endpoint));
+      const watch = new FlightWatch({ dataPath, storageRoot, allowed: loopback });
+      const flight = (): string => read(flightLogFile(storageRoot, dataPath));
+      await watch.ask();
+      t.includes(flight(), 'the sandbox answers', 'the PC logs the first answer');
+
+      const wrong = await askRecorder({ ...endpoint, token: 'x'.repeat(32) }, loopback);
+      t.equal(wrong.kind, 'silent', 'a wrong token: the connection opens and nothing is said');
+
+      t.section('a heartbeat and a folder writer that stop answering');
+      const stall = t.write(path.join(root, 'stall'), '');
+      const stuck = await t.waitFor<RecorderReply>(async () => {
+        const reply = await askRecorder(endpoint, loopback);
+        return reply.kind === 'answer' && reply.answer.snapshot ? reply : null;
+      });
+      const answer = stuck?.kind === 'answer' ? stuck.answer : null;
+      const project = answer?.beats.find((b) => b.name === 'folder project');
+      t.check(
+        !!project && project.pendingMs > 5000 && project.step === 'rename',
+        'the answer still comes, with the stuck heartbeat pending, its age and its step',
+        JSON.stringify(answer?.beats),
+      );
+      const local = (): string =>
+        fs
+          .readdirSync(path.join(root, 'local'))
+          .filter((n) => n.startsWith('memory-'))
+          .map((n) => read(path.join(root, 'local', n)))
+          .join('');
+      const data = (): string =>
+        fs
+          .readdirSync(path.join(root, 'data'))
+          .filter((n) => n.startsWith('memory-'))
+          .map((n) => read(path.join(root, 'data', n)))
+          .join('');
+      t.includes(local(), 'STUCK: ', 'the local copy goes on');
+      t.excludes(data(), 'STUCK: ', 'the copy on the stuck folder waits');
+      t.check(
+        !!answer && answer.programs > 0 && Object.keys(answer.threads).length > 0 && answer.tickUtc !== '',
+        'it counts programs and threads by wait reason, and says when its clock last ticked',
+        JSON.stringify(answer?.threads),
+      );
+      await watch.ask();
+      t.matches(
+        flight(),
+        /VERDICT: the sandbox still answers, its shared folders do not: folder project pending/,
+        'the PC writes the verdict and what is pending',
+      );
+
+      fs.rmSync(stall);
+      const caughtUp = await t.waitFor(() => data().includes('everything answers again'));
+      t.check(!!caughtUp && data().includes('STUCK: '), 'after the release the folder gets every line', data());
+
+      t.section('no connection after earlier answers');
+      const gone = new Promise((resolve) => child.once('exit', resolve));
+      child.kill();
+      await gone;
+      await watch.ask();
+      t.includes(flight(), 'VERDICT: the sandbox does not answer at all (no connection', 'is its own verdict');
+      const verdicts = flightVerdict(flight());
+      t.check(
+        verdicts.length === 2 && verdicts[0]!.includes('shared folders do not') && verdicts[1]!.includes('at all'),
+        'the crash report gets both: the shares hung while it answered, then it stopped',
+        verdicts.join(' | '),
+      );
+      t.includes(flight(), 'last answer ', 'the stop time is known');
+
+      const never = t.dir('pc', 'data', 'never');
+      const closed = await freePort();
+      t.write(new RunDir(never).recorderFile, JSON.stringify({ ...endpoint, port: closed }));
+      await new FlightWatch({ dataPath: never, storageRoot, allowed: loopback }).ask();
+      t.includes(read(flightLogFile(storageRoot, never)), 'never reached', 'is not read as a stopped VM');
+    } finally {
+      child.kill();
+    }
+  },
+};
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as net.AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+}

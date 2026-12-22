@@ -23,6 +23,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - Files the linker adds by itself (`.exp` beside an import library, `.alt.*`) are copied back too.
 - Every boot checks the stand-in in each MSVC version folder and repairs it, without building it again when it is right. If it cannot be built, the boot summary says so.
 
+### Added
+- A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
+- Who connects to a session, leaves and resizes is logged (the kind only, never an address or token).
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts

@@ -1,4 +1,4 @@
-// SandboxTools.exe: what logon.cmd runs before the boot (sandbox.cpuLimit, sandbox.pageFileMb) and the memory log
+// SandboxTools.exe: what logon.cmd runs before the boot (sandbox.cpuLimit, sandbox.pageFileMb) and the flight recorder
 // that runs for the sandbox's whole life. Compiled once per boot by logon.cmd (csc, /target:winexe: no window). C# 5.
 // Never stops the boot: every subcommand exits 0 and writes what happened to C:\AgentData\logs\logon-hit.txt.
 using System;
@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 static class Program
 {
     private const string SessionFile = @"C:\AgentLaunch\session.json";
+    private const string LogFolder = @"C:\AgentData\logs";
     private const string LogonLog = @"C:\AgentData\logs\logon-hit.txt";
 
     static int Main(string[] args)
@@ -29,7 +30,8 @@ static class Program
                 case "page-file-grow":
                     return PageFileGrowCommand(args.Length > 1 ? args[1] : "");
                 case "memory-log":
-                    MemoryLog.Run(Option(options, "dir", MemoryLog.DefaultFolder), options.ContainsKey("once"));
+                    Environment.CurrentDirectory = Path.GetTempPath();
+                    new Recorder(RecorderSession.Read(Option(options, "session", SessionFile), Option(options, "dir", LogFolder))).Run(options.ContainsKey("once"));
                     break;
                 default:
                     Log("SandboxTools: unknown command '" + command + "' (cpu-cap, page-file, page-file-grow, memory-log).");

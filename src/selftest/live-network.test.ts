@@ -197,14 +197,17 @@ export const liveNetworkSuite: Suite = {
     );
     t.check(builtTools.status === 0, 'SandboxTools compiles (C# 5)', builtTools.stdout + builtTools.stderr);
     const memoryDir = t.dir('memory-log');
-    spawnSync(sandboxTools, ['memory-log', '--once', '--dir', memoryDir], { timeout: 60000 });
+    // No session.json: no firewall rule, no listener and nothing published from a test.
+    const noSession = path.join(memoryDir, 'no-session.json');
+    spawnSync(sandboxTools, ['memory-log', '--once', '--dir', memoryDir, '--session', noSession], { timeout: 60000 });
     const logs = fs.readdirSync(memoryDir).filter((n) => /^memory-\d{8}-\d{6}\.log$/.test(n));
     const lines = logs.length ? fs.readFileSync(path.join(memoryDir, logs[0]), 'utf8').trim().split(/\r?\n/) : [];
     t.check(
-      lines.length === 2 &&
-        lines[0].startsWith('time     | RAM used/total MB') &&
-        /^\d\d:\d\d:\d\d \| \d+\/\d+ \| \d+\/\d+ \| \d+\/\d+ \| share \d+ ms \| \d+ processes; /.test(lines[1]),
-      'memory-log --once writes the header and one sample',
+      lines[0].includes('time     | RAM used/total MB') &&
+        lines.some((l) =>
+          /^\d\d:\d\d:\d\d \| \d+\/\d+ \| \d+\/\d+ \| \d+\/\d+ \| local disk \d+ ms, .* \| \d+ processes; /.test(l),
+        ),
+      'memory-log --once writes the header and a sample with the heartbeats',
       lines.join('\n'),
     );
     const pressure = fs.existsSync(path.join(memoryDir, 'memory-pressure.txt'))

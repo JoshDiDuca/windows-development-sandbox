@@ -10,3 +10,5 @@ export * from './host-memory.js';
 export * from './watchdog.js';
 export * from './crash-evidence.js';
 export * from './last-start.js';
+export * from './host-log.js';
+export * from './flight-watch.js';

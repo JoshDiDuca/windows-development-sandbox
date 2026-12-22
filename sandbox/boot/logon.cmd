@@ -21,7 +21,7 @@ rem sandbox.pageFileMb: the first paging file size (the sandbox starts with abou
 rem with "SandboxTools.exe page-file-grow <mb>" when free commit runs low.
 "%TOOLS%" page-file
 echo page-file done %time% >> C:\AgentData\logs\logon-hit.txt
-rem The memory state every 30 s into the persistent logs, so a crash leaves evidence.
+rem The flight recorder (memory, heartbeats, programs): into the persistent logs, and on request to the PC.
 start "" "%TOOLS%" memory-log
 :tools_done
 echo starting the terminal %time% >> C:\AgentData\logs\logon-hit.txt

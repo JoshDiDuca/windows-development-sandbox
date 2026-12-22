@@ -82,7 +82,7 @@ const README = [
   'They are not part of the repo: never copy them into the workspace and never commit them.',
   '',
   'crashes\\   the newest crash reports (what Windows logged when a sandbox ended, plus the memory log)',
-  '*.log       the last 256 KB of the PC memory log, the host watcher log and the live-folders log',
+  '*.log       the last 256 KB of the PC memory log, the host watcher log, the flight log and the live-folders log',
   '',
 ].join('\r\n');
 
@@ -118,6 +118,7 @@ export function stagePcLogs(storageRoot: string, dataPath: string, launchPath: s
   const tails: readonly (readonly [string, string])[] = [
     [path.join(storageRoot, 'logs', 'host-memory-' + data + '.log'), 'host-memory.log'],
     [path.join(storageRoot, 'logs', 'host-sync-' + data + '.log'), 'host-sync.log'],
+    [path.join(storageRoot, 'logs', 'host-flight-' + data + '.log'), 'host-flight.log'],
     [path.join(storageRoot, 'state', 'live-folders.log'), 'live-folders.log'],
   ];
   for (const [source, name] of tails) {

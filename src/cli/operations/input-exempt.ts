@@ -3,6 +3,21 @@
 
 /** definition id -> field -> why the command line does not take it. */
 export const CLI_INPUT_EXEMPT: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'git.state': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.status': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.log': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.commit': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.diff': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.file': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.blame': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.tree': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.message': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.identities': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.stage': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.unstage': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.stageHunk': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.commitChanges': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.identity.use': { project: 'the command line works on the folder you are in (--workspace names another)' },
   'accounts.service.import': { file: 'the menu and the web ask for a file; the command line takes --from' },
   'sessions.restart': {
     session: 'the menu passes its highlighted session; the command line uses --all or this folder',

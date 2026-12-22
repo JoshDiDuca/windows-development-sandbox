@@ -9,4 +9,5 @@ export { describeIssues, jsonSchemas } from './json-schema.js';
 export { MappingSchema, clipboardFromLegacy, CLIPBOARD_MODES, CLIPBOARD_DIRECTIONS } from './sandbox.js';
 export { ToolchainsSchema } from './toolchains.js';
 export { GithubSchema } from './github.js';
+export { GitIdentitySchema, GitSettingsSchema } from './git.js';
 export { VpnSchema, VPN_PROVIDERS, type VpnProvider } from './vpn.js';

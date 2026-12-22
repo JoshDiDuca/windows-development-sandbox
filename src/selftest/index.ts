@@ -66,6 +66,7 @@ import { storageHelperSuite } from './storage-helper.test.js';
 import { hcsSuite } from './hcs.test.js';
 import { liveFoldersSuite } from './live-folders.test.js';
 import { gitAccessSuite } from './git-access.test.js';
+import { gitSuite } from './git.test.js';
 import { guestBootSuite } from './guest-boot.test.js';
 import { hostileInputSuite } from './hostile-input.test.js';
 import { hostSimSuite } from './host-sim.test.js';
@@ -153,6 +154,7 @@ export const SUITES: Suite[] = [
   heavyLoadSuite,
   vmCrashSuite,
   gitAccessSuite,
+  gitSuite,
   repoGuardSuite,
   secretsSuite,
   hostileInputSuite,

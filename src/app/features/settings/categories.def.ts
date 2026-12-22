@@ -63,7 +63,7 @@ export const CATEGORIES: SettingsCategory[] = [
     label: 'Projects & setup',
     description:
       'Several projects in one sandbox (roots mapped at every start, adding folders while it runs), how tools get into the sandbox (copied from this PC or downloaded), Git, the terminal, and hook scripts.',
-    keys: ['projects', 'provisioning', 'hooks'],
+    keys: ['projects', 'provisioning', 'hooks', 'git'],
   },
 ];
 

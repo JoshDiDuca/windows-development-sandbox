@@ -34,6 +34,10 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   'agent-commands': { place: 'Agents > Agent commands' },
   vpn: { place: 'Settings > Network > VPN' },
   github: { place: 'Accounts > GitHub (and Settings > Security)' },
+  git: {
+    exempt:
+      'the menu pages for git (history, changes, commit) come with the git menu package; the commands are complete',
+  },
   'host-claude': { place: 'Agents > On this PC' },
   host: { place: 'Agents > On this PC' },
   menu: { exempt: 'it is the menu' },
@@ -66,6 +70,23 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
  * with a menu exemption that is not here fails the coverage test.
  */
 export const MENU_EXEMPT: Readonly<Record<string, string>> = {
+  'git.state': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.status': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.log': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.commit': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.diff': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.file': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.blame': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.tree': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.message': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.identities': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.stage': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.unstage': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.stageHunk': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.commitChanges': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.identity.use': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.identity.add': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.identity.remove': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
   'agents.start': 'the menu starts agents with launch, which can boot the sandbox and attach this terminal',
   'engine.check': 'the Engine category shows every engine and its check with the fixes (engine.status)',
   'files.browse': 'the menu asks for a path as text and checks it',

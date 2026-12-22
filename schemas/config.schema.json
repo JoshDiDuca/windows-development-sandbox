@@ -535,6 +535,60 @@
       },
       "additionalProperties": false
     },
+    "git": {
+      "type": "object",
+      "properties": {
+        "identities": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]{1,32}$",
+                "description": "A short name for it (\"work\")"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Name on the commits"
+              },
+              "email": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 200,
+                "pattern": "^[^\\s<>@]+@[^\\s<>@]+$",
+                "description": "Email on the commits"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Identities you can commit as, besides your PC's own."
+        },
+        "projectIdentity": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Which identity each project commits as, by project folder on this PC (\"pc\" = your PC's own)."
+        },
+        "trustedPushHosts": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9.-]{1,253}(:\\d{1,5})?$"
+          },
+          "description": "Hosts you trust to push to, besides github.com."
+        }
+      },
+      "additionalProperties": false
+    },
     "accounts": {
       "type": "object",
       "properties": {

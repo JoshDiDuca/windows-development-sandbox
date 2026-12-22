@@ -49,6 +49,8 @@ function claudeRef(a: Account): AccountRef {
 
 export class AccountsService {
   private readonly claude: AccountStore;
+  /** What the switches made by this object have to say (a login that was kept aside, plugins that were copied). */
+  readonly notes: string[] = [];
 
   /** @param env where this PC's ANTHROPIC_API_KEY is read (save --from-host) */
   constructor(
@@ -155,11 +157,18 @@ export class AccountsService {
   activate(name: string, agent = CLAUDE): AccountRef {
     if (agent === CLAUDE) {
       const a = this.claude.activate(this.ctx.dataPath, name);
-      return { ...claudeRef(a), note: this.claude.pluginNote ?? undefined };
+      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '']);
+      return { ...claudeRef(a), note };
     }
     const { store, stateDir } = this.other(agent);
     store.activate(this.ctx.dataPath, name, stateDir);
-    return { name, email: null };
+    return { name, email: null, note: this.noted(store.loginNotes) };
+  }
+
+  private noted(said: readonly string[]): string | undefined {
+    const notes = said.filter(Boolean);
+    this.notes.push(...notes);
+    return notes.join(' ') || undefined;
   }
 
   /** The agent's default login, if it keeps logins and one is set. */
@@ -190,7 +199,10 @@ export class AccountsService {
   private copyPcLogin(agent: string): boolean {
     if (!this.agents().some((a) => a.name === agent && a.copyPcLogin)) return false;
     const { store, stateDir, hostDir, hostFiles } = this.other(agent);
-    return hostDir !== null && store.copyFromPc(this.ctx.dataPath, hostDir, stateDir, hostFiles) > 0;
+    if (hostDir === null) return false;
+    const copied = store.copyFromPc(this.ctx.dataPath, hostDir, stateDir, hostFiles);
+    this.noted(store.loginNotes);
+    return copied > 0;
   }
 
   /** Whether a session of this agent is running that would pick up a new login on restart. */

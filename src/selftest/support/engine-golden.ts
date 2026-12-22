@@ -35,6 +35,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'hooks/post-agent/README.txt',
   'hooks/pre-provision/README.txt',
   'package.json',
+  'runtime/agent-account.js',
   'runtime/agent.js',
   'runtime/daemon.js',
   'runtime/db.js',

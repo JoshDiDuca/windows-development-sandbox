@@ -1009,11 +1009,14 @@ export const menuSuite: Suite = {
       'Claude is listed first; an agent with only a profile folder cannot be saved from this PC',
     );
     const qwenCreds = t.at('acc', 'data', 'state', 'qwen', 'profile', '.qwen', 'oauth_creds.json');
-    t.write(qwenCreds, '{"token":"Q"}');
+    // An account id in each: a switch saves the live login back only when it can tell whose it is.
+    const login = (who: string, token: string): string => '{"account_id":"' + who + '","token":"' + token + '"}';
+    t.write(qwenCreds, login('q', 'Q'));
     service.save('q', false, 'qwen');
-    t.write(qwenCreds, '{"token":"Q2"}');
+    t.write(qwenCreds, login('r', 'R'));
+    service.save('r', false, 'qwen');
     service.activate('q', 'qwen');
-    t.equal(fs.readFileSync(qwenCreds, 'utf8'), '{"token":"Q"}', 'login files below profile/ are saved and restored');
+    t.equal(fs.readFileSync(qwenCreds, 'utf8'), login('q', 'Q'), 'login files below profile/ are saved and restored');
     t.equal(
       profileLinkPairs('qwen', ['.qwen', '.config/x', '.QWEN'], 'C:\\Users\\u', 'C:\\AgentData\\state'),
       [
@@ -1039,17 +1042,17 @@ export const menuSuite: Suite = {
       'profile folders: relative paths only (no "..", no drive), at most 8',
     );
     const codexAuth = t.at('acc', 'data', 'state', 'codex', 'auth.json');
-    t.write(codexAuth, '{"token":"A"}');
+    t.write(codexAuth, login('a', 'A'));
     service.save('main', false, 'codex');
-    t.write(codexAuth, '{"token":"B"}');
+    t.write(codexAuth, login('b', 'B'));
     service.save('other', false, 'codex');
-    t.write(codexAuth, '{"token":"B2"}');
+    t.write(codexAuth, login('b', 'B2'));
     service.activate('main', 'codex');
     const swapped = fs.readFileSync(codexAuth, 'utf8');
     service.activate('other', 'codex');
     t.equal(
       [swapped, fs.readFileSync(codexAuth, 'utf8')],
-      ['{"token":"A"}', '{"token":"B2"}'],
+      [login('a', 'A'), login('b', 'B2')],
       'using a login puts its files into the sandbox state; the outgoing login is saved back first (tokens rotate)',
     );
     service.rename('other', 'second', 'codex');
@@ -1063,10 +1066,10 @@ export const menuSuite: Suite = {
       'rename keeps the default and active marks',
     );
     const ensured = [service.ensure('codex', 'main'), service.activeName('codex'), fs.readFileSync(codexAuth, 'utf8')];
-    t.equal(ensured, ['main', 'main', '{"token":"A"}'], 'a launch with --account switches the sandbox to that login');
+    t.equal(ensured, ['main', 'main', login('a', 'A')], 'a launch with --account switches the sandbox to that login');
     t.equal(
       [service.ensure('codex', null), service.activeName('codex'), fs.readFileSync(codexAuth, 'utf8')],
-      ['second', 'second', '{"token":"B2"}'],
+      ['second', 'second', login('b', 'B2')],
       'a launch without --account switches the sandbox back to the default login',
     );
     t.equal(

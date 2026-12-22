@@ -31,6 +31,10 @@ const SOURCES = {
   bindmount: ['BindMount.cs'],
   builddisk: ['BuildDisk.cs'],
   jobrun: ['JobRun.cs'],
+  // The SDK choice of the Visual Studio MSBuild resolver, as an exe the self-test runs on a fake dotnet root.
+  sdkchoice: ['SdkChoice.cs', 'SdkChoiceTool.cs'],
+  // Compiled as a library into tools\shims\msbuild-sdk-resolver by compileLibrary (never as an exe).
+  sdkresolver: ['SandboxSdkResolver.cs', 'SdkChoice.cs'],
   hygiene: ['Hygiene.cs', 'HygieneOs.cs', 'HygieneRules.cs', 'HygieneDisk.cs'],
   agentnotice: ['AgentNotice.cs'],
   clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs', 'ClipboardEvents.cs'],
@@ -52,8 +56,43 @@ function exePath(name: Helper): string {
   return path.join(os.tmpdir(), 'agent-sandbox', name + '-' + sourceHash(name) + '.exe');
 }
 
-function compileArgs(name: Helper, out: string): string[] {
-  return ['/nologo', '/optimize', '/target:exe', '/out:' + out, ...sourceOf(name)];
+function compileArgs(name: Helper, out: string, target = 'exe', references: readonly string[] = []): string[] {
+  return [
+    '/nologo',
+    '/optimize',
+    '/target:' + target,
+    '/out:' + out,
+    ...references.map((r) => '/r:' + r),
+    ...sourceOf(name),
+  ];
+}
+
+/** The source hash a library built from a helper's files was made from (to know when to rebuild it). */
+export function helperSourceHash(name: Helper): string {
+  return sourceHash(name);
+}
+
+/**
+ * Compiles a helper into a library at `out` (written through a temp file and renamed). Unlike the exes, a library is
+ * built for one place and one set of references, so the caller decides when it is stale.
+ */
+export async function compileLibrary(name: Helper, out: string, references: readonly string[]): Promise<void> {
+  checkCompiler();
+  mkdirp(path.dirname(out));
+  const tmp = tmpName(out);
+  await new Promise<void>((resolve, reject) => {
+    let text = '';
+    const child = spawn(CSC, compileArgs(name, tmp, 'library', references), { windowsHide: true });
+    child.stdout.setEncoding('utf8').on('data', (c: string) => (text += c));
+    child.stderr.setEncoding('utf8').on('data', (c: string) => (text += c));
+    child.once('error', reject);
+    child.once('close', (code) => (code === 0 ? resolve() : reject(failure(name, text))));
+  }).catch((e: unknown) => {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  });
+  fs.rmSync(out, { force: true });
+  fs.renameSync(tmp, out);
 }
 
 /**

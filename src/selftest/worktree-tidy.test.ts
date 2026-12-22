@@ -203,7 +203,8 @@ export const liveWorktreeTidySuite: Suite = {
     run(repo, 'worktree', 'add', '-q', '-b', 'c', path.join(repo, '.worktrees', 'c'));
     t.write(path.join(repo, '.worktrees', 'c', 'notes.txt'), 'mine');
     fs.mkdirSync(path.join(repo, '.worktrees', 'notes'), { recursive: true });
-    // d: an ignored file inside a folder named build. e: a program runs with its working folder in it. f: a bound node_modules.
+    // d: an ignored file inside a folder named build. e: a program runs with its working folder in it.
+    // f: a bound node_modules.
     for (const name of ['d', 'e', 'f'])
       run(repo, 'worktree', 'add', '-q', '-b', name, path.join(repo, '.worktrees', name));
     t.write(path.join(repo, '.worktrees', 'd', 'src', 'build', 'x.env'), 'SECRET=1');
@@ -228,7 +229,8 @@ export const liveWorktreeTidySuite: Suite = {
       now: () => Date.now(),
       report: (m) => lines.push(m),
     };
-    // A program started with its working folder inside e and a command line that does not name it: ProcCwd.exe, compiled
+    // A program started with its working folder inside e and a command line that does not name it: ProcCwd.exe,
+    // compiled
     // here as the sandbox does, must report that folder.
     const helper = path.join(t.dir('proccwd'), 'ProcCwd.exe');
     const built = await runProcess(CSC, [
@@ -236,7 +238,7 @@ export const liveWorktreeTidySuite: Suite = {
       '/out:' + helper,
       path.join(t.packageRoot, 'sandbox', 'csharp', 'ProcCwd.cs'),
     ]);
-    t.equal(built.status, 0, 'ProcCwd.cs compiles', built.out + built.err);
+    t.check(built.status === 0, 'ProcCwd.cs compiles', built.out + built.err);
     const child = spawn(process.execPath, ['-e', 'setTimeout(function () {}, 120000)'], {
       cwd: path.join(real, '.worktrees', 'e'),
       stdio: 'ignore',

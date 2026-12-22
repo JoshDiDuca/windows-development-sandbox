@@ -100,13 +100,13 @@ export const agentPathsSuite: Suite = {
       sh.startsWith('#!/bin/sh\n') && !sh.includes('\r') && sh.endsWith('exec \'/c/nvm/bin/claude.exe\' "$@"\n'),
       'Git Bash gets an extensionless shim (LF) that hands everything to the .exe beside it',
     );
-    const bare = shellShimText(claudeEntry, 'C:\\nvm\\bin\\claude.cmd', null);
+    const noExe = shellShimText(claudeEntry, 'C:\\nvm\\bin\\claude.cmd', null);
     t.includes(
-      bare,
+      noExe,
       '[ "$1" = \'update\' ] && exec cmd //c \'C:\\nvm\\bin\\claude.cmd\' "$@"',
       'without the .exe, `update` is left to the .cmd',
     );
-    t.check(!bare.includes('.new'), 'a waiting update never sends the arguments through cmd');
+    t.check(!noExe.includes('.new'), 'a waiting update never sends the arguments through cmd');
 
     t.section('agent updates');
     t.equal(versionOf('2.1.325 (Claude Code)'), '2.1.325', 'the version in `claude --version`');

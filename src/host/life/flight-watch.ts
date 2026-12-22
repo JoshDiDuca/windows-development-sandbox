@@ -122,12 +122,8 @@ export interface FlightWatchOptions {
  */
 export function flightVerdict(log: string): string[] {
   const lines = log.split(/\r?\n/);
-  const run = lines.slice(
-    Math.max(
-      0,
-      lines.findLastIndex((l) => l.includes('the PC helper started watching')),
-    ),
-  );
+  const starts = lines.map((l, i) => (l.includes('the PC helper started watching') ? i : 0));
+  const run = lines.slice(Math.max(0, ...starts));
   const verdicts = run.filter((l) => l.includes(' VERDICT: '));
   const shares = verdicts.filter((l) => l.includes(NOT_SHARES)).at(-1);
   const last = verdicts.at(-1);

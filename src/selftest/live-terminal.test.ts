@@ -723,6 +723,10 @@ export const liveTerminalSuite: Suite = {
           'screen: ' + tail(reader.output()),
         );
       } finally {
+        // Ended with CLOSE, not killed: a ptyhost killed while output still flows leaves Windows' pseudo console host
+        // (conhost.exe --headless) running until the sandbox closes.
+        viewers.at(-1)?.socket.write(encodeFrame(FrameType.Close, Buffer.alloc(0)));
+        await t.waitFor(() => host.exitCode !== null, WAIT.exit);
         for (const v of viewers) v.close();
         try {
           if (host.exitCode === null) host.kill();

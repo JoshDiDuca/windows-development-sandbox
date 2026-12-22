@@ -66,6 +66,7 @@ export const OFF_IS_SAFER = [
   'sandbox.audioInput',
   'sandbox.videoInput',
   'sandbox.printerRedirection',
+  'sandbox.removeMergedWorktrees',
   'sandbox.vGpu',
   'claudeProfile.copyCredentials',
   // Hands your saved service sign-ins (Epic, Steam, signing keys ...) to the sandbox.

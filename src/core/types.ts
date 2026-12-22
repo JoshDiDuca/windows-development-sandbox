@@ -312,6 +312,8 @@ export interface GuestSession {
   pressureResponse?: boolean;
   /** sandbox.gitGcWhenQuiet: git gc --auto in the projects' repos when their sessions end (absent: on). */
   gitGcWhenQuiet?: boolean;
+  /** sandbox.removeMergedWorktrees: remove merged, clean, quiet worktrees of the repo's .worktrees (absent: on). */
+  removeMergedWorktrees?: boolean;
   /** The agent-hygiene settings (null = "off"); launch folders of older versions lack it: the defaults apply. */
   hygiene?: {
     endSessionProcesses: boolean;

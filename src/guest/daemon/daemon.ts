@@ -16,6 +16,7 @@ import { record, warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
 import { flushAccounts } from './accounts.js';
 import { closeTidy } from './close-tidy.js';
+import { registerWorktreeTidy } from '../hygiene/worktree-tidy.js';
 import { captureLauncherEngines } from '../toolchains/engines/unreal-engines.js';
 import { captureUnityEditors } from '../toolchains/engines/unity.js';
 
@@ -34,6 +35,7 @@ export class Daemon {
     this.watchLag();
     buildTrim.start();
     startBuildDisk();
+    registerWorktreeTidy();
     void this.loop();
   }
 

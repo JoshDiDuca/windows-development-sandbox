@@ -1,4 +1,4 @@
-// A message-only window for the clipboard helpers: clipboard changes (AddClipboardFormatListener), a wake-up any thread can post, a timer, and a message loop that can also end when a process exits. Replaces 150 ms polling. user32/kernel32 only. C# 5.
+// A message-only window for the clipboard helpers: clipboard changes (AddClipboardFormatListener), a program that waits for a promised format (WM_RENDERFORMAT), a wake-up any thread can post, a timer, and a message loop that can also end when a process exits. Replaces 150 ms polling. user32/kernel32 only. C# 5.
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -8,6 +8,7 @@ public sealed class SbxMessageWindow : IDisposable
     public const int WakeMessage = 0x8001;
     public const int QuitMessage = 0x8002;
     private const uint WmClipboardUpdate = 0x031D;
+    private const uint WmRenderFormat = 0x0305;
     private const uint WmTimer = 0x0113;
     private const uint WmQuit = 0x0012;
     private const uint TimerId = 1;
@@ -113,6 +114,8 @@ public sealed class SbxMessageWindow : IDisposable
 
     /// <summary>Each action runs on the window's thread (the one that calls Run).</summary>
     public Action ClipboardChanged;
+    /// <summary>A program pastes a format this window promised: put it on the clipboard before returning.</summary>
+    public Action<uint> RenderFormat;
     public Action Woken;
     public Action Tick;
 
@@ -243,6 +246,15 @@ public sealed class SbxMessageWindow : IDisposable
                     if (action != null)
                     {
                         action();
+                    }
+                    return IntPtr.Zero;
+                }
+                if (message == WmRenderFormat)
+                {
+                    Action<uint> render = self.RenderFormat;
+                    if (render != null)
+                    {
+                        render((uint)wParam.ToInt64());
                     }
                     return IntPtr.Zero;
                 }

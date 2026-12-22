@@ -8,7 +8,7 @@ import { applyEdits, modify, parse as parseJsonc } from 'jsonc-parser';
 import type { Toolchains } from '../../../core/types.js';
 import { downloader, fetchJson } from '../../../shared/download/index.js';
 import { SYSTEM } from '../../../shared/system.js';
-import { dryRun, isWin, logsDir } from '../../runtime/paths.js';
+import { dryRun, gitRoot, isWin, logsDir } from '../../runtime/paths.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log } from '../../runtime/log.js';
 import { runScriptWithJsonAsync } from '../../runtime/process.js';
@@ -73,7 +73,7 @@ export function configureVscode(
   }
   if (!exists(path.join(root, 'Code.exe'))) return;
   const dirs = [...tools.prepend, ...tools.append];
-  const git = findIn([tool('git', 'cmd'), ...dirs], 'git.exe');
+  const git = findIn([path.join(gitRoot(), 'cmd'), ...dirs], 'git.exe');
   const settings = vscodeSettings({
     javaHome: tools.vars.JAVA_HOME,
     goRoot: tools.vars.GOROOT,

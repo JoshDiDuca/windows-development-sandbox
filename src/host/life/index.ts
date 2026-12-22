@@ -11,6 +11,7 @@ export * from './watchdog.js';
 export * from './crash-evidence.js';
 export * from './last-start.js';
 export * from './host-log.js';
+export * from './pace.js';
 export * from './flight-watch.js';
 export * from './freeze-record.js';
 export * from './freeze-from-log.js';

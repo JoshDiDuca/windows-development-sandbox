@@ -6,8 +6,11 @@ import { z } from 'zod';
 import { plainText } from '../../core/util/index.js';
 import { readValid, writeFileAtomic } from '../../shared/io/index.js';
 
-/** A program started this long before the freeze, and not ended when it came, is a suspect. */
-export const SUSPECT_MS = 60_000;
+/**
+ * A program started this long before the freeze, and not ended when it came, is a suspect. The known freezes came 1 to
+ * 70 s after the command that led to them.
+ */
+export const SUSPECT_MS = 180_000;
 /** The folders are probed every second, so a freeze shows up to this much after it began. */
 export const PROBE_MS = 1_000;
 const MAX_SUSPECTS = 40;
@@ -58,7 +61,7 @@ export const FreezeRecordSchema = z.object({
   /** shares: the sandbox still answered and its shared folders did not. silent: it accepted a connection, no more. */
   kind: z.enum(['shares', 'silent']),
   stuck: z.array(z.string()),
-  /** How many programs started in the minute before, the ended ones included. */
+  /** How many programs started in the 3 minutes before, the ended ones included. */
   started: z.number(),
   suspects: z.array(SuspectSchema),
 });
@@ -95,7 +98,7 @@ export function sortSuspects(suspects: readonly Suspect[]): Suspect[] {
     .slice(0, MAX_SUSPECTS);
 }
 
-/** The programs started in the minute before `frozenAt` (the sandbox's clock), and those of them not ended by then. */
+/** The programs started in the 3 minutes before `frozenAt` (the sandbox's clock), and those not ended by then. */
 export function suspectsAt(
   programs: Iterable<ProgramChange>,
   frozenAt: number,
@@ -125,11 +128,16 @@ export function freezeFolder(storageRoot: string): string {
   return path.join(storageRoot, 'logs', 'freezes');
 }
 
-function recordFiles(storageRoot: string): string[] {
+/** The file of one freeze: its record (.json), or its log (.log, incident-log.ts). */
+export function freezeFile(storageRoot: string, at: string, kind: 'json' | 'log'): string {
+  return path.join(freezeFolder(storageRoot), 'freeze-' + at.replace(/[:.]/g, '-') + '.' + kind);
+}
+
+function recordFiles(storageRoot: string, kind: 'json' | 'log' = 'json'): string[] {
   try {
     return fs
       .readdirSync(freezeFolder(storageRoot))
-      .filter((f) => /^freeze-[\w.-]+\.json$/.test(f))
+      .filter((f) => /^freeze-[\w-]+\.(json|log)$/.test(f) && f.endsWith('.' + kind))
       .sort();
   } catch {
     // No folder yet: no freeze was recorded.
@@ -137,14 +145,14 @@ function recordFiles(storageRoot: string): string[] {
   }
 }
 
-/** Writes (or replaces) the record of one freeze; its name is its time. */
+/** Writes (or replaces) the record of one freeze; its name is its time. The newest records and logs stay. */
 export function saveFreeze(storageRoot: string, record: FreezeRecord): void {
   const folder = freezeFolder(storageRoot);
   fs.mkdirSync(folder, { recursive: true });
-  const name = 'freeze-' + record.at.replace(/[:.]/g, '-') + '.json';
-  writeFileAtomic(path.join(folder, name), JSON.stringify(record, null, 2));
-  for (const old of recordFiles(storageRoot).slice(0, -KEEP_RECORDS))
-    fs.rmSync(path.join(folder, old), { force: true });
+  writeFileAtomic(freezeFile(storageRoot, record.at, 'json'), JSON.stringify(record, null, 2));
+  for (const kind of ['json', 'log'] as const)
+    for (const old of recordFiles(storageRoot, kind).slice(0, -KEEP_RECORDS))
+      fs.rmSync(path.join(folder, old), { force: true });
 }
 
 /** The kept records, oldest first; one that is not valid is left out. */

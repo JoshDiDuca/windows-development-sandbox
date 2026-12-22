@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { freezesInLog } from './freeze-from-log.js';
 import { oneLine, readFreezes, type FreezeRecord, type Suspect } from './freeze-record.js';
+import { logTail } from './host-log.js';
 
 /** Ordinary commands are far shorter; the freezes of December 2026 had an estimated 26,586 characters and more. */
 const LONG_COMMAND = 8_000;
 /** Lengths within a quarter of each other count as similar. */
 const SIMILAR = 0.25;
-const MAX_LOG_BYTES = 2 * 1024 * 1024;
+/** Both halves of a flight log: a freeze can begin in the older one. */
+const MAX_LOG_BYTES = 4 * 1024 * 1024 + 4096;
 /** A record and an older log line this close together tell of the same freeze. */
 const SAME_FREEZE_MS = 2 * 60 * 1000;
 const SHOWN = 10;
@@ -22,7 +24,7 @@ const time = (at: string): string => at.slice(0, 19).replace('T', ' ') + ' UTC';
 /** One plain sentence: which program to look at first, or that none stands out. */
 export function freezeSentence(record: Pick<FreezeRecord, 'suspects'>): string {
   const first = record.suspects[0];
-  if (!first) return 'No program that started in the minute before was still running, so none is a suspect.';
+  if (!first) return 'No program that started in the 3 minutes before was still running, so none is a suspect.';
   const who = first.name + ' (process ' + first.pid + ')';
   if (first.characters !== null && first.characters >= LONG_COMMAND)
     return [
@@ -33,7 +35,7 @@ export function freezeSentence(record: Pick<FreezeRecord, 'suspects'>): string {
       plural(first.characters, 'character'),
       'and had not ended.',
     ].join(' ');
-  const many = plural(record.suspects.length, 'program') + ' started in the minute before and had not ended. ';
+  const many = plural(record.suspects.length, 'program') + ' started in the 3 minutes before and had not ended. ';
   return first.characters === null
     ? many +
         'Command line lengths were not recorded. Last to start: ' +
@@ -129,7 +131,7 @@ export function freezeReport(records: readonly FreezeRecord[]): string {
     freezeSentence(last),
     '',
     ...(last.stuck.length ? ['Did not answer: ' + last.stuck.join(', ')] : []),
-    'Started in the 60 s before and not ended: ' + last.suspects.length + ' of ' + plural(last.started, 'program'),
+    'Started in the 3 minutes before and not ended: ' + last.suspects.length + ' of ' + plural(last.started, 'program'),
     ...last.suspects
       .slice(0, SHOWN)
       .flatMap((s, i) => ['  ' + (i + 1) + '. ' + suspectLine(s, others), ...(s.text ? ['     ' + s.text] : [])]),
@@ -143,36 +145,19 @@ export function freezeReport(records: readonly FreezeRecord[]): string {
   ].join('\n');
 }
 
-function readLog(file: string): string {
-  try {
-    const { size } = fs.statSync(file);
-    const length = Math.min(size, MAX_LOG_BYTES);
-    const buffer = Buffer.alloc(length);
-    const fd = fs.openSync(file, 'r');
-    try {
-      return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, length, size - length));
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    // Gone or in use: nothing to read in it.
-    return '';
-  }
-}
-
 /** Every freeze known on this PC, oldest first: the records, and those only an older flight log still tells of. */
 export function allFreezes(storageRoot: string): FreezeRecord[] {
   const records = readFreezes(storageRoot);
   const logs = path.join(storageRoot, 'logs');
   let names: string[] = [];
   try {
-    names = fs.readdirSync(logs).filter((f) => /^host-flight-.+\.log(\.1)?$/.test(f));
+    names = fs.readdirSync(logs).filter((f) => /^host-flight-.+\.log$/.test(f));
   } catch {
     // No logs yet.
   }
   for (const name of names) {
-    const data = oneLine(name.replace(/^host-flight-/, '').replace(/\.log(\.1)?$/, ''));
-    for (const old of freezesInLog(readLog(path.join(logs, name)), data)) {
+    const data = oneLine(name.replace(/^host-flight-/, '').replace(/\.log$/, ''));
+    for (const old of freezesInLog(logTail(path.join(logs, name), MAX_LOG_BYTES), data)) {
       const known = records.some(
         (r) => r.data === data && Math.abs(Date.parse(r.at) - Date.parse(old.at)) < SAME_FREEZE_MS,
       );

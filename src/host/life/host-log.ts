@@ -9,6 +9,35 @@ const MAX_LINE = 1024;
 /** A line that keeps repeating is still counted out this often, so its count is not lost with the process. */
 const FOLD_MS = 10 * 60 * 1000;
 
+/**
+ * The last `max` bytes of a log this PC writes, with the end of its older half (<file>.1) in front when it was just
+ * rotated; from the start of a line. Empty when there is none.
+ */
+export function logTail(file: string, max: number): string {
+  const newest = fileTail(file, max);
+  const older = newest.length < max ? fileTail(file + '.1', max - newest.length) : Buffer.alloc(0);
+  const text = Buffer.concat([older, newest]).toString('utf8');
+  const cut = Buffer.byteLength(text) >= max ? text.indexOf('\n') + 1 : 0;
+  return text.slice(cut);
+}
+
+function fileTail(file: string, max: number): Buffer {
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile()) return Buffer.alloc(0);
+    const buffer = Buffer.alloc(Math.min(stat.size, max));
+    const fd = fs.openSync(file, 'r');
+    try {
+      return buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, stat.size - buffer.length));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Not there, or in use: nothing of it.
+    return Buffer.alloc(0);
+  }
+}
+
 export class HostLog {
   private last = '';
   private repeats = 0;

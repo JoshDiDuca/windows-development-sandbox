@@ -184,7 +184,10 @@ export const workspaceViewSuite: Suite = {
     view.syncAll();
     fs.rmSync(path.join(paths.view, 'gone.txt'));
     const one = view.syncAll();
-    const trashed = fs.existsSync(paths.view + '.trash') && fs.readdirSync(paths.view + '.trash').length === 1;
+    // By content, not by count: the folders are named by the second, so earlier steps may have made one of their own.
+    const trash = paths.view + '.trash';
+    const trashed =
+      fs.existsSync(trash) && fs.readdirSync(trash).some((d) => fs.existsSync(path.join(trash, d, 'gone.txt')));
     t.check(
       !fs.existsSync(path.join(host, 'gone.txt')) && one.deleted === 1 && trashed,
       'a file the sandbox deletes is moved to the trash beside the view, not destroyed',

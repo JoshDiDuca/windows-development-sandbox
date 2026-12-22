@@ -239,6 +239,12 @@ Claude Code and other Windows programs start Git Bash through a small launcher (
 `sandbox/bash-launcher`). Git Bash hangs on very long command lines, so a line over 8,000 characters is handed to it in
 a private file, which Windows deletes when the command ends. Shorter lines are passed on untouched.
 
+The runtime of Git Bash itself (`msys-2.0.dll`) is replaced at boot by a repaired build of the same version
+(`sandbox/git-runtime`, `NOTICE.md` there), so a long line that reaches Git Bash another way, for example from `sh` or
+`xargs` started inside Git Bash, is no longer handed on to every child process. This changes only the sandbox's copy of
+Git, never your PC's, and only a version we have a repair for: Git 2.56.1 (its first and second release). Any other
+version keeps its own runtime, and the boot log says so. Git's own file stays beside it as `msys-2.0.dll.shipped`.
+
 Git's `usr\bin` (coreutils) is last on PATH, after MSVC's folder, and its `link.exe` is renamed to
 `link-coreutils.exe` in the sandbox's copy of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
 builds fail with os error 1392.

@@ -16,6 +16,7 @@ import { heavy } from '../../runtime/pools.js';
 import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { installBashLauncher } from './bash-launcher.js';
+import { installGitRuntime } from './git-runtime.js';
 import { duringSession } from '../../runtime/project-context.js';
 import { msysRuntimeOk, msysRuntimeOld, portableGitAsset, swapGit } from '../../../shared/git/index.js';
 
@@ -185,6 +186,30 @@ async function upgradeGit(root: string, release: string, hostGit: string, hostCo
   }
 }
 
+/**
+ * Puts the repaired MSYS runtime into this Git and returns what to say about it. A failure costs the repair, not Git:
+ * the launcher still keeps long lines from bash.
+ */
+async function repairRuntime(root: string): Promise<() => void> {
+  try {
+    const { state, runtime } = await installGitRuntime({
+      folder: path.join(launchDir, 'sandbox', 'git-runtime'),
+      gitRoot: root,
+      inUse: duringSession(),
+    });
+    const said = {
+      current: '',
+      repaired: 'its runtime ' + runtime + ' was replaced by our repaired build of it (long commands).',
+      restored: "Git's own runtime " + runtime + ' is back.',
+      waiting: 'sessions are using it, so its runtime is repaired at the next boot.',
+      unknown: 'there is no repaired runtime for this version of Git, so it keeps its own.',
+    }[state];
+    return () => (state === 'unknown' ? warn('Git Bash: ' + said) : said && log('Git Bash: ' + said));
+  } catch (e) {
+    return () => warn('Git Bash: its runtime could not be repaired (' + errMsg(e) + ').');
+  }
+}
+
 export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean, access: GitAccess): Promise<void> {
   const root = tool('git');
   const bash = path.join(root, 'bin', 'bash.exe');
@@ -220,10 +245,16 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
   }
   if (!exists(bash)) throw new Error('bash.exe missing after installing Git');
   if (!dryRun) {
+    // Before the first program of this Git runs (uname is one).
+    let report = await repairRuntime(root);
     const { release, probed } = await cachedMsysRelease(root);
-    if (msysRuntimeOld(release)) await upgradeGit(root, release, hostGit, hostCopy);
-    else if (probed && !msysRuntimeOk(release))
+    if (msysRuntimeOld(release)) {
+      await upgradeGit(root, release, hostGit, hostCopy);
+      report = await repairRuntime(root);
+    }
+    if (probed && !msysRuntimeOld(release) && !msysRuntimeOk(release))
       warn("Git's MSYS runtime could not be read (uname failed), so Git was kept as it is.");
+    report();
   }
   pointAtOwnCertificates(root);
   // Git Bash must never get a long command line: it hangs, and takes the mapped folders with it.

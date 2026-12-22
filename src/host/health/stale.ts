@@ -107,7 +107,10 @@ export function watcherRecords(storageRoot: string, now: number): WatcherInfo[] 
   });
   const older = legacyWatchers(storageRoot).map((w) => ({
     ...w,
-    data: path.basename(w.file).replace(/^watcher-/i, '').replace(/\.pid$/i, ''),
+    data: path
+      .basename(w.file)
+      .replace(/^watcher-/i, '')
+      .replace(/\.pid$/i, ''),
   }));
   return [...current, ...older].map(({ data, ...w }) => ({
     ...w,

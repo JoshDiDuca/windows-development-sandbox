@@ -3,6 +3,7 @@
 //  - `launch`, one per storage folder: also launches of two data folders wait for each other, or the record could name
 //    a launch whose sandbox Windows refused;
 //  - `data`, one per data folder: the background sync of the last sandbox takes it for its last work there.
+import path from 'node:path';
 import { fail } from '../../core/util/index.js';
 import {
   endProcess,
@@ -50,7 +51,9 @@ export async function acquireLaunchLock(
     await launch.release();
     return fail(
       "The last sandbox's background sync hangs and could not be ended.",
-      'End its node.exe in Task Manager (its process is named in sandbox logs), then run the command again.',
+      'Its process is named in ' +
+        path.join(storageRoot, 'logs', 'host-sync-' + path.basename(dataPath) + '.log') +
+        ': end it in Task Manager, then run the command again.',
     );
   }
   return async () => {

@@ -129,7 +129,7 @@ import siblings directly, never your own barrel. Guest code imports files direct
 | `src/core/` | Pure or host-side basics: `schema/` (zod by area: `XxxSchema` constants, `Xxx` types; `schemas/*.json` are generated), `config/` (`DEFAULTS`, loader), `local-config/` (`.sandbox-config.json`: overrides, trust, policy), `run/` (`resolveRun`), `detect/` (project detection), `util/` (`fail`, fs, paths, jsonc, process). |
 | `src/shared/` | Host and guest: `channel/` (message schemas, `RunDir`, the one-shot secrets file), `io/` (`JsonFile`, atomic writes, `safeRemove`), `download/` (`Downloader`, checksums, GitHub page fallback), `pty/`, `paths/` (guest paths, project ids), `concurrency/` (the net, heavy and installer pools), `network/`, `apps/`, `web/`, `scripts.ts`, `system.ts` (`SYSTEM.*`). |
 | `src/host/` | On the PC: `launch/` (`generateSandbox`, .wsb, mappings), `channel/` (`SandboxChannel`), `projects/`, `guard/` (`RepoGuard`), `profile/`, `sandbox/`, `life/` (stop events, `SessionLedger`), `install/` and `update/`, `secrets/` (`SecretStore`, the one-shot secrets files), `vpn/`, `sharing/`, `migrate/`, `storage/`, `tools/`, `native.ts`. |
-| `src/sync/` | History and claude-mem sync, the background `Watcher`. |
+| `src/sync/` | History and claude-mem sync, the background `Watcher`; `ownership.ts` decides which one serves which launch and when it ends. |
 | `src/guest/` | In the sandbox, bundled by esbuild from `entries/` into `dist/runtime/*.js`: `boot/` (the boot task graph), `daemon/` (sessions, provisioning, idle shutdown), `sessions/` (ptyhost, viewer), `agents/`, `toolchains/` (steps from `plan.ts`), `databases/` (`sbx-db`), `apps/`, `setup/`, `git/`, `network/`, `audit/`, `vpn/`. |
 | `sandbox/` | Copied into every launch folder: `boot/` (`logon.cmd` -> `trust.cmd` -> `bootstrap.ps1` -> `runtime\main.js`), `scripts/` (verb-noun `.ps1`), `csharp/` (csc helpers such as `PtyHost.cs` and `GitShim.cs`, and Add-Type files). |
 | `native/` | Shipped, runs on the PC: `csharp/HostTools/` (built on first use into `<storage>\bin`), other `csharp/` helpers, `scripts/` (PowerShell fallbacks and helpers). |
@@ -179,6 +179,9 @@ import siblings directly, never your own barrel. Guest code imports files direct
 
 Keep these the way they are:
 
+- A background program on the PC (`_watch`, `_web`) and a launch own their job by holding a named pipe
+  (`src/host/helpers/slot.ts`): Windows gives it to one process and frees it when that ends. Never decide it by a pid
+  file or a wait, and never end a program without its recorded start time.
 - Postgres starts through `pg_ctl` (postgres.exe refuses to run as admin). Volta shims are copies of `volta-shim.exe`.
   pnpm runs hoisted (mapped folders refuse links) and Bun's cache is on local disk. Downloads fall back to the GitHub
   page when the API rate limit hits. nvm's TEMP is on the data disk (it unpacks to TEMP and moves, which fails onto a

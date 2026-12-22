@@ -94,7 +94,9 @@ export function helperText(answer: string): string {
 }
 
 /** The running sandbox has no working background sync: what every surface says about it. Null when all is well. */
-export function syncProblem(s: Pick<SandboxStatus['sandbox'], 'running' | 'sync'>): { readonly short: string; readonly text: string } | null {
+export function syncProblem(
+  s: Pick<SandboxStatus['sandbox'], 'running' | 'sync'>,
+): { readonly short: string; readonly text: string } | null {
   if (!s.running || (s.sync !== 'off' && s.sync !== 'silent')) return null;
   const what = s.sync === 'off' ? 'has stopped' : 'does not respond';
   return {

@@ -4,6 +4,7 @@
 // Whether its sandbox is still there does not depend on being quick enough to see it stop: Windows runs one sandbox at a
 // time and a launch only goes on record (run\projects.json) when none runs, so another launch on record means this one's
 // sandbox is gone. A new sync knocks on the older ones, which then look at once.
+import fs from 'node:fs';
 import path from 'node:path';
 import { packageVersion } from '../core/package-info.js';
 import { errMsg, sleep } from '../core/util/index.js';
@@ -31,7 +32,6 @@ import { LifeRecord } from '../host/life/index.js';
 import { ProjectRegistry } from '../host/projects/registry.js';
 import { insideSandbox, sandboxStateAsync, type SandboxState } from '../host/sandbox/index.js';
 import { storageOf } from '../host/storage/index.js';
-import fs from 'node:fs';
 
 /** How often it looks whether its sandbox is still there (a knock makes it look at once). */
 const LOOK_MS = 60 * 1000;
@@ -164,7 +164,7 @@ export class Tenure {
     if (this.looking) return null;
     this.looking = true;
     try {
-      const sandbox = await this.world.sandbox();
+      const sandbox = await this.world.sandbox().catch(() => 'unknown' as const);
       this.lookedAt = Date.now();
       return sandbox === 'stopped' ? this.leave({ kind: 'closed' }) : this.state;
     } finally {
@@ -228,7 +228,8 @@ export class Tenure {
   private leave(gone: Gone): Gone {
     if (this.state) return this.state;
     this.state = gone;
-    this.reason = gone.kind === 'closed' ? 'the sandbox closed' : 'launch ' + gone.by + ' began, so its sandbox is gone';
+    this.reason =
+      gone.kind === 'closed' ? 'the sandbox closed' : 'launch ' + gone.by + ' began, so its sandbox is gone';
     this.after(this.world.endDeadlineMs, () => {
       this.reason += '; its last work took too long and was cut off';
       this.end();
@@ -360,7 +361,10 @@ function launchSlot(dataPath: string, launchId: string): string {
 }
 
 /** The running sandbox's launch of this data folder and how its background sync is doing. */
-export function readSync(dataPath: string, now = Date.now()): { readonly state: SyncHealth; readonly launchId?: string } {
+export function readSync(
+  dataPath: string,
+  now = Date.now(),
+): { readonly state: SyncHealth; readonly launchId?: string } {
   if (insideSandbox()) return { state: 'unknown' };
   const storageRoot = storageOf(dataPath);
   const life = new LifeRecord(storageRoot, dataPath).read();

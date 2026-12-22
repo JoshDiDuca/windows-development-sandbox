@@ -17,7 +17,11 @@ export interface TasklistRunners {
 
 const REAL_RUNNERS: TasklistRunners = {
   sync: () => {
-    const run = spawnSync(SYSTEM.tasklist(), ARGS, { encoding: 'utf8', windowsHide: true, timeout: TASKLIST_TIMEOUT_MS });
+    const run = spawnSync(SYSTEM.tasklist(), ARGS, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: TASKLIST_TIMEOUT_MS,
+    });
     return run.status === 0 ? run.stdout : '';
   },
   async: () =>

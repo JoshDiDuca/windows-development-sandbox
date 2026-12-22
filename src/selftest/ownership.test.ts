@@ -141,7 +141,11 @@ async function handover(t: Harness): Promise<void> {
   t.equal(after?.gone, null, 'the new one serves on');
   before?.end();
   after?.end();
-  t.equal(await Tenure.take(world(q, 'main', OLD)), null, 'a helper that starts too late for its launch does not serve');
+  t.equal(
+    await Tenure.take(world(q, 'main', OLD)),
+    null,
+    'a helper that starts too late for its launch does not serve',
+  );
 
   t.section('two at once');
   const r = place(t, 'race');
@@ -258,9 +262,7 @@ async function gone(t: Harness): Promise<void> {
   await slow?.look();
   await t.waitFor(() => exited || null, 5000);
   t.check(exited && logOf(s, 'main').includes('took too long'), 'it ends at its deadline and says so');
-  const unsure = await Tenure.take(
-    world(s, 'main', NEW, { sandbox: () => Promise.resolve<SandboxState>('unknown') }),
-  );
+  const unsure = await Tenure.take(world(s, 'main', NEW, { sandbox: () => Promise.resolve<SandboxState>('unknown') }));
   t.equal(await unsure?.look(), null, 'a process list that cannot be read never ends it');
   unsure?.end();
 }
@@ -278,13 +280,17 @@ async function launches(t: Harness): Promise<void> {
   );
   await first();
   await first();
-  await (await acquireLaunchLock(p.storage, p.data('main'), quick))();
+  await (
+    await acquireLaunchLock(p.storage, p.data('main'), quick)
+  )();
   t.check(true, 'after the first lets go (twice does no harm) the next one starts');
 
   const finishing = await takeSlot(dataSlotName(p.storage, p.data('main')));
   const waiting = acquireLaunchLock(p.storage, p.data('main'), { launchWaitMs: 0, syncWaitMs: 10_000 });
   await finishing?.release();
-  await (await waiting)();
+  await (
+    await waiting
+  )();
   t.check(true, 'a launch waits for the last work of the helper before it');
 
   const { child } = await holder(t, dataSlotName(p.storage, p.data('main')), 'hang');

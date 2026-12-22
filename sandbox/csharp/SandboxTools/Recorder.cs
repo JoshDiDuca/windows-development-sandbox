@@ -319,7 +319,7 @@ sealed class Recorder
     }
 
     /// <summary>The PC's answer, from memory only.</summary>
-    private object Status()
+    private string Status()
     {
         long clock = Clock.ElapsedMilliseconds;
         Dictionary<string, object> status = new Dictionary<string, object>();
@@ -327,11 +327,10 @@ sealed class Recorder
         status["type"] = "status";
         status["launchId"] = setup.LaunchId;
         status["upSeconds"] = clock / 1000;
-        status["utc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        status["clockMs"] = clock;
         status["programsAgeMs"] = programs.Age;
         status["programs"] = programs.Count;
         status["threads"] = programs.Threads;
-        status["changes"] = programs.Offered();
         status["beats"] = beats.Select(b =>
         {
             BeatState s = b.State();
@@ -341,19 +340,18 @@ sealed class Recorder
             };
         }).ToArray();
         // Taken whether offered or not, so the rehearsal at start compiles all of it (Outside.Rehearse).
-        Dictionary<string, object> snapshot = new Dictionary<string, object> { { "n", programs.SnapshotNumber }, { "lines", programs.Snapshot() } };
+        int number = programs.SnapshotNumber;
+        List<string> snapshot = programs.Snapshot();
+        List<KeyValuePair<long, object>> newest;
         bool offer;
         lock (gate)
         {
             status["samplerAgeMs"] = clock - sampled;
             status["tickUtc"] = sampledAt.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
-            status["lines"] = ring.Select(l => new Dictionary<string, object> { { "n", l.Key }, { "text", l.Value } }).ToArray();
+            // The PC has the older ones already, unless it could not ask for long.
+            newest = ring.Reverse().Select(l => new KeyValuePair<long, object>(l.Key, new Dictionary<string, object> { { "n", l.Key }, { "text", l.Value } })).ToList();
             offer = inEvent || (eventEnded > 0 && clock - eventEnded < SnapshotOfferMs);
         }
-        if (offer)
-        {
-            status["snapshot"] = snapshot;
-        }
-        return status;
+        return AnswerText.Json(status, newest, programs.Offered(), offer ? number : (int?)null, snapshot);
     }
 }

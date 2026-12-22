@@ -1,5 +1,5 @@
 // Every running program with when it started, who started it, how long its command line really is, and how it ended.
-// Programs.cs calls Round once a second on its watching thread. Command lines are read on a thread of their own: the
+// Programs.cs calls Round once a second on its watching thread. Command lines are read elsewhere (CommandReader.cs): the
 // start is on record before its text is read, and a program that does not let itself be read holds up nothing else. C# 5.
 using System;
 using System.Collections.Generic;
@@ -19,11 +19,14 @@ sealed class ProgramEntry
     public string ParentName = "";
     public string Name = "?";
     public DateTime Started;
+    /// <summary>The same by the recorder's clock, which no change of the time of day moves.</summary>
+    public long StartedMs;
+    public long EndedMs;
     /// <summary>It ran before the recorder did: known for its text, not offered as a start.</summary>
     public bool Before;
     /// <summary>The real length of its command line, or NotRead.</summary>
     public int Characters = NotRead;
-    /// <summary>The start of it, without credentials.</summary>
+    /// <summary>What it looks like, never what it says (CommandForm.cs).</summary>
     public string Text = "";
     public string Waits = "";
     public DateTime? Ended;
@@ -31,7 +34,7 @@ sealed class ProgramEntry
     public long ChangedMs;
     public IntPtr Handle;
 
-    /// <summary>"[26600 characters] bash.exe -c ...", as the record and the snapshot show it.</summary>
+    /// <summary>"[26600 characters] -c ...; 412 lines", as the record and the snapshot show it.</summary>
     public string Command()
     {
         return Characters == NotRead ? "[length not read]" : "[" + Characters.ToString(CultureInfo.InvariantCulture) + " characters] " + Text;
@@ -46,10 +49,7 @@ sealed class ProgramTable
     private const int MaxRecent = 600;
     private const int MaxOffered = 300;
     private const int MaxHandles = 2048;
-    private const int MaxText = 200;
-    private const int MaxQueue = 4096;
     private const int ReaderStuckMs = 5000;
-    private const int MaxReaders = 4;
 
     [DllImport("psapi.dll", SetLastError = true)]
     private static extern bool EnumProcesses([Out] int[] ids, int bytes, out int used);
@@ -57,21 +57,18 @@ sealed class ProgramTable
     private readonly object gate = new object();
     private readonly Dictionary<int, ProgramEntry> known = new Dictionary<int, ProgramEntry>();
     private readonly LinkedList<ProgramEntry> recent = new LinkedList<ProgramEntry>();
-    private readonly Queue<ProgramEntry> unread = new Queue<ProgramEntry>();
-    private readonly Func<int, string> readCommand;
+    private readonly CommandReader reader;
     private readonly int[] ids = new int[8192];
     private long numbers;
     private int handles;
     private bool first = true;
-    private int readers;
-    private int currentReader;
-    private long readingSince = -1;
+    /// <summary>When the last look began, by the recorder's clock: what is new started after it.</summary>
+    private long lookedMs;
 
     /// <param name="readCommand">Test seam: the command line of a program id; null: ask Windows.</param>
     public ProgramTable(Func<int, string> readCommand)
     {
-        this.readCommand = readCommand;
-        StartReader();
+        reader = new CommandReader(gate, e => readCommand == null ? CommandLine(e) : readCommand(e.Id), ReaderStuckMs);
     }
 
     public int Count { get; private set; }
@@ -80,6 +77,7 @@ sealed class ProgramTable
     public List<string> Round()
     {
         List<string> changes = new List<string>();
+        long began = Recorder.Clock.ElapsedMilliseconds;
         NoteEnds(changes);
         int used;
         if (!EnumProcesses(ids, ids.Length * 4, out used))
@@ -119,8 +117,9 @@ sealed class ProgramTable
         }
         Count = now.Count;
         first = false;
+        lookedMs = began;
         Trim();
-        ReplaceStuckReader();
+        reader.Look();
         return changes;
     }
 
@@ -151,15 +150,15 @@ sealed class ProgramTable
     }
 
     /// <summary>
-    /// Programs that started or ended in the last 200 seconds, for the PC, from memory: those still running first when there
-    /// are too many.
+    /// Programs that started or ended in the last 200 seconds, by number, for the PC, from memory: those still running first,
+    /// then the newest, as there can be too many.
     /// </summary>
-    public object[] Offered()
+    public List<KeyValuePair<long, object>> Offered()
     {
         lock (gate)
         {
             return recent.OrderBy(e => e.Ended == null ? 0 : 1).ThenByDescending(e => e.Number)
-                .Take(MaxOffered).OrderBy(e => e.Number).Select(e => Describe(e)).ToArray();
+                .Take(MaxOffered).Select(e => new KeyValuePair<long, object>(e.Number, Describe(e))).ToList();
         }
     }
 
@@ -182,18 +181,31 @@ sealed class ProgramTable
         program["parentName"] = entry.ParentName;
         program["name"] = entry.Name;
         program["startedUtc"] = Iso(entry.Started);
+        program["startedMs"] = entry.StartedMs;
         program["characters"] = entry.Characters;
         program["text"] = entry.Text;
         program["waits"] = entry.Waits;
         if (entry.Ended != null)
         {
             program["endedUtc"] = Iso(entry.Ended.Value);
+            program["endedMs"] = entry.EndedMs;
             if (entry.ExitCode != null)
             {
                 program["exitCode"] = entry.ExitCode.Value;
             }
         }
         return program;
+    }
+
+    /// <summary>
+    /// A moment since the last look, by the recorder's clock. Windows gives it as a time of day, which can have been set
+    /// in between: it is never taken to be before that look.
+    /// </summary>
+    private long OnClock(DateTime utc)
+    {
+        long clock = Recorder.Clock.ElapsedMilliseconds;
+        double ago = (DateTime.UtcNow - utc).TotalMilliseconds;
+        return clock - (long)Math.Max(0, Math.Min(clock - lookedMs, ago));
     }
 
     private static string Iso(DateTime utc)
@@ -227,6 +239,7 @@ sealed class ProgramTable
         lock (gate)
         {
             entry.Ended = when;
+            entry.EndedMs = OnClock(when);
             entry.ExitCode = exitCode;
             entry.ChangedMs = Recorder.Clock.ElapsedMilliseconds;
             recent.Remove(entry);
@@ -258,6 +271,7 @@ sealed class ProgramTable
     private void Add(ProgramEntry entry, List<string> changes)
     {
         entry.Before = first;
+        entry.StartedMs = OnClock(entry.Started);
         bool readable = entry.Handle != IntPtr.Zero;
         if (readable && handles >= MaxHandles)
         {
@@ -281,11 +295,10 @@ sealed class ProgramTable
             {
                 recent.AddLast(entry);
             }
-            if (readable && unread.Count < MaxQueue)
-            {
-                unread.Enqueue(entry);
-                Monitor.Pulse(gate);
-            }
+        }
+        if (readable)
+        {
+            reader.Add(entry);
         }
         if (!entry.Before)
         {
@@ -314,86 +327,6 @@ sealed class ProgramTable
                 node = next;
             }
         }
-    }
-
-    private void StartReader()
-    {
-        int reader = ++readers;
-        lock (gate)
-        {
-            currentReader = reader;
-            readingSince = -1;
-        }
-        Thread thread = new Thread(() => Read(reader));
-        thread.IsBackground = true;
-        thread.Start();
-    }
-
-    /// <summary>A program that does not let its text be read keeps that one thread; the others go on with a new one.</summary>
-    private void ReplaceStuckReader()
-    {
-        bool stuck;
-        lock (gate)
-        {
-            stuck = readingSince >= 0 && Recorder.Clock.ElapsedMilliseconds - readingSince > ReaderStuckMs;
-        }
-        if (stuck && readers < MaxReaders)
-        {
-            StartReader();
-        }
-    }
-
-    private void Read(int reader)
-    {
-        while (true)
-        {
-            ProgramEntry entry;
-            lock (gate)
-            {
-                while (currentReader == reader && unread.Count == 0)
-                {
-                    Monitor.Wait(gate);
-                }
-                if (currentReader != reader)
-                {
-                    return;
-                }
-                entry = unread.Dequeue();
-                readingSince = Recorder.Clock.ElapsedMilliseconds;
-            }
-            string text = null;
-            string safe = "";
-            try
-            {
-                text = readCommand == null ? CommandLine(entry) : readCommand(entry.Id);
-                safe = text == null ? "" : Shorten(text);
-            }
-            catch (Exception)
-            {
-                // Its length stays "not read".
-                text = null;
-            }
-            lock (gate)
-            {
-                if (text != null)
-                {
-                    entry.Characters = text.Length;
-                    entry.Text = safe;
-                }
-                if (currentReader != reader)
-                {
-                    return;
-                }
-                readingSince = -1;
-            }
-        }
-    }
-
-    private static string Shorten(string text)
-    {
-        // Redact looks at the first 2,048 characters only, so a secret cut at its limit never reaches these 200.
-        string safe = Redact.CommandLine(text.Replace('\r', ' ').Replace('\n', ' '));
-        return safe.Length > MaxText ? safe.Substring(0, MaxText) + "..." : safe;
     }
 
     /// <summary>With a handle of its own: the entry's is closed by the watching thread when the program ends.</summary>

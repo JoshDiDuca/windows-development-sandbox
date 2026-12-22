@@ -36,8 +36,8 @@ sealed class Programs
         get { return table.Count; }
     }
 
-    /// <summary>The starts and ends of the last 200 seconds, for the PC.</summary>
-    public object[] Offered()
+    /// <summary>The starts and ends of the last 200 seconds, for the PC, most important first.</summary>
+    public List<KeyValuePair<long, object>> Offered()
     {
         return table.Offered();
     }

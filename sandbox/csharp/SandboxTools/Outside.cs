@@ -29,10 +29,11 @@ sealed class Outside
 
     private readonly string token;
     private readonly string launchId;
-    private readonly Func<object> status;
+    private readonly Func<string> status;
+    private readonly Pace failedPace = new Pace();
     private volatile int port;
 
-    public Outside(IPAddress bind, bool addRule, string launchId, Func<object> status, Action<string> say)
+    public Outside(IPAddress bind, bool addRule, string launchId, Func<string> status, Action<string> say)
     {
         this.launchId = launchId;
         this.status = status;
@@ -117,27 +118,13 @@ sealed class Outside
             TcpListener listener = new TcpListener(bind, 0);
             listener.Start(8);
             int listening = ((IPEndPoint)listener.LocalEndpoint).Port;
-            Rehearse(listener, listening);
+            Rehearse(listener, listening, say);
             say(Resident.Hold());
             port = listening;
             say("the PC can ask for this record on port " + port);
             while (true)
             {
-                try
-                {
-                    using (TcpClient client = listener.AcceptTcpClient())
-                    {
-                        Answer(client);
-                    }
-                }
-                catch (IOException)
-                {
-                    // The other end went away.
-                }
-                catch (SocketException)
-                {
-                    Thread.Sleep(200);
-                }
+                Serve(listener, say);
             }
         }
         catch (Exception e)
@@ -146,8 +133,32 @@ sealed class Outside
         }
     }
 
+    /// <summary>One connection. Whatever goes wrong with it is over with it: the next one is served all the same.</summary>
+    private void Serve(TcpListener listener, Action<string> say)
+    {
+        try
+        {
+            using (TcpClient client = listener.AcceptTcpClient())
+            {
+                Answer(client);
+            }
+        }
+        catch (IOException)
+        {
+            // The other end went away.
+        }
+        catch (Exception e)
+        {
+            if (failedPace.Due(e.Message, Recorder.Clock.ElapsedMilliseconds))
+            {
+                say("an answer to the PC failed: " + e.Message);
+            }
+            Thread.Sleep(200);
+        }
+    }
+
     /// <summary>Asks itself once, so everything an answer needs is loaded and compiled before the PC is told the port.</summary>
-    private void Rehearse(TcpListener listener, int listening)
+    private void Rehearse(TcpListener listener, int listening, Action<string> say)
     {
         Thread asker = new Thread(() =>
         {
@@ -172,10 +183,7 @@ sealed class Outside
         });
         asker.IsBackground = true;
         asker.Start();
-        using (TcpClient client = listener.AcceptTcpClient())
-        {
-            Answer(client);
-        }
+        Serve(listener, say);
         asker.Join(SendMs);
     }
 
@@ -208,9 +216,7 @@ sealed class Outside
         {
             return;
         }
-        JavaScriptSerializer json = new JavaScriptSerializer();
-        json.MaxJsonLength = 1 << 20;
-        byte[] answer = Encoding.UTF8.GetBytes(json.Serialize(status()));
+        byte[] answer = Encoding.UTF8.GetBytes(status());
         stream.Write(answer, 0, answer.Length);
     }
 

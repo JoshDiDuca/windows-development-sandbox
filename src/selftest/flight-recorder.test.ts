@@ -5,7 +5,6 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { redactCommandLine } from '../host/audit/index.js';
 import {
   askRecorder,
   FlightWatch,
@@ -57,21 +56,50 @@ export const flightRecorderSuite: Suite = {
     t.check(built.status === 0, 'the recorder and its harness compile (C# 5)', built.out + built.err);
     if (built.status !== 0) return;
 
-    t.section('credentials are blanked as the audit log blanks them');
-    const cases = [
-      'git push https://user:hunter2hunter2@example.com/a.git',
-      'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwx" https://x.test/?token=abcdefgh12345678',
-      'tool --password hunter2 --port 80 API_KEY=abc123 $env:GH_TOKEN="ghp_abcdefghijklmnopqrstuvwxyz012345"',
-      'mysql -psecretpw -u root:pw123 app',
-      'docker login -u me -p s3cr3tvalue registry.test',
-      'node build.js --out dist',
+    t.section('what the records keep of a command line');
+    const cases: readonly (readonly [string, string])[] = [
+      ['"C:\\Program Files\\Git\\bin\\bash.exe" -l -c "curl -H hunter2 https://x.test"', '-l -c ...'],
+      ['mysql -psecretpw -u root app', '...'],
+      ['hunter2.exe', ''],
+      ['node --token=hunter2 -c x', '...'],
+      ['bash -c cat <<EOF hunter2', '-c ...; heredoc'],
     ];
-    const input = t.write(t.at('cases.txt'), cases.join('\n') + '\n');
-    await runProcess(exe, ['redact', input, t.at('redacted.txt')]);
+    const input = t.write(t.at('cases.txt'), cases.map(([command]) => command).join('\n') + '\n');
+    await runProcess(exe, ['form', input, t.at('forms.txt')]);
     t.equal(
-      read(t.at('redacted.txt')).trim().split(/\r?\n/),
-      cases.map(redactCommandLine),
-      'the same text as redact.ts',
+      read(t.at('forms.txt')).split(/\r?\n/).slice(0, cases.length),
+      cases.map(([, form]) => form),
+      'its form, never a word of what it says',
+    );
+
+    t.section('when reads, answers and folders go wrong');
+    await runProcess(exe, ['reader', t.at('reader.txt')]);
+    t.equal(
+      read(t.at('reader.txt')).trim().split(/\r?\n/),
+      ['long', 'a b c d e same same same long'],
+      'eight reads that hang do not keep the next from being read, and count once they return',
+    );
+    await runProcess(exe, ['answer', t.at('answer.json')]);
+    const worst = read(t.at('answer.json'));
+    const parsed = JSON.parse(worst || '{}') as { lines?: { n: number }[]; snapshot?: { lines: string[] } };
+    t.check(
+      Buffer.byteLength(worst) < 1024 * 1024 &&
+        parsed.lines?.at(-1)?.n === 300 &&
+        parsed.snapshot?.lines[0]?.startsWith('0') === true,
+      'the longest possible answer fits in what the PC reads, with the newest lines',
+      worst.length + ' ' + parsed.lines?.length,
+    );
+    await runProcess(exe, ['bad-answer', t.at('bad.txt')]);
+    t.equal(read(t.at('bad.txt')).split(/\r?\n/).slice(0, 2), ['', 'fine'], 'an answer that fails is not the last one');
+    await runProcess(exe, ['mirror', t.dir('mirror')]);
+    const queued = read(t.at('mirror', 'memory-1.log')).trim().split(/\r?\n/).slice(1);
+    t.check(
+      queued.length === 4002 &&
+        queued.includes('line 2000') &&
+        queued.at(-1) === 'line 10000' &&
+        queued.includes('6000 lines were dropped while this folder did not answer'),
+      'a queue that is full keeps its first and its newest lines and says how many went',
+      queued.length + ': ' + queued.slice(0, 3).join(', '),
     );
 
     t.section('a state that lasts');
@@ -134,8 +162,8 @@ export const flightRecorderSuite: Suite = {
       started.push(spawn(helpers[1]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
       const long = await program('long-command.exe');
       t.check(
-        long?.characters === 26_600 && long.text.length < 210 && !long.text.includes('made-up-secret'),
-        'the next one is still read: real length, short text, no secret',
+        long?.characters === 26_600 && long.text === '...',
+        'the next one is still read: real length, and nothing of its text',
         JSON.stringify(long),
       );
       t.equal(long?.parent, process.pid, 'and who started it');

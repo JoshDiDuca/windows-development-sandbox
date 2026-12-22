@@ -1,12 +1,15 @@
 // PC logs for developing the sandbox inside a sandbox: when a launch includes this very source repo, the PC's recent
 // crash reports and logs are copied into <launch>\pc-logs (C:\AgentLaunch\pc-logs, read-only, gone with the sandbox).
 // The gate is the repository url: a repo that only claims the package name does not pass. If one ever did, it would
-// see the owner's crash diagnostics (memory numbers, Windows events, process names), which hold no secrets.
+// see diagnostics of its own data folder only (crash reports, freezes, logs: memory numbers, Windows events, program
+// names, and of command lines the length and form, not the text), and the live-folders log, which names the folders
+// of every project. Older lines in its logs can still quote the start of a command, credentials blanked by pattern.
 // Nothing else from <storage> is copied: no state files, logins, secrets or session ledger.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { assertNoLinks, ensureDir } from '../../core/util/index.js';
+import { isReportOf } from '../life/crash-report.js';
 import { freezeFile } from '../life/freeze-record.js';
 import { logTail } from '../life/host-log.js';
 import { allFreezes, freezeReport } from '../life/freeze-report.js';
@@ -87,6 +90,8 @@ const README = [
   '',
   'They are not part of the repo: never copy them into the workspace and never commit them.',
   '',
+  'Reports and freezes are those of this sandbox and its data folder only.',
+  '',
   'crashes\\   the newest crash reports (what Windows logged when a sandbox ended, plus the memory log)',
   'freeze-report.txt   the last freeze, the programs that had just started, and all recorded freezes compared',
   'freezes\\   the last 3 freezes: the minutes before, the start, and what came after',
@@ -99,9 +104,10 @@ export function launchHasSandboxSource(folders: readonly string[], packageRoot: 
   return folders.some((f) => isSandboxSourceRepo(f, packageRoot));
 }
 
-/** Copies the PC's recent crash reports and log tails into <launchPath>\pc-logs. Returns the folder. */
+/** Copies this data folder's crash reports, freezes and log tails into <launchPath>\pc-logs. Returns the folder. */
 export function stagePcLogs(storageRoot: string, dataPath: string, launchPath: string): string {
   const target = path.join(launchPath, 'pc-logs');
+  const data = path.basename(dataPath);
   ensureDir(target);
   fs.writeFileSync(path.join(target, 'README.txt'), README, 'utf8');
   const crashes = path.join(storageRoot, 'logs', 'crashes');
@@ -111,20 +117,21 @@ export function stagePcLogs(storageRoot: string, dataPath: string, launchPath: s
     names = fs
       .readdirSync(crashes)
       .filter((f) => /^crash-[\w.-]+\.txt$/.test(f))
-      .sort()
-      .slice(-MAX_REPORTS);
+      .sort();
   } catch {
     // No reports folder yet: none to copy.
   }
-  for (const name of names) {
+  // Another project's report quotes what ran in its sandbox.
+  const reports = names.flatMap((name) => {
     const text = readBounded(storageRoot, path.join(crashes, name), MAX_REPORT_BYTES);
-    if (!text) continue;
+    return text && isReportOf(text.toString('utf8'), data) ? [{ name, text }] : [];
+  });
+  for (const { name, text } of reports.slice(-MAX_REPORTS)) {
     ensureDir(path.join(target, 'crashes'));
     fs.writeFileSync(path.join(target, 'crashes', name), text);
   }
-  const freezes = allFreezes(storageRoot);
+  const freezes = allFreezes(storageRoot, data);
   if (freezes.length) fs.writeFileSync(path.join(target, 'freeze-report.txt'), freezeReport(freezes));
-  const data = path.basename(dataPath);
   const tails: readonly (readonly [string, string])[] = [
     [path.join(storageRoot, 'logs', 'host-memory-' + data + '.log'), 'host-memory.log'],
     [path.join(storageRoot, 'logs', 'host-sync-' + data + '.log'), 'host-sync.log'],
@@ -143,8 +150,7 @@ export function stagePcLogs(storageRoot: string, dataPath: string, launchPath: s
     if (text) fs.writeFileSync(path.join(target, name), text);
   }
   // Whole: their start is what explains a freeze, and each has its own limit.
-  const own = freezes.filter((f) => f.data === data).slice(-MAX_FREEZES);
-  for (const file of own.map((f) => freezeFile(storageRoot, f.at, 'log'))) {
+  for (const file of freezes.slice(-MAX_FREEZES).map((f) => freezeFile(storageRoot, f, 'log'))) {
     const text = readBounded(storageRoot, file, MAX_FREEZE_BYTES);
     if (!text) continue;
     ensureDir(path.join(target, 'freezes'));

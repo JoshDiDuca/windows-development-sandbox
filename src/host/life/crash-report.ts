@@ -46,6 +46,8 @@ export interface DumpFile {
 
 /** Extra evidence for the report (all optional): this PC's own memory log lines and the dumps found. */
 export interface CrashExtra {
+  /** The name of the sandbox's data folder: whose report this is. */
+  readonly data?: string;
   readonly hostMemoryLog?: string;
   /** The last lines this PC's watcher noted about the sandbox's flight recorder (host-flight log). */
   readonly flightLog?: string;
@@ -269,6 +271,14 @@ export function memoryWasFineLine(hostMemoryLog: string): string | null {
   );
 }
 
+const reportHead = (data?: string): string =>
+  'Sandbox crash report' + (data === undefined ? '' : ' (data folder ' + data + ')') + ', written ';
+
+/** Whether a report is about the sandbox of this data folder; one from before reports said so is not known to be. */
+export function isReportOf(report: string, data: string): boolean {
+  return report.startsWith(reportHead(data));
+}
+
 /**
  * The report text (pure): what happened (the sandbox's or this PC's stop code, where the dump is) and the memory log's
  * last lines. `memoryLog` is the sandbox's own file, so it is shown through safeText.
@@ -320,7 +330,7 @@ export function crashReportText(
   const servicing =
     extra.windows && isVmwpCrash(cause) ? windowsServicing(extra.windows.build, extra.windows.edition) : null;
   return [
-    'Sandbox crash report, written ' + new Date().toISOString(),
+    reportHead(extra.data) + new Date().toISOString(),
     refused
       ? 'What happened: ' + didNotStartText(extra.start, cause.at) + '.'
       : 'What happened: ' +
@@ -502,6 +512,7 @@ export function saveCrashReportFull(
   const info = vmwpDump ? readMiniDump(storageRoot, vmwpDump) : null;
   const dumpShows = info ? dumpLines(info) : [];
   const text = crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
+    data: path.basename(dataPath),
     hostMemoryLog: logTail(
       path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log'),
       MEMORY_TAIL_BYTES,

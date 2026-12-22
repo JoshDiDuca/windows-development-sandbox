@@ -5,6 +5,7 @@
 // MAX_CACHED are kept; one whose session ended is dropped as soon as it is left.
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -112,6 +113,11 @@ export class LiveTerminal {
   private queuedCount = 0;
   private endAtFlush = false;
   private deferredEnd: Uint8Array[] | null = null;
+  /** While a replay that carries its sizes runs: a terminal that is never shown. It parses the replay at the sizes it was
+   * written at, and its result goes into the visible terminal in one write (that one is never resized by a replay). */
+  private replay: { readonly term: Terminal; readonly serialize: SerializeAddon } | null = null;
+  /** Live output that arrives after the replay ended, until the replay's result has been written. */
+  private heldLive: Uint8Array[] | null = null;
   private dropReplies = false;
   private pendingBytes = 0;
   private paused = false;
@@ -152,6 +158,7 @@ export class LiveTerminal {
       readOnly: (value) => this.onReadOnly(value),
       output: (bytes) => this.onOutput(bytes),
       resync: () => this.onResync(),
+      size: (cols, rows) => this.onSize(cols, rows),
       replayed: () => this.onReplayed(),
       console: (kind) => this.joiner.setEnabled(kind === 'windows'),
     });
@@ -358,6 +365,7 @@ export class LiveTerminal {
     this.lastState = { state, detail };
     if (state === 'ended' || state === 'failed') this.ended = true;
     if (state !== 'connected') {
+      this.dropReplay();
       this.canType = false;
       this.term.options.disableStdin = true;
     } else {
@@ -396,7 +404,50 @@ export class LiveTerminal {
 
   // ---- output: resync, clear joining, one write per animation frame ----
 
+  /** During a replay: what follows was written at this size. The first size starts a terminal that is never shown (the
+   * visible one is never resized by a replay: that blanks it); each later size resizes it in order with the output. */
+  private onSize(cols: number, rows: number): void {
+    if (!this.resync.active || this.heldLive) return;
+    if (!this.replay) {
+      const term = new Terminal({ cols, rows, scrollback: 10000, allowProposedApi: true });
+      term.loadAddon(new Unicode11Addon());
+      term.unicode.activeVersion = '11';
+      const serialize = new SerializeAddon();
+      term.loadAddon(serialize);
+      this.replay = { term, serialize };
+      return;
+    }
+    const term = this.replay.term;
+    term.write('', () => term.resize(cols, rows));
+  }
+
+  /** The replay's result is the screen at this page's size: serialized (modes and cursor included) and written in one go. */
+  private finishReplay(replay: { readonly term: Terminal; readonly serialize: SerializeAddon }): void {
+    if (this.replay !== replay || !this.heldLive) return;
+    const held = this.heldLive;
+    this.heldLive = null;
+    this.replay = null;
+    replay.term.resize(this.term.cols, this.term.rows);
+    let screen = replay.serialize.serialize({ scrollback: 10000 });
+    // The reset never switches buffers; a visible alternate screen the replay does not use is left here.
+    if (this.term.buffer.active.type === 'alternate' && replay.term.buffer.active.type !== 'alternate') {
+      screen = '\x1b[?1049l' + screen;
+    }
+    replay.term.dispose();
+    for (const part of this.resync.finish(screen)) this.enqueue(part, 0);
+    this.endAtFlush = true;
+    for (const part of held) this.enqueue(part, part.byteLength);
+    this.flushNow();
+  }
+
+  private dropReplay(): void {
+    this.replay?.term.dispose();
+    this.replay = null;
+    this.heldLive = null;
+  }
+
   private onResync(): void {
+    this.dropReplay();
     this.resync.begin(performance.now());
     this.dropReplies = true;
     this.armResync();
@@ -404,6 +455,14 @@ export class LiveTerminal {
 
   private onReplayed(): void {
     window.clearTimeout(this.resyncTimer);
+    const replay = this.replay;
+    if (replay) {
+      if (!this.resync.active || this.heldLive) return;
+      // Everything written to it so far is parsed first; live output meanwhile waits.
+      this.heldLive = [];
+      replay.term.write('', () => this.finishReplay(replay));
+      return;
+    }
     const parts = this.resync.replayed();
     if (parts.length === 0) return;
     this.endAtFlush = true;
@@ -441,8 +500,18 @@ export class LiveTerminal {
       this.paused = true;
       this.connection.pauseOutput(true);
     }
+    if (this.heldLive) {
+      this.heldLive.push(bytes);
+      return;
+    }
     const wasResyncing = this.resync.active;
     const parts = this.resync.output(bytes, performance.now());
+    if (this.replay && wasResyncing) {
+      // The replay is parsed away from the screen (sized by its SIZE frames); the screen gets the result.
+      this.replay.term.write(bytes, () => this.settled(bytes.byteLength));
+      this.armResync();
+      return;
+    }
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i]!;
       this.enqueue(part, part === bytes ? bytes.byteLength : 0);
@@ -471,6 +540,12 @@ export class LiveTerminal {
     else this.frame = window.requestAnimationFrame(() => this.flush());
   }
 
+  private flushNow(): void {
+    window.cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.frame);
+    this.flush();
+  }
+
   private flush(): void {
     this.frame = 0;
     const bytes = this.batcher.take();
@@ -482,13 +557,18 @@ export class LiveTerminal {
     this.term.write(bytes, () => {
       this.parsedAt = performance.now();
       if (ends) this.dropReplies = false;
-      this.pendingBytes = Math.max(0, this.pendingBytes - counted);
-      if (this.paused && this.pendingBytes < RESUME_BYTES) {
-        this.paused = false;
-        this.connection.pauseOutput(false);
-      }
+      this.settled(counted);
       if (!this.webglTried) window.requestAnimationFrame(() => this.loadWebgl());
     });
+  }
+
+  /** `count` bytes have been parsed: the server may be told to go on when little is left waiting. */
+  private settled(count: number): void {
+    this.pendingBytes = Math.max(0, this.pendingBytes - count);
+    if (this.paused && this.pendingBytes < RESUME_BYTES) {
+      this.paused = false;
+      this.connection.pauseOutput(false);
+    }
   }
 
   // ---- WebGL: after the first output has been drawn, with a watchdog ----
@@ -553,6 +633,7 @@ export class LiveTerminal {
     window.clearTimeout(this.fitTimer);
     window.clearTimeout(this.clearTimer);
     window.clearTimeout(this.resyncTimer);
+    this.dropReplay();
     this.observer.disconnect();
     this.connection.close();
     for (const d of this.disposables) d.dispose();

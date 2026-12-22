@@ -11,6 +11,7 @@ import {
   DEFINITIONS,
   mayOpenView,
   NAV,
+  navEntryOf,
   navFor,
   navSections,
   navViews,
@@ -75,6 +76,7 @@ import {
   invoke,
   pageActions,
   pageHasContent,
+  queriesToRefresh,
   ServerMessageSchema,
   SURFACE_NAMES,
   clipText,
@@ -360,7 +362,7 @@ export const appSuite: Suite = {
     t.equal(gaps, [], 'the parity list shows no gaps');
     t.check(
       VIEWS.every((v) => webViews.includes(v) || MENU_VIEWS.some((m) => m.view === v)) &&
-        navSections(NAV).every((n) => n.view !== undefined || (n.children?.length ?? 0) > 0 || Boolean(n.elsewhere)),
+        navSections(NAV).every((n) => n.view !== undefined || (n.tabs?.length ?? 0) > 0 || Boolean(n.elsewhere)),
       'every view is shown somewhere, and a web section without a view says where the area is',
     );
     const hinted = DEFINITIONS.filter((d) => d.cli);
@@ -1597,6 +1599,21 @@ export const appSuite: Suite = {
       (await yesIO.confirm({ title: 'Delete the image file now?', skipWithYes: true })) === false,
       'with --yes the image file is kept (the question is skipped)',
     );
+    const typedQ = { title: 'Delete everything?', typed: 'all' };
+    await t.throws(
+      () => cliIO(parseCli(['data', 'clean', 'all', '--yes'])).io.confirm(typedQ),
+      'Type all to confirm',
+      'a typed confirmation is not answered by --yes without a terminal',
+    );
+    await t.throws(
+      () => cliIO(parseCli(['data', 'clean', 'all', '--confirm', 'some'])).io.confirm(typedQ),
+      'not the word',
+      'a wrong --confirm word refuses',
+    );
+    t.check(
+      (await cliIO(parseCli(['data', 'clean', 'all', '--confirm', 'all'])).io.confirm(typedQ)) === true,
+      '--confirm with the exact word answers a typed confirmation',
+    );
     const shownContained: ContainedStatus = {
       setting: 'off',
       maxGb: 60,
@@ -1798,6 +1815,38 @@ export const appSuite: Suite = {
       navViews(NAV).every((id) => new RegExp('^' + VIEW_ID_PATTERN + '$').test(id)) &&
         new RegExp('^' + VIEW_ID_PATTERN + '$').test('agentEnv'),
       'every page id fits the address pattern (agentEnv has a capital letter)',
+    );
+
+    // After an operation the web reads again only what it changed, the open page and (for sessions) the count.
+    const mounted = ['sessions.list', 'settings.list', 'sandbox.status', 'health.last', 'updates.status'];
+    t.equal(
+      queriesToRefresh({ id: 'settings.set' }, mounted, ['settings.list']),
+      ['settings.list'],
+      'a setting change reads the open page again and nothing else',
+    );
+    t.equal(
+      queriesToRefresh({ id: 'updates.run', affects: ['updates.status', 'health.last', 'gone.query'] }, mounted, [
+        'settings.list',
+      ]),
+      ['health.last', 'settings.list', 'updates.status'],
+      'affects and the open page are read again, once each; a query nobody follows is left for its next mount',
+    );
+    t.equal(
+      queriesToRefresh({ id: 'sessions.closeSession' }, mounted, ['health.last']),
+      ['health.last', 'sessions.list'],
+      'a sessions operation also reads the sidebar count',
+    );
+    t.equal(queriesToRefresh({ id: 'x.y' }, [], ['a']), [], 'nothing mounted: nothing to read');
+    t.check(
+      navEntryOf(NAV, 'agentEnv')?.label === 'Agents' &&
+        navEntryOf(NAV, 'access')?.label === 'Settings' &&
+        navEntryOf(NAV, 'logs')?.label === 'System',
+      'a tab or embedded view belongs to its place in the sidebar ',
+    );
+    const viewerNav = navFor(NAV, { kind: 'device', id: '', name: '', role: 'view' });
+    t.check(
+      viewerNav.find((n) => n.label === 'System')?.view === 'sandbox',
+      'an entry with tabs opens its first tab this caller may read',
     );
   },
 };

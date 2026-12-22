@@ -7,3 +7,4 @@ export * from './resync.js';
 export * from './clear-joiner.js';
 export * from './keys.js';
 export * from './terminal-cache.js';
+export * from './shortcuts.js';

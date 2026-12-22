@@ -21,7 +21,7 @@ const PAINT: Readonly<Record<Tone, (text: string) => string>> = {
 
 /** The question in one line, as a prompt says it: its lines, then the question itself. */
 function promptText(q: Question): string {
-  return [...(q.lines ?? []), q.title].join(' ');
+  return [...(q.lines ?? []), ...(q.kind === 'confirm' && q.consequence ? [q.consequence] : []), q.title].join(' ');
 }
 
 function interactive(): boolean {
@@ -37,6 +37,16 @@ async function ask(q: Question, options: CliOptions): Promise<Answer> {
   switch (q.kind) {
     case 'confirm': {
       if (q.skipWithYes && options.yes) return false;
+      // A typed confirmation is answered only by typing the word (or --confirm <word>), never by --yes.
+      if (q.typed) {
+        if (options.confirm !== undefined) {
+          if (options.confirm.trim().toLowerCase() === q.typed) return true;
+          fail('--confirm ' + options.confirm + ' is not the word asked for.', 'Type ' + q.typed + ' to confirm.');
+        }
+        if (!interactive())
+          fail('Type ' + q.typed + ' to confirm, or pass --confirm ' + q.typed + '.', 'Nothing was changed.');
+        return askTyped(promptText(q), q.typed);
+      }
       if (q.implied || options.yes) return true;
       if (!interactive())
         fail(

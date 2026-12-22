@@ -16,10 +16,18 @@ import {
   acquireLaunchLock,
   closeFailedStart,
   isStartMemoryFailure,
+  awaitWithNotice,
+  closedRecently,
+  launchMemoryLine,
+  learn,
+  learnRefusal,
   nextRetryMb,
+  readLaunchMemoryAsync,
   retryNote,
+  SETTLE_SECONDS,
   StartSizeMemory,
   watchStart,
+  type LaunchMemory,
   type StartOutcome,
   generateSandbox,
   GUEST,
@@ -49,6 +57,8 @@ import {
 } from '../../../host/sandbox/index.js';
 import { KnownProjects, ProjectRegistry } from '../../../host/projects/index.js';
 import {
+  appendHostLine,
+  LastStartRecord,
   LifeRecord,
   pageFileRisk,
   readHostMemory,
@@ -213,6 +223,12 @@ class Launcher {
     const { ctx, generateOnly } = this;
     const run = await this.resolve();
     const { config } = run;
+    // Windows is asked about the memory now, in one PowerShell run beside the other preparation (and, when the last
+    // sandbox closed under 2 minutes ago, it first waits for that VM's memory to come back).
+    if (!generateOnly) {
+      const recent = closedRecently(new LifeRecord(ctx.storageRoot, run.dataPath).read(), Date.now());
+      this.memoryReading = readLaunchMemoryAsync({ top: 5, settleSeconds: recent ? SETTLE_SECONDS : 0 });
+    }
     // An engine or storage kind that is not available yet stops here, before anything is prepared.
     const engine = await openEngine(config);
     const provider = providerFor(
@@ -306,10 +322,20 @@ class Launcher {
     });
     // Total RAM and commit limit provide a stable auto-memory ceiling; current commit only blocks unsafe launches.
     const hostMemory = generateOnly ? null : readHostMemory(ctx.storageRoot);
+    // What Windows can hand out now, after a sandbox that just closed has given its memory back (os.freemem() when
+    // Windows cannot be asked).
+    const awaitStart = Date.now();
+    const reading = this.memoryReading
+      ? await awaitWithNotice(this.memoryReading, () =>
+          console.log("Waiting for the last sandbox's memory to come back (up to " + SETTLE_SECONDS + ' s) ...'),
+        )
+      : null;
+    this.memoryAwaitedMs = Date.now() - awaitStart;
     const generate = (memoryCapMb?: number): GeneratedSandbox =>
       generateSandbox(
         {
           ...(memoryCapMb === undefined ? {} : { memoryCapMb }),
+          ...(reading ? { freeMemoryBytes: reading.availableMb * 1048576 } : {}),
           packageRoot: ctx.packageRoot,
           ...(hostMemory
             ? { commitAvailableMb: hostMemory.commitAvailableMb, commitLimitMb: hostMemory.commitLimitMb }
@@ -360,7 +386,7 @@ class Launcher {
       reopen = extras.extraProjects ? [] : await sessionsToResume(ctx, run);
       this.record(run, generated);
       this.share(generated);
-      generated = await this.startWithMemoryRetry(engine, generated, generate);
+      generated = await this.startWithMemoryRetry(engine, generated, generate, reading);
       this.releaseLaunchLock();
     } catch (e) {
       // No sandbox will read the one-shot file (logins, the GitHub token): it does not wait for the next launch.
@@ -373,24 +399,51 @@ class Launcher {
     return this.afterStart(run, generated);
   }
 
+  /** The memory reading begun at the start of the launch (see launchHere). */
+  private memoryReading: Promise<LaunchMemory | null> | null = null;
+  /** How long the launch waited for that reading (the part not hidden behind the other preparation). */
+  private memoryAwaitedMs = 0;
+
   /**
    * Starts the sandbox. With vGPU Windows can refuse the VM's memory at start (Hyper-V 3275): the failed attempt is
-   * closed and the start retried with less (see host/launch/start-retry), and the size that worked is remembered.
+   * closed and the start retried about 8 % smaller until it starts (within a time budget, see host/launch/start-retry);
+   * the sizes that worked and that were refused are kept as ratios of the free memory. Every launch records what it
+   * asked for (the "did not start" report) and writes the memory it saw to the host memory log.
    */
   private async startWithMemoryRetry(
     engine: SandboxEngine,
     first: GeneratedSandbox,
     generate: (memoryCapMb?: number) => GeneratedSandbox,
+    reading: LaunchMemory | null,
   ): Promise<GeneratedSandbox> {
+    const { dataPath, storageRoot } = this.ctx;
+    const freeMb = first.freeMbAtStart ?? Math.floor(os.freemem() / 1048576);
+    const startedAt = Date.now();
+    const version = packageVersion();
+    const lastStart = new LastStartRecord(storageRoot);
+    const record = (g: GeneratedSandbox): void =>
+      lastStart.write({
+        launchId: g.launchId,
+        at: Date.now(),
+        version,
+        askedMb: g.memoryMb,
+        freeMb,
+        ...(reading ? { freeZeroMb: reading.freeZeroMb } : {}),
+      });
+    record(first);
+    appendHostLine(
+      path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log'),
+      launchMemoryLine('launch v' + version, first.memoryMb, reading, freeMb, new Date(), this.memoryAwaitedMs),
+    );
     if (!first.bootConfig.sandbox.vGpu) {
       await engine.start(first.enginePlan);
       return first;
     }
-    const { dataPath, storageRoot } = this.ctx;
     const memory = new StartSizeMemory(storageRoot);
     const askedMb = first.memoryMb;
+    let refusedMb: number | null = null;
     let generated = first;
-    for (let retries = 0; ; retries++) {
+    for (;;) {
       const since = new Date();
       let outcome: StartOutcome;
       try {
@@ -403,25 +456,26 @@ class Launcher {
         outcome = 'memory-failed';
       }
       if (outcome !== 'memory-failed') {
-        const remembered = memory.read();
-        // The free memory from before the start: the sandbox itself uses most of it once it runs.
-        const freeMb = generated.freeMbAtStart ?? Math.floor(os.freemem() / 1048576);
-        if (retries > 0) {
-          memory.remember(generated.memoryMb, freeMb, Date.now());
-          console.log(c.yellow(retryNote(generated.memoryMb, askedMb)));
-        } else if (remembered && generated.memoryMb > remembered.mb) memory.forget();
+        memory.write(learn(memory.read(), freeMb, generated.memoryMb, refusedMb, Date.now()));
+        if (refusedMb !== null) console.log(c.yellow(retryNote(generated.memoryMb, askedMb)));
         return generated;
       }
+      refusedMb = generated.memoryMb;
       await closeFailedStart();
-      const next = nextRetryMb(generated.memoryMb, retries);
-      if (next === null)
+      const next = nextRetryMb(generated.memoryMb, Date.now() - startedAt);
+      if (next === null) {
+        memory.write(learnRefusal(memory.read(), freeMb, refusedMb, Date.now()));
         fail(
-          'Windows could not give the sandbox its memory with vGPU, even at ' +
+          'The sandbox did not start: Windows could not give it its memory with vGPU, even at ' +
             Math.floor(generated.memoryMb / 1024) +
-            ' GB.',
-          'Lower sandbox.maxMemoryMb or turn sandbox.vGpu off.',
+            ' GB (' +
+            Math.floor(freeMb / 1024) +
+            ' GB were free).',
+          'Close programs on this PC or turn sandbox.vGpu off.',
         );
+      }
       generated = generate(next);
+      record(generated);
     }
   }
 
@@ -460,7 +514,7 @@ class Launcher {
       atBoot: { memoryMb: generated.memoryMb, mappings: generated.mappings, widened: generated.widened },
     });
     new KnownProjects(storageRoot).remember(run.workspaceHost);
-    new LifeRecord(storageRoot, dataPath).start(config.sandbox.keepAwake);
+    new LifeRecord(storageRoot, dataPath).start(config.sandbox.keepAwake, new Date(), generated.launchId);
     new SessionLedger(storageRoot, dataPath).startLaunch({
       primary: run.workspaceHost,
       harness: this.options.noAgent ? null : run.harnessName,

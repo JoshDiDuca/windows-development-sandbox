@@ -368,7 +368,10 @@ const COMMAND_LIST = [
         when: 'clean',
       },
     ],
-    options: [bool('--yes', 'do not ask before deleting', { short: '-y', noMenu: true })],
+    options: [
+      bool('--yes', 'do not ask before deleting', { short: '-y', noMenu: true }),
+      text('--confirm', 'word', 'the word to type when asked to confirm (clean all: all)', { noMenu: true }),
+    ],
     json,
     examples: [
       'sandbox data clean                 pick what to delete from a list',

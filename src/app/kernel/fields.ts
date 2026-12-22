@@ -38,6 +38,8 @@ export interface Field {
   readonly kind: FieldKind;
   readonly label: string;
   readonly help?: string;
+  /** At most 8 words: what the field is for (the web shows it as the field help; `help` is the long text). */
+  readonly short?: string;
   /** May be left out (it is optional or has a default). */
   readonly optional: boolean;
   /** The default (secrets: never sent; `***` when there is one). */

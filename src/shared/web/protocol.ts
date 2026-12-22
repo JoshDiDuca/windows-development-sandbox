@@ -49,6 +49,8 @@ export type ServerMessage =
   | { readonly t: 'console'; readonly kind: 'conpty' | 'windows' }
   /** The replay of the screen is complete: the output that follows is live. */
   | { readonly t: 'replayed' }
+  /** During a replay: the output that follows was written at this size (the page resizes its own terminal to it). */
+  | { readonly t: 'size'; readonly cols: number; readonly rows: number }
   | { readonly t: 'exit'; readonly code: number }
   | { readonly t: 'error'; readonly message: string };
 
@@ -58,6 +60,13 @@ export const MIN_ROWS = 2;
 export const MAX_ROWS = 300;
 /** Biggest browser message the server accepts (a paste); more closes the socket. */
 export const MAX_CLIENT_MESSAGE_BYTES = 256 * 1024;
+
+/** A terminal size within the limits the server accepts, else null (a SIZE frame from the sandbox is not trusted). */
+export function validSize(cols: number, rows: number): { readonly cols: number; readonly rows: number } | null {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows)) return null;
+  if (cols < MIN_COLS || cols > MAX_COLS || rows < MIN_ROWS || rows > MAX_ROWS) return null;
+  return { cols, rows };
+}
 
 /** A browser message that is JSON of a known shape and sane numbers, else null (the socket is then closed). */
 export function parseClientMessage(text: string): ClientMessage | null {

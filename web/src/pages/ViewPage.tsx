@@ -3,13 +3,15 @@
 // and a view with filters (what kind, which period) a small choice for each.
 // Views a navigation entry embeds (Settings: VPN, GitHub) are more categories of that entry's page; their own address
 // opens that page at their category.
-import { Button, SegmentedControl, Select } from '@mantine/core';
+import { Alert, Button, Group, SegmentedControl, Select, Text } from '@mantine/core';
+import { useQueryClient } from '@tanstack/react-query';
+import { IconAlertTriangle } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { embeddingOf, NAV, navGroupOf, navSections, navViews, viewById } from '../../../src/app/features/defs';
+import { embeddingOf, NAV, navSections, navViews, viewById } from '../../../src/app/features/defs';
 import { viewInputs, type AnyView, type ErrorAction } from '../../../src/app/kernel/index';
 import { mayView } from '../access';
 import { useAct } from '../render/actions';
-import { PageView } from '../render/PageView';
+import { PageHeader, PageView } from '../render/PageView';
 import { EmptyState, ErrorState, PageSkeleton } from '../render/states';
 import { useQueryData, type QueryData } from '../rpc/hooks';
 import { HOME_VIEW, navigate, viewPath } from '../router';
@@ -23,7 +25,7 @@ interface ViewPageProps {
 const MAX_PARAM = 200;
 
 /** The view's parameters: the tab chosen (or its first), and the ones it takes from the address, from the address. */
-function paramsOf(view: AnyView, given: Readonly<Record<string, string>>): Record<string, string> {
+export function paramsOf(view: AnyView, given: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const name of (view.params as readonly string[] | undefined) ?? []) {
     const value = given[name];
@@ -102,13 +104,39 @@ function LoadedView({ view, params, extras }: LoadedViewProps) {
     (name) => [name, resultsByName[name] ?? { data: undefined, error: null, pending: true }] as const,
   );
   const act = useAct();
-  const failed = results.find(([, r]) => r.error);
+  const queryClient = useQueryClient();
+  const failures = results.filter(([, r]) => r.error);
+  const failed = failures.length === results.length && failures.length > 0 ? failures[0] : undefined;
   const pending = results.some(([, r]) => r.pending);
   const pageData = Object.fromEntries(results.map(([name, r]) => [name, r.data]));
-  const page = useMemo(
-    () => (pending || failed ? undefined : view.build(pageData as never, stableParams as never)),
-    [view, stableParams, pending, failed?.[1].error, ...results.map(([, r]) => r.data)],
-  );
+  // Some queries failed and the rest answered: the page is built from what there is (a page that cannot be built that
+  // way shows only the error rows).
+  const page = useMemo(() => {
+    if (pending || failed) return undefined;
+    try {
+      return view.build(pageData as never, stableParams as never);
+    } catch (e) {
+      if (failures.length) return undefined;
+      throw e;
+    }
+  }, [view, stableParams, pending, failed?.[1].error, failures.length, ...results.map(([, r]) => r.data)]);
+  const problems = failures.length ? (
+    <Alert color="red" p="sm" icon={<IconAlertTriangle size={18} />}>
+      {failures.map(([name, r]) => {
+        const error = r.error as Error & { fix?: string };
+        return (
+          <Group key={name} justify="space-between" wrap="nowrap" gap="md">
+            <Text size="sm">
+              {"Couldn't load part of this page. " + error.message + (error.fix ? ' ' + error.fix : '')}
+            </Text>
+            <Button size="compact-xs" variant="default" onClick={() => void queryClient.invalidateQueries()}>
+              Retry
+            </Button>
+          </Group>
+        );
+      })}
+    </Alert>
+  ) : undefined;
   const querySlots = names.map((name) => (
     <QuerySlot key={name} name={name} def={view.queries[name]} input={inputs[name]} onResult={onResult} />
   ));
@@ -126,11 +154,21 @@ function LoadedView({ view, params, extras }: LoadedViewProps) {
     };
     return <ErrorState message={error.message} fix={error.fix} fixAction={fixAction} retry={() => location.reload()} />;
   }
+  if (!page && failures.length && !pending)
+    return (
+      <>
+        {querySlots}
+        <PageHeader title={view.title} />
+        {problems}
+      </>
+    );
   if (pending || !page)
     return (
       <>
         {querySlots}
-        <PageSkeleton />
+        {/* The header comes from the view at once; the body is a skeleton after 150 ms. */}
+        <PageHeader title={view.title} />
+        <PageSkeleton headless />
       </>
     );
   const tabs = view.tabs;
@@ -149,11 +187,10 @@ function LoadedView({ view, params, extras }: LoadedViewProps) {
         )}
       </>
     ) : undefined;
-  const eyebrow = navGroupOf(NAV, view.id)?.label;
   return (
     <>
       {querySlots}
-      <PageView page={page} summary={view.summary} eyebrow={eyebrow} toolbar={toolbar} extras={extras} />
+      <PageView page={page} toolbar={toolbar} extras={extras} problems={problems} />
     </>
   );
 }
@@ -204,7 +241,7 @@ export function ViewPage({ view: id, params }: ViewPageProps) {
     );
   if (host?.view) return <PageSkeleton />;
   const p = paramsOf(view, params);
-  const embeds = navSections(NAV).find((n) => n.view === id)?.embeds ?? [];
+  const embeds = (navSections(NAV).find((n) => n.view === id)?.embeds ?? []).filter((e) => mayView(e.view));
   const extras = embeds.map((e) => ({ id: e.view, label: e.label, node: <EmbeddedView id={e.view} /> }));
   return <LoadedView key={id + JSON.stringify(p)} view={view} params={p} extras={extras.length ? extras : undefined} />;
 }

@@ -30,6 +30,8 @@
 //                             terminal modes in force (mouse tracking ...) and the output since the last screen clear
 //                             instead, and must not clear its screen on a resize.
 //                  22 REPLAYED (no payload) the replay after CONSOLE is complete; live output follows. Old viewers ignore it.
+//                  23 SIZE [cols:2][rows:2] inside the replay only: the output up to the next SIZE (or REPLAYED) was
+//                             written at this console size (conpty.dll). Old viewers ignore it.
 //                  Consecutive OUTPUT frames waiting in a viewer's queue are written as one OUTPUT frame.
 using System;
 using System.Collections.Concurrent;
@@ -517,6 +519,9 @@ sealed class Client
 sealed class ClientHub
 {
     private const int MaxReplay = 4 << 20;
+    private const int MaxMarks = 1024;
+    /// <summary>How long after a resize the mark waits for the program's next redraw to start.</summary>
+    private const int MarkWaitMs = 250;
     private const int TailBytes = 8192;
     private const int MaxModeParams = 64;
     private const int ExitDeliveryMs = 1000;
@@ -536,6 +541,13 @@ sealed class ClientHub
     private readonly byte[] tail = new byte[TailBytes];
     private readonly object replayGate = new object();
     private readonly MemoryStream replay = new MemoryStream();
+    /// <summary>Where in the replay the console size changed (guarded by replayGate): the replay is cut here, so a viewer can write
+    /// each part at the width it was written at. Always starts with offset 0.</summary>
+    private readonly List<SizeMark> marks = new List<SizeMark>();
+    /// <summary>A resize whose mark has no place yet (guarded by replayGate): see AddMark.</summary>
+    private SizeMark pendingMark;
+    private int pendingAt;
+    private bool hasPending;
     private readonly Dictionary<int, bool> modes = new Dictionary<int, bool>();
     private readonly StringBuilder modeParams = new StringBuilder();
     private int tailLength;
@@ -553,6 +565,7 @@ sealed class ClientHub
         this.token = token;
         this.cols = cols;
         this.rows = rows;
+        marks.Add(new SizeMark(0, cols, rows));
     }
 
     public short Cols
@@ -620,19 +633,42 @@ sealed class ClientHub
             if (passthrough)
             {
                 byte[] prefix = ModePrefix();
-                if (prefix.Length > 0)
+                // With a replay the prefix follows the first SIZE frame (a viewer sizes its terminal before it writes anything).
+                bool prefixSent = false;
+                if (prefix.Length > 0 && replay.Length == 0)
                 {
                     Send(client, Frame.Output, prefix);
+                    prefixSent = true;
                 }
                 if (replay.Length > 0)
                 {
                     byte[] all = replay.ToArray();
-                    for (int at = 0; at < all.Length; at += Frame.ReplayChunk)
+                    List<SizeMark> parts = MarksNow();
+                    // Each part between two size marks goes out after a SIZE frame (old viewers ignore it).
+                    for (int m = 0; m < parts.Count; m++)
                     {
-                        int size = Math.Min(Frame.ReplayChunk, all.Length - at);
-                        byte[] part = new byte[size];
-                        Buffer.BlockCopy(all, at, part, 0, size);
-                        Send(client, Frame.Output, part);
+                        int start = parts[m].Offset;
+                        int end = m + 1 < parts.Count ? parts[m + 1].Offset : all.Length;
+                        if (end <= start)
+                        {
+                            continue;
+                        }
+                        byte[] size = new byte[4];
+                        BitConverter.GetBytes(parts[m].Cols).CopyTo(size, 0);
+                        BitConverter.GetBytes(parts[m].Rows).CopyTo(size, 2);
+                        Send(client, Frame.Size, size);
+                        if (!prefixSent && prefix.Length > 0)
+                        {
+                            Send(client, Frame.Output, prefix);
+                        }
+                        prefixSent = true;
+                        for (int at = start; at < end; at += Frame.ReplayChunk)
+                        {
+                            int length = Math.Min(Frame.ReplayChunk, end - at);
+                            byte[] part = new byte[length];
+                            Buffer.BlockCopy(all, at, part, 0, length);
+                            Send(client, Frame.Output, part);
+                        }
                     }
                 }
                 // The replay is complete: the viewer can show the screen it has built (live output follows).
@@ -756,6 +792,7 @@ sealed class ClientHub
         lock (replayGate)
         {
             replay.SetLength(0);
+            ResetMarks();
             modes.Clear();
             modeState = 0;
         }
@@ -866,14 +903,26 @@ sealed class ClientHub
         }
         TrackModes(output);
         int clear = LastClear(output);
+        int before = (int)replay.Length;
+        bool late = hasPending && unchecked(Environment.TickCount - pendingAt) > MarkWaitMs;
         if (clear >= 0)
         {
             replay.SetLength(0);
+            ResetMarks();
             replay.Write(output, clear, output.Length - clear);
         }
         else
         {
             replay.Write(output, 0, output.Length);
+            if (hasPending)
+            {
+                // The resize's mark goes at the first redraw that starts after it (or here when none came in time).
+                int sync = late ? -1 : FindSyncStart(output);
+                if (late || sync >= 0)
+                {
+                    PutMark(before + Math.Max(sync, 0), pendingMark.Cols, pendingMark.Rows);
+                }
+            }
         }
         if (replay.Length <= MaxReplay)
         {
@@ -886,10 +935,121 @@ sealed class ClientHub
             from++;
         }
         replay.SetLength(0);
-        if (from + 1 < all.Length)
+        int cut = Math.Min(from + 1, all.Length);
+        if (cut < all.Length)
         {
-            replay.Write(all, from + 1, all.Length - from - 1);
+            replay.Write(all, cut, all.Length - cut);
         }
+        TrimMarks(cut);
+    }
+
+    /// <summary>The replay was emptied: it now starts at the size in force.</summary>
+    private void ResetMarks()
+    {
+        marks.Clear();
+        hasPending = false;
+        lock (gate)
+        {
+            marks.Add(new SizeMark(0, cols, rows));
+        }
+    }
+
+    /// <summary>The first `cut` bytes of the replay were dropped: the part now first keeps the size that was in force at the cut.</summary>
+    private void TrimMarks(int cut)
+    {
+        SizeMark inForce = marks[0];
+        int next = marks.Count;
+        for (int i = 0; i < marks.Count; i++)
+        {
+            if (marks[i].Offset <= cut)
+            {
+                inForce = marks[i];
+            }
+            else
+            {
+                next = i;
+                break;
+            }
+        }
+        List<SizeMark> kept = new List<SizeMark>();
+        kept.Add(new SizeMark(0, inForce.Cols, inForce.Rows));
+        for (int i = next; i < marks.Count; i++)
+        {
+            kept.Add(new SizeMark(marks[i].Offset - cut, marks[i].Cols, marks[i].Rows));
+        }
+        marks.Clear();
+        marks.AddRange(kept);
+    }
+
+    /// <summary>
+    /// The console is being resized: output from now on is for the new size. Called without holding replayGate. Output the
+    /// program wrote at the old width can still be on its way, so the mark waits (MarkWaitMs) for the first
+    /// "synchronized output on" (ESC [ ? 2026 h), where Claude Code and Ink begin each redraw, and goes there.
+    /// </summary>
+    private void AddMark(short width, short height)
+    {
+        lock (replayGate)
+        {
+            if (hasPending)
+            {
+                PutMark((int)replay.Length, pendingMark.Cols, pendingMark.Rows);
+            }
+            pendingMark = new SizeMark(0, width, height);
+            pendingAt = Environment.TickCount;
+            hasPending = true;
+        }
+    }
+
+    /// <summary>Puts a size mark at an offset of the replay (guarded by replayGate).</summary>
+    private void PutMark(int at, short width, short height)
+    {
+        hasPending = false;
+        if (marks[marks.Count - 1].Offset == at)
+        {
+            marks[marks.Count - 1] = new SizeMark(at, width, height);
+            return;
+        }
+        if (marks.Count >= MaxMarks)
+        {
+            // The oldest history replays at the wrong width from here: graceful.
+            marks.RemoveAt(1);
+            marks[0] = new SizeMark(0, marks[0].Cols, marks[0].Rows);
+        }
+        marks.Add(new SizeMark(at, width, height));
+    }
+
+    /// <summary>The marks as a viewer joining now sees them: a resize still waiting for its place goes at the end.</summary>
+    private List<SizeMark> MarksNow()
+    {
+        List<SizeMark> now = new List<SizeMark>(marks);
+        if (hasPending)
+        {
+            int at = (int)replay.Length;
+            if (now[now.Count - 1].Offset == at)
+            {
+                now[now.Count - 1] = new SizeMark(at, pendingMark.Cols, pendingMark.Rows);
+            }
+            else
+            {
+                now.Add(new SizeMark(at, pendingMark.Cols, pendingMark.Rows));
+            }
+        }
+        return now;
+    }
+
+    /// <summary>Where the first "synchronized output on" (ESC [ ? 2 0 2 6 h) starts in the output, or -1.</summary>
+    private static int FindSyncStart(byte[] output)
+    {
+        for (int i = 0; i + 8 <= output.Length; i++)
+        {
+            if (output[i] == 0x1b && output[i + 1] == (byte)'[' && output[i + 2] == (byte)'?' && output[i + 3] == (byte)'2'
+                && output[i + 4] == (byte)'0' && output[i + 5] == (byte)'2' && output[i + 6] == (byte)'6'
+                && output[i + 7] == (byte)'h')
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private void TrackModes(byte[] output)
@@ -1030,6 +1190,9 @@ sealed class ClientHub
             // leave a second copy of their screen behind when they do, so resize only when the size really changes.
             if (!same)
             {
+                // The mark goes in before the resize and without holding replayGate across it (the pump may be waiting for
+                // the gate while the console waits for the pump): a few bytes of old-size output can land after the mark.
+                AddMark(width, height);
                 current.Resize(width, height);
             }
             return;
@@ -1798,6 +1961,21 @@ sealed class PseudoConsole : IDisposable
     }
 }
 
+/// <summary>The console size from this offset of the replay on.</summary>
+struct SizeMark
+{
+    public readonly int Offset;
+    public readonly short Cols;
+    public readonly short Rows;
+
+    public SizeMark(int offset, short cols, short rows)
+    {
+        Offset = offset;
+        Cols = cols;
+        Rows = rows;
+    }
+}
+
 /// <summary>The wire format (see the top of this file).</summary>
 static class Frame
 {
@@ -1814,6 +1992,7 @@ static class Frame
     public const byte Status = 20;
     public const byte Console = 21;
     public const byte Replayed = 22;
+    public const byte Size = 23;
     public const int HeaderBytes = 5;
     /// <summary>The longest frame any reader accepts. src/shared/pty/protocol.ts MAX_FRAME_BYTES must equal it.</summary>
     public const int MaxPayload = 1 << 20;

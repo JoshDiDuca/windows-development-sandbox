@@ -1,0 +1,76 @@
+/* The design tokens: every colour of the web UI, once, for light and dark (docs/design/web-ui-redesign-2026-12.md 4.1).
+   Components use these names (or Mantine's variables from theme.ts); no hex colour lives anywhere else. The dark
+   scheme is picked with the system unless the person chose one (the colour menu in the header).
+   Spacing follows the theme's scale: 4 / 8 / 12 / 16 / 24 / 32 px (xs 8, sm 12, md 16, lg 24, xl 32). */
+:root {
+  --app-s1: 4px;
+  --app-s2: 8px;
+  --app-s3: 12px;
+  --app-s4: 16px;
+  --app-s5: 24px;
+  --app-s6: 32px;
+  --app-header-height: 48px;
+  --app-sidebar-width: 208px;
+  --app-sidebar-width-collapsed: 56px;
+  --app-content-width: 1200px;
+
+  --app-bg: #f6f7f9;
+  --app-surface: #ffffff;
+  --app-raised: #f0f2f5;
+  --app-border: #e3e6eb;
+  --app-border-strong: #cfd4dc;
+  --app-text: #1b1e24;
+  --app-text-dim: #5d6470;
+  --app-text-faint: #8a919c;
+  --app-accent: #4c5fd5;
+  --app-ok: #1f8a4c;
+  --app-warn: #b26b00;
+  --app-danger: #c93636;
+  --app-info: #1f6fd1;
+  --app-add-bg: color-mix(in srgb, var(--app-ok) 10%, transparent);
+  --app-del-bg: color-mix(in srgb, var(--app-danger) 10%, transparent);
+  --app-role-bg: 10%;
+  /* The terminal's and the logs' panels (the terminal agent decides the terminal's own palette). */
+  --app-terminal: #ffffff;
+  --app-log: #f0f2f5;
+}
+
+[data-mantine-color-scheme='dark'] {
+  --app-bg: #0f1115;
+  --app-surface: #161920;
+  --app-raised: #1d2129;
+  --app-border: #2a2f3a;
+  --app-border-strong: #394050;
+  --app-text: #e6e8ee;
+  --app-text-dim: #9aa1b0;
+  --app-text-faint: #6b7282;
+  --app-accent: #7c8cff;
+  --app-ok: #3fb977;
+  --app-warn: #e7a33e;
+  --app-danger: #ef5a5a;
+  --app-info: #4aa3ff;
+  --app-add-bg: color-mix(in srgb, var(--app-ok) 13%, transparent);
+  --app-del-bg: color-mix(in srgb, var(--app-danger) 13%, transparent);
+  --app-role-bg: 14%;
+  --app-terminal: #0e1015;
+  --app-log: #12151b;
+}
+
+/* Every role has a -bg variant for pills and selected rows. */
+:root,
+[data-mantine-color-scheme='dark'] {
+  --app-accent-bg: color-mix(in srgb, var(--app-accent) var(--app-role-bg), transparent);
+  --app-ok-bg: color-mix(in srgb, var(--app-ok) var(--app-role-bg), transparent);
+  --app-warn-bg: color-mix(in srgb, var(--app-warn) var(--app-role-bg), transparent);
+  --app-danger-bg: color-mix(in srgb, var(--app-danger) var(--app-role-bg), transparent);
+  --app-info-bg: color-mix(in srgb, var(--app-info) var(--app-role-bg), transparent);
+
+  /* Names the page and render styles already use. */
+  --app-sidebar: var(--app-surface);
+  --app-hover: var(--app-raised);
+  --app-subtle: var(--app-raised);
+  --app-muted: var(--app-text-dim);
+  --app-accent-soft: var(--app-accent-bg);
+  --app-accent-text: var(--app-accent);
+  --app-focus: var(--app-accent);
+}

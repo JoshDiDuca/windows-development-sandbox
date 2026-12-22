@@ -81,7 +81,9 @@ const clip = (text: string, max = 800): string =>
 export function createHarness(packageRoot: string): RunningHarness {
   let failed = 0;
   let total = 0;
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sandbox-test-'));
+  const temp = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'agent-sandbox-test-' + (process.env.AGENT_SANDBOX_TEST_RUN ?? '')),
+  );
 
   const check: Harness['check'] = (ok, name, detail) => {
     total++;

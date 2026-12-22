@@ -37,6 +37,7 @@ function QuestionForm({ question: q, said, done }: QuestionFormProps) {
   const [choice, setChoice] = useState(q.kind === 'choose' ? (q.initial ?? q.choices[0]?.value ?? '') : '');
   const [ticked, setTicked] = useState<string[]>(q.kind === 'checklist' ? [...(q.checked ?? [])] : []);
   const lines = [...said, ...(q.lines ?? [])];
+  const consequence = q.kind === 'confirm' ? q.consequence : undefined;
   const problem = 'problem' in q ? q.problem : undefined;
   const typedOk = q.kind !== 'confirm' || !q.typed || text.trim().toLowerCase() === q.typed;
 
@@ -51,31 +52,29 @@ function QuestionForm({ question: q, said, done }: QuestionFormProps) {
   return (
     <form onSubmit={submit}>
       <Stack gap="sm">
-        {q.kind === 'confirm' && q.danger ? (
+        {q.kind === 'confirm' && q.danger && (lines.length > 0 || consequence) ? (
           <Group gap="sm" wrap="nowrap" align="flex-start">
             <ThemeIcon color="red" variant="light" size={36} radius="md" style={{ flex: 'none' }}>
               <IconAlertTriangle size={20} stroke={1.7} />
             </ThemeIcon>
             <Stack gap={4} style={{ minWidth: 0 }}>
-              {lines.length ? (
-                lines.map((line, i) => (
-                  <Text key={i} size="sm">
-                    {line}
-                  </Text>
-                ))
-              ) : (
-                <Text size="sm" c="dimmed">
-                  Check that this is what you want before you continue.
+              {lines.map((line, i) => (
+                <Text key={i} size="sm">
+                  {line}
                 </Text>
-              )}
+              ))}
+              {consequence && <Text size="sm">{consequence}</Text>}
             </Stack>
           </Group>
         ) : (
-          lines.map((line, i) => (
-            <Text key={i} size="sm">
-              {line}
-            </Text>
-          ))
+          <>
+            {lines.map((line, i) => (
+              <Text key={i} size="sm">
+                {line}
+              </Text>
+            ))}
+            {consequence && <Text size="sm">{consequence}</Text>}
+          </>
         )}
         {problem && (
           <Alert color="orange" variant="light" p="xs">
@@ -145,7 +144,12 @@ function QuestionForm({ question: q, said, done }: QuestionFormProps) {
           <Button variant="default" onClick={() => done(declined(q))}>
             Cancel
           </Button>
-          <Button type="submit" color={q.kind === 'confirm' && q.danger ? 'red' : undefined} disabled={!typedOk}>
+          <Button
+            type="submit"
+            color={q.kind === 'confirm' && q.danger ? 'red' : undefined}
+            disabled={!typedOk}
+            data-autofocus={q.kind === 'confirm' && !q.typed ? true : undefined}
+          >
             {q.kind === 'confirm' ? (q.yes ?? 'Yes') : 'Continue'}
           </Button>
         </Group>

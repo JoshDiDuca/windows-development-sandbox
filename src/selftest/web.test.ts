@@ -36,6 +36,8 @@ import {
   Resync,
   TerminalCache,
   TouchScroll,
+  shortcutFor,
+  type KeyPress,
   type KeyInput,
   type KeyState,
   type WebSession,
@@ -100,6 +102,18 @@ class FakePtyHost {
             socket.write(encodeFrame(FrameType.Output, Buffer.from('hello \x1b]52;c;ZXZpbA==\x07world')));
           } else if (frame.type === FrameType.Input) {
             this.inputs.push(frame.payload);
+            if (frame.payload.toString() === 'sizes') {
+              const size = (cols: number, rows: number): Buffer => {
+                const b = Buffer.alloc(4);
+                b.writeInt16LE(cols, 0);
+                b.writeInt16LE(rows, 2);
+                return b;
+              };
+              for (const payload of [size(120, 40), size(5, 40), size(9000, 30), size(80, 1), Buffer.alloc(2)]) {
+                socket.write(encodeFrame(FrameType.Size, payload));
+              }
+              socket.write(encodeFrame(FrameType.Size, size(100, 30)));
+            }
             if (frame.payload.toString() === 'x') {
               const code = Buffer.alloc(4);
               code.writeInt32LE(3, 0);
@@ -585,6 +599,14 @@ export const webSuite: Suite = {
         fake.resizes[0]?.readInt16LE(0) === 90 && fake.resizes[0]?.readInt16LE(2) === 30,
         'a resize is forwarded',
       );
+      tab.socket.send(Buffer.from('sizes'));
+      const sizeText = (): string => tab.texts.filter((m) => m.includes('"size"')).join('');
+      await t.waitFor(() => sizeText().includes('"cols":100'), 5000);
+      t.equal(
+        sizeText(),
+        '{"t":"size","cols":120,"rows":40}{"t":"size","cols":100,"rows":30}',
+        'SIZE frames reach the page as size messages, in order; out of range or malformed ones from the sandbox are dropped',
+      );
       tab.socket.send(Buffer.from('x'));
       await t.waitFor(() => tab.closeCode !== null, 5000);
       t.check(tab.texts.includes('{"t":"exit","code":3}'), 'EXIT reaches the browser with its code');
@@ -797,6 +819,13 @@ export const webSuite: Suite = {
       resync.begin(0);
       t.equal(text(resync.replayed()), RESET + '\x1b[?2026l', 'an empty replay still clears the old screen');
       t.check(resync.wait(0) === null, 'no timer is wanted when no resync runs');
+      resync.begin(0);
+      t.equal(
+        text(resync.finish('SCREEN')),
+        RESET + 'SCREEN\x1b[?2026l',
+        'a replay parsed away from the screen is written as reset, the finished screen and the end, in one go',
+      );
+      t.equal(resync.finish('X').length, 0, 'and only once');
 
       for (const reply of [
         '\x1b[12;40R',
@@ -925,6 +954,39 @@ export const webSuite: Suite = {
       cache.prune(new Set(['d']));
       t.check(!cache.has('c') && cache.has('d'), 'prune disposes kept terminals of sessions no longer listed');
     }
+
+    t.section('keyboard shortcuts');
+    const press = (key: string, extra: Partial<KeyPress> = {}): ReturnType<typeof shortcutFor> =>
+      shortcutFor({ key, ctrl: false, shift: false, alt: false, meta: false, target: 'page', afterG: false, ...extra });
+    t.equal(press('k', { ctrl: true })?.kind, 'palette', 'Ctrl K opens the palette on a page and in a text field');
+    t.equal(press('k', { ctrl: true, target: 'input' })?.kind, 'palette', 'Ctrl K works in a text field');
+    t.equal(press('k', { ctrl: true, target: 'terminal' }), null, 'Ctrl K in the terminal goes to the terminal');
+    t.equal(
+      press('K', { ctrl: true, shift: true, target: 'terminal' })?.kind,
+      'palette',
+      'Ctrl Shift K opens the palette even in the terminal',
+    );
+    t.check(
+      ['n', '/', '[', '?', 'g', 'h'].every(
+        (k) =>
+          press(k, { target: 'terminal' }) === null &&
+          press(k, { target: 'input' }) === null &&
+          press(k, { target: 'dialog' }) === null,
+      ),
+      'single keys are never taken from the terminal, a text field or a dialog',
+    );
+    t.check(
+      press('n')?.kind === 'new' && press('[')?.kind === 'sidebar' && press('?')?.kind === 'help',
+      'on a page they act',
+    );
+    t.check(
+      press('g')?.kind === 'g' && press('s', { afterG: true })?.kind === 'go' && press('z', { afterG: true }) === null,
+      'g then a letter goes somewhere; an unknown letter does nothing',
+    );
+    t.check(
+      press('k', { ctrl: true, alt: true }) === null && press('c', { ctrl: true }) === null,
+      'other combinations are left alone',
+    );
 
     t.section('the state file');
     const store = new WebStore(t.dir('web-state'), () => undefined);

@@ -79,12 +79,16 @@ export function menuView(page: Page, o: MenuViewOptions = {}): MenuView {
         section: heading,
         ...category,
       });
-    for (const item of section.items ?? []) {
+    // Rarely needed items (K5) go last in their section; the short line (K1) is the hint when there is none.
+    const ordered = [...(section.items ?? [])].sort(
+      (a, b) => Number(a.advanced ?? false) - Number(b.advanced ?? false),
+    );
+    for (const item of ordered) {
       const id = prefix + item.id;
       items.push({
         value: id,
         label: safeText(item.label),
-        hint: paint(item.hint, item.tone),
+        hint: paint(item.hint ?? item.short, item.tone),
         description: [item.description, item.keys].filter(Boolean).join(' ') || undefined,
         details: item.details?.map(safeText),
         section: item.group ?? heading,

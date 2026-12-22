@@ -33,7 +33,12 @@ import { MENU_VIEWS } from './views.js';
 type Where = readonly string[];
 
 async function ask(app: App, where: Where, q: Question, said: readonly string[]): Promise<Answer> {
-  const lines = [...said, ...(q.lines ?? []), ...('problem' in q && q.problem ? [Theme.warn(q.problem)] : [])];
+  const lines = [
+    ...said,
+    ...(q.lines ?? []),
+    ...(q.kind === 'confirm' && q.consequence ? [q.consequence] : []),
+    ...('problem' in q && q.problem ? [Theme.warn(q.problem)] : []),
+  ];
   const path = [...where];
   switch (q.kind) {
     case 'confirm': {

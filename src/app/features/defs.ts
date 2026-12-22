@@ -13,6 +13,17 @@ import {
 import { addAgent, agentsView, listAgents, makeDefaultAgent, removeAgent, startAgent } from './agents/agents.def.js';
 import { agentEnv, agentEnvView, agentsEnvSet } from './agents/env.def.js';
 import {
+  claudeRuleAllow,
+  claudeRuleAsk,
+  claudeRuleDeny,
+  claudeSettings,
+  claudeSettingsEdit,
+  claudeSettingsGet,
+  claudeSettingsSet,
+  claudeSettingsUnset,
+  claudeSettingsView,
+} from './claude/claude.def.js';
+import {
   accountsView,
   defaultAccount,
   listAccounts,
@@ -172,6 +183,12 @@ export const OPERATIONS = [
   makeDefaultAgent,
   removeAgent,
   agentsEnvSet,
+  claudeSettingsSet,
+  claudeSettingsUnset,
+  claudeSettingsEdit,
+  claudeRuleAllow,
+  claudeRuleAsk,
+  claudeRuleDeny,
   setSetting,
   resetSetting,
   exportConfig,
@@ -251,6 +268,8 @@ export const QUERIES = [
   listSessions,
   listAgents,
   agentEnv,
+  claudeSettings,
+  claudeSettingsGet,
   listSettings,
   listRecommendations,
   getSetting,
@@ -286,6 +305,7 @@ export const VIEWS = [
   sessionsView,
   agentsView,
   agentEnvView,
+  claudeSettingsView,
   settingsView,
   accountsView,
   appsView,
@@ -417,6 +437,7 @@ export const NAV: readonly NavSection[] = [
       { label: 'Agents', view: 'agents' },
       { label: 'Environment', view: 'agentEnv' },
       { label: 'Sign-ins', view: 'accounts' },
+      { label: 'Claude settings', view: 'claudeSettings' },
     ],
   },
   {

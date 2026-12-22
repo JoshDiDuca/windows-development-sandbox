@@ -9,6 +9,7 @@ import {
   ioFromAsker,
   SchemaNode,
   toWireError,
+  zodOfField,
   type Action,
   type Answer,
   type AnyDefinition,
@@ -172,8 +173,10 @@ export class MenuOperations {
     const answers: Record<string, unknown> = {};
     const editor = new ValueEditor(this.app);
     for (const field of action.fields ?? []) {
-      const node = new SchemaNode(def.input).child(field.name);
-      if (!node) continue;
+      const own = new SchemaNode(def.input).child(field.name);
+      if (!own) continue;
+      // An input that takes any value (a Claude setting) is edited as its Field says, not as raw JSON.
+      const node = own.editor === 'json' && field.kind !== 'json' ? new SchemaNode(zodOfField(field)) : own;
       const edited = await editor.edit([...where, field.label], [...field.key], node, action.initial?.[field.name]);
       if (!edited) return undefined;
       answers[field.name] = edited.value;

@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { translatePaths } from '../../shared/paths/claude-paths.js';
-import { writeJsonAtomic } from '../../shared/io/json.js';
+import { readJsonFile, writeJsonAtomic } from '../../shared/io/json.js';
+import { mergeSandboxLayer } from '../../shared/claude/index.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
 import { launchDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
@@ -72,11 +73,33 @@ export function mergeMcpServers(
   return Object.keys(host.mcpServers ?? {}).length + Object.keys(hostProject).length;
 }
 
+/** The file the host stages for the sandbox layer (what you set in the sandbox's own Claude settings). */
+export const SANDBOX_LAYER_FILE = 'sandbox-layer.json'; // = SANDBOX_LAYER_NAME on the host
+
+/**
+ * Puts the sandbox layer over the sandbox's settings.json (which was just copied from this PC, or is what the sandbox
+ * kept). Merging again gives the same file, so a boot that keeps the old copy loses nothing.
+ */
+export function applySandboxLayer(layerFile: string, settingsFile: string): boolean {
+  if (!exists(layerFile)) return false;
+  const layer = readJsonFile<unknown>(layerFile);
+  if (layer === null) {
+    warn('Claude settings: the sandbox layer is not valid JSON; it was not applied.');
+    return false;
+  }
+  writeJsonAtomic(settingsFile, mergeSandboxLayer(readJsonFile<unknown>(settingsFile), layer));
+  log('Claude settings: your sandbox settings merged into settings.json');
+  return true;
+}
+
 /** `credentials`: the text of this PC's .credentials.json, handed over in the one-shot secrets file. */
 export async function syncClaudeProfile(credentials?: string): Promise<void> {
   const profile = session.claudeProfile;
+  const layerFile = path.join(launchDir, 'claude-profile', SANDBOX_LAYER_FILE);
   if (profile.items.length === 0) {
     log('No Claude settings were staged from this PC.');
+    mkdirp(claudeDir);
+    applySandboxLayer(layerFile, path.join(claudeDir, 'settings.json'));
     return;
   }
   const source = path.join(launchDir, 'claude-profile');
@@ -103,6 +126,7 @@ export async function syncClaudeProfile(credentials?: string): Promise<void> {
     else fs.copyFileSync(from, to);
     log('Claude settings: copied ' + name + ' from this PC');
   }
+  applySandboxLayer(layerFile, path.join(claudeDir, 'settings.json'));
   fixPluginPaths(profile.hostConfigDir);
   const mcp = mergeMcpServers(
     path.join(source, '.claude.json'),

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { assertNoLinks, fail, plainText } from '../../core/util/index.js';
 import type { RepoPaths } from './locate.js';
 import { parseConfigIni } from './parse.js';
-import { assertRev, NETWORK_TIMEOUT_MS, validRefName, type GitRunner } from './runner.js';
+import { assertRev, NETWORK_TIMEOUT_MS, validRefName, type GitRunner, type RunResult } from './runner.js';
 
 /** Added to the environment of every push: nothing may ask on a terminal that is not there. */
 export const PUSH_ENV: Readonly<Record<string, string>> = {
@@ -101,6 +101,13 @@ export function remoteOf(paths: RepoPaths, branch: string): PushRemote {
   return { name: plainText(name).slice(0, 100), url: assertSafeRemoteUrl(url) };
 }
 
+/** The error when git cannot resolve the address: git's own words, with any login in them hidden. */
+export function failedLookup(r: Pick<RunResult, 'stderr' | 'code' | 'timedOut'>): never {
+  if (r.timedOut) fail('Git took too long.', 'Try again.');
+  const line = r.stderr.trim().split('\n')[0] || 'exit code ' + r.code;
+  return fail('Git could not read the remote address: ' + redactSecrets(line).slice(0, 300));
+}
+
 /** What would be pushed and where, with the address judged. Nothing leaves the PC. */
 export async function planPush(
   runner: GitRunner,
@@ -114,11 +121,13 @@ export async function planPush(
   if (!validRefName(branch)) fail("That branch name can't be pushed.");
   const remote = remoteOf(paths, branch);
   // The owner's own `url.<base>.insteadOf` rules apply; the project's never do (git runs without its config).
-  const resolved = (
-    await runner.ok(['ls-remote', '--get-url', '--', remote.url], { env: 'pc', extraEnv: PUSH_ENV, timeoutMs: 5000 })
-  ).stdout
-    .toString('utf8')
-    .trim();
+  const looked = await runner.run(['ls-remote', '--get-url', '--', remote.url], {
+    env: 'pc',
+    extraEnv: PUSH_ENV,
+    timeoutMs: 5000,
+  });
+  if (looked.timedOut || looked.code !== 0) failedLookup(looked);
+  const resolved = looked.stdout.toString('utf8').trim();
   const host = hostOf(resolved);
   if (!host)
     fail(

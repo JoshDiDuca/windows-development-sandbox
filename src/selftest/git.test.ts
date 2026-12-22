@@ -8,6 +8,7 @@ import { findOnPath } from '../core/util/index.js';
 import {
   GitRunner,
   assertSafeRemoteUrl,
+  failedLookup,
   hostOf,
   PUSH_CONFIG,
   PUSH_ENV,
@@ -560,6 +561,16 @@ export const gitSuite: Suite = {
         } finally {
           leakySvc.close();
         }
+        let lookup = '';
+        try {
+          failedLookup({ stderr: "fatal: bad url 'https://user:ghp_SECRET77@h/x'\n", code: 128, timedOut: false });
+        } catch (e) {
+          lookup = String((e as Error).message);
+        }
+        t.check(
+          lookup.includes('Git could not read') && !lookup.includes('SECRET77') && lookup.includes('***@'),
+          'git failing on an address with a token does not show the token',
+        );
         const pp = t.dir('git-suite', 'push-proj');
         const remoteDir = t.dir('git-suite', 'push-remote.git');
         git(pp, ['init', '-q', '-b', 'main']);

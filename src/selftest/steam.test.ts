@@ -177,6 +177,7 @@ export const steamSuite: Suite = {
     const guestCmd = t.dir('guest-steamcmd');
     const adapter = steamAdapterFor(guestCmd);
     const applied = await adapter.apply(login!);
+    await adapter.refresh!();
     const back = adapter.current!();
     t.check(
       fs.readFileSync(path.join(guestCmd, 'config', 'config.vdf'), 'utf8') === CONFIG_VDF &&
@@ -187,6 +188,7 @@ export const steamSuite: Suite = {
       "applied into SteamCMD's folder and read back the same (the watch hands back nothing new)",
     );
     t.write(path.join(guestCmd, 'config', 'config.vdf'), CONFIG_VDF.replace('aabbccdd', 'eeff0011'));
+    await adapter.refresh!();
     t.check(
       fingerprint(adapter.current!()) !== fingerprint(login),
       'a renewed login token reads back different (it goes back to the PC)',

@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { portOpen } from '../runtime/ports.js';
+import { execResultAsync } from '../runtime/process.js';
 import { logsDir, run, toolsDir } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
 
@@ -60,11 +61,17 @@ export interface PtyHostOptions {
  * conpty.dll (+ OpenConsole.exe) the host downloaded, when provisioning.conpty is on; ptyhost falls back to Windows'
  * own.
  */
-const conptyDll = (): string | null => {
+const present = (file: string): Promise<boolean> =>
+  fs.promises.access(file).then(
+    () => true,
+    () => false,
+  );
+
+const conptyDll = async (): Promise<string | null> => {
   const dll = path.join(toolsDir, 'conpty', 'conpty.dll');
   return session.provisioning.conpty?.enabled !== false &&
-    fs.existsSync(dll) &&
-    fs.existsSync(path.join(toolsDir, 'conpty', 'OpenConsole.exe'))
+    (await present(dll)) &&
+    (await present(path.join(toolsDir, 'conpty', 'OpenConsole.exe')))
     ? dll
     : null;
 };
@@ -92,8 +99,8 @@ export function sessionBuildEnv(id: string, env: NodeJS.ProcessEnv): Record<stri
  * Starts ptyhost detached, so closing a terminal tab never kills the agent; when the agent exits, ptyhost closes the
  * session's job and everything it started ends.
  */
-export function startPtyHost(o: PtyHostOptions): ChildProcess {
-  fs.mkdirSync(run.treesDir, { recursive: true });
+export async function startPtyHost(o: PtyHostOptions): Promise<ChildProcess> {
+  await fs.promises.mkdir(run.treesDir, { recursive: true });
   const env: NodeJS.ProcessEnv = {
     ...o.env,
     PTYHOST_BIND: o.remote ? 'any' : 'loopback',
@@ -107,7 +114,7 @@ export function startPtyHost(o: PtyHostOptions): ChildProcess {
   };
   Object.assign(env, sessionBuildEnv(o.id, env));
   delete env.PTYHOST_CONPTY;
-  const dll = conptyDll();
+  const dll = await conptyDll();
   if (dll) env.PTYHOST_CONPTY = dll;
   return spawn(
     o.exe,
@@ -128,28 +135,23 @@ const END_TREE_MS = 30000;
  */
 export async function endLeftoverTree(id: string, exe?: string): Promise<string | null> {
   const file = run.treeFile(id);
-  if (!fs.existsSync(file)) return null;
+  if (!(await present(file))) return null;
   const helper = exe ?? (await ensurePtyHostAsync());
-  return new Promise((resolve) => {
-    execFile(helper, ['--end-tree', file], { timeout: END_TREE_MS, windowsHide: true }, (error, stdout) => {
-      const code = error ? (typeof error.code === 'number' ? error.code : -1) : 0;
-      // 3: the ptyhost that wrote it still runs (its session goes on): the record stays.
-      if (code !== 3)
-        try {
-          fs.rmSync(file, { force: true });
-        } catch {
-          /* removed by the next sweep (or the host's reset at the next launch) */
-        }
-      resolve(code === 0 ? stdout.trim().slice(0, 200) : code === 3 ? null : 'could not end them (code ' + code + ')');
-    });
-  });
+  const r = await execResultAsync(helper, ['--end-tree', file], { timeout: END_TREE_MS });
+  // 3: the ptyhost that wrote it still runs (its session goes on): the record stays.
+  if (r.status === 3) return null;
+  try {
+    await fs.promises.rm(file, { force: true });
+  } catch {
+    /* removed by the next sweep (or the host's reset at the next launch) */
+  }
+  return r.status === 0 ? r.stdout.trim().slice(0, 200) : 'could not end them (code ' + r.status + ')';
 }
 
 /** Session ids with a process tree recorded (running sessions, and any whose ptyhost was ended). */
-export function recordedTrees(): string[] {
+export async function recordedTrees(): Promise<string[]> {
   try {
-    return fs
-      .readdirSync(run.treesDir)
+    return (await fs.promises.readdir(run.treesDir))
       .filter((n) => /^[A-Za-z0-9_-]{1,64}\.json$/.test(n))
       .map((n) => n.slice(0, -'.json'.length));
   } catch {

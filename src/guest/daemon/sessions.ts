@@ -34,7 +34,7 @@ import { projectHooks, runHooksAsync, type HookTarget } from '../setup/hooks.js'
 import { guestAddresses } from '../network/addresses.js';
 import { withRegistryPathAsync } from '../setup/environment.js';
 import { dataDir, run, toolsDir } from '../runtime/paths.js';
-import { writeJsonAtomic } from '../../shared/io/json.js';
+import { writeJsonAtomicAsync } from '../../shared/io/json.js';
 import { exists } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
@@ -92,7 +92,7 @@ const harnessFor = (req: SessionRequest): Harness => {
  * the commit limit), and the processor count of a CPU cap. Builds use every processor like on the PC: no job counts
  * are set (cargo, cmake and the others pick their own).
  */
-export function memoryEnv(): NodeJS.ProcessEnv {
+export async function memoryEnv(): Promise<NodeJS.ProcessEnv> {
   const out: NodeJS.ProcessEnv = {};
   out.PTYHOST_BACKSTOP_MB = String(session.agentBackstop ?? 'auto');
   // A CPU cap runs programs on that share of the processors (the boot job's affinity): they must see that count.
@@ -101,14 +101,14 @@ export function memoryEnv(): NodeJS.ProcessEnv {
   const cpus = capped ? usableCpus(os.cpus().length, cap) : os.cpus().length;
   if (capped) out.NUMBER_OF_PROCESSORS = String(cpus);
   out.SANDBOX_BUDGET_FILE = run.budgetFile;
-  writeBudget(cpus, os.totalmem() / 1024 ** 3);
+  await writeBudget(cpus, os.totalmem() / 1024 ** 3);
   return out;
 }
 
 /** The commit limit (MB) from the last pressure sample, or null when there is none yet. */
-function lastCommitLimitMb(): number | null {
+async function lastCommitLimitMb(): Promise<number | null> {
   try {
-    const sample: unknown = JSON.parse(fs.readFileSync(run.pressureFile, 'utf8'));
+    const sample: unknown = JSON.parse(await fs.promises.readFile(run.pressureFile, 'utf8'));
     const mb = (sample as { commitLimitMb?: unknown } | null)?.commitLimitMb;
     return typeof mb === 'number' && mb > 0 ? Math.round(mb) : null;
   } catch {
@@ -119,10 +119,10 @@ function lastCommitLimitMb(): number | null {
 /**
  * run\budget.json (SANDBOX_BUDGET_FILE): what an agent can plan with. Never stops a session.
  */
-function writeBudget(cpus: number, memoryGb: number): void {
+async function writeBudget(cpus: number, memoryGb: number): Promise<void> {
   try {
-    const commitLimitMb = lastCommitLimitMb();
-    writeJsonAtomic(run.budgetFile, {
+    const commitLimitMb = await lastCommitLimitMb();
+    await writeJsonAtomicAsync(run.budgetFile, {
       processors: cpus,
       memoryMb: Math.round(memoryGb * 1024),
       ...(commitLimitMb === null ? {} : { commitLimitMb }),
@@ -196,11 +196,11 @@ const launchPtyHost = async (
   const sessionEnv: NodeJS.ProcessEnv = {
     ...(await withRegistryPathAsync(env)),
     ...program.environment,
-    ...memoryEnv(),
+    ...(await memoryEnv()),
   };
   // Each PowerShell builds its own module path; one inherited from another PowerShell breaks its modules.
   if (req.shell) delete sessionEnv.PSModulePath;
-  const child = startPtyHost({
+  const child = await startPtyHost({
     exe: await ensurePtyHostAsync(),
     port,
     token,
@@ -327,7 +327,9 @@ export class SessionManager {
    * too. One whose session host still runs is left alone (ptyhost --end-tree checks).
    */
   sweepLeftovers(): void {
-    for (const id of recordedTrees()) if (!this.live.has(id)) this.endLeftovers(id);
+    void recordedTrees().then((ids) => {
+      for (const id of ids) if (!this.live.has(id)) this.endLeftovers(id);
+    });
   }
 
   private rootEnded(id: string): void {

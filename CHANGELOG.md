@@ -11,7 +11,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - The sandbox no longer starts a program every few seconds to look for new events (process audit, crash and error
   log): one watcher is told of them by Windows.
 - The sandbox daemon reads the data share on its timers without blocking (the conversation of a new session, project
-  status, service sign-ins).
+  status, service sign-ins), and so does starting a session.
 - A program that is slow to start no longer holds up the sandbox daemon (sessions, requests, heartbeat): the programs
   it runs to their end start on a thread of their own.
 - The daemon's log now says which work blocked it, and how much of that time was its own CPU.

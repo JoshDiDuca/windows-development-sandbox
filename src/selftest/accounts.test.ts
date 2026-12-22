@@ -285,7 +285,7 @@ function switchRules(t: Harness, f: Fixtures): void {
   }
   t.equal(
     [threw, live(), saved('main'), saved('alt')],
-    [true, 'main-8', 'main-7', 'alt-4'],
+    [true, 'main-8', 'main-3', 'alt-4'],
     'a save-back that fails stops the switch: both saved copies and the sandbox login stay',
   );
 

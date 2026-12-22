@@ -418,7 +418,7 @@ export class AccountStore {
       owner !== target.name &&
       compareClaude(marks, claudeMarks(target.credentials, target.oauthAccount)) === 'unknown';
     if (owner !== null) {
-      if (owner !== target.name && owner !== active)
+      if (active !== null && owner !== active)
         this.loginNotes.push('The sandbox was signed in as "' + owner + '": its login is saved there.');
       return unclear;
     }

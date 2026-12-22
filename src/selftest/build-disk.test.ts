@@ -18,7 +18,6 @@ import {
 import { buildDiskWarning } from '../app/features/storage/storage.def.js';
 import { RunDir } from '../shared/channel/index.js';
 import { BUILD_DISK_IMAGES_GUEST } from '../shared/paths/index.js';
-import { freeBytesAt } from '../shared/io/disk.js';
 import { SYSTEM } from '../shared/system.js';
 import type { Suite } from './support/suite.js';
 
@@ -92,39 +91,26 @@ export const buildDiskSuite: Suite = {
     t.equal(prepareBuildDisk(ON, dirImage.root, roomy).mapping, null, 'a folder named build.disk: not mapped');
 
     // The oversized image is a SPARSE file (its real size stays a few KB; a dense one is 17+ GB and fills the drive).
-    // It is skipped when the file cannot be made sparse or the drive lacks size + 5 GB, and always deleted again.
+    // It is skipped when the file cannot be made sparse, and always deleted again.
     const big = fresh('big');
     const bigSize = maxImageBytes(ON.maxGb) + 1;
-    const room = freeBytesAt(big.root);
-    if (room === null || room < bigSize + 5 * GIB) {
-      t.skip(
-        'oversized image (needs ' +
-          Math.ceil(bigSize / GIB + 5) +
-          ' GB free on the drive of ' +
-          big.root +
-          ', has ' +
-          (room === null ? 'unknown' : (room / GIB).toFixed(1) + ' GB') +
-          ')',
-      );
-    } else {
-      fs.mkdirSync(big.folder);
-      fs.writeFileSync(big.image, '');
-      try {
-        const sparse = spawnSync('C:\\Windows\\System32\\fsutil.exe', ['sparse', 'setflag', big.image], {
-          windowsHide: true,
-          timeout: 30_000,
-        });
-        if (sparse.status !== 0) {
-          t.skip('oversized image (the file could not be made sparse: it would be written in full)');
-        } else {
-          fs.truncateSync(big.image, bigSize);
-          const bigPlan = prepareBuildDisk(ON, big.root, roomy);
-          t.equal(bigPlan.mapping, null, 'an oversized image: not mapped');
-          t.check(fs.statSync(big.image).size === bigSize, 'an oversized image: left alone, never deleted');
-        }
-      } finally {
-        fs.rmSync(big.root, { recursive: true, force: true });
+    fs.mkdirSync(big.folder);
+    fs.writeFileSync(big.image, '');
+    try {
+      const sparse = spawnSync('C:\\Windows\\System32\\fsutil.exe', ['sparse', 'setflag', big.image], {
+        windowsHide: true,
+        timeout: 30_000,
+      });
+      if (sparse.status !== 0) {
+        t.skip('oversized image (the file could not be made sparse: it would be written in full)');
+      } else {
+        fs.truncateSync(big.image, bigSize);
+        const bigPlan = prepareBuildDisk(ON, big.root, roomy);
+        t.equal(bigPlan.mapping, null, 'an oversized image: not mapped');
+        t.check(fs.statSync(big.image).size === bigSize, 'an oversized image: left alone, never deleted');
       }
+    } finally {
+      fs.rmSync(big.root, { recursive: true, force: true });
     }
 
     const low = fresh('low');

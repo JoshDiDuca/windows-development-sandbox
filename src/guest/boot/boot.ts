@@ -148,29 +148,27 @@ function writeDevToolCommands(dir: string): void {
 
 /**
  * `claude`, `codex` ... by name in every terminal tab, installed yet or not (the command installs the agent on first
- * use), and `sbx-agent`. Written to the sandbox's disk each boot, next to `sbx-db`. Each one starts the agent through
- * jobrun, so closing a terminal tab ends what the agent started (sandbox.endSessionProcesses); a Git Bash shim without
- * extension is written beside each, because Git Bash would otherwise find the installed program first.
+ * use), and `sbx-agent`. Written to the sandbox's disk each boot, next to `sbx-db`. Each is a copy of jobrun.exe (with
+ * sandbox.endSessionProcesses, closing a terminal tab ends what the agent started) and a .cmd behind it; a Git Bash
+ * shim without extension is written beside them, because Git Bash would otherwise find the installed program first.
  */
 async function writeAgentCommands(dir: string): Promise<void> {
   const install = { node: process.execPath, script: path.join(path.dirname(process.argv[1]), 'agent.js') };
-  const jobrun =
-    isWin && session.hygiene?.endSessionProcesses !== false
-      ? await ensureCompiledAsync('jobrun').catch(() => null)
-      : null;
+  const jobrun = isWin ? await ensureCompiledAsync('jobrun').catch(() => null) : null;
+  const endProcesses = session.hygiene?.endSessionProcesses !== false;
   for (const shim of agentShims(
     toolsDir,
     session.agents ?? {},
     session.codex ? { codex: codexArguments(session.codex) } : {},
   )) {
-    const wrapped = jobrun ? { ...shim, jobrun } : shim;
+    const wrapped = jobrun && endProcesses ? { ...shim, jobrun } : shim;
     const cmdFile = path.join(dir, shim.command + '.cmd');
     fs.writeFileSync(cmdFile, shimText(wrapped, install, localStateVars()));
-    fs.writeFileSync(path.join(dir, shim.command), shellShimText(wrapped, cmdFile));
-    const sidecar = jobrun ? exeShimText(shim, cmdFile) : null;
-    if (jobrun && sidecar) {
+    let written: string | null = null;
+    if (jobrun) {
       // claude.exe before claude.cmd: no batch file runs while the agent does (see exeShimText).
       const exe = path.join(dir, shim.command + '.exe');
+      const sidecar = exeShimText(shim, install, { localState: localStateVars(), endProcesses });
       fs.writeFileSync(path.join(dir, shim.command + '.shim'), sidecar);
       try {
         // A copy that is running now cannot be replaced (Windows locks it): the one there is the same program.
@@ -178,6 +176,7 @@ async function writeAgentCommands(dir: string): Promise<void> {
           fs.copyFileSync(jobrun, exe + '.tmp');
           fs.renameSync(exe + '.tmp', exe);
         }
+        written = exe;
       } catch (e) {
         warn(shim.command + '.exe could not be written (' + errMsg(e) + '); the .cmd runs it instead');
         // Without its .shim a jobrun copy would act as plain jobrun and shadow the .cmd: remove both.
@@ -190,6 +189,7 @@ async function writeAgentCommands(dir: string): Promise<void> {
         }
       }
     }
+    fs.writeFileSync(path.join(dir, shim.command), shellShimText(shim, cmdFile, written));
   }
   fs.writeFileSync(path.join(dir, 'sbx-agent.cmd'), sbxAgentText(install));
 }

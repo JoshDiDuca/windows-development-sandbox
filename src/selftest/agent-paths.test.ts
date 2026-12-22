@@ -31,6 +31,7 @@ import {
   pathContributors,
   isPinnedNodeDir,
   msvcBeforeGitUsr,
+  nodeShimsBeforeBin,
   parseRegPath,
   pathKey,
   planPath,
@@ -94,18 +95,18 @@ export const agentPathsSuite: Suite = {
       claudeShim,
       'a shim without jobrun is the text it always was',
     );
-    const sh = shellShimText({ ...claudeEntry, jobrun: 'C:\\t\\jobrun.exe' }, 'C:\\nvm\\bin\\claude.cmd');
+    const sh = shellShimText(claudeEntry, 'C:\\nvm\\bin\\claude.cmd', 'C:\\nvm\\bin\\claude.exe');
     t.check(
-      sh.startsWith('#!/bin/sh\n') &&
-        !sh.includes('\r') &&
-        sh.includes("--session 'C:\\AgentData\\tools\\agents\\claude\\claude.exe'"),
-      'Git Bash gets an extensionless shim (LF) that starts the agent through jobrun',
+      sh.startsWith('#!/bin/sh\n') && !sh.includes('\r') && sh.endsWith('exec \'/c/nvm/bin/claude.exe\' "$@"\n'),
+      'Git Bash gets an extensionless shim (LF) that hands everything to the .exe beside it',
     );
+    const bare = shellShimText(claudeEntry, 'C:\\nvm\\bin\\claude.cmd', null);
     t.includes(
-      sh,
+      bare,
       '[ "$1" = \'update\' ] && exec cmd //c \'C:\\nvm\\bin\\claude.cmd\' "$@"',
-      'and leaves `update` to the .cmd',
+      'without the .exe, `update` is left to the .cmd',
     );
+    t.check(!bare.includes('.new'), 'a waiting update never sends the arguments through cmd');
 
     t.section('agent updates');
     t.equal(versionOf('2.1.325 (Claude Code)'), '2.1.325', 'the version in `claude --version`');
@@ -308,6 +309,11 @@ export const agentPathsSuite: Suite = {
     );
     t.equal(msvcBeforeGitUsr([msvcBin, 'C:\\a', gitUsr]), [msvcBin, 'C:\\a', gitUsr], 'already in order: unchanged');
     t.equal(msvcBeforeGitUsr(['C:\\a', gitUsr]), ['C:\\a', gitUsr], 'no MSVC: unchanged');
+    t.equal(
+      nodeShimsBeforeBin(['C:\\x', 'C:\\T\\bin', 'C:\\y', 'C:\\T\\shims\\node-pm']),
+      ['C:\\x', 'C:\\T\\shims\\node-pm', 'C:\\T\\bin', 'C:\\y'],
+      'the npm / pnpm / yarn shims come before tools\\bin, where corepack writes pnpm.cmd',
+    );
     t.equal(
       planPath({ entries: [gitUsr, msvcBin], exists: () => true }),
       [msvcBin, gitUsr],

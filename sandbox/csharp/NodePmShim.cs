@@ -4,7 +4,9 @@
 // has a local-path dependency), the root's node_modules is shown from a local folder by `BuildDisk.exe bind-local`
 // (the build disk when it is on, else C:\nvm\local-binds). Nothing is written to the share; the PC keeps its own
 // node_modules. Every other verb is pure pass-through: only CreateProcess and a wait.
-// Real tools: AGENT_REAL_NPM / AGENT_REAL_PNPM / AGENT_REAL_YARN (a .cmd runs through %ComSpec% /d /s /c), and for bun
+// Real tools: AGENT_REAL_NPM / AGENT_REAL_PNPM / AGENT_REAL_YARN, and for bun AGENT_BUN_SHIM_EXE (else the first one on
+// PATH outside this folder). A .cmd is never run with the caller's arguments: what it starts (node and a script,
+// NodeLauncher.cs) is started directly, so the arguments arrive as written.
 // AGENT_BUN_SHIM_EXE (the BunShim exe, which keeps writing bun.lock). AGENT_BUILD_DISK_EXE is BuildDisk.exe,
 // AGENT_NODE_BIND_GIT the real git.exe (a node_modules git tracks files in is never bound). AGENT_NODE_BIND=0 turns the
 // binding off; AGENT_MAPPED_ROOTS (semicolon list) adds mapped roots (tests).
@@ -35,7 +37,13 @@ static class NodePmShim
     {
         string name = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]).ToLowerInvariant();
         string real = Environment.GetEnvironmentVariable(name == "bun" ? "AGENT_BUN_SHIM_EXE" : "AGENT_REAL_" + name.ToUpperInvariant());
+        string self = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
         if (string.IsNullOrEmpty(real) || !File.Exists(real))
+        {
+            // A shim left from an earlier boot (the folder is kept) must not take the command away.
+            real = NodeLauncher.FindOnPath(name, new string[] { ".exe", ".cmd", ".bat" }, self);
+        }
+        if (real == null || string.Equals(Path.GetDirectoryName(Path.GetFullPath(real)), self, StringComparison.OrdinalIgnoreCase))
         {
             Console.Error.WriteLine(name + " shim: the real " + name + " was not found (AGENT_REAL_" + name.ToUpperInvariant() + ").");
             return 1;
@@ -443,12 +451,25 @@ static class NodePmShim
         ProcessStartInfo start;
         if (real.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || real.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
         {
-            string shell = Environment.GetEnvironmentVariable("ComSpec");
-            if (string.IsNullOrEmpty(shell) || !File.Exists(shell))
+            NodeLauncher.Target target = NodeLauncher.Resolve(real);
+            if (target != null)
             {
-                shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                start = new ProcessStartInfo(target.Program, target.Arguments(arguments));
             }
-            start = new ProcessStartInfo(shell, "/d /s /c \"\"" + real + "\" " + arguments + "\"");
+            else if (NodeLauncher.SafeForCmd(arguments))
+            {
+                string shell = Environment.GetEnvironmentVariable("ComSpec");
+                if (string.IsNullOrEmpty(shell) || !File.Exists(shell))
+                {
+                    shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                }
+                start = new ProcessStartInfo(shell, "/d /s /c \"\"" + real + "\" " + arguments + "\"");
+            }
+            else
+            {
+                Console.Error.WriteLine("shim: cannot find the script behind " + real + ", and cmd.exe would change these arguments, so it was not run.");
+                return 1;
+            }
         }
         else
         {
@@ -539,7 +560,7 @@ static class NodePmShim
         }
         else
         {
-            end = s.IndexOf(' ');
+            end = s.IndexOfAny(new char[] { ' ', '\t' });
             if (end < 0)
             {
                 end = s.Length;

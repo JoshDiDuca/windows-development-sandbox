@@ -131,14 +131,28 @@ export function posixPath(windowsPath: string): string {
 
 /**
  * The text of `<command>.shim`, read by the copy of jobrun.exe named `<command>.exe` (one line each: the program, the
- * .cmd shim, the update word, the flags). Typed in cmd or PowerShell, `claude` finds that .exe before the .cmd, so no
- * batch file runs while the agent does (cmd asks "Terminate batch job (Y/N)?" on Ctrl+C in a running batch file).
- * Null for agents that need the .cmd's own setup (opencode sets its data path).
+ * update word, the flags, node, the installer script, the agent's name, "0" when what it starts is not ended with it,
+ * and a variable to set). Typed in cmd or PowerShell, or spawned by a program, `claude` finds that .exe before the
+ * .cmd, so no batch file is on the way of the arguments and none runs while the agent does.
  */
-export function exeShimText(shim: AgentShim, cmdFile: string): string | null {
-  // opencode sets its data path in the .cmd; an npm agent's target is a .cmd (CreateProcess would run cmd again).
-  if (shim.command === 'opencode' || /\.(cmd|bat)$/i.test(shim.target)) return null;
-  return [shim.target, cmdFile, SELF_UPDATE[shim.command] ?? '', (shim.arguments ?? []).join(' '), ''].join('\r\n');
+export function exeShimText(
+  shim: AgentShim,
+  install: { node: string; script: string },
+  o: { localState?: Readonly<Record<string, string>>; endProcesses?: boolean } = {},
+): string {
+  return [
+    shim.target,
+    SELF_UPDATE[shim.command] ?? '',
+    (shim.arguments ?? []).join(' '),
+    install.node,
+    install.script,
+    shim.name,
+    o.endProcesses === false ? '0' : '1',
+    shim.command === 'opencode'
+      ? 'XDG_DATA_HOME=' + (o.localState?.XDG_DATA_HOME ?? '%LOCALAPPDATA%\\opencode-data')
+      : '',
+    '',
+  ].join('\r\n');
 }
 
 /** A word for sh: single-quoted. */
@@ -148,31 +162,23 @@ function shellQuote(text: string): string {
 
 /**
  * The text of the extensionless `<command>` next to `<command>.cmd`: Git Bash does not run .cmd files by bare name, so
- * without it `claude` there finds the installed program itself and skips the job wrapper. LF line endings. The install
- * on first use and the update word stay in the .cmd (`cmdFile`), which this calls with `cmd //c`.
+ * without it `claude` there finds the installed program itself and skips the job wrapper. LF line endings. `exe` is the
+ * `<command>.exe` beside it (see exeShimText), which does everything; without one (it could not be written) the
+ * installed program runs, and the .cmd (`cmdFile`) installs or updates it.
  */
-export function shellShimText(shim: AgentShim, cmdFile: string): string {
-  const updateWord = SELF_UPDATE[shim.command];
-  const flags = (shim.arguments ?? []).map(shellQuote).join(' ');
-  const withFlags = (program: string): string => 'exec ' + program + (flags ? ' ' + flags : '') + ' "$@"';
-  const real = shellQuote(posixPath(shim.target));
+export function shellShimText(shim: AgentShim, cmdFile: string, exe: string | null): string {
   const lines = [
     '#!/bin/sh',
     '# ' + shim.command + ": the agent through the sandbox's job wrapper (see " + shim.command + '.cmd)',
   ];
+  if (exe) return [...lines, 'exec ' + shellQuote(posixPath(exe)) + ' "$@"', ''].join('\n');
+  const updateWord = SELF_UPDATE[shim.command];
+  const flags = (shim.arguments ?? []).map(shellQuote).join(' ');
+  const real = shellQuote(posixPath(shim.target));
   const viaCmd = 'exec cmd //c ' + shellQuote(cmdFile) + ' "$@"';
   if (updateWord) lines.push('[ "$1" = ' + shellQuote(updateWord) + ' ] && ' + viaCmd);
-  const pending = shellQuote(posixPath(pendingPath(shim.target)));
-  lines.push('[ -e ' + real + ' ] || ' + viaCmd, '[ -e ' + pending + ' ] && ' + viaCmd);
-  if (shim.jobrun) {
-    const jobrun = shellQuote(posixPath(shim.jobrun));
-    lines.push(
-      'if [ -x ' + jobrun + ' ]; then',
-      '  ' + withFlags(jobrun + ' --session ' + shellQuote(shim.target)),
-      'fi',
-    );
-  }
-  lines.push(withFlags(real), '');
+  lines.push('[ -e ' + real + ' ] || ' + viaCmd);
+  lines.push('exec ' + real + (flags ? ' ' + flags : '') + ' "$@"', '');
   return lines.join('\n');
 }
 

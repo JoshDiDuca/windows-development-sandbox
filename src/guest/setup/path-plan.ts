@@ -78,7 +78,7 @@ export function planPath(input: PathPlanInput): string[] {
     seen.add(key);
     result.push(entry);
   }
-  return msvcBeforeGitUsr(result);
+  return inOrder(result);
 }
 
 /**
@@ -101,7 +101,7 @@ export function sessionPath(o: {
     seen.add(key);
     result.push(folder);
   }
-  return msvcBeforeGitUsr(result);
+  return inOrder(result);
 }
 
 /** `base` with the folders of `extra` it lacks added at the end (a process keeps its own order and entries). */
@@ -113,7 +113,7 @@ export function appendMissing(base: string, extra: string, skip: (folder: string
     seen.add(key);
     return true;
   });
-  return msvcBeforeGitUsr([...splitPath(base), ...added]).join(';');
+  return inOrder([...splitPath(base), ...added]).join(';');
 }
 
 /**
@@ -155,6 +155,25 @@ export function isMsvcToolsDir(folder: string): boolean {
 export function isGitUsrBin(folder: string): boolean {
   const key = pathKey(folder);
   return key.endsWith('\\usr\\bin') && /\\git(\\|$)/.test(key);
+}
+
+/** The two rules that hold wherever a PATH is put together. */
+function inOrder(folders: readonly string[]): string[] {
+  return nodeShimsBeforeBin(msvcBeforeGitUsr(folders));
+}
+
+/**
+ * The same folders with the npm / pnpm / yarn shims (`<tools>\shims\node-pm`) before their `<tools>\bin`, where
+ * corepack writes pnpm.cmd and yarn.cmd: found first, those would leave the shims unused. Nothing else moves.
+ */
+export function nodeShimsBeforeBin(folders: readonly string[]): string[] {
+  const keys = folders.map(pathKey);
+  const shims = keys.findIndex((key) => key.endsWith('\\shims\\node-pm'));
+  if (shims < 0) return [...folders];
+  const bin = keys.indexOf(keys[shims]!.slice(0, -'shims\\node-pm'.length) + 'bin');
+  if (bin < 0 || bin > shims) return [...folders];
+  const rest = folders.filter((_, i) => i !== shims);
+  return [...rest.slice(0, bin), folders[shims]!, ...rest.slice(bin)];
 }
 
 /**

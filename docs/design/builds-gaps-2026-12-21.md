@@ -96,7 +96,7 @@ What triggers it: the package-manager entry points, so new worktrees made mid-se
   for install verbs, but not for `npx` or `npm run` in tight loops. So the shim decides the verb from the raw command
   line before anything else, and the non-install path does only `CreateProcess` and wait;
 - the real tools: `AGENT_REAL_NPM` (nvm's `npm.cmd`), `AGENT_REAL_PNPM` and `AGENT_REAL_YARN` (the corepack shims in
-  `tools\bin`), and `AGENT_REAL_BUN`. A `.cmd` real tool runs through `SYSTEM.cmd` by absolute path
+  `tools\bin`), and `AGENT_REAL_BUN`. A `.cmd` real tool is never run with the arguments: node and its script are started (`NodeLauncher.cs`)
   (`%ComSpec% /d /s /c`), with the arguments quoted;
 - `AGENT_NODE_BIND=0` stops the bind; the shim then only passes through.
 

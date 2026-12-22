@@ -894,52 +894,105 @@ static class JobRun
     }
 
     /// <summary>
-    /// `claude.exe`, `codex.exe` ...: a copy of this program with a `.shim` file beside it (target program, the .cmd shim,
-    /// the word that updates the agent, flags). A real program instead of a batch file: cmd turns Ctrl+C in a running
-    /// batch file into "Terminate batch job (Y/N)?", a question that repeats while the key is held. The install on first
-    /// use, a waiting update and the update word are left to the .cmd; everything else starts the agent in a session job.
+    /// `claude.exe`, `codex.exe` ...: a copy of this program with a `.shim` file beside it, one line each: the target
+    /// program, the word that updates the agent, flags, node, the installer script, the agent's name, "0" for no session
+    /// job, and an optional NAME=value. A real program instead of a batch file: cmd turns Ctrl+C in a running batch file
+    /// into "Terminate batch job (Y/N)?", and reads the arguments again (`a&b`, `^`, `%x%`). Nothing here goes through
+    /// cmd: the install on first use and the update word start node, and an npm target (.cmd) starts what it names.
+    /// A waiting update never delays a start: the installed program runs, the next session start swaps it.
     /// </summary>
     private static int RunShim(string sidecar)
     {
         string[] lines = File.ReadAllLines(sidecar);
-        if (lines.Length < 2 || lines[0].Length == 0 || lines[1].Length == 0)
+        if (lines.Length < 6 || lines[0].Length == 0 || lines[3].Length == 0 || lines[4].Length == 0)
         {
             Console.Error.WriteLine("jobrun: unreadable shim file " + sidecar);
             return ExitUsage;
         }
         string target = lines[0];
-        string cmdFile = lines[1];
-        string updateWord = lines.Length > 2 ? lines[2] : "";
-        string flags = lines.Length > 3 ? lines[3] : "";
+        string updateWord = lines[1];
+        string flags = lines[2];
+        string installer = "\"" + lines[3] + "\" \"" + lines[4] + "\" ";
+        string name = lines[5];
+        bool session = !(lines.Length > 6 && lines[6] == "0") && Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") != "0";
         string args = ChildCommandLine();
         string rest;
         string first = TakeToken(args, out rest);
-        bool viaBatch = !File.Exists(target) || File.Exists(target + ".new") ||
-            (updateWord.Length > 0 && string.Equals(first, updateWord, StringComparison.OrdinalIgnoreCase));
         // Ctrl+C and Ctrl+Break reach the child (it shares the console), never this program: it waits for the child and
-        // ends with it, so the shell's prompt never comes back while cmd or the agent still runs. Handlers are not
-        // inherited; what the child does with the key is its own.
+        // ends with it, so the shell's prompt never comes back while the agent still runs. Handlers are not inherited;
+        // what the child does with the key is its own.
         ctrlHandler = OnConsoleEvent;
         NativeMethods.SetConsoleCtrlHandler(ctrlHandler, true);
         try
         {
-            if (viaBatch)
+            if (updateWord.Length > 0 && string.Equals(first, updateWord, StringComparison.OrdinalIgnoreCase))
             {
-                string comspec = Environment.GetEnvironmentVariable("ComSpec");
-                if (string.IsNullOrEmpty(comspec))
-                {
-                    comspec = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-                }
-                return Run("\"" + comspec + "\" /d /c \"\"" + cmdFile + "\" " + args + "\"", false);
+                return Run(installer + "update " + name, false);
             }
-            return Run("\"" + target + "\"" + (flags.Length > 0 ? " " + flags : "") + (args.Length > 0 ? " " + args : ""),
-                Environment.GetEnvironmentVariable("PTYHOST_END_PROCESSES") != "0");
+            if (!File.Exists(target) && File.Exists(target + ".new"))
+            {
+                try
+                {
+                    File.Move(target + ".new", target);
+                }
+                catch (IOException)
+                {
+                    // another start moved it first, or it cannot move: the check below decides
+                }
+            }
+            if (!File.Exists(target))
+            {
+                Console.WriteLine(name + " is not installed in this sandbox yet. Installing it now (one time)...");
+                if (Run(installer + "install " + name, false) != 0 || !File.Exists(target))
+                {
+                    return ExitFailed;
+                }
+            }
+            if (lines.Length > 7 && lines[7].IndexOf('=') > 0)
+            {
+                int equals = lines[7].IndexOf('=');
+                Environment.SetEnvironmentVariable(lines[7].Substring(0, equals), Environment.ExpandEnvironmentVariables(lines[7].Substring(equals + 1)));
+            }
+            string all = flags.Length == 0 ? args : args.Length == 0 ? flags : flags + " " + args;
+            string command = AgentCommandLine(target, all);
+            if (command == null)
+            {
+                Console.Error.WriteLine("jobrun: cannot find the script behind " + target + ", and cmd.exe would change these arguments, so it was not run.");
+                return ExitFailed;
+            }
+            return Run(command, session);
         }
         catch (Win32Exception e)
         {
             Console.Error.WriteLine("jobrun: could not run the command: " + e.Message);
             return ExitFailed;
         }
+    }
+
+    /// <summary>The command line that starts the agent with these arguments; null when only cmd could, and would change them.</summary>
+    private static string AgentCommandLine(string target, string args)
+    {
+        string tail = args.Length > 0 ? " " + args : "";
+        if (!target.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) && !target.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            return "\"" + target + "\"" + tail;
+        }
+        NodeLauncher.Target launcher = NodeLauncher.Resolve(target);
+        if (launcher != null)
+        {
+            string all = launcher.Arguments(args);
+            return "\"" + launcher.Program + "\"" + (all.Length > 0 ? " " + all : "");
+        }
+        if (!NodeLauncher.SafeForCmd(args))
+        {
+            return null;
+        }
+        string comspec = Environment.GetEnvironmentVariable("ComSpec");
+        if (string.IsNullOrEmpty(comspec))
+        {
+            comspec = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        }
+        return "\"" + comspec + "\" /d /s /c \"\"" + target + "\"" + tail + "\"";
     }
 
     static int Main(string[] args)

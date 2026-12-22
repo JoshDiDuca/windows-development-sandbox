@@ -69,8 +69,8 @@ const freePort = (): Promise<number> =>
     });
   });
 
-const compile = (source: string, exe: string): string => {
-  const result = spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, source], {
+const compile = (source: string | string[], exe: string): string => {
+  const result = spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, ...[source].flat()], {
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -95,6 +95,7 @@ export const liveTerminalSuite: Suite = {
     'sandbox/csharp/PtyHost.cs',
     'sandbox/csharp/VtInput.cs',
     'sandbox/csharp/JobRun.cs',
+    'sandbox/csharp/NodeLauncher.cs',
     'src/selftest/support/WindowProbe.cs',
   ],
   title: 'live: the viewer/attach client in a terminal (mouse clicks and wheel, keys, scrolling lines, late viewers)',
@@ -365,7 +366,10 @@ export const liveTerminalSuite: Suite = {
 
       // The agent shim's wrapper: JobRun --session, ended by force (a closed terminal tab, Task Manager).
       const jobrun = t.at('jobrun.exe');
-      const jobrunErrors = compile(path.join(t.packageRoot, 'sandbox', 'csharp', 'JobRun.cs'), jobrun);
+      const jobrunErrors = compile(
+        ['JobRun.cs', 'NodeLauncher.cs'].map((file) => path.join(t.packageRoot, 'sandbox', 'csharp', file)),
+        jobrun,
+      );
       t.check(!jobrunErrors, 'jobrun compiles', jobrunErrors);
       if (!jobrunErrors) {
         const { spawner } = hideAndSeek('jr-probe');
@@ -520,7 +524,7 @@ export const liveTerminalSuite: Suite = {
         // What the boot writes beside the .cmd: a copy of jobrun named ctrlc.exe and its .shim file. Typed without an
         // extension, cmd takes the .exe before the .cmd, so no batch file is running while the agent is.
         fs.copyFileSync(jobrun, t.at('ctrlc.exe'));
-        fs.writeFileSync(t.at('ctrlc.shim'), exeShimText(shim, shimFile) ?? '');
+        fs.writeFileSync(t.at('ctrlc.shim'), exeShimText(shim, { node: process.execPath, script: t.at('unused.js') }));
         // The runner may have been started with Ctrl+C ignored (children inherit that): a launcher turns it back
         // on, as it is in a real terminal, before it starts the shell.
         fs.writeFileSync(
@@ -579,7 +583,7 @@ export const liveTerminalSuite: Suite = {
             const firstCmd = t.at('ctrlu.cmd');
             fs.writeFileSync(firstCmd, shimText(first, { node: process.execPath, script: installJs }));
             fs.copyFileSync(jobrun, t.at('ctrlu.exe'));
-            fs.writeFileSync(t.at('ctrlu.shim'), exeShimText(first, firstCmd) ?? '');
+            fs.writeFileSync(t.at('ctrlu.shim'), exeShimText(first, { node: process.execPath, script: installJs }));
             const from = viewer.output().length;
             viewer.type('"' + t.at('ctrlu') + '"');
             const installing = await t.waitFor(() => viewer!.output().includes('INSTALL-READY'), WAIT.screen);

@@ -6,6 +6,13 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### npm, pnpm, yarn and the agents
+- **Arguments reach the tool as written.** The npm shim passed them through cmd.exe: `react@^18` lost its `^`, `a&b` ran `b` as a command and `a>=2` wrote a file. npm, pnpm and yarn now start node with their script directly. The agent commands (now a `.exe` for npm agents too, and used by Git Bash) do the same, also for the install on first use and `update`.
+- **The pnpm and yarn shims are used.** `tools\bin` came before them on PATH, so pnpm and yarn workspaces got no local `node_modules` and their installs took no heavy-I/O slot.
+- A downloaded Claude update that waits for the next session start no longer sends arguments through a batch file.
+
 ## 1.42.1 (2026-12-22)
 
 ### Web UI

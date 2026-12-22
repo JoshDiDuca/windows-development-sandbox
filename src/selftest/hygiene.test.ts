@@ -328,7 +328,7 @@ export const hygieneSuite: Suite = {
           'setInterval(() => {}, 1000);\n',
       );
       const jobrun = at('jobrun.exe');
-      const jobrunErrors = compile([path.join(root, 'JobRun.cs')], jobrun);
+      const jobrunErrors = compile([path.join(root, 'JobRun.cs'), path.join(root, 'NodeLauncher.cs')], jobrun);
       t.check(!jobrunErrors, 'jobrun compiles', jobrunErrors);
       if (jobrunErrors) return;
       const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + rootJs + '"'], {

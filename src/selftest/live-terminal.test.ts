@@ -69,8 +69,8 @@ const freePort = (): Promise<number> =>
     });
   });
 
-const compile = (source: string, exe: string): string => {
-  const result = spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, source], {
+const compile = (source: string | string[], exe: string): string => {
+  const result = spawnSync(CSC, ['/nologo', '/optimize', '/target:exe', '/out:' + exe, ...[source].flat()], {
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -95,6 +95,7 @@ export const liveTerminalSuite: Suite = {
     'sandbox/csharp/PtyHost.cs',
     'sandbox/csharp/VtInput.cs',
     'sandbox/csharp/JobRun.cs',
+    'sandbox/csharp/NodeLauncher.cs',
     'src/selftest/support/WindowProbe.cs',
   ],
   title: 'live: the viewer/attach client in a terminal (mouse clicks and wheel, keys, scrolling lines, late viewers)',
@@ -278,7 +279,7 @@ export const liveTerminalSuite: Suite = {
           'const cp = require("child_process");\n' +
             'cp.spawn(process.env.ComSpec, ["/c", ' +
             JSON.stringify(t.at(name + '.cmd')) +
-            '], { stdio: "ignore", windowsHide: true }).unref();\n' +
+            '], { stdio: "ignore", windowsHide: true });\n' +
             'setTimeout(() => {}, ' +
             (name.startsWith('jr') ? 600000 : 2500) +
             ');\n',
@@ -335,37 +336,49 @@ export const liveTerminalSuite: Suite = {
           stdio: 'ignore',
           windowsHide: true,
         });
-        const ping = await t.waitFor(() => pidsOf(name + '.exe')[0] ?? null, WAIT.screen);
-        t.check(ping !== null, 'the program leaves a program running that the process tree cannot see (' + id + ')');
-        if (!off) {
-          const m = await t.waitFor(() => marker(id), WAIT.screen);
-          t.check(
-            m !== null && m.kind === 'agent' && m.job.startsWith(jobName + '-Session-'),
-            'the running session is listed with its job and kind',
-            JSON.stringify(m),
-          );
-        }
-        await t.waitFor(() => host.exitCode !== null, 30000);
-        if (ping !== null) {
-          if (off) {
-            // Control: without the job (PTYHOST_END_PROCESSES=0) the same program survives its session.
-            await new Promise((r) => setTimeout(r, 1500));
-            t.check(alive(ping), 'with endSessionProcesses off, it survives (the job is what ends it)');
-            stop(ping);
-          } else {
-            const gone = await t.waitFor(() => !alive(ping), 10000);
-            t.check(gone !== null, 'when the session ends, its job ends what the program started', 'pid ' + ping);
-            stop(ping);
-            t.check(marker(id) === null, "and the session's marker is deleted");
-            const log = fs.readFileSync(t.at(id + '.log'), 'utf8');
-            t.includes(log, 'session job closed', 'ptyhost logs that it closed the session job');
+        try {
+          const ping = await t.waitFor(() => pidsOf(name + '.exe')[0] ?? null, WAIT.screen);
+          t.check(ping !== null, 'the program leaves a program running that the process tree cannot see (' + id + ')');
+          if (!off) {
+            const m = await t.waitFor(() => marker(id), WAIT.screen);
+            t.check(
+              m !== null && m.kind === 'agent' && m.job.startsWith(jobName + '-Session-'),
+              'the running session is listed with its job and kind',
+              JSON.stringify(m),
+            );
           }
+          await t.waitFor(() => host.exitCode !== null, 30000);
+          if (ping !== null) {
+            if (off) {
+              // Control: without the job (PTYHOST_END_PROCESSES=0) the same program survives its session.
+              await new Promise((r) => setTimeout(r, 1500));
+              t.check(alive(ping), 'with endSessionProcesses off, it survives (the job is what ends it)');
+            } else {
+              const gone = await t.waitFor(() => !alive(ping), 10000);
+              t.check(gone !== null, 'when the session ends, its job ends what the program started', 'pid ' + ping);
+              stop(ping);
+              t.check(marker(id) === null, "and the session's marker is deleted");
+              const log = fs.readFileSync(t.at(id + '.log'), 'utf8');
+              t.includes(log, 'session job closed', 'ptyhost logs that it closed the session job');
+            }
+          }
+        } finally {
+          // Whatever the case above saw, what it started is ended here: a PING left running keeps its file, and with it
+          // the test's folder. The spawner waits for its cmd, so nothing can still start one after the session.
+          if (host.exitCode === null) host.kill();
+          await t.waitFor(() => host.exitCode !== null || host.signalCode !== null, 10000);
+          for (const pid of pidsOf(name + '.exe')) stop(pid);
+          const gone = await t.waitFor(() => pidsOf(name + '.exe').length === 0, 10000);
+          t.check(gone !== null, 'no ' + name + ' is left running');
         }
       }
 
       // The agent shim's wrapper: JobRun --session, ended by force (a closed terminal tab, Task Manager).
       const jobrun = t.at('jobrun.exe');
-      const jobrunErrors = compile(path.join(t.packageRoot, 'sandbox', 'csharp', 'JobRun.cs'), jobrun);
+      const jobrunErrors = compile(
+        ['JobRun.cs', 'NodeLauncher.cs'].map((file) => path.join(t.packageRoot, 'sandbox', 'csharp', file)),
+        jobrun,
+      );
       t.check(!jobrunErrors, 'jobrun compiles', jobrunErrors);
       if (!jobrunErrors) {
         const { spawner } = hideAndSeek('jr-probe');
@@ -520,7 +533,7 @@ export const liveTerminalSuite: Suite = {
         // What the boot writes beside the .cmd: a copy of jobrun named ctrlc.exe and its .shim file. Typed without an
         // extension, cmd takes the .exe before the .cmd, so no batch file is running while the agent is.
         fs.copyFileSync(jobrun, t.at('ctrlc.exe'));
-        fs.writeFileSync(t.at('ctrlc.shim'), exeShimText(shim, shimFile) ?? '');
+        fs.writeFileSync(t.at('ctrlc.shim'), exeShimText(shim, { node: process.execPath, script: t.at('unused.js') }));
         // The runner may have been started with Ctrl+C ignored (children inherit that): a launcher turns it back
         // on, as it is in a real terminal, before it starts the shell.
         fs.writeFileSync(
@@ -566,20 +579,22 @@ export const liveTerminalSuite: Suite = {
               'Ctrl+C spammed behind the shim: the agent exits once and cmd asks no "Terminate batch job" question',
               tail(screen, 800),
             );
-            // The same on the first-use install path (also a waiting update, `claude update`): the .exe runs the .cmd,
-            // which runs the installer. Ctrl+C must reach it and the .exe must wait for it, so the prompt only comes
-            // back once the installer ended (not while cmd still runs behind it).
+            // The same on the first-use install path: no batch file is on it (the .exe starts the installer itself), so
+            // no question at all. The installer here even succeeds after the cancel: the agent still must not start.
             const installJs = t.at('ctrlu-install.js');
+            const missing = t.at('ctrlu-not-installed.exe');
             fs.writeFileSync(
               installJs,
-              'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("INSTALL-EXIT"); process.exit(1); }\n' +
+              'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { require("fs").copyFileSync(process.execPath, ' +
+                JSON.stringify(missing) +
+                '); console.log("INSTALL-EXIT"); process.exit(0); }\n' +
                 '  console.log("INSTALL-HINT");\n});\nconsole.log("INSTALL-READY");\nsetInterval(() => {}, 1000);\n',
             );
-            const first = { ...shim, name: 'ctrlu', command: 'ctrlu', target: t.at('ctrlu-not-installed.exe') };
+            const first = { ...shim, name: 'ctrlu', command: 'ctrlu', target: missing };
             const firstCmd = t.at('ctrlu.cmd');
             fs.writeFileSync(firstCmd, shimText(first, { node: process.execPath, script: installJs }));
             fs.copyFileSync(jobrun, t.at('ctrlu.exe'));
-            fs.writeFileSync(t.at('ctrlu.shim'), exeShimText(first, firstCmd) ?? '');
+            fs.writeFileSync(t.at('ctrlu.shim'), exeShimText(first, { node: process.execPath, script: installJs }));
             const from = viewer.output().length;
             viewer.type('"' + t.at('ctrlu') + '"');
             const installing = await t.waitFor(() => viewer!.output().includes('INSTALL-READY'), WAIT.screen);
@@ -596,8 +611,9 @@ export const liveTerminalSuite: Suite = {
               t.check(
                 text.split('INSTALL-EXIT').length - 1 === 1 &&
                   !/[A-Za-z]>\s*\r?\n/.test(running) &&
-                  (text.match(/Terminate batch job/gi) ?? []).length <= 1,
-                'Ctrl+C on the first-use install path: the installer gets it, the prompt waits for it, no repeated question',
+                  !/Terminate batch job/i.test(text) &&
+                  !text.includes('AGENT-READY'),
+                'Ctrl+C on the first-use install path: the prompt waits for the installer, no question, no agent after it',
                 tail(text, 800),
               );
             }

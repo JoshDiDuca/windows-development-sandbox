@@ -7,6 +7,7 @@ import { SYSTEM } from '../../shared/system.js';
 import { localDir } from '../runtime/paths.js';
 import { session, stateDir } from '../runtime/session.js';
 import { warn } from '../runtime/log.js';
+import { exists } from '../runtime/fs.js';
 import { agentCommand, codexConfigOwned, MAX_CODEX_CONFIG_BYTES } from './agent-files.js';
 import {
   ACCOUNT_KINDS,
@@ -189,7 +190,11 @@ function runShim(
       }
       resolve(code);
     };
-    const child = spawn(SYSTEM.cmd(), ['/d', '/c', shim, ...args], { stdio: 'inherit', env });
+    // The .exe beside the .cmd where the boot wrote one: no batch file reads the arguments or answers Ctrl+C.
+    const exe = shim.replace(/\.cmd$/i, '.exe');
+    const child = exists(exe)
+      ? spawn(exe, [...args], { stdio: 'inherit', env })
+      : spawn(SYSTEM.cmd(), ['/d', '/c', shim, ...args], { stdio: 'inherit', env });
     child.on('error', (e) => {
       console.error('Could not start ' + path.parse(shim).name + ': ' + e.message);
       done(1);

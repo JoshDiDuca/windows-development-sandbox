@@ -570,16 +570,18 @@ export const liveTerminalSuite: Suite = {
               'Ctrl+C spammed behind the shim: the agent exits once and cmd asks no "Terminate batch job" question',
               tail(screen, 800),
             );
-            // The same on the first-use install path (also a waiting update, `claude update`): the .exe runs the .cmd,
-            // which runs the installer. Ctrl+C must reach it and the .exe must wait for it, so the prompt only comes
-            // back once the installer ended (not while cmd still runs behind it).
+            // The same on the first-use install path: no batch file is on it (the .exe starts the installer itself), so
+            // no question at all. The installer here even succeeds after the cancel: the agent still must not start.
             const installJs = t.at('ctrlu-install.js');
+            const missing = t.at('ctrlu-not-installed.exe');
             fs.writeFileSync(
               installJs,
-              'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { console.log("INSTALL-EXIT"); process.exit(1); }\n' +
+              'let n = 0;\nprocess.on("SIGINT", () => {\n  n++;\n  if (n >= 2) { require("fs").copyFileSync(process.execPath, ' +
+                JSON.stringify(missing) +
+                '); console.log("INSTALL-EXIT"); process.exit(0); }\n' +
                 '  console.log("INSTALL-HINT");\n});\nconsole.log("INSTALL-READY");\nsetInterval(() => {}, 1000);\n',
             );
-            const first = { ...shim, name: 'ctrlu', command: 'ctrlu', target: t.at('ctrlu-not-installed.exe') };
+            const first = { ...shim, name: 'ctrlu', command: 'ctrlu', target: missing };
             const firstCmd = t.at('ctrlu.cmd');
             fs.writeFileSync(firstCmd, shimText(first, { node: process.execPath, script: installJs }));
             fs.copyFileSync(jobrun, t.at('ctrlu.exe'));
@@ -600,8 +602,9 @@ export const liveTerminalSuite: Suite = {
               t.check(
                 text.split('INSTALL-EXIT').length - 1 === 1 &&
                   !/[A-Za-z]>\s*\r?\n/.test(running) &&
-                  (text.match(/Terminate batch job/gi) ?? []).length <= 1,
-                'Ctrl+C on the first-use install path: the installer gets it, the prompt waits for it, no repeated question',
+                  !/Terminate batch job/i.test(text) &&
+                  !text.includes('AGENT-READY'),
+                'Ctrl+C on the first-use install path: the prompt waits for the installer, no question, no agent after it',
                 tail(text, 800),
               );
             }

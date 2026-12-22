@@ -1,5 +1,6 @@
 // Claude settings: the precedence of the levels, what a write keeps and refuses (unknown keys and their order, a
 // changed file, a link, secrets, locked and managed-only keys), rules, the per-kind schemas and the sandbox layer.
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULTS } from '../core/config/index.js';
@@ -106,7 +107,8 @@ export const claudeSettingsSuite: Suite = {
     const storage = t.dir('claude-storage');
     // Your PC's own Claude folder is a temp one with a sample settings.json, never the real ~/.claude.
     const pcDir = t.dir('claude-pc');
-    t.write(path.join(pcDir, 'settings.json'), JSON.stringify({ model: 'sonnet', theme: 'dark' }));
+    const sentinel = 'sandbox-test-sentinel-' + randomBytes(6).toString('hex');
+    t.write(path.join(pcDir, 'settings.json'), JSON.stringify({ model: sentinel, theme: 'dark' }));
     const config = { ...DEFAULTS, claudeProfile: { ...DEFAULTS.claudeProfile, hostDir: pcDir } };
     const ctx = {
       loaded: { config, configPath: null, base: storage },
@@ -117,7 +119,7 @@ export const claudeSettingsSuite: Suite = {
     const shown = await claudeSettingsRun.run(ctx, {} as never, {} as never);
     const model = shown.rows.find((r) => r.id === 'model');
     t.check(
-      model?.layers.pc === 'sonnet' && model.value === 'sonnet',
+      model?.layers.pc === sentinel && model.value === sentinel,
       "your PC's layer is read from the configured folder (a temp one here), not the real ~/.claude",
     );
     const target: Target = { level: 'project', folder: root, name: 'p', file };

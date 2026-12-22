@@ -5,7 +5,14 @@ import path from 'node:path';
 import { DEFAULTS } from '../core/config/index.js';
 import type { AppContext } from '../app/context.js';
 import { parseRule } from '../app/kernel/index.js';
-import { changeSetting, LAYER_ORDER, pickLayer, specOf, type Target } from '../app/features/claude/claude.run.js';
+import {
+  changeSetting,
+  claudeSettingsRun,
+  LAYER_ORDER,
+  pickLayer,
+  specOf,
+  type Target,
+} from '../app/features/claude/claude.run.js';
 import { CATALOGUE } from '../app/features/claude/schema/catalogue.generated.js';
 import { specZod } from '../app/features/claude/spec-zod.js';
 import { setAt } from '../app/features/claude/claude-files.js';
@@ -97,11 +104,22 @@ export const claudeSettingsSuite: Suite = {
     const file = path.join(root, '.claude', 'settings.json');
     t.write(file, text);
     const storage = t.dir('claude-storage');
+    // Your PC's own Claude folder is a temp one with a sample settings.json, never the real ~/.claude.
+    const pcDir = t.dir('claude-pc');
+    t.write(path.join(pcDir, 'settings.json'), JSON.stringify({ model: 'sonnet', theme: 'dark' }));
+    const config = { ...DEFAULTS, claudeProfile: { ...DEFAULTS.claudeProfile, hostDir: pcDir } };
     const ctx = {
-      loaded: { config: DEFAULTS, configPath: null, base: storage },
+      loaded: { config, configPath: null, base: storage },
+      options: { workspace: root },
       storageRoot: storage,
       dataPath: path.join(storage, 'data', 'x'),
     } as unknown as AppContext;
+    const shown = await claudeSettingsRun.run(ctx, {} as never, {} as never);
+    const model = shown.rows.find((r) => r.id === 'model');
+    t.check(
+      model?.layers.pc === 'sonnet' && model.value === 'sonnet',
+      "your PC's layer is read from the configured folder (a temp one here), not the real ~/.claude",
+    );
     const target: Target = { level: 'project', folder: root, name: 'p', file };
     const msg = changeSetting(ctx, target, 'model', 'opus', undefined);
     t.check(msg.includes('Set Model'), 'a change says what it did');

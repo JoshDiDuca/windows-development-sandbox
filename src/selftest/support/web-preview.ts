@@ -1074,9 +1074,14 @@ async function main(): Promise<void> {
   const project = path.join(temp, 'project');
   fs.mkdirSync(project);
   const configPath = path.join(temp, 'config.json');
+  // Your PC's own Claude folder is a temp one with a sample settings.json: never the real ~/.claude.
+  const pcClaude = path.join(temp, 'pc-claude');
+  fs.mkdirSync(pcClaude);
+  fs.writeFileSync(path.join(pcClaude, 'settings.json'), JSON.stringify({ model: 'sonnet', theme: 'dark' }));
   fs.writeFileSync(
     configPath,
     JSON.stringify({
+      claudeProfile: { hostDir: pcClaude },
       sandbox: { memoryMb: 16384, vGpu: true },
       web: { enabled: true },
       apps: { install: ['lazygit', 'bruno', 'chrome'] },

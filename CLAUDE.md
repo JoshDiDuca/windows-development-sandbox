@@ -2,7 +2,7 @@
 
 A CLI (`sandbox`) that starts a disposable Windows Sandbox for a project, with or without an AI agent.
 Look things up when needed: tests, code layout, coding standard, recipes, releases, traps in docs/development.md;
-designs in docs/design/; user docs in docs/README.md.
+designs in docs/design/; user docs in docs/README.md. What to improve next: docs/backlog.md.
 
 ## Your environment
 - You usually work inside a sandbox this tool made. Only this repo and `C:\AgentData` survive closing it: put
@@ -30,6 +30,9 @@ designs in docs/design/; user docs in docs/README.md.
 
 - **Push only when the owner says so.** A new version on master releases itself. `npm run release:*` also pushes.
 - **No AI attribution** in commits or PRs: no `Co-Authored-By`, no "Generated with".
+- **Save tokens:** search first, then read only the lines you need. `docs/design/` and files like `PtyHost.cs` are huge:
+  never read them whole.
+- **Never wait blind:** give every wait a deadline, and check the process is still alive.
 - Stop only processes you started. Never delete work that is not in master without asking.
 
 ## Hard rules

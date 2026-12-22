@@ -37,3 +37,16 @@ export function parseMarkers(line: string): Marker | null {
     note: done[5] === '-' ? null : done[5],
   };
 }
+
+/** What the lane helper (scripts/LaneJob.cs) writes to stderr. */
+export type LaneJobLine =
+  | { readonly kind: 'left'; readonly pid: number; readonly image: string }
+  | { readonly kind: 'failed'; readonly reason: string };
+
+export function parseLaneJobLine(line: string): LaneJobLine | null {
+  const text = line.replace(/\r$/, '');
+  const left = /^@@lane-job left (\d+) (.+)$/.exec(text);
+  if (left) return { kind: 'left', pid: Number(left[1]), image: left[2] };
+  const failed = /^@@lane-job failed (.*)$/.exec(text);
+  return failed ? { kind: 'failed', reason: failed[1] } : null;
+}

@@ -10,9 +10,10 @@ import {
   suiteSources,
   type SuiteReach,
 } from './runner/affected.js';
-import { runChild } from './runner/lanes-run.js';
+import { LaneJobs } from './runner/lane-job.js';
+import { logLines, runChild } from './runner/lanes-run.js';
 import { planLanes, workerCount } from './runner/lanes.js';
-import { doneMarker, parseMarkers, suiteMarker } from './runner/markers.js';
+import { doneMarker, parseLaneJobLine, parseMarkers, suiteMarker } from './runner/markers.js';
 import { inParallel, runProcess } from './support/spawn.js';
 import { findOnPath } from '../core/util/index.js';
 import type { Suite } from './support/suite.js';
@@ -192,6 +193,75 @@ export const testRunnerSuite: Suite = {
     );
     const clean = await crashLane(0);
     t.check(clean.length === 1 && clean[0].failed === 0, 'a lane that exits cleanly adds nothing');
+
+    t.section('the lane helper');
+    // A fake helper (a script in place of the exe): it runs what follows `--`, or says it cannot.
+    const helper = t.write(
+      t.at('fake-lane-job.cjs'),
+      `const [mode, ...rest] = process.argv.slice(2);
+if (mode === 'failed') { process.stderr.write('@@lane-job failed no job here\\n'); process.exitCode = 125; }
+else {
+  const [file, ...args] = rest.slice(rest.indexOf('--') + 1);
+  require('node:child_process').spawn(file, args, { stdio: 'inherit' }).on('close', (code) => {
+    if (mode === 'left') process.stderr.write('@@lane-job left 42 conhost.exe\\n');
+    process.exitCode = code;
+  });
+}`,
+    );
+    const said: string[] = [];
+    const throughHelper = async (mode: string, code: number): Promise<{ jobs: LaneJobs; text: string }> => {
+      const jobs = new LaneJobs({ file: process.execPath, args: [helper, mode] }, (l) => said.push(l));
+      const lane = [suiteMarker('alpha'), 'from the suite', doneMarker('alpha', 3, 0, 0.5)];
+      const script = 'console.log(process.argv.slice(1).join("\\n"));process.exitCode=' + code;
+      const outs = await runChild(
+        'live',
+        ['alpha'],
+        new Map([['alpha', fake('alpha')]]),
+        () => undefined,
+        { file: process.execPath, args: ['-e', script, ...lane] },
+        jobs,
+      );
+      return { jobs, text: outs.map((o) => o.name + ' ' + o.failed + ' ' + o.output.join('|')).join(';') };
+    };
+    const left = await throughHelper('left', 0);
+    t.check(
+      left.text === 'alpha 0 from the suite' && left.jobs.summary()?.includes('conhost.exe (live)') === true,
+      'a leftover is counted for the summary and kept out of the suite output',
+      left.text + ' / ' + left.jobs.summary(),
+    );
+    const refused = await throughHelper('failed', 0);
+    t.check(
+      refused.text === 'alpha 0 from the suite' && said.length === 1 && said[0].includes('no job here'),
+      'a helper that could not start the lane: the lane runs directly and the run says so',
+      refused.text + ' / ' + said.join('; '),
+    );
+    const own = await throughHelper('run', 125);
+    t.check(
+      own.text.includes('live 1') && own.text.includes('code 125') && said.length === 1,
+      'exit code 125 without the marker is the lane\'s own exit code',
+      own.text,
+    );
+    const lines = parseLaneJobLine('@@lane-job left 7 Some Tool.exe\r');
+    t.check(
+      lines?.kind === 'left' && lines.pid === 7 && lines.image === 'Some Tool.exe',
+      'an image name with spaces is read whole',
+    );
+    const none: string[] = [];
+    const without = await LaneJobs.build((l) => none.push(l), { root: t.dir('no-helper-source') });
+    without.unavailable('again');
+    const command = { file: 'x', args: [] };
+    t.check(
+      without.wrap(command) === command && none.length === 1,
+      'no helper source: lanes run directly and it is said once',
+      none.join('; '),
+    );
+    const flaky = { name: 'live-x', checks: 1, failed: 0, seconds: 1, note: null, output: ['second'] };
+    const log = logLines([{ ...flaky, flaky: true, firstAttempt: ['first'] }]);
+    t.check(
+      log.indexOf('first') >= 0 && log.indexOf('first') < log.indexOf('second') && log[0].includes('FIRST ATTEMPT'),
+      'the log keeps what a flaky suite printed when it failed',
+      log.join('\n'),
+    );
 
     t.section('--affected on master');
     const git = findOnPath(['git.exe']);

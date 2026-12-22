@@ -122,6 +122,7 @@ export const worktreeTidySuite: Suite = {
     );
     t.check(bindInside(wt, [wt + '\\node_modules']), 'a bound node_modules inside the worktree');
     t.check(!bindInside(wt, [wt + '2\\node_modules', 'C:\\p\\node_modules']), 'a sibling or parent bind is not inside');
+    fs.mkdirSync(t.at('binds'), { recursive: true });
     const bindsFile = path.join(t.at('binds'), 'binds.txt');
     t.equal((await readLocalBindRoots(bindsFile)).known, true, 'no binds.txt: known, nothing bound');
     fs.writeFileSync(bindsFile, wt + '\\node_modules\r\n');
@@ -199,11 +200,12 @@ export const liveWorktreeTidySuite: Suite = {
     run(repo, 'worktree', 'add', '-q', '-b', 'c', path.join(repo, '.worktrees', 'c'));
     t.write(path.join(repo, '.worktrees', 'c', 'notes.txt'), 'mine');
     fs.mkdirSync(path.join(repo, '.worktrees', 'notes'), { recursive: true });
-    // d: an ignored file inside a folder named build. e: a program runs from it. f: a node_modules bound to a local folder.
+    // d: an ignored file inside a folder named build. e: a program runs from it. f: a bound node_modules.
     for (const name of ['d', 'e', 'f'])
       run(repo, 'worktree', 'add', '-q', '-b', name, path.join(repo, '.worktrees', name));
     t.write(path.join(repo, '.worktrees', 'd', 'src', 'build', 'x.env'), 'SECRET=1');
     t.write(path.join(repo, '.worktrees', 'f', 'node_modules', 'x', 'i.js'), 'x');
+    fs.mkdirSync(t.at('local-binds'), { recursive: true });
     const bindsFile = path.join(t.at('local-binds'), 'binds.txt');
     fs.writeFileSync(bindsFile, path.join(repo, '.worktrees', 'f', 'node_modules') + '\r\n');
     for (const name of ['b', 'c', 'd', 'e', 'f']) stamp(name);

@@ -47,7 +47,7 @@ function daemonDeps(): TidyDeps {
     inUse: (folder) => sessions.busyIn(folder),
     processes: listPrograms,
     binds: async (folder) => {
-      // The node_modules bound to local folders: one of them inside the worktree keeps it (its mapping outlives the folder).
+      // A node_modules bound to a local folder inside the worktree keeps it (the mapping outlives the folder).
       const local = await readLocalBindRoots(path.join(localDir, 'local-binds', 'binds.txt'));
       if (!local.known) return { known: false, bound: false };
       if (bindInside(folder, local.roots)) return { known: true, bound: true };

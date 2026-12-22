@@ -353,7 +353,10 @@ export function execResultAsync(
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
-    const child = spawn(file, [...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...spawnOptions });
+    // CreateProcess runs on the calling thread: named, so a block line can say which program it was.
+    const child = timedSync('starting ' + label(file, args), () =>
+      spawn(file, [...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...spawnOptions }),
+    );
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {

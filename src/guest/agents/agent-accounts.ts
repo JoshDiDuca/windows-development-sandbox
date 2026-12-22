@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Harness } from '../../core/types.js';
 import { readBoundedFileAsync } from '../../shared/io/bounded.js';
 import { writeJsonAtomicAsync } from '../../shared/io/json.js';
-import { agentCommand } from './agent-files.js';
+import { agentCommand, posixPath } from './agent-files.js';
 
 /** A token account: the credential goes in one variable and the agent's folder stays shared. */
 export interface TokenKind {
@@ -178,6 +178,19 @@ export function commandProblem(command: string, taken: ReadonlySet<string>): str
   if (!/^[a-z0-9_-]+$/.test(c)) return '"' + command + '" is not a command word that can be made.';
   if (taken.has(c)) return '"' + command + '" is already a command here: pick another name.';
   return null;
+}
+
+/**
+ * A pasted answer as one line: a token wrapped by the terminal it was copied from arrives as several, indented. Lines
+ * are trimmed and joined; spaces inside a line stay (and then fail the token check).
+ */
+export function joinPasted(text: string): string {
+  return text
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[20[01]~/g, '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .join('');
 }
 
 /** The token as typed or pasted, trimmed; null when it is not one for this kind. */
@@ -422,6 +435,23 @@ export function managerShimText(runner: Runner, legacy: boolean): string {
   );
 }
 
+/**
+ * The same command for Git Bash, which does not run a `.cmd` by its bare name: an sh file without extension, marked on
+ * its second line.
+ */
+export function shellShim(command: string, runner: Runner, args: readonly string[]): ShimPlan {
+  return {
+    file: command,
+    text: [
+      '#!/bin/sh',
+      SH_MARKER,
+      'exec "' + posixPath(runner.node) + '" "' + runner.script + '" ' + args.map((a) => a + ' ').join('') + '"$@"',
+      '',
+    ].join('\n'),
+  };
+}
+const SH_MARKER = '# agent-account';
+
 export interface ShimPlan {
   readonly file: string;
   readonly text: string;
@@ -454,6 +484,7 @@ export function planShims(
     }
     used.add(command);
     shims.push({ file: command + '.cmd', text: accountShimText(account.agent, account.name, runner) });
+    shims.push(shellShim(command, runner, ['run', account.agent, account.name]));
     if (account.agent === 'claude') legacy.push(account);
   }
   // The old claude-user-<name> command: only where no account's own command or other command has that name.
@@ -462,6 +493,7 @@ export function planShims(
     if (used.has(command) || taken.has(command)) continue;
     used.add(command);
     shims.push({ file: command + '.cmd', text: accountShimText(account.agent, account.name, runner) });
+    shims.push(shellShim(command, runner, ['run', account.agent, account.name]));
   }
   return { shims, skipped };
 }
@@ -469,6 +501,7 @@ export function planShims(
 /** True when the first bytes of a file in the bin folder show that this file wrote it (1.32's form included). */
 export function isOwnShim(file: string, head: string): boolean {
   if (head.startsWith(SHIM_MARKER) && /^[ \r\n]/.test(head.slice(SHIM_MARKER.length))) return true;
+  if (head.startsWith('#!/bin/sh\n' + SH_MARKER + '\n')) return true;
   return /^claude-user-[A-Za-z0-9_-]+\.cmd$/i.test(file) && head.startsWith('@claude-user ');
 }
 
@@ -509,7 +542,8 @@ export async function syncShims(binDir: string, shims: readonly ShimPlan[]): Pro
   const planned = new Set(shims.map((s) => s.file.toLowerCase()));
   const kept: string[] = [];
   for (const f of await fs.promises.readdir(binDir)) {
-    if (!f.toLowerCase().endsWith('.cmd') || planned.has(f.toLowerCase())) continue;
+    const extension = path.extname(f).toLowerCase();
+    if ((extension !== '.cmd' && extension !== '') || planned.has(f.toLowerCase())) continue;
     const head = await readHead(path.join(binDir, f));
     if (head !== null && isOwnShim(f, head)) await fs.promises.rm(path.join(binDir, f), { force: true });
   }

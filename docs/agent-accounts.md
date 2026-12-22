@@ -15,6 +15,15 @@ agent-account add codex work          # makes the account
 codex-work                            # the first start asks you to sign in
 ```
 
+The commands work in cmd, PowerShell, Git Bash and Claude's Bash tool.
+
+**Do not type `/login` or `/logout` inside `claude-<name>`.** It shares the main Claude folder, so they sign the _main_
+login out or replace it, and the token account stays as it is. When the token stops working (after a year, or revoked),
+run `agent-account add claude <name>` again with a new one.
+
+The browser sign-in makes a token for whichever account the browser is signed in to: use a private window for the
+second account. A token copied from a narrow window may span lines; paste all of it.
+
 `agent-account list` shows what is saved, `agent-account agents` shows which agents can have accounts, and
 `agent-account remove <agent> <name>` deletes one.
 

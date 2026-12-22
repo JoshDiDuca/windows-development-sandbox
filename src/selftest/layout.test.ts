@@ -12,7 +12,13 @@ import type { Suite } from './support/suite.js';
 /** A quoted bare file name of a script, a C# source or a JavaScript file (no folder: those are other packages'). */
 const SHIPPED_NAME = /(['"`])([A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:ps1|cs|js))\1/g;
 /** Not ours to ship: downloaded at boot, or part of an installed npm package. */
-const NOT_SHIPPED = new Set(['dotnet-install.ps1', 'npm-cli.js', 'corepack.js', 'dynamodb-admin.js']);
+const NOT_SHIPPED = new Set([
+  'dotnet-install.ps1',
+  'dotnet-install-vs.ps1',
+  'npm-cli.js',
+  'corepack.js',
+  'dynamodb-admin.js',
+]);
 
 interface Module {
   /** Relative imports resolved to dist-relative paths (a/b.js), static and dynamic ones apart. */

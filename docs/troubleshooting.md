@@ -299,6 +299,7 @@ read, now and then, or every time on a folder shared with this PC (the workspace
   links on the sandbox's own disk and copies the result back, and a copy that is not whole fails the link. The boot
   summary line `MSVC linking:` says whether it is in place. If that line is a WARNING, build into the sandbox's own disk
   (`C:\nvm\work\<project>`) and restart the sandbox.
+- **Nothing to do on your PC**: this is not caused by disk health or AV on the host.
 
 ## The PC froze or restarted during heavy builds
 

@@ -104,20 +104,22 @@ export function ratioSizeMb(freeMb: number, ratios: SizeRatios | null, now: numb
 }
 
 /**
- * The size to start with: the learned ratio of the free memory when there is one, else all of it; always at most what
- * is free minus the PC's own reserve (`reserveMb`: sandbox.reserveHostMb plus the vGPU reserve), so probing upward can
- * never starve this PC; never above `askedMb`, never below 4 GB (pure).
+ * The size to start with. The first start on a PC (nothing learned) is the free-minus-margin rule (vgpuCappedMb).
+ * Once a ratio is learned it is that ratio of the free memory, but never more than what is free minus the vGPU's own
+ * reserve (`vgpuReserveMb`), so probing upward can never starve this PC. `askedMb` already has sandbox.reserveHostMb
+ * taken off the PC's RAM (residentCapMb), so it is not taken off again here. Never above `askedMb`, never below
+ * 4 GB (pure).
  */
 export function startSizeMb(
   askedMb: number,
   freeMb: number,
   ratios: SizeRatios | null,
   now: number,
-  reserveMb: number,
+  vgpuReserveMb: number,
 ): number {
-  const cap = roundDown(freeMb - reserveMb);
   const learned = ratioSizeMb(freeMb, ratios, now);
-  const wanted = Math.min(learned ?? cap, cap);
+  if (learned === null) return vgpuCappedMb(askedMb, freeMb);
+  const wanted = Math.min(learned, roundDown(freeMb - vgpuReserveMb));
   return Math.max(Math.min(askedMb, wanted), Math.min(askedMb, MIN_MB));
 }
 

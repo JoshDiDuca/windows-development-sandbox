@@ -324,11 +324,13 @@ class Launcher {
     const hostMemory = generateOnly ? null : readHostMemory(ctx.storageRoot);
     // What Windows can hand out now, after a sandbox that just closed has given its memory back (os.freemem() when
     // Windows cannot be asked).
+    const awaitStart = Date.now();
     const reading = this.memoryReading
       ? await awaitWithNotice(this.memoryReading, () =>
           console.log("Waiting for the last sandbox's memory to come back (up to " + SETTLE_SECONDS + ' s) ...'),
         )
       : null;
+    this.memoryAwaitedMs = Date.now() - awaitStart;
     const generate = (memoryCapMb?: number): GeneratedSandbox =>
       generateSandbox(
         {
@@ -399,6 +401,8 @@ class Launcher {
 
   /** The memory reading begun at the start of the launch (see launchHere). */
   private memoryReading: Promise<LaunchMemory | null> | null = null;
+  /** How long the launch waited for that reading (the part not hidden behind the other preparation). */
+  private memoryAwaitedMs = 0;
 
   /**
    * Starts the sandbox. With vGPU Windows can refuse the VM's memory at start (Hyper-V 3275): the failed attempt is
@@ -420,7 +424,7 @@ class Launcher {
     const record = (g: GeneratedSandbox): void =>
       lastStart.write({
         launchId: g.launchId,
-        at: startedAt,
+        at: Date.now(),
         version,
         askedMb: g.memoryMb,
         freeMb,
@@ -429,7 +433,7 @@ class Launcher {
     record(first);
     appendHostLine(
       path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log'),
-      launchMemoryLine('launch v' + version, first.memoryMb, reading, freeMb),
+      launchMemoryLine('launch v' + version, first.memoryMb, reading, freeMb, new Date(), this.memoryAwaitedMs),
     );
     if (!first.bootConfig.sandbox.vGpu) {
       await engine.start(first.enginePlan);

@@ -120,6 +120,7 @@ export function launchMemoryLine(
   reading: LaunchMemory | null,
   freeMb: number,
   at: Date = new Date(),
+  awaitedMs: number | null = null,
 ): string {
   return (
     at.toISOString() +
@@ -132,6 +133,8 @@ export function launchMemoryLine(
     (reading && reading.availableMb > 0
       ? ' (free+zero ' + reading.freeZeroMb + ', standby ' + reading.standbyMb + ')'
       : '') +
+    (reading ? ' | waited for the old VM ' + reading.waitedMs + ' ms' : '') +
+    (awaitedMs === null ? '' : ' | launch held up ' + awaitedMs + ' ms by the reading') +
     (reading?.top.length
       ? ' | top by private bytes: ' +
         reading.top

@@ -149,13 +149,7 @@ export function generateSandbox(
   // With vGPU Hyper-V must map the VM's memory directly, so the size follows the free memory (start-retry).
   const freeMb = Math.floor((o.freeMemoryBytes ?? os.freemem()) / 1048576);
   const vgpuMb = config.sandbox.vGpu
-    ? startSizeMb(
-        residentMb,
-        freeMb,
-        new StartSizeMemory(storageRoot).read(),
-        Date.now(),
-        config.sandbox.reserveHostMb + VGPU_RESERVE_MB,
-      )
+    ? startSizeMb(residentMb, freeMb, new StartSizeMemory(storageRoot).read(), Date.now(), VGPU_RESERVE_MB)
     : residentMb;
   const memoryMb =
     o.memoryCapMb === undefined ? vgpuMb : Math.max(Math.min(vgpuMb, o.memoryCapMb), Math.min(vgpuMb, 4096));

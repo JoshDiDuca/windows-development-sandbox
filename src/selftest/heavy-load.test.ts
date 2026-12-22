@@ -270,21 +270,25 @@ export const heavyLoadSuite: Suite = {
         Math.floor((free * 0.8) / 1024) * 1024,
         Math.floor((free * 0.83) / 1024) * 1024,
         39 * 1024,
-        free - reserve,
+        vgpuCappedMb(65536, free),
         Math.floor((free * 0.9 * 0.92) / 1024) * 1024,
       ],
       'ratio of the measured free memory: probe +3 % after a success, never above a refusal; the working ratio after a refusal; a refusal is forgotten after 3 days; never above the ask',
     );
-    // However high the learned ratio climbs, a size never takes the PC's own reserve (reserveHostMb + vGPU reserve).
+    // However high the learned ratio climbs, a size never takes the vGPU's own reserve of this PC's free memory.
     const highest: SizeRatios = { ok: 1, okAt: 2000, refused: null, refusedAt: 0 };
-    const bigReserve = 12 * 1024;
     t.check(
-      [highest, afterOk, ok(0.97), null].every(
-        (r) => startSizeMb(65536, free, r, 2000, bigReserve) <= free - bigReserve,
-      ) &&
-        startSizeMb(65536, 5000, highest, 2000, bigReserve) === 4096 &&
+      [highest, afterOk, ok(0.97)].every((r) => startSizeMb(65536, free, r, 2000, reserve) <= free - reserve) &&
+        startSizeMb(65536, 5000, highest, 2000, reserve) === 4096 &&
         learn(null, free, 60 * 1024, null, 1).ok === 1,
-      'the probe can never pass free memory minus the reserve, nor the 4 GB floor; a ratio is never above 1',
+      'the probe can never pass free memory minus the vGPU reserve, nor the 4 GB floor; a ratio is never above 1',
+    );
+    // The measured PC (63170 MB, 48 GB free, maxMemoryMb 46000, vGPU): the first start is what master asks for
+    // (free - 6 GB = 42 GB), not less: sandbox.reserveHostMb is already out of the ask and is not taken off again.
+    t.check(
+      startSizeMb(46000, 48 * 1024, null, 2000, reserve) === 43008 &&
+        startSizeMb(46000, 48 * 1024, null, 2000, reserve) === vgpuCappedMb(46000, 48 * 1024),
+      'the first start on the measured PC is 42 GB, the same as before',
     );
     // L2: a start that was small because of the ask never lowers the working ratio.
     t.check(

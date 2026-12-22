@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.42.3 (2026-12-22)
 
 ### Clipboard
 - A paste in the sandbox gives your PC's newest text or nothing, not an older copy (only a second paste within a few hundredths of a second can repeat the last one). The sandbox no longer keeps your PC's text: each paste asks for it, while the sandbox window is in front. Before, the text went in after you switched to the window, so a quick first paste gave nothing or the copy from before.

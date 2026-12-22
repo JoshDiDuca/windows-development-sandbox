@@ -11,6 +11,8 @@ import { saveCrashReport } from './crash-report.js';
 
 const LifeSchema = z.object({
   started: IsoSchema,
+  /** The launch this record belongs to (absent in records of older versions). */
+  launchId: z.string().max(128).optional(),
   lastSeen: IsoSchema,
   keepAwake: z.boolean(),
   ended: z
@@ -59,8 +61,13 @@ export class LifeRecord {
   }
 
   /** At launch: a fresh record (the previous one has been reported by then). */
-  start(keepAwake: boolean, now = new Date()): void {
-    this.file.write({ started: now.toISOString(), lastSeen: now.toISOString(), keepAwake });
+  start(keepAwake: boolean, now = new Date(), launchId?: string): void {
+    this.file.write({
+      started: now.toISOString(),
+      ...(launchId ? { launchId } : {}),
+      lastSeen: now.toISOString(),
+      keepAwake,
+    });
   }
 
   /** Every minute while the sandbox runs. */
@@ -99,7 +106,8 @@ export class LifeRecord {
     this.file.write({ ...life, reported: true });
     // The watcher writes the report when it sees the end; when this PC itself went down, it is written now.
     const report = (): string | null =>
-      life.ended?.report ?? (find ? null : saveCrashReport(this.storageRoot, this.dataPath, life.lastSeen));
+      life.ended?.report ??
+      (find ? null : saveCrashReport(this.storageRoot, this.dataPath, life.lastSeen, null, life.launchId));
     return stopWarning(life, find ?? ((since) => causeSince(since, this.storageRoot)), report);
   }
 }

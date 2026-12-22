@@ -5,7 +5,9 @@ import path from 'node:path';
 import { assertNoLinks, safeText } from '../../core/util/index.js';
 import { writeFileAtomic } from '../../shared/io/index.js';
 import { vgpuWarning } from '../launch/risk-notes.js';
+import { isStartMemoryFailure } from '../launch/start-retry.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
+import { LastStartRecord, type LastStart } from './last-start.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
 import { heartbeatLine, readHeartbeat } from './last-end.js';
 import {
@@ -54,6 +56,72 @@ export interface CrashExtra {
   readonly graphics?: readonly string[];
   /** What the crash dump of vmwp.exe shows (dumpLines), when one was kept. */
   readonly dumpShows?: readonly string[];
+  /** What the launch asked for (last-start.json): the "did not start" report names it. */
+  readonly start?: Pick<LastStart, 'askedMb' | 'freeMb' | 'version'>;
+  /** The sandbox never started: a memory refusal right after its launch (see didNotStart). */
+  readonly didNotStart?: boolean;
+}
+
+/** Events later than this after the last sighting are not the sandbox's end (a 12-17 report blamed one 14 h later). */
+const RELATED_AFTER_MS = 10 * 60 * 1000;
+
+/** The events that can belong to a sandbox last seen at `lastSeen` (pure); an unreadable time is kept. */
+export function relatedEvents(events: readonly StopEvent[], lastSeen: string): StopEvent[] {
+  const seen = Date.parse(lastSeen);
+  return events.filter((e) => {
+    const at = Date.parse(e.at);
+    return !Number.isFinite(seen) || !Number.isFinite(at) || at <= seen + RELATED_AFTER_MS;
+  });
+}
+
+/**
+ * The "last seen" stamp of this sandbox (pure): a stamp from before its own launch belongs to an earlier sandbox
+ * (the one that ended just before a failed start), so the launch time stands in for it.
+ */
+export function trustedLastSeen(lastSeen: string, launchAtMs: number | null): string {
+  const seen = Date.parse(lastSeen);
+  if (launchAtMs === null || !Number.isFinite(seen) || seen >= launchAtMs) return lastSeen;
+  return new Date(launchAtMs).toISOString();
+}
+
+/** A memory refusal counts as "did not start" only this long after the launch it belongs to. */
+const START_REFUSAL_MS = 2 * 60 * 1000;
+
+/**
+ * Did this sandbox never start? (pure) Only a 3275/3122 within about 2 minutes of its own launch counts, and only when
+ * `launch` (last-start.json) is the launch being reported: a sandbox that ran for hours and died near such an event
+ * is a crash.
+ */
+export function didNotStart(
+  events: readonly StopEvent[],
+  launch: LastStart | null,
+  launchId: string | undefined,
+): boolean {
+  if (!launch || !launchId || launch.launchId !== launchId) return false;
+  return isStartMemoryFailure(
+    events.filter((e) => {
+      const gap = Date.parse(e.at) - launch.at;
+      return Number.isFinite(gap) && gap >= -5000 && gap <= START_REFUSAL_MS;
+    }),
+  );
+}
+
+/** The "what happened" sentence of a sandbox that never started because Windows refused its memory (pure). */
+export function didNotStartText(start: CrashExtra['start'], at: string): string {
+  return (
+    'the sandbox did not start: Windows could not give its VM the memory it asked for' +
+    (start
+      ? ' (' +
+        Math.floor(start.askedMb / 1024) +
+        ' GB asked, ' +
+        Math.floor(start.freeMb / 1024) +
+        ' GB free on this PC before the start, version ' +
+        safeText(start.version) +
+        ')'
+      : '') +
+    ' at ' +
+    at
+  );
 }
 
 /** The ends that get a crash report (not updates, restarts and sleep: those are plain). */
@@ -196,7 +264,7 @@ function hostMemoryTail(storageRoot: string, dataPath: string): string {
 export function memoryWasFineLine(hostMemoryLog: string): string | null {
   const last = hostMemoryLog
     .split(/\r?\n/)
-    .filter((l) => l.trim() !== '')
+    .filter((l) => l.includes('RAM free/total MB'))
     .pop();
   if (!last) return null;
   const ram = /RAM free\/total MB (\d{1,9})\/(\d{1,9})/.exec(last);
@@ -251,7 +319,9 @@ export function crashReportText(
     .map((l) => '  ' + safeText(l));
   const freeze = freezeLine(cause, lastSeen);
   const meaning = findingLines(unique);
-  const fine = memoryWasFineLine(extra.hostMemoryLog ?? '');
+  // A sandbox that never started did not run out of memory while running: no such line then.
+  const refused = extra.didNotStart === true;
+  const fine = refused ? null : memoryWasFineLine(extra.hostMemoryLog ?? '');
   const dumps = extra.dumps ?? [];
   const vgpu = extra.vgpu
     ? [
@@ -264,7 +334,15 @@ export function crashReportText(
     extra.windows && isVmwpCrash(cause) ? windowsServicing(extra.windows.build, extra.windows.edition) : null;
   return [
     'Sandbox crash report, written ' + new Date().toISOString(),
-    'What happened: ' + cause.text + ' at ' + cause.at + ' (the sandbox was last seen running at ' + lastSeen + ').',
+    refused
+      ? 'What happened: ' + didNotStartText(extra.start, cause.at) + '.'
+      : 'What happened: ' +
+        cause.text +
+        ' at ' +
+        cause.at +
+        ' (the sandbox was last seen running at ' +
+        lastSeen +
+        ').',
     ...(freeze ? [freeze] : []),
     ...(extra.windows ? ['This PC runs ' + windowsVersionText(extra.windows) + '.'] : []),
     ...(servicing?.line ? [servicing.line] : []),
@@ -390,18 +468,22 @@ export function saveCrashReport(
   dataPath: string,
   lastSeen: string,
   known: StopCause | null = null,
+  launchId?: string,
 ): string | null {
-  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known)?.file ?? null;
+  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known, launchId)?.file ?? null;
 }
 
 /** saveCrashReport, also naming the VM dump. The report is copied to the data folder as well (copyReportToData). */
 export function saveCrashReportFull(
   storageRoot: string,
   dataPath: string,
-  lastSeen: string,
+  lastSeenStamp: string,
   known: StopCause | null = null,
+  launchId?: string,
 ): SavedReport | null {
-  const events = readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot);
+  const launch = new LastStartRecord(storageRoot).read();
+  const lastSeen = trustedLastSeen(lastSeenStamp, launch?.at ?? null);
+  const events = relatedEvents(readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot), lastSeen);
   const cause = explainStop(events) ?? known;
   if (!cause || !REPORTED.includes(cause.kind)) return null;
   const dir = crashDir(storageRoot);
@@ -427,6 +509,8 @@ export function saveCrashReportFull(
     ...(graphics.length ? { graphics } : {}),
     ...(dumpShows.length ? { dumpShows } : {}),
     ...(memoryNow ? { hostMemoryNow: hostMemoryLine(memoryNow) } : {}),
+    ...(didNotStart(events, launch, launchId) ? { didNotStart: true } : {}),
+    ...(launch ? { start: { askedMb: launch.askedMb, freeMb: launch.freeMb, version: launch.version } } : {}),
   });
   fs.writeFileSync(file, text);
   copyReportToData(dataPath, cause.at, text);

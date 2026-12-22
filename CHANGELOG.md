@@ -6,6 +6,15 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Clipboard
+- A paste in the sandbox gives your PC's newest text or nothing, never an older copy. The sandbox no longer keeps your PC's text: each paste asks for it, while the sandbox window is in front. Before, the text went in after you switched to the window, so a quick first paste gave nothing or the copy from before.
+- Copied text no longer goes through files in a shared folder, which both sides checked all the time. The two sides have a connection of their own, with a new token for every launch, that only your PC can reach.
+- When your PC does not answer within a second, or its helper does not run, a paste of its text gives nothing and the log says why. Copy and paste inside the sandbox goes on.
+- A sandbox that is still running from before this update copies nothing until you close it and start it again; the watcher's log says so.
+- The text clipboard now needs `sandbox.networking`. With networking off nothing is copied, and the launch says so.
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts

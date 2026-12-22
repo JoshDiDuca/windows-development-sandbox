@@ -291,9 +291,13 @@ export const clipboardSuite: Suite = {
     const [drop, add] = hostRuleCommands(CLIPBOARD_RULE, 'C:\\x\\clipboardbridge.exe', 43210);
     t.check(
       drop?.[2] === 'delete' &&
-        ['dir=in', 'protocol=tcp', 'remoteip=LocalSubnet', 'program=C:\\x\\clipboardbridge.exe', 'localport=43210'].every(
-          (part) => add?.includes(part),
-        ),
+        [
+          'dir=in',
+          'protocol=tcp',
+          'remoteip=LocalSubnet',
+          'program=C:\\x\\clipboardbridge.exe',
+          'localport=43210',
+        ].every((part) => add?.includes(part)),
       'only this program, on this port, from the PC side',
       JSON.stringify(add),
     );

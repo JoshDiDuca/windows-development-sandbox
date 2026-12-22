@@ -17,6 +17,8 @@ const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64
 /** A pasting program waits at most this long for the PC (AnswerMs in ClipboardBridge.cs), with room for a busy PC. */
 const PASTE_LIMIT_MS = 2000;
 const MAX_BYTES = 1024 * 1024;
+/** Between a paste (or copy) and the next copy: far quicker than hands, and longer than the promise needs to be renewed. */
+const HANDS_MS = 60;
 /** How slow the PC's answers are (ms), and how many random copies and pastes are tried at that speed. */
 const TRIALS: readonly (readonly [number, number])[] = [
   [0, 24],
@@ -124,20 +126,18 @@ class SlowLink {
         });
       }
       sandbox.pipe(pc);
-      let last = Promise.resolve();
+      const waiting: Buffer[] = [];
+      let stuck = false;
       pc.on('data', (chunk: Buffer) => {
         link.fromPc += chunk.toString('latin1');
-        const delay = link.delayMs;
-        last = last.then(
-          () =>
-            new Promise((resolve) => {
-              if (delay === Infinity) return;
-              setTimeout(() => {
-                if (!sandbox.destroyed) sandbox.write(chunk);
-                resolve();
-              }, delay).unref();
-            }),
-        );
+        stuck ||= link.delayMs === Infinity;
+        if (stuck) return;
+        waiting.push(chunk);
+        // Each timer sends the oldest chunk, so the order stays also when the delay changes.
+        setTimeout(() => {
+          const next = waiting.shift();
+          if (next && !stuck && !sandbox.destroyed) sandbox.write(next);
+        }, link.delayMs).unref();
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -163,9 +163,11 @@ class Side extends Wire {
     return (await this.nextWith(answer, 20000)) ?? '';
   }
   async copy(text: string): Promise<boolean> {
+    await new Promise((resolve) => setTimeout(resolve, HANDS_MS));
     return (await this.ask('harness-copy ' + b64(text), 'harness-')) === 'harness-ok';
   }
   async copyOther(): Promise<boolean> {
+    await new Promise((resolve) => setTimeout(resolve, HANDS_MS));
     return (await this.ask('harness-other', 'harness-')) === 'harness-ok';
   }
   /** What a program gets when it pastes (null: nothing), and how long it waited. */
@@ -326,28 +328,27 @@ export const clipboardLiveSuite: Suite = {
       {
         const value = text();
         await sandbox.copy(value);
-        t.check((await t.waitFor(async () => (await pc.paste()).text === value, 5000, 20)) === true, 'a copy reaches the PC');
+        t.check(
+          (await t.waitFor(async () => (await pc.paste()).text === value, 5000, 20)) === true,
+          'a copy reaches the PC',
+        );
       }
 
       t.section('not in front');
       {
         // Longer than the 2 seconds a copy may still arrive after you left the window.
         await front(pc, false);
-        const secret = text();
+        const secret = crypto.randomBytes(24).toString('hex');
         await pc.copy(secret);
-        await sandbox.paste();
-        await pc.copy(secret + '-2');
         const got = (await sandbox.paste()).text;
         t.check(got !== null && !got.startsWith(secret), "a program in the sandbox gets the sandbox's own copy");
-        t.check(
-          !Buffer.from(link.fromPc, 'latin1').toString('latin1').includes(b64(secret).slice(0, -4)),
-          'the PC sent nothing of the text',
-        );
+        t.check(!link.fromPc.includes(b64(secret)), 'the PC sent nothing of the text');
         await new Promise((resolve) => setTimeout(resolve, 2100));
         pc.drain();
         await sandbox.copy(text());
         t.equal(await pc.nextWith('stat refused', 5000), 'stat refused', 'a copy from the sandbox is refused');
-        t.equal((await pc.paste()).text, secret + '-2', "and this PC's clipboard is untouched");
+        t.equal((await pc.paste()).text, secret, "and this PC's clipboard is untouched");
+        await pc.copy(secret + '-2');
         await front(pc, true);
         t.equal((await sandbox.paste()).text, secret + '-2', 'back in front: the text of the PC');
       }
@@ -388,6 +389,13 @@ export const clipboardLiveSuite: Suite = {
       {
         link.delayMs = 0;
         link.cut();
+        await pc.nextWith('unlinked', 10000);
+        await sandbox.nextWith('unlinked', 10000);
+        await connect(pc, sandbox, link);
+        const before = text();
+        await pc.copy(before);
+        t.equal((await sandbox.paste()).text, before, 'a new connection replaces a stopped one');
+        link.cut();
         t.equal(await pc.nextWith('unlinked', 10000), 'unlinked', 'the PC notices');
         await sandbox.nextWith('unlinked', 10000);
         await pc.copy(text());
@@ -420,7 +428,10 @@ export const clipboardLiveSuite: Suite = {
         t.equal((await oneWay.paste()).text, null, "the PC's text does not enter");
         const out = text();
         await oneWay.copy(out);
-        t.check((await t.waitFor(async () => (await oneWayPc.paste()).text === out, 5000, 20)) === true, 'its own copy goes out');
+        t.check(
+          (await t.waitFor(async () => (await oneWayPc.paste()).text === out, 5000, 20)) === true,
+          'its own copy goes out',
+        );
         t.check(!direct.fromPc.includes(b64(kept)), 'and nothing of the text was sent');
       }
       sandbox.close();

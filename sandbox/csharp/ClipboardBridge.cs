@@ -15,15 +15,14 @@ public static class SbxClipboardBridge
     private const int ExitFailure = 3;
     /// <summary>A pasting program waits at most this long for the PC (its window stands still meanwhile).</summary>
     private const int AnswerMs = 1000;
-    /// <summary>After an unanswered paste, more questions of the same paste get nothing at once.</summary>
+    /// <summary>After an unanswered paste, more questions of the same paste get nothing at once (until there is a new copy or connection).</summary>
     private const int QuietMs = 300;
     /// <summary>Windows gives no event when a program lets go of the clipboard, so a locked one is tried again.</summary>
     private const int LockedMs = 25;
     private const int LockedReadAttempts = 40;
     /// <summary>A read this soon after the promise was renewed is a program that reads at every change, not a paste.</summary>
     private const int ReaderMs = 250;
-    private const int ReaderReads = 3;
-    private const int ReaderRenewMs = 1000;
+    private const int ReaderReads = 8;
     private const long Never = long.MaxValue;
 
     private static readonly object OutLock = new object();
@@ -136,6 +135,7 @@ public static class SbxClipboardBridge
             }
             if (line == "hello")
             {
+                quietUntil = -1;
                 ToPeer("hello " + epoch + (copiedHere ? " 1" : " 0"));
             }
             else if (line.StartsWith("keep ", StringComparison.Ordinal))
@@ -169,6 +169,8 @@ public static class SbxClipboardBridge
         {
             return;
         }
+        quickReads = 0;
+        quietUntil = -1;
         bool there = !copiedHere && promiseAt == Never && SbxClipboardOffer.IsOurs(window.Handle);
         copiedHere = false;
         readAt = Never;
@@ -262,6 +264,8 @@ public static class SbxClipboardBridge
             }
         }
         lockedReads = 0;
+        quickReads = 0;
+        quietUntil = -1;
         own = taken;
         copiedHere = true;
         Tell(text);
@@ -297,6 +301,13 @@ public static class SbxClipboardBridge
         {
             return;
         }
+        // Renewing the promise is a change too, so a program that reads at every change would read for ever: after a few
+        // such reads it gets nothing, and the promise stays as it is. Old text is never left there for it.
+        quickReads = started - promisedAt < ReaderMs ? quickReads + 1 : 0;
+        if (quickReads > ReaderReads)
+        {
+            return;
+        }
         string got = Ask();
         if (got == null)
         {
@@ -320,10 +331,9 @@ public static class SbxClipboardBridge
             return;
         }
         // Windows keeps what was handed over, so it would answer the next paste: the promise is renewed as soon as the
-        // program closes the clipboard. One that reads at every change would then read for ever: it waits a second.
-        quickReads = started - promisedAt < ReaderMs ? quickReads + 1 : 0;
+        // program closes the clipboard.
         promiseOnlyOver = true;
-        promiseAt = Clock.ElapsedMilliseconds + (quickReads >= ReaderReads ? ReaderRenewMs : 1);
+        promiseAt = Clock.ElapsedMilliseconds + 1;
         Schedule();
     }
 

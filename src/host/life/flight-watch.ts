@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { plainText } from '../../core/util/index.js';
 import { RecorderEndpointSchema, RunDir, type RecorderEndpoint } from '../../shared/channel/index.js';
 import { readGuestValidAsync } from '../../shared/io/index.js';
-import { isSandboxAddress } from '../channel/attach.js';
+import { isSandboxAddress } from '../channel/address.js';
 import { HostLog } from './host-log.js';
 import type { VmProcess } from './host-memory.js';
 

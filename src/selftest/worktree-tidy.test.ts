@@ -3,7 +3,7 @@
 // removed worktree a suspicious change.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { findOnPath } from '../core/util/index.js';
 import { tidyWorktrees, type TidyDeps } from '../guest/hygiene/worktree-runner.js';
 import { RepoGuard } from '../host/guard/index.js';
@@ -16,7 +16,9 @@ import {
   type WorktreeFacts,
 } from '../guest/hygiene/worktrees.js';
 import type { Suite } from './support/suite.js';
+import { runProcess } from './support/spawn.js';
 
+const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 const REPO = 'C:\\Projects\\AgentProjects\\app';
 const HOUR = 60 * 60 * 1000;
 
@@ -161,6 +163,7 @@ export const liveWorktreeTidySuite: Suite = {
   name: 'live-worktree-tidy',
   title: 'live: the worktree tidy on a temp repo (merged + clean + old goes, the rest stays, the branch stays)',
   live: true,
+  covers: ['sandbox/csharp/ProcCwd.cs', 'sandbox/scripts/get-process-paths.ps1'],
   run: async (t) => {
     const git = findOnPath(['git.exe']);
     if (!git) {
@@ -200,7 +203,7 @@ export const liveWorktreeTidySuite: Suite = {
     run(repo, 'worktree', 'add', '-q', '-b', 'c', path.join(repo, '.worktrees', 'c'));
     t.write(path.join(repo, '.worktrees', 'c', 'notes.txt'), 'mine');
     fs.mkdirSync(path.join(repo, '.worktrees', 'notes'), { recursive: true });
-    // d: an ignored file inside a folder named build. e: a program runs from it. f: a bound node_modules.
+    // d: an ignored file inside a folder named build. e: a program runs with its working folder in it. f: a bound node_modules.
     for (const name of ['d', 'e', 'f'])
       run(repo, 'worktree', 'add', '-q', '-b', name, path.join(repo, '.worktrees', name));
     t.write(path.join(repo, '.worktrees', 'd', 'src', 'build', 'x.env'), 'SECRET=1');
@@ -212,10 +215,11 @@ export const liveWorktreeTidySuite: Suite = {
     fs.writeFileSync(bindsFile, path.join(real, '.worktrees', 'f', 'node_modules') + '\r\n');
     for (const name of ['b', 'c', 'd', 'e', 'f']) stamp(name);
     const lines: string[] = [];
+    let folders: string[] | null = null;
     const deps: TidyDeps = {
       git,
       inUse: () => false,
-      processes: () => Promise.resolve(['node ' + path.join(real, '.worktrees', 'e', 'server.js')]),
+      processes: () => Promise.resolve(folders),
       binds: async (folder) => {
         const local = await readLocalBindRoots(bindsFile);
         return { known: local.known, bound: bindInside(folder, local.roots) };
@@ -224,7 +228,34 @@ export const liveWorktreeTidySuite: Suite = {
       now: () => Date.now(),
       report: (m) => lines.push(m),
     };
-    const removed = await tidyWorktrees(repo, deps);
+    // A program started with its working folder inside e and a command line that does not name it: ProcCwd.exe, compiled
+    // here as the sandbox does, must report that folder.
+    const helper = path.join(t.dir('proccwd'), 'ProcCwd.exe');
+    const built = await runProcess(CSC, [
+      '/nologo',
+      '/out:' + helper,
+      path.join(t.packageRoot, 'sandbox', 'csharp', 'ProcCwd.cs'),
+    ]);
+    t.equal(built.status, 0, 'ProcCwd.cs compiles', built.out + built.err);
+    const child = spawn(process.execPath, ['-e', 'setTimeout(function () {}, 120000)'], {
+      cwd: path.join(real, '.worktrees', 'e'),
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    let removed = 0;
+    try {
+      const listed = await runProcess(helper, []);
+      const mine = listed.out.split(/\r?\n/).find((l) => l.startsWith(String(child.pid) + '\t'));
+      t.check(
+        mine?.toLowerCase().includes('\\.worktrees\\e') === true,
+        'ProcCwd reports the folder',
+        listed.out.slice(0, 300),
+      );
+      folders = listed.status === 0 ? listed.out.split(/\r?\n/).map((l) => l.slice(l.indexOf('\t') + 1)) : null;
+      removed = await tidyWorktrees(repo, deps);
+    } finally {
+      child.kill();
+    }
     t.equal(removed, 1, 'one worktree was removed');
     t.check(
       !fs.existsSync(path.join(repo, '.worktrees', 'b')),

@@ -26,6 +26,8 @@ const SOURCES = {
   bunshim: ['BunShim.cs', 'WorkspaceMembers.cs'],
   nodepmshim: ['NodePmShim.cs', 'WorkspaceMembers.cs'],
   linkgate: ['LinkGate.cs'],
+  // The working folder of every process, for the worktree tidy.
+  proccwd: ['ProcCwd.cs'],
   linkshim: ['LinkShim.cs'],
   pathsync: ['PathSync.cs'],
   memgov: ['MemGov.cs'],

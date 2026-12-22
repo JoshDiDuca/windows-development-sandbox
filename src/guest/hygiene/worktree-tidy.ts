@@ -9,6 +9,7 @@ import { readBuildDiskStatus } from '../builddisk/status.js';
 import { registerTidyStep, type TidyTrigger } from '../daemon/close-tidy.js';
 import { sessions } from '../daemon/sessions.js';
 import { takeHeavySlot } from '../runtime/heavy-slot.js';
+import { ensureCompiledAsync } from '../runtime/csc.js';
 import { record, warn } from '../runtime/log.js';
 import { localDir, toolsDir } from '../runtime/paths.js';
 import { SYSTEM } from '../../shared/system.js';
@@ -21,12 +22,12 @@ const SLOT_WAIT_MS = 120000;
 
 const PROCESS_LIST_MS = 30000;
 
-/** Every running program's command line and executable path, lower case; null when the list cannot be read. */
-function listPrograms(): Promise<string[] | null> {
+/** The output lines of a program, null when it failed or timed out. */
+function linesOf(file: string, args: readonly string[]): Promise<string[] | null> {
   return new Promise((resolve) => {
     execFile(
-      SYSTEM.powershell(),
-      scriptArgs('get-process-paths.ps1'),
+      file,
+      [...args],
       { windowsHide: true, timeout: PROCESS_LIST_MS, maxBuffer: 32 * 1024 * 1024 },
       (error, stdout) =>
         resolve(
@@ -38,6 +39,22 @@ function listPrograms(): Promise<string[] | null> {
         ),
     );
   });
+}
+
+/**
+ * Every running program's command line, executable path and working folder; null when any of them cannot be read
+ * (then every worktree is kept). One pass: a PowerShell query for the command lines and paths, and ProcCwd.exe for the
+ * folders (a dev server started from inside a worktree can have a command line that does not name it).
+ */
+async function listPrograms(): Promise<string[] | null> {
+  const helper = await ensureCompiledAsync('proccwd').catch(() => null);
+  if (helper === null) return null;
+  const [named, folders] = await Promise.all([
+    linesOf(SYSTEM.powershell(), scriptArgs('get-process-paths.ps1')),
+    linesOf(helper, []),
+  ]);
+  if (named === null || folders === null) return null;
+  return [...named, ...folders.map((l) => l.slice(l.indexOf('\t') + 1))];
 }
 
 /** The daemon's side: sessions and execs, running programs, local binds, the build disk, the heavy slot. */

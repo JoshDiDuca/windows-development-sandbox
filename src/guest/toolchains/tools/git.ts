@@ -7,7 +7,16 @@ import { downloader, moveIntoPlace, stagingFolder } from '../../../shared/downlo
 import { JsonFile } from '../../../shared/io/index.js';
 import { safeRemoveAsync } from '../../../shared/io/safe-remove.js';
 import { z } from 'zod';
-import { dataDir, dryRun, gitLocal, gitStore, hostToolsDir, launchDir, toolsDir } from '../../runtime/paths.js';
+import {
+  dataDir,
+  dryRun,
+  gitLocal,
+  gitStore,
+  hostToolsDir,
+  launchDir,
+  localDir,
+  toolsDir,
+} from '../../runtime/paths.js';
 import { execAsync, execOutputAsync, execResultAsync, robocopyAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
@@ -18,6 +27,7 @@ import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { assertLocalRoom } from '../persisted.js';
 import { GIT_COPY_BYTES, gitPlatformFile, localGit } from './git-local.js';
+import { installBashLauncher } from './bash-launcher.js';
 import { duringSession } from '../../runtime/project-context.js';
 import { msysRuntimeOk, msysRuntimeOld, portableGitAsset, swapGit } from '../../../shared/git/index.js';
 
@@ -215,15 +225,21 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
   if (!exists(path.join(gitStore, 'bin', 'bash.exe'))) return; // a dry run without Git
   const root = await runFrom(gitStore, env);
   const gitExe = path.join(root, 'cmd', 'git.exe');
+  // Git Bash must never get a long command line: it hangs, and takes the mapped folders with it.
+  const launcher = await installBashLauncher({
+    shipped: path.join(launchDir, 'sandbox', 'bash-launcher', 'bash.exe'),
+    gitRoot: root,
+    base: path.join(localDir, 'git-bash'),
+  });
   Object.assign(env.vars, {
-    CLAUDE_CODE_GIT_BASH_PATH: path.join(root, 'bin', 'bash.exe'),
+    CLAUDE_CODE_GIT_BASH_PATH: launcher.bash,
     AGENT_GIT_ROOT: root,
     AGENT_NODE_BIND_GIT: gitExe,
     // `git config --system` reads and writes the kept Git's file: a setting made there outlives this sandbox.
     GIT_CONFIG_SYSTEM: posix(path.join(gitStore, 'etc', 'gitconfig')),
   });
   // usr\bin is on PATH for Git's tools in cmd and PowerShell, last (path-plan.ts keeps MSVC before it).
-  env.append.push(path.join(root, 'usr', 'bin'));
+  env.append.push(launcher.pathFolder, path.join(root, 'usr', 'bin'));
   const version = (await execOutputAsync(gitExe, ['--version'])).replace(/^git version /, '');
   if (access === 'full') {
     env.prepend.push(path.join(root, 'cmd'));

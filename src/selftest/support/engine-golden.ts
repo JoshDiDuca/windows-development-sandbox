@@ -65,6 +65,8 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/addons/playwright-mcp/package.json',
   'sandbox/addons/unity-mcp/requirements.in',
   'sandbox/addons/unity-mcp/requirements.txt',
+  'sandbox/bash-launcher/bash-launcher.c',
+  'sandbox/bash-launcher/bash.exe',
   'sandbox/boot/bootstrap.ps1',
   'sandbox/boot/bootstrap/drives.ps1',
   'sandbox/boot/bootstrap/files.ps1',

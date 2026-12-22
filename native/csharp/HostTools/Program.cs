@@ -10,6 +10,10 @@
 //   web-helper --server-pid N   which Windows account is at the other end of a loopback connection (WebHelper.cs), until stdin closes
 //   clipboard-link --max-bytes N   text copied between this PC and the sandbox over a direct connection, until stdin closes
 //   minidump <file>            the exception, faulting module and stack modules of a crash dump, as JSON (MiniDump.cs)
+//   vm-dump --folder F --until <iso> --seconds S   elevated: two small dumps of the sandbox's vmwp.exe (VmDump.cs)
+//   vm-cpu --seconds S         the CPU time the VM's programs and their threads use in S seconds, as JSON (VmLook.cs)
+//   vm-events --minutes M      the newest events of Hyper-V and the graphics drivers, one JSON line each (VmLook.cs)
+//   run-files --folder F       recorder.json and the session files of a run folder, as JSON (VmLook.cs)
 //   process-start --pid N      when process N started, as UTC ticks (ProcessStart.cs); empty when it is gone
 //   process-end --pid N --start T   ends process N only when it started at T (those ticks); exit 3 when it did not
 //   protect | unprotect        DPAPI for the current user (Protect.cs): base64 on stdin, base64 on stdout
@@ -33,6 +37,7 @@ static class Program
         string command = args.Length > 0 ? args[0] : "";
         Dictionary<string, string> options = Options(args);
         string value;
+        string folder;
         switch (command)
         {
             case "keep-awake":
@@ -146,6 +151,39 @@ static class Program
                     Console.Error.WriteLine(e.Message);
                     return 1;
                 }
+            case "vm-dump":
+                DateTime until;
+                int apart;
+                if (!options.TryGetValue("folder", out folder) || !options.TryGetValue("until", out value) || !DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out until) || !Count(options, "seconds", 60, out apart))
+                {
+                    return Usage();
+                }
+                return AgentSandbox.VmDump.Run(folder, until, apart);
+            case "vm-cpu":
+                int during;
+                if (!Count(options, "seconds", 60, out during))
+                {
+                    return Usage();
+                }
+                Console.Out.Write(AgentSandbox.VmLook.Cpu(during));
+                return 0;
+            case "vm-events":
+                int minutes;
+                if (!Count(options, "minutes", 1440, out minutes))
+                {
+                    return Usage();
+                }
+                Console.OutputEncoding = new UTF8Encoding(false);
+                AgentSandbox.VmLook.Events(minutes, Console.Out);
+                return 0;
+            case "run-files":
+                if (!options.TryGetValue("folder", out folder))
+                {
+                    return Usage();
+                }
+                Console.OutputEncoding = new UTF8Encoding(false);
+                Console.Out.Write(AgentSandbox.VmLook.RunFiles(folder));
+                return 0;
             case "process-start":
                 int startPid;
                 if (!options.TryGetValue("pid", out value) || !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out startPid) || startPid < 1)
@@ -175,8 +213,16 @@ static class Program
 
     static int Usage()
     {
-        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-link --max-bytes N | minidump <file> | process-start --pid N | process-end --pid N --start T | protect | unprotect");
+        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-link --max-bytes N | minidump <file> | vm-dump --folder F --until T --seconds S | vm-cpu --seconds S | vm-events --minutes M | run-files --folder F | process-start --pid N | process-end --pid N --start T | protect | unprotect");
         return 2;
+    }
+
+    /// <summary>A whole number from 1 to `max` given as --name.</summary>
+    static bool Count(Dictionary<string, string> options, string name, int max, out int count)
+    {
+        string value;
+        count = 0;
+        return options.TryGetValue(name, out value) && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out count) && count >= 1 && count <= max;
     }
 
     /// <summary>--name value pairs after the command.</summary>

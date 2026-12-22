@@ -130,70 +130,22 @@ namespace AgentSandbox
             }
         }
 
-        private const int SystemProcessInformation = 5;
-        private const int InfoLengthMismatch = unchecked((int)0xC0000004);
-
-        [DllImport("ntdll.dll")]
-        private static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int needed);
-
         /// <summary>
         /// The CPU time of the VM processes (vmmem*, vmwp), as ,"vm":[{"name":..,"pid":..,"cpuMs":..}], so a stopped VM
-        /// (flat) can be told from one that only lost its folders. Read from the process list itself, which any user
-        /// gets without opening the process. Empty when there is none or it cannot be read.
+        /// (flat) can be told from one that only lost its folders. Empty when there is none or it cannot be read.
         /// </summary>
         private static string VmCpuJson()
         {
-            int length = 1 << 19;
-            for (int attempt = 0; attempt < 4; attempt++)
-            {
-                IntPtr buffer = Marshal.AllocHGlobal(length);
-                try
-                {
-                    int needed;
-                    int status = NtQuerySystemInformation(SystemProcessInformation, buffer, length, out needed);
-                    if (status == InfoLengthMismatch)
-                    {
-                        length = needed + (1 << 16);
-                        continue;
-                    }
-                    return status == 0 && IntPtr.Size == 8 ? VmProcesses(buffer) : "";
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(buffer);
-                }
-            }
-            return "";
-        }
-
-        /// <summary>SYSTEM_PROCESS_INFORMATION records (64-bit): next at 0, user and kernel time at 40 and 48, name at 56, pid at 80.</summary>
-        private static string VmProcesses(IntPtr first)
-        {
             StringBuilder found = new StringBuilder();
-            IntPtr record = first;
-            int count = 0;
-            while (true)
+            foreach (ProcessTimes process in ProcessTable.VmPrograms(false))
             {
-                int bytes = Marshal.ReadInt16(record, 56);
-                IntPtr text = Marshal.ReadIntPtr(record, 64);
-                string name = text == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text, bytes / 2);
-                if (count < 16 && (name.StartsWith("vmmem", StringComparison.OrdinalIgnoreCase) || name.StartsWith("vmwp", StringComparison.OrdinalIgnoreCase)))
-                {
-                    long ticks = Marshal.ReadInt64(record, 40) + Marshal.ReadInt64(record, 48);
-                    found.Append(count++ == 0 ? "" : ",")
-                        .Append("{\"name\":\"").Append(name.Replace("\\", "").Replace("\"", ""))
-                        .Append("\",\"pid\":").Append(Marshal.ReadIntPtr(record, 80).ToInt64().ToString(CultureInfo.InvariantCulture))
-                        .Append(",\"cpuMs\":").Append((ticks / TimeSpan.TicksPerMillisecond).ToString(CultureInfo.InvariantCulture))
-                        .Append('}');
-                }
-                int next = Marshal.ReadInt32(record, 0);
-                if (next == 0)
-                {
-                    break;
-                }
-                record = IntPtr.Add(record, next);
+                found.Append(found.Length == 0 ? "" : ",")
+                    .Append("{\"name\":\"").Append(process.Name.Replace("\\", "").Replace("\"", ""))
+                    .Append("\",\"pid\":").Append(process.Pid.ToString(CultureInfo.InvariantCulture))
+                    .Append(",\"cpuMs\":").Append(process.CpuMs.ToString(CultureInfo.InvariantCulture))
+                    .Append('}');
             }
-            return count == 0 ? "" : ",\"vm\":[" + found + "]";
+            return found.Length == 0 ? "" : ",\"vm\":[" + found + "]";
         }
 
         private static PerformanceCounter diskCounter;

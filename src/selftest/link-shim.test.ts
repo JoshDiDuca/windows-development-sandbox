@@ -151,7 +151,7 @@ export const linkShimSuite: Suite = {
       cwd: ubaOut,
       env: { ...process.env, AGENT_LINK_SHIM_BASE: base, FAKE_LINK_EXIT: '5', ...mappedEnv },
     });
-    t.equal(viaUba.status, 5, 'the exit code passes through', viaUba.err);
+    t.equal(viaUba.status, 5, 'the exit code passes through ' + viaUba.err);
     t.includes(read(path.join(uba, 'sandbox-real', 'args.txt')), '--raw--', 'the real tool named link.exe ran');
     t.includes(
       read(path.join(uba, 'sandbox-real', 'args.txt')).split('--raw--')[1] ?? '',
@@ -287,7 +287,10 @@ async function installChecks(t: Harness, bin: string): Promise<void> {
   addFresh(folder(busy));
   const waiting = path.join(system32, 'more.com'); // waits for its input until it is closed
   fs.copyFileSync(waiting, path.join(folder(busy), 'link.exe'));
-  const running = spawn(path.join(folder(busy), 'link.exe'), [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  const running = spawn(path.join(folder(busy), 'link.exe'), [], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+    windowsHide: true,
+  });
   const ended = new Promise<void>((resolve) => running.once('close', () => resolve()));
   t.equal(await installShim(busy, good), 'failed', 'a linker in use is not swapped');
   t.check(same(path.join(folder(busy), 'link.exe'), waiting), 'it is still whole');

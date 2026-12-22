@@ -228,6 +228,35 @@ export const layoutSuite: Suite = {
       list([...guardReach, ...guardBare]),
     );
 
+    // PowerShell 5.1 refuses `-File` on any name not ending in .ps1; psFile (shared/scripts) checks that when it runs.
+    t.section('PowerShell scripts');
+    const sources = path.join(t.packageRoot, 'src');
+    const unchecked = ['guest', 'shared'].flatMap((area) =>
+      (fs.readdirSync(path.join(sources, area), { recursive: true }) as string[])
+        .filter((f) => f.endsWith('.ts'))
+        .flatMap((f) => {
+          const text = fs.readFileSync(path.join(sources, area, f), 'utf8');
+          const bare = /'-File',(?!\s*(?:'"' \+ )?psFile\()/.test(text) && !text.includes('export function psFile');
+          // A name PowerShell refuses (x.ps1-vs); the one line that deletes the old file may still say it.
+          const badName = text.split('\n').some((l) => /\.ps1[-_.]\w+['"]/.test(l) && !l.includes('rmSync'));
+          return bare || badName ? [area + '/' + f] : [];
+        }),
+    );
+    t.check(!unchecked.length, 'every script run with -File goes through psFile', unchecked.join(', '));
+
+    // A shipped file named in code must be there: the pnpm settings were looked for one folder too high.
+    const named = /path\.join\(sandboxScriptsDir\(\), ((?:'[^'\n]+'(?:, )?)+)/g;
+    const missing = ['guest', 'host', 'shared'].flatMap((area) =>
+      (fs.readdirSync(path.join(sources, area), { recursive: true }) as string[])
+        .filter((f) => f.endsWith('.ts'))
+        .flatMap((f) => [...fs.readFileSync(path.join(sources, area, f), 'utf8').matchAll(named)])
+        .map((m) => [...(m[1] ?? '').matchAll(/'([^']+)'/g)].map((part) => part[1] ?? '').join('/'))
+        // Optional: the guide names it only when a version ships it.
+        .filter((rel) => rel !== 'templates/unreal/import_mixamo.py')
+        .filter((rel) => !fs.existsSync(path.join(t.packageRoot, 'sandbox', rel))),
+    );
+    t.check(!missing.length, 'every sandbox file named in code is shipped', missing.join(', '));
+
     t.section('imports');
     const cycle = findCycle(modules);
     t.check(!cycle, 'no static import cycles', cycle?.join(' -> '));

@@ -1,10 +1,12 @@
 // Visual Studio 2022's MSBuild.exe (17.14) cannot use the newest .NET SDK (it needs MSBuild 18). This file sets up what
 // it needs: the SDK resolver in Visual Studio (hookDotnet) and, once, the SDK band built for 17.14 (9.0.3xx), started
 // in the background through the heavy pool so a boot never waits for it.
+import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { errMsg } from '../../../core/util/errors.js';
 import { readJsonFile, writeJsonAtomic } from '../../../shared/io/json.js';
+import { psFile } from '../../../shared/scripts.js';
 import { SYSTEM } from '../../../shared/system.js';
 import { dryRun } from '../../runtime/paths.js';
 import { exists } from '../../runtime/fs.js';
@@ -60,6 +62,8 @@ async function installBand(root: string, vsPath: string): Promise<void> {
   const marker = path.join(root, '.agent-sandbox-installed.json');
   const key = 'channel:' + VS_SDK_CHANNEL;
   try {
+    // 1.42.0 and 1.42.1 saved the install script under a name PowerShell refuses to run.
+    fs.rmSync(tool('dotnet-install.ps1-vs'), { force: true });
     const read = MarkerSchema.safeParse(exists(marker) ? readJsonFile<unknown>(marker) : {});
     if (read.success && read.data[key]) return;
     log(
@@ -67,7 +71,8 @@ async function installBand(root: string, vsPath: string): Promise<void> {
         VS_SDK_CHANNEL +
         " in the background (~250 MB once): Visual Studio's MSBuild cannot use the newest SDK, and builds with it use this one",
     );
-    const script = tool('dotnet-install.ps1-vs');
+    // Its own file: the dotnet step may be downloading dotnet-install.ps1 at the same time.
+    const script = tool('dotnet-install-vs.ps1');
     await downloadFile('https://dot.net/v1/dotnet-install.ps1', script);
     await execHeavy(SYSTEM.powershell(), [
       '-NoLogo',
@@ -75,7 +80,7 @@ async function installBand(root: string, vsPath: string): Promise<void> {
       '-ExecutionPolicy',
       'Bypass',
       '-File',
-      script,
+      psFile(script),
       '-Channel',
       VS_SDK_CHANNEL,
       '-InstallDir',

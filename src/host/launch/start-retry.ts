@@ -39,13 +39,14 @@ export function vgpuCappedMb(askedMb: number, freeMb: number): number {
   return Math.max(Math.min(askedMb, cap), Math.min(askedMb, MIN_MB));
 }
 
-const isHyperV = (e: StopEvent): boolean => e.provider.toLowerCase().startsWith('microsoft-windows-hyper-v');
+const HYPERV_WORKER = 'microsoft-windows-hyper-v-worker';
 
-/** Is this the event that says Hyper-V could not give the VM its memory? (3275 direct map, 3122 not enough memory) */
+/**
+ * Is this the event that says Hyper-V could not give a VM its memory? (3275 direct map, 3122 not enough memory) By
+ * provider and id: the message is translated on a non-English Windows.
+ */
 function isMemoryEvent(e: StopEvent): boolean {
-  if (!isHyperV(e)) return false;
-  if (e.id === 3275) return /direct map allocation/i.test(e.process);
-  return e.id === 3122 && /not enough memory in the system/i.test(e.process);
+  return e.provider.toLowerCase() === HYPERV_WORKER && (e.id === 3275 || e.id === 3122);
 }
 
 /**
@@ -54,6 +55,24 @@ function isMemoryEvent(e: StopEvent): boolean {
  */
 export function isStartMemoryFailure(events: readonly StopEvent[]): boolean {
   return events.some(isMemoryEvent);
+}
+
+/** The VM a Hyper-V worker event is about: its message holds the id in every language. Null when it holds none. */
+const vmIdOf = (e: StopEvent): string | null =>
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.exec(e.process)?.[0].toLowerCase() ?? null;
+
+/**
+ * Did a Windows Sandbox start end in a memory refusal? (pure) The same VM was refused its memory (3275 or 3122) and
+ * could not restore its shared folders (12080). Windows Sandbox starts its VM by restoring one with shared folders;
+ * WSL and Docker create theirs, so they never log this pair. Seen in every refused start so far.
+ */
+export function isSandboxStartRefused(events: readonly StopEvent[]): boolean {
+  const refused = new Set(events.filter(isMemoryEvent).map(vmIdOf));
+  return events.some((e) => {
+    if (e.id !== 12080 || e.provider.toLowerCase() !== HYPERV_WORKER) return false;
+    const vm = vmIdOf(e);
+    return vm !== null && refused.has(vm);
+  });
 }
 
 /**

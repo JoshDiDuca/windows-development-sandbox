@@ -4,6 +4,7 @@
 // self-test load this file.
 import path from 'node:path';
 import { PERPLEXITY_DESKTOP_PACKAGE } from '../../shared/apps/catalogue-agents-web.js';
+import { psFile } from '../../shared/scripts.js';
 import { localAppData } from '../accounts/adapter.js';
 
 /** The app's profile: on the sandbox's own disk, wiped with it. */
@@ -24,7 +25,7 @@ export function perplexityAppShortcutArgs(script: string, profile: string = perp
     '-ExecutionPolicy',
     'Bypass',
     '-File',
-    '"' + script + '"',
+    '"' + psFile(script) + '"',
     '-PackageName',
     PERPLEXITY_DESKTOP_PACKAGE,
     '-UserDataDir',

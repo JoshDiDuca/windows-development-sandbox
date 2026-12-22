@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SYSTEM } from '../../shared/system.js';
+import { psFile } from '../../shared/scripts.js';
 import { spawnAsync } from '../../shared/download/index.js';
 import { exists } from '../runtime/fs.js';
 import { isWin, launchDir } from '../runtime/paths.js';
@@ -14,7 +15,7 @@ const commandFor = (file: string): [string, string[]] | null => {
   if (ext === '.mjs' || ext === '.js') return [process.execPath, [file]];
   if (!isWin) return null;
   if (ext === '.ps1')
-    return [SYSTEM.powershell(), ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file]];
+    return [SYSTEM.powershell(), ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psFile(file)]];
   if (ext === '.cmd' || ext === '.bat') return [SYSTEM.cmd(), ['/d', '/c', file]];
   return null;
 };

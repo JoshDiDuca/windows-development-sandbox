@@ -16,6 +16,12 @@ export function sandboxScriptsDir(): string {
   );
 }
 
+/** `file` as powershell.exe's -File argument: 5.1 refuses any name that does not end in .ps1. */
+export function psFile(file: string): string {
+  if (!/\.ps1$/i.test(file)) throw new Error('PowerShell only runs a file named *.ps1 with -File, not ' + file);
+  return file;
+}
+
 /** powershell.exe arguments that run sandbox\scripts\<name> with `args` (5.1, no profile, never interactive). */
 export function scriptArgs(name: string, args: readonly string[] = []): string[] {
   return [
@@ -25,7 +31,7 @@ export function scriptArgs(name: string, args: readonly string[] = []): string[]
     '-ExecutionPolicy',
     'Bypass',
     '-File',
-    path.join(sandboxScriptsDir(), 'scripts', name),
+    psFile(path.join(sandboxScriptsDir(), 'scripts', name)),
     ...args,
   ];
 }

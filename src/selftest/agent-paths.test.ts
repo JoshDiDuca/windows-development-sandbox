@@ -379,6 +379,7 @@ export const agentPathsSuite: Suite = {
       'c:\\t\\shims\\cargo\\cargo.exe',
     ]);
     const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
+    // {}: this sandbox itself sets the linker variable, which would count as the user's own.
     const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']), {});
     t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
     t.check(
@@ -437,12 +438,19 @@ export const agentPathsSuite: Suite = {
     );
 
     t.section('compactPath');
-    const kept = compactPath('C:\\A;%ROOT%\\b;;c:\\a\\;"C:\\Q";C:\\gone;C:\\B', { ROOT: 'C:' }, (d) => !/gone/.test(d));
+    const there = (d: string): boolean => !/later|gone|agent-sandbox-test-/.test(d);
+    const kept = compactPath(
+      'C:\\A;%ROOT%\\b;;c:\\a\\;"C:\\Q";C:\\later;C:\\T\\agent-sandbox-test-x1\\bin;C:\\B',
+      { ROOT: 'C:' },
+      there,
+    );
     t.equal(
       kept,
-      ['C:\\A', 'C:\\b', 'C:\\Q'],
-      'expands %VAR%, drops empties, case and trailing-slash duplicates and missing folders, keeps the order',
+      ['C:\\A', 'C:\\b', 'C:\\Q', 'C:\\later'],
+      'expands %VAR%, drops empties, duplicates and test leftovers, keeps a folder not made yet, keeps the order',
     );
+    const long = Array.from({ length: 900 }, (_, i) => 'C:\\gone\\' + i).join(';');
+    t.equal(compactPath('C:\\A;' + long, {}, there), ['C:\\A'], 'near the limit every missing folder goes');
     t.equal(
       pathContributors(['C:\\a', 'C:\\longer\\one', 'C:\\bb'], 2),
       ['13 C:\\longer\\one', '5 C:\\bb'],

@@ -38,6 +38,8 @@ interface ActionBase {
   /** How long it survives in a narrow key bar: 0 never goes, bigger goes earlier (menu). */
   readonly importance?: number;
   readonly description?: string;
+  /** The one action a page or item is for: the web draws it filled; the menu lists it first. */
+  readonly primary?: boolean;
 }
 
 /** Runs an operation with this input (plus the answers to `fields`, asked first). */
@@ -71,6 +73,8 @@ export interface Fact {
   readonly valueKind?: 'machine' | 'sentence' | 'plain';
   readonly tone?: Tone;
   readonly description?: string;
+  /** At most 8 words: what it is for. The web shows it inline and keeps `description` behind a "?". */
+  readonly short?: string;
   readonly details?: readonly string[];
   /** Structured browser details; CLI-only alignment stays in `details`. */
   readonly webDetails?: readonly Detail[];
@@ -97,6 +101,10 @@ export interface Item {
   readonly tone?: Tone;
   readonly badges?: readonly Badge[];
   readonly description?: string;
+  /** At most 8 words: what it is for. The web shows it under the label; the menu as the hint when there is none. */
+  readonly short?: string;
+  /** Rarely needed: the web folds it behind "Show N advanced" (a search finds it); the menu lists it last. */
+  readonly advanced?: boolean;
   /** Words about the menu's keys ("x deletes it."): the menu shows them after the description; the web does not. */
   readonly keys?: string;
   /** Extra lines (the menu's details pane, the CLI's indented lines, the web's card body). */
@@ -144,6 +152,12 @@ export interface Section {
   /** A short line next to the title ("2 folders guarded"). */
   readonly summary?: string;
   readonly description?: string;
+  /** At most 8 words: what the section is for. */
+  readonly short?: string;
+  /** `side`: the left column of a list-and-detail page, the right column of an overview (the web only). */
+  readonly pane?: 'side';
+  /** Loads the next items (an operation, or a view link with a `cursor`): the web asks when the end comes into view. */
+  readonly more?: Action;
   readonly facts?: readonly Fact[];
   readonly items?: readonly Item[];
   /** Show the items as a table with these columns where a surface can (CLI, web). */
@@ -168,6 +182,8 @@ export interface Empty {
 
 export interface Page {
   readonly title: string;
+  /** At most 8 words under the title: what the page is for. */
+  readonly short?: string;
   /** One line above everything (whose sandbox this is). */
   readonly notice?: Note;
   readonly sections: readonly Section[];
@@ -204,7 +220,8 @@ export function link(
   label: string,
   extra: Partial<Omit<LinkAction, 'kind' | 'target'>> = {},
 ): LinkAction {
-  return { kind: 'link', target, label, ...extra };
+  // Starting an agent is what the page it sits on is for.
+  return { kind: 'link', target, label, ...(target.kind === 'start-agent' ? { primary: true } : {}), ...extra };
 }
 
 /** Does the page show anything besides its empty state? */

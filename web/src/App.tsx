@@ -2,14 +2,17 @@
 // address names inside the shell: a view, or a session's terminal. Not signed in: the sign-in page (on this PC: a web
 // user's name and password; on your network: the device code).
 import { Center, Loader } from '@mantine/core';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { setAccess } from './access';
 import { api, ApiError } from './api';
-import { SignIn } from './pages/SignIn';
-import { TerminalPage } from './pages/TerminalPage';
 import { ViewPage } from './pages/ViewPage';
 import { useRoute } from './router';
 import { Shell } from './shell/Shell';
+
+// The sign-in page is needed only when signed out.
+const SignIn = lazy(() => import('./pages/SignIn').then((m) => ({ default: m.SignIn })));
+// The terminal (xterm and its addons) is a chunk of its own: no other page downloads it.
+const TerminalPage = lazy(() => import('./pages/TerminalPage').then((m) => ({ default: m.TerminalPage })));
 
 type Auth = 'checking' | 'in' | 'out' | { readonly error: string };
 
@@ -40,9 +43,27 @@ async function signIn(): Promise<Auth> {
   }
 }
 
+/** Once signed in and idle, the chunks a page may need next are fetched (not the terminal's: xterm stays on demand). */
+function prefetchChunks(): void {
+  const run = (): void => {
+    void import('./render/CategoryPage');
+    void import('./render/InlineField');
+    void import('./render/ActionForm');
+    void import('./render/QuestionModal');
+    void import('./shell/CommandPalette');
+  };
+  const idle = (window as { requestIdleCallback?: (f: () => void, o: { timeout: number }) => void })
+    .requestIdleCallback;
+  if (idle) idle(run, { timeout: 3000 });
+  else window.setTimeout(run, 1500);
+}
+
 export function App() {
   const [auth, setAuth] = useState<Auth>('checking');
   const route = useRoute();
+  useEffect(() => {
+    if (auth === 'in') prefetchChunks();
+  }, [auth]);
   useEffect(() => {
     void signIn().then(setAuth);
   }, []);
@@ -55,15 +76,19 @@ export function App() {
     );
   if (auth === 'out' || typeof auth === 'object')
     return (
-      <SignIn
-        error={typeof auth === 'object' ? auth.error : undefined}
-        onSignedIn={() => void signIn().then(setAuth)}
-      />
+      <Suspense fallback={null}>
+        <SignIn
+          error={typeof auth === 'object' ? auth.error : undefined}
+          onSignedIn={() => void signIn().then(setAuth)}
+        />
+      </Suspense>
     );
   if (route.page === 'terminal')
     return (
       <Shell active="sessions" bare>
-        <TerminalPage id={route.id} />
+        <Suspense fallback={<div className="terminal-page" aria-busy="true" />}>
+          <TerminalPage id={route.id} />
+        </Suspense>
       </Shell>
     );
   return (

@@ -103,6 +103,11 @@ export interface OperationDef<
   /** How the web shows the result: 'dialog' opens it in a dialog of its own (a code to read out), not a corner note. */
   readonly resultView?: 'dialog';
   /**
+   * Ids of the queries whose data this operation changes. The web reads those again once it ran (plus the queries of
+   * the page that is open); without it only the open page is read again, which is safe for a page's own operations.
+   */
+  readonly affects?: readonly string[];
+  /**
    * Where every surface goes once it succeeded: a new session's terminal is attached on the command line and in the
    * menu, and opened in the web UI.
    */

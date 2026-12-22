@@ -243,7 +243,7 @@ export function projectsPage(o: ProjectsList): Page {
     sections: [settings, roots, projects],
     actions: [
       action(chooseProjects, {}, { label: 'Choose…' }),
-      action(addProject, {}, { fields: [projectField] }),
+      action(addProject, {}, { primary: true, fields: [projectField] }),
       action(
         projectRoots,
         { change: 'add' },

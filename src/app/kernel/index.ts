@@ -5,6 +5,7 @@ export * from './define.js';
 export * from './errors.js';
 export * from './fields.js';
 export * from './io.js';
+export * from './refresh.js';
 export * from './rpc.js';
 export * from './schema-node.js';
 export * from './text.js';

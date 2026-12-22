@@ -24,6 +24,8 @@ export const ConfirmQuestionSchema = z.strictObject({
    * itself; the answer is only yes or no.
    */
   typed: z.string().optional(),
+  /** One sentence of what happens when you say yes ("Running programs end."). */
+  consequence: z.string().optional(),
   /**
    * A command typed on purpose is answer enough: the CLI does not ask (the menu and web still do). Without it the CLI
    * asks on a terminal, takes --yes, and fails without a terminal (with `noTerminal`, or "Add --yes").

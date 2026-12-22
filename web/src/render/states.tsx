@@ -4,16 +4,18 @@ import { Button, Card, Center, Group, Skeleton, Stack, Text, ThemeIcon, Title } 
 import { IconAlertTriangle, IconInbox, type Icon } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 
-export function PageSkeleton() {
+export function PageSkeleton({ headless = false }: { readonly headless?: boolean }) {
   return (
-    <Stack gap="lg" aria-busy="true" aria-label="Loading">
-      <Group justify="space-between">
-        <Stack gap={8}>
-          <Skeleton h={26} w={180} radius="md" />
-          <Skeleton h={14} w={320} radius="md" />
-        </Stack>
-        <Skeleton h={34} w={120} radius="md" />
-      </Group>
+    <Stack gap="lg" aria-busy="true" aria-label="Loading" className="skeleton-delay">
+      {!headless && (
+        <Group justify="space-between">
+          <Stack gap={8}>
+            <Skeleton h={26} w={180} radius="md" />
+            <Skeleton h={14} w={320} radius="md" />
+          </Stack>
+          <Skeleton h={34} w={120} radius="md" />
+        </Group>
+      )}
       {[0, 1].map((i) => (
         <Card key={i}>
           <Stack gap="sm">

@@ -42,7 +42,6 @@ import type { Action, OperationAction } from '../../../src/app/kernel/index';
 import { mayRun } from '../access';
 import { navigate, viewPath } from '../router';
 import { useRunAction, type Outcome } from '../rpc/hooks';
-import { askFields } from './ActionForm';
 
 /** An icon for the first word of an action's verb. */
 const VERB_ICONS: Readonly<Record<string, Icon>> = {
@@ -114,7 +113,7 @@ export function useAct(): (action: Action) => Promise<Outcome | undefined> {
   return useCallback(
     async (action) => {
       if (action.kind === 'operation') {
-        const values = action.fields?.length ? await askFields(action) : {};
+        const values = action.fields?.length ? await (await import('./ActionForm')).askFields(action) : {};
         if (!values) return undefined;
         const done = await run(action, values);
         // An operation that opens a session (a new shell) shows its terminal.

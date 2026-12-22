@@ -105,6 +105,32 @@ export function isRegenerable(ignored: string): boolean {
   return REGENERABLE_FOLDERS.includes(last);
 }
 
+/** A subst drive: `letter:\` is the same folder as `target` (C:\Mirror\F). */
+export interface SubstDrive {
+  readonly letter: string;
+  readonly target: string;
+}
+
+/**
+ * Every spelling of a folder through the subst drives, the folder itself first: `F:\x` is also `C:\Mirror\F\x`, in
+ * both directions. A program may name the folder in any of them. 8.3 short names are NOT normalised: a program only
+ * has its folder in that form when it was started that way, and that is accepted as unseen.
+ */
+export function pathAliases(folder: string, subst: readonly SubstDrive[]): string[] {
+  const own = folder.replace(/\//g, '\\').replace(/\\+$/, '');
+  const lower = own.toLowerCase();
+  const spellings = [own];
+  for (const drive of subst) {
+    const letter = drive.letter.replace(/:.*$/, '').toUpperCase() + ':';
+    const target = drive.target.replace(/\//g, '\\').replace(/\\+$/, '');
+    if (lower === letter.toLowerCase() || lower.startsWith(letter.toLowerCase() + '\\'))
+      spellings.push(target + own.slice(2));
+    else if (lower === target.toLowerCase() || lower.startsWith(target.toLowerCase() + '\\'))
+      spellings.push(letter + own.slice(target.length));
+  }
+  return [...new Set(spellings)];
+}
+
 /** Whether a command line or executable path (any case, either slash) names the folder or something inside it. */
 export function mentionsFolder(text: string, folder: string): boolean {
   const hay = text.replace(/\//g, '\\').toLowerCase();

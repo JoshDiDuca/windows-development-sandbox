@@ -11,6 +11,8 @@ import {
   isRegenerable,
   mentionsFolder,
   parseStatusZ,
+  pathAliases,
+  type SubstDrive,
   type WorktreeFacts,
 } from './worktrees.js';
 
@@ -27,6 +29,8 @@ export interface TidyDeps {
   inUse(folder: string): boolean;
   /** Whether a build disk or bind is active under this folder: known=false when that cannot be told. */
   binds(folder: string): Promise<{ readonly known: boolean; readonly bound: boolean }>;
+  /** The subst drives (F: is C:\Mirror\F): a program may name a worktree through any spelling. */
+  readonly subst: readonly SubstDrive[];
   /** The command line and executable path of every running program, one per entry; null when they cannot be listed. */
   processes(): Promise<string[] | null>;
   /** The heavy slot (null: none came free, the pass is skipped). */
@@ -146,7 +150,6 @@ async function gatherFacts(
   entry: Listed,
   base: string,
   stashes: string,
-  running: readonly string[] | null,
   deps: TidyDeps,
 ): Promise<WorktreeFacts> {
   const plain = await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], entry.path);
@@ -178,8 +181,9 @@ async function gatherFacts(
     merged,
     stashed,
     inUse: deps.inUse(entry.path),
-    processesKnown: running !== null,
-    programRunning: running !== null && running.some((text) => mentionsFolder(text, entry.path)),
+    // The running programs are listed later, only for a worktree that passes every other check.
+    processesKnown: true,
+    programRunning: false,
     indexAgeMs: await indexAge(repo, entry.path, deps.now()),
     bindsKnown: binds.known,
     bound: binds.bound,
@@ -272,13 +276,22 @@ export async function tidyWorktrees(
   const base = await defaultBranch(git);
   if (!base) return 0;
   const stashes = (await git.run(['stash', 'list', '--format=%gd%x09%gs'])).stdout;
-  // One list of the running programs for the whole pass, taken before the git commands of this pass start.
-  const running = await deps.processes();
+  // The running programs, listed at most once per pass and only when a worktree has passed every other check.
+  let running: string[] | null | undefined;
   let removed = 0;
   for (const entry of candidates) {
     if (deps.now() > deadline) break;
-    const facts = await gatherFacts(git, root, entry, base, stashes, running, deps);
-    const decision = decideWorktree(facts);
+    const facts = await gatherFacts(git, root, entry, base, stashes, deps);
+    let decision = decideWorktree(facts);
+    if (decision.remove) {
+      running ??= await deps.processes();
+      const names = pathAliases(entry.path, deps.subst);
+      decision = decideWorktree({
+        ...facts,
+        processesKnown: running !== null,
+        programRunning: running !== null && running.some((text) => names.some((name) => mentionsFolder(text, name))),
+      });
+    }
     if (!decision.remove) {
       keptOnce(entry.path, decision.reason, deps);
       continue;

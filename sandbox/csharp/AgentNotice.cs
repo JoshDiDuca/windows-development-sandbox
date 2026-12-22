@@ -223,8 +223,6 @@ sealed class MiniJson
 static class AgentNotice
 {
     private const int MaxInput = 1024 * 1024;
-    /// <summary>A Write's content travels on stdin: pre-file reads that much, then judges the path from the start.</summary>
-    private const int PreFileMaxInput = 64 * 1024 * 1024;
     private const int MaxFile = 256 * 1024;
     private const uint JobObjectQuery = 0x0004;    private const long StatusMaxAgeMs = 5L * 60 * 1000;
     private const long DiskEveryMs = 10L * 60 * 1000;
@@ -290,43 +288,73 @@ static class AgentNotice
     private static Dictionary<string, object> ReadInput()
     {
         bool truncated;
-        string text = ReadText(MaxInput, out truncated);
+        string tail;
+        string text = ReadText(MaxInput, out tail, out truncated);
         return truncated ? null : Parse(text);
     }
 
+    private const int TailBytes = 64 * 1024;
+
     /// <summary>
-    /// Stdin as text, at most `max` bytes; `truncated` is true when there was more (the text is then only the start).
-    /// Unreadable stdin gives an empty text.
+    /// Stdin as text. Up to `max` bytes are kept whole. When there is more, `truncated` is true, the text is only the
+    /// first `max` bytes, `tail` is the LAST 64 KB of the whole input (a rolling buffer: the rest is read and dropped,
+    /// so the sender never meets a closed pipe and a huge Write costs no memory). A read that fails also counts as
+    /// truncated (with an empty tail): the caller then refuses what it cannot see.
     /// </summary>
-    private static string ReadText(int max, out bool truncated)
+    private static string ReadText(int max, out string tail, out bool truncated)
     {
         truncated = false;
+        tail = "";
         try
         {
             using (Stream stdin = Console.OpenStandardInput())
-            using (MemoryStream all = new MemoryStream())
+            using (MemoryStream head = new MemoryStream())
             {
                 byte[] buffer = new byte[64 * 1024];
+                byte[] ring = null;
+                int ringAt = 0;
+                long ringFilled = 0;
                 int n;
                 while ((n = stdin.Read(buffer, 0, buffer.Length)) > 0)
                 {
-                    if (all.Length + n > max)
+                    if (!truncated && head.Length + n <= max)
                     {
-                        all.Write(buffer, 0, (int)(max - all.Length));
-                        truncated = true;
-                        // Read the rest and drop it: the sender must not meet a closed pipe.
-                        while (stdin.Read(buffer, 0, buffer.Length) > 0)
-                        {
-                        }
-                        break;
+                        head.Write(buffer, 0, n);
+                        continue;
                     }
-                    all.Write(buffer, 0, n);
+                    if (!truncated)
+                    {
+                        truncated = true;
+                        int room = (int)(max - head.Length);
+                        head.Write(buffer, 0, room);
+                        ring = new byte[TailBytes];
+                    }
+                    // Roll every byte of the input after the head into the ring.
+                    for (int i = 0; i < n; i++)
+                    {
+                        ring[ringAt] = buffer[i];
+                        ringAt = (ringAt + 1) % ring.Length;
+                    }
+                    ringFilled += n;
                 }
-                return Encoding.UTF8.GetString(all.GetBuffer(), 0, (int)all.Length);
+                if (truncated)
+                {
+                    int have = (int)Math.Min(ringFilled, ring.Length);
+                    byte[] ordered = new byte[have];
+                    int start = (ringAt - have + ring.Length) % ring.Length;
+                    for (int i = 0; i < have; i++)
+                    {
+                        ordered[i] = ring[(start + i) % ring.Length];
+                    }
+                    tail = Encoding.UTF8.GetString(ordered, 0, have);
+                }
+                return Encoding.UTF8.GetString(head.GetBuffer(), 0, (int)head.Length);
             }
         }
         catch (Exception)
         {
+            truncated = true;
+            tail = "";
             return "";
         }
     }
@@ -865,13 +893,15 @@ static class AgentNotice
     private static string PreFile()
     {
         bool truncated;
-        string text = ReadText(PreFileMaxInput, out truncated);
+        string tail;
+        string text = ReadText(MaxInput, out tail, out truncated);
         Dictionary<string, object> input = truncated ? null : Parse(text);
         if (input == null)
         {
-            // Not Claude Code's JSON: nothing to judge. But a Write too big to read whole still has its path near
-            // the start or the end: judge that, and refuse when it cannot be found. Never let a big file through.
-            return truncated ? PreFileTruncated(text) : null;
+            // Not Claude Code's JSON: nothing to judge. But a Write too big to keep whole (or a stdin that failed
+            // to read) still may have its path in the first MB or the last 64 KB: judge that, and refuse when it
+            // cannot be found. Never let a big file through.
+            return truncated ? PreFileTruncated(text, tail) : null;
         }
         Dictionary<string, object> toolInput = Map(input, "tool_input");
         string raw = Str(toolInput, "file_path");
@@ -886,13 +916,12 @@ static class AgentNotice
         return Decide(raw, Str(input, "cwd"));
     }
 
-    /// <summary>The input was longer than the cap: look for the paths in its first and last 64 KB; deny when none is found.</summary>
-    private static string PreFileTruncated(string text)
+    /// <summary>The input was longer than 1 MB (or unreadable): look for the paths in its first MB and last 64 KB; deny when none is found.</summary>
+    private static string PreFileTruncated(string head, string tail)
     {
         string cwd = null;
         List<string> paths = new List<string>();
-        int window = Math.Min(text.Length, 64 * 1024);
-        string[] parts = new string[] { text.Substring(0, window), text.Substring(text.Length - window) };
+        string[] parts = new string[] { head, tail };
         foreach (string part in parts)
         {
             foreach (string key in new string[] { "\"file_path\"", "\"notebook_path\"", "\"cwd\"" })

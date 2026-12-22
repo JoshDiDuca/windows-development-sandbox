@@ -99,6 +99,7 @@ import { workspaceViewSuite } from './workspace-view.test.js';
 import { liveNetworkSuite } from './live-network.test.js';
 import { clipboardLiveSuite } from './clipboard-live.test.js';
 import { liveTerminalSuite } from './live-terminal.test.js';
+import { gitGcSuite } from './git-gc.test.js';
 import { hygieneSuite } from './hygiene.test.js';
 import { agentNoticeSuite } from './agent-notice.test.js';
 import { appSuite } from './app.test.js';
@@ -220,6 +221,7 @@ export const SUITES: Suite[] = [
   liveNetworkSuite,
   clipboardLiveSuite,
   liveTerminalSuite,
+  gitGcSuite,
   hygieneSuite,
   agentNoticeSuite,
 ];

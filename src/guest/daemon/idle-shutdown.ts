@@ -12,6 +12,7 @@ import { safely } from './state.js';
 import { flushAccounts } from './accounts.js';
 import { markEnding, resumeHeartbeat } from './heartbeat.js';
 import { releaseBuildDisk } from './build-disk.js';
+import { CLOSE_BUDGET_MS, closeTidy } from './close-tidy.js';
 
 /** How long the sandbox must stay idle before it shuts down. */
 const GRACE_MS = 15000;
@@ -52,6 +53,11 @@ export class IdleShutdown {
     clearTimeout(saveTimer);
     // Renewed sign-ins go to the PC, and a held one (a Unity seat) is let go, before Windows stops.
     await Promise.race([flushAccounts(true), new Promise<void>((resolve) => setTimeout(resolve, FLUSH_LIMIT_MS))]);
+    // The projects' repos get their git gc --auto (never past the budget; the shutdown does not wait longer).
+    await Promise.race([
+      closeTidy.runAll(CLOSE_BUDGET_MS),
+      new Promise<void>((resolve) => setTimeout(resolve, CLOSE_BUDGET_MS)),
+    ]);
     if (!(await this.idle())) {
       resumeHeartbeat();
       return;

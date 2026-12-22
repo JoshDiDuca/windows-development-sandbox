@@ -18,6 +18,7 @@ export const DEFAULTS: Config = {
     agentMemoryHeadroomMb: 'auto',
     pressureResponse: true,
     nativeImages: true,
+    gitGcWhenQuiet: true,
     endSessionProcesses: true,
     strayProcessMinutes: 60,
     idleProcessNoticeMinutes: 120,

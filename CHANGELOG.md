@@ -9,6 +9,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ## Unreleased
 
 - `sandbox git push [--force]`: pushes the current branch from the PC with your own sign-in and no repo hooks (https only; github.com or a host you trust; force is force-with-lease and needs the branch typed exactly). A typed confirmation (`--confirm`) now matches case-sensitively, so a branch `Main` can be confirmed. The log page's unpushed marks come from the ahead count when the commits form a plain chain (one git process instead of two).
+- **The projects' repos are tidied when work goes quiet.** `sandbox.gitGcWhenQuiet` (default on, yours only): 2 minutes after a project's last session ends, and before an orderly close (`sandbox stop`, a headless idle shutdown), `git gc --auto` runs at low priority in each project repo of this boot that has a `.git` folder and full git access, one repo at a time under a heavy-I/O slot, at most 60 s (30 s in a close).
 
 ## 1.41.0 (2026-12-22)
 

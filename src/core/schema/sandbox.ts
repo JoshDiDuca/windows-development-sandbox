@@ -87,6 +87,10 @@ export const SandboxSchema = z.strictObject({
     .boolean()
     .describe(
       "Precompile the sandbox's own .NET helpers in the background after boot (about 20 s of CPU at low priority, once per boot): each helper call then starts in about 35 ms instead of 130 ms. Yours only.",
+  gitGcWhenQuiet: z
+    .boolean()
+    .describe(
+      "Run `git gc --auto` (low priority, at most 60 s) in the repos of this sandbox's projects on the PC share when their sessions end and before an orderly close. Yours only.",
     ),
   endSessionProcesses: z
     .boolean()

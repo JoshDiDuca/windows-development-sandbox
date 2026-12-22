@@ -114,6 +114,13 @@ export const GuestRequestSchema = z.discriminatedUnion('kind', [
     createdAt: TimeSchema,
   }),
   z.strictObject({ kind: z.literal('ping'), id: IdSchema, createdAt: TimeSchema }),
+  /** `sandbox stop`: run git gc in the projects' repos (up to budgetMs) before the shutdown; answered when done. */
+  z.strictObject({
+    kind: z.literal('tidy'),
+    id: IdSchema,
+    budgetMs: z.number().int().min(1000).max(60000),
+    createdAt: TimeSchema,
+  }),
   /**
    * The PC's own memory or CPU is running low (the host watchdog): the sandbox slows its heaviest builds down for
    * `seconds` (it never stops them) so Windows does not have to close it. Repeated while the PC stays low.

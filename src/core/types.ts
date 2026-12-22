@@ -312,6 +312,8 @@ export interface GuestSession {
   pressureResponse?: boolean;
   /** sandbox.nativeImages: the daemon precompiles the helpers in the background (missing = true). */
   nativeImages?: boolean;
+  /** sandbox.gitGcWhenQuiet: git gc --auto in the projects' repos when their sessions end (absent: on). */
+  gitGcWhenQuiet?: boolean;
   /** The agent-hygiene settings (null = "off"); launch folders of older versions lack it: the defaults apply. */
   hygiene?: {
     endSessionProcesses: boolean;

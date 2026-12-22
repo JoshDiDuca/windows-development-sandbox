@@ -18,6 +18,7 @@ import { liveFolders, liveFoldersReady } from './live.js';
 import { record, warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
 import { flushAccounts } from './accounts.js';
+import { closeTidy } from './close-tidy.js';
 import { captureLauncherEngines } from '../toolchains/engines/unreal-engines.js';
 import { captureUnityEditors } from '../toolchains/engines/unity.js';
 
@@ -121,6 +122,8 @@ export class Daemon {
       case 'pressure':
         // No response: the host repeats it every few seconds while its memory stays low.
         return governor.hostPressure(req.seconds, req.reason, req.level ?? 'slow', req.diskQueue);
+      case 'tidy':
+        return closeTidy.runAll(req.budgetMs).then(() => respond(req.id, { ok: true, message: 'tidied' }));
       case 'ping':
         return respond(req.id, { ok: true, message: 'pong (' + sessions.count + ' session(s) running)' });
     }

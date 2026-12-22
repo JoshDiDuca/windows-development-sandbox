@@ -80,6 +80,7 @@ static class LinkShim
         {
             return code;
         }
+        AddUnasked(plan, started);
         return CopyBack(plan, started) ? 0 : 1;
     }
 
@@ -90,6 +91,9 @@ static class LinkShim
         public string Args;
         // Local path -> real path, in the order they are copied back.
         public List<string[]> Outputs = new List<string[]>();
+        // Local folder -> real folder of every output, for the files the linker adds unasked (.exp by the import
+        // library, .alt.* of /DYNAMICDEOPT).
+        public List<string[]> Folders = new List<string[]>();
     }
 
     static string[] Roots()
@@ -229,6 +233,7 @@ static class LinkShim
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 local[full] = target;
                 plan.Outputs.Add(new string[] { target, full });
+                plan.Folders.Add(new string[] { Path.GetDirectoryName(target), Path.GetDirectoryName(full) });
             }
             int index = int.Parse(f[0]);
             flat[index] = "/" + f[1] + ":" + target;
@@ -455,6 +460,26 @@ static class LinkShim
             }
         }
         return false;
+    }
+
+    /// <summary>Adds what this link wrote beside its outputs without being told a name for it.</summary>
+    static void AddUnasked(Plan plan, DateTime started)
+    {
+        HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string[] pair in plan.Outputs)
+        {
+            known.Add(pair[0]);
+        }
+        foreach (string[] folder in plan.Folders)
+        {
+            foreach (string file in Directory.GetFiles(folder[0]))
+            {
+                if (known.Add(file) && File.GetLastWriteTimeUtc(file) >= started)
+                {
+                    plan.Outputs.Add(new string[] { file, Path.Combine(folder[1], Path.GetFileName(file)) });
+                }
+            }
+        }
     }
 
     static bool CopyBack(Plan plan, DateTime started)

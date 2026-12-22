@@ -244,6 +244,17 @@ export const layoutSuite: Suite = {
     );
     t.check(!unchecked.length, 'every script run with -File goes through psFile', unchecked.join(', '));
 
+    // A shipped file named in code must be there: the pnpm settings were looked for one folder too high.
+    const named = /path\.join\(sandboxScriptsDir\(\), ((?:'[^'\n]+'(?:, )?)+)/g;
+    const missing = ['guest', 'host', 'shared'].flatMap((area) =>
+      (fs.readdirSync(path.join(sources, area), { recursive: true }) as string[])
+        .filter((f) => f.endsWith('.ts'))
+        .flatMap((f) => [...fs.readFileSync(path.join(sources, area, f), 'utf8').matchAll(named)])
+        .map((m) => [...(m[1] ?? '').matchAll(/'([^']+)'/g)].map((part) => part[1] ?? '').join('/'))
+        .filter((rel) => !fs.existsSync(path.join(t.packageRoot, 'sandbox', rel))),
+    );
+    t.check(!missing.length, 'every sandbox file named in code is shipped', missing.join(', '));
+
     t.section('imports');
     const cycle = findCycle(modules);
     t.check(!cycle, 'no static import cycles', cycle?.join(' -> '));

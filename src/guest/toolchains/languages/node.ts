@@ -220,7 +220,7 @@ const pnpmGlobalConfig = (env: ToolEnv): void => {
     for (const name of ['rc', 'config.yaml']) {
       const file = path.join(dir, name);
       const wanted = fs
-        .readFileSync(path.join(sandboxScriptsDir(), 'pnpm', name), 'utf8')
+        .readFileSync(path.join(sandboxScriptsDir(), 'scripts', 'pnpm', name), 'utf8')
         .replace('@STORE_DIR@', store);
       const merged = mergeRc(exists(file) ? fs.readFileSync(file, 'utf8') : '', wanted);
       if (merged === null) continue;

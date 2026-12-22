@@ -96,7 +96,7 @@ release catches that.
 
 With `SANDBOX_TEST_SLOT=1`, `npm test` first takes a heavy slot (`%TEMP%\wsbx-heavy-1.lock` / `-2.lock`, the same
 folders agents use by hand) and releases it at the end; a slot whose owner process is gone, or that is older than 45
-minutes (20 without an owner record), is taken over. It is off by default. After taking a slot by hand, `export
+minutes (60 without an owner record), is taken over. It is off by default. After taking a slot by hand, `export
 WSBX_HEAVY_SLOT=<that folder>`: the npm, pnpm, yarn and bun shims then never wait for another slot.
 
 ## Build

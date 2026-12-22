@@ -5,7 +5,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AUTO_TOOLCHAINS, type AutoToolchain } from '../core/detect/toolchains.js';
+import { RUNTIME_FILES } from '../host/launch/index.js';
+import { GUEST_ENTRIES } from '../shared/guest-entries.js';
 import type { Suite } from './support/suite.js';
+
+/** A quoted bare file name of a script, a C# source or a JavaScript file (no folder: those are other packages'). */
+const SHIPPED_NAME = /(['"`])([A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:ps1|cs|js))\1/g;
+/** Not ours to ship: downloaded at boot, or part of an installed npm package. */
+const NOT_SHIPPED = new Set([
+  'dotnet-install.ps1',
+  'dotnet-install-vs.ps1',
+  'npm-cli.js',
+  'corepack.js',
+  'dynamodb-admin.js',
+]);
 
 interface Module {
   /** Relative imports resolved to dist-relative paths (a/b.js), static and dynamic ones apart. */
@@ -228,6 +241,31 @@ export const layoutSuite: Suite = {
       'the git guard loads only git/decision.js and Node built-ins',
       list([...guardReach, ...guardBare]),
     );
+
+    t.section('what the sandbox gets');
+    t.equal(
+      fs.readdirSync(path.join(t.packageRoot, 'src', 'guest', 'entries')).sort(),
+      GUEST_ENTRIES.map((n) => n + '.ts').sort(),
+      'every entry point is in GUEST_ENTRIES (what is built and copied into the launch folder)',
+    );
+    const staged = new Set([
+      ...RUNTIME_FILES,
+      ...fs
+        .readdirSync(path.join(t.packageRoot, 'sandbox'), { recursive: true, encoding: 'utf8' })
+        .map((f) => path.basename(f)),
+    ]);
+    const unstaged = [...guestReach].flatMap((f) => {
+      const code = fs
+        .readFileSync(path.join(t.packageRoot, 'dist', f), 'utf8')
+        .replace(STATIC, '')
+        .replace(DYNAMIC, '')
+        .replace(/^\s*(\/\/|\/?\*).*$/gm, '');
+      return [...code.matchAll(SHIPPED_NAME)]
+        .map((m) => m[2]!)
+        .filter((n) => !staged.has(n) && !NOT_SHIPPED.has(n))
+        .map((n) => f + ' -> ' + n);
+    });
+    t.check(!unstaged.length, 'every script and runtime file guest code names is staged', list(unstaged));
 
     // PowerShell 5.1 refuses `-File` on any name not ending in .ps1; psFile (shared/scripts) checks that when it runs.
     t.section('PowerShell scripts');

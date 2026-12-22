@@ -9,6 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
+// Compiled by tsc just before this script; the launch copies the same list.
+import { GUEST_ENTRIES } from '../dist/shared/guest-entries.js';
 
 const shared = {
   bundle: true,
@@ -27,9 +29,7 @@ const shared = {
 
 await build({
   ...shared,
-  entryPoints: ['main', 'daemon', 'view', 'gitguard', 'db', 'netproxy', 'agent', 'agent-account', 'tool'].map(
-    (name) => 'src/guest/entries/' + name + '.ts',
-  ),
+  entryPoints: GUEST_ENTRIES.map((name) => 'src/guest/entries/' + name + '.ts'),
   outdir: 'dist/runtime',
 });
 

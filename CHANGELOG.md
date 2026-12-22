@@ -6,7 +6,15 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.42.2 (2026-12-22)
+
+### Agent accounts
+- `agent-account`, `claude-<name>` and `claude-user` work: their program was never copied into the sandbox, so every one of them failed with "Cannot find module".
+- Switching accounts never loses a login. The sandbox's login is saved to the account it belongs to (by its account ID or e-mail, or unchanged tokens), and a login that is nobody's is kept as `kept-1` instead of overwriting another. Using the account that is already active no longer puts older tokens back.
+- A switch replaces only the login: MCP server sign-ins stay.
+- The account commands work in Git Bash and in Claude's Bash tool.
+- A token pasted over several lines is joined, or refused with a message; it is never saved cut off.
+- `claude-<name>` says before it starts that `/login` and `/logout` there act on the main login.
 
 ### Added
 - A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
@@ -17,6 +25,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - A starting sandbox is only closed and retried smaller when the memory Windows refused was a sandbox's (the same VM also lost its shared folders, or no sandbox VM is left), so another VM's error (WSL, Docker) no longer closes a healthy one. The refusal is also recognised on non-English Windows.
 - A session's PATH keeps folders that do not exist yet, so a tool installed later is found.
 - pnpm's settings (store on the sandbox disk, hoisted layout) are written again; the sandbox looked for them in the wrong folder.
+- claude-mem: one damaged side database (the vector store) no longer stops the memory database from being saved. The stored copy is kept, the damaged one is renamed to `.corrupt-<number>`, and the warning comes once.
 
 ### Claude
 - **Plugins and settings you change inside the sandbox now survive a restart.** Installed, enabled and disabled plugins, their marketplaces and `env` keys of `settings.json` were replaced by your PC's copy at every boot. They are now merged key by key: what you changed inside wins, everything else still follows your PC.

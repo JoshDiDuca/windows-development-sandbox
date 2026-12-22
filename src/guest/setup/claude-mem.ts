@@ -39,6 +39,7 @@ const SKIP_FILES = [
   '*.incoming*',
   '*.previous',
   '*.damaged-*',
+  '*.corrupt-*',
   '*.part',
 ];
 const DATABASE_FILE = /\.(db|sqlite3?)$/i;
@@ -157,8 +158,26 @@ async function restoreStore(): Promise<void> {
     }
   }
   if (!(await existsAsync(store))) return;
-  await heavy.run(() => robocopyAsync(store, claudeMemPaths.local, { exclude: ['*.damaged-*'] }));
+  await setAsideCorrupt(store);
+  await heavy.run(() => robocopyAsync(store, claudeMemPaths.local, { exclude: ['*.damaged-*', '*.corrupt-*'] }));
   log('claude-mem data restored from persistent storage.');
+}
+
+/**
+ * Renames every side database of the store that is not SQLite (the vector store after a crash: all zeros) to
+ * `<name>.corrupt-<ms>`, with its -wal and -shm, so the worker starts it afresh. Nothing is deleted. The main database
+ * has its own recovery from the backups.
+ */
+async function setAsideCorrupt(store: string): Promise<void> {
+  const stamp = Date.now();
+  for (const rel of await listFiles(store)) {
+    if (rel === STORE_DB || !DATABASE_FILE.test(rel)) continue;
+    const file = path.join(store, rel);
+    if (!(await fileSize(file)) || (await looksLikeSqlite(file))) continue;
+    for (const part of [file, file + '-wal', file + '-shm'])
+      if (await existsAsync(part)) await fs.promises.rename(part, part + '.corrupt-' + stamp);
+    warn('claude-mem: ' + file + ' is damaged; it is kept as ' + path.basename(file) + '.corrupt-' + stamp + '.');
+  }
 }
 
 /**
@@ -256,6 +275,8 @@ async function databaseFingerprint(dir: string): Promise<string> {
 let state: SaveState = { saved: null, seen: null, savedAt: Date.now() };
 let saidNoBackup = false;
 let saidRestoreFailed = false;
+/** Side databases already reported as unreadable (said once, not at every save). */
+const saidDamaged = new Set<string>();
 
 /**
  * The databases of `local` as a consistent set in `snap` (the sandbox's own disk): everything but the databases is
@@ -268,7 +289,20 @@ async function snapshotLocal(local: string, snap: string): Promise<Set<string>> 
   for (const rel of (await listFiles(local)).filter((f) => DATABASE_FILE.test(f))) {
     const source = path.join(local, rel);
     const target = path.join(snap, rel);
-    if ((await snapshotDatabase(source, target)) === 'done') {
+    let taken: 'done' | 'unavailable';
+    try {
+      if (rel !== STORE_DB && !(await looksLikeSqlite(source))) throw new Error('it is not a SQLite database');
+      taken = await snapshotDatabase(source, target);
+    } catch (e) {
+      if (rel === STORE_DB) throw e;
+      // A damaged side database never holds back the others, and the stored copy of it stays as it is.
+      for (const part of [target, target + '-wal', target + '-shm']) await fs.promises.rm(part, { force: true });
+      if (!saidDamaged.has(rel) && (await fileSize(source)))
+        warn('claude-mem: ' + source + ' is not saved, the stored copy is kept (' + errMsg(e) + ').');
+      saidDamaged.add(rel);
+      continue;
+    }
+    if (taken === 'done') {
       await fs.promises.rm(target + '-wal', { force: true });
       await fs.promises.rm(target + '-shm', { force: true });
       continue;

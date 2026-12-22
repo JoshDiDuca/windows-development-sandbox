@@ -14,6 +14,7 @@ import {
   stagePcLogs,
 } from '../host/launch/index.js';
 import { previousLaunchPath } from '../host/launch/generate.js';
+import { RUNTIME_FILES } from '../host/launch/stage.js';
 import { pluginTrimLevel, stageClaudeProfile } from '../host/profile/index.js';
 import { pcLogsGuideLine } from '../guest/boot/guide-lines.js';
 import type { Suite } from './support/suite.js';
@@ -71,8 +72,8 @@ export const generateSuite: Suite = {
     ];
     const missing = expectedFiles.filter((file) => !fs.existsSync(path.join(gen.launchPath, file)));
     t.check(
-      missing.length === 0 && fs.readdirSync(path.join(gen.launchPath, 'runtime')).length === 8,
-      'the launch folder has the runtime (8 self-contained files), the C# sources and the boot scripts',
+      missing.length === 0 && fs.readdirSync(path.join(gen.launchPath, 'runtime')).length === RUNTIME_FILES.length,
+      'the launch folder has every runtime entry, the C# sources and the boot scripts',
       missing.join(', '),
     );
     const logon = fs.readFileSync(path.join(gen.launchPath, 'sandbox', 'boot', 'logon.cmd'), 'utf8');

@@ -85,6 +85,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/Desktop.cs',
   'sandbox/csharp/EnvBroadcast.cs',
   'sandbox/csharp/GitShim.cs',
+  'sandbox/csharp/HeavySlot.cs',
   'sandbox/csharp/Hygiene.cs',
   'sandbox/csharp/HygieneDisk.cs',
   'sandbox/csharp/HygieneOs.cs',

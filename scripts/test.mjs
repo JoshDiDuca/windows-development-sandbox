@@ -40,27 +40,61 @@ const stale = (dir) => {
   if (!owner) return age > 60 * MINUTE; // a hand-made lock: the same hour CLAUDE.md gives agents
   return !running(owner.pid) || age > 45 * MINUTE;
 };
+let ownStarted = null; // the start time claim() wrote: release() deletes a slot only while owner.json still says it
 const claim = (dir) => {
   try {
     fs.mkdirSync(dir);
   } catch {
     return false;
   }
-  fs.writeFileSync(
-    path.join(dir, 'owner.json'),
-    JSON.stringify({ pid: process.pid, started: new Date().toISOString(), cwd: process.cwd() }),
-  );
+  const started = new Date().toISOString();
+  try {
+    fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: process.pid, started, cwd: process.cwd() }));
+  } catch {
+    // No owner record: release() would leave the slot, so do not keep it.
+    fs.rmSync(dir, { recursive: true, force: true });
+    return false;
+  }
+  ownStarted = started;
   return true;
+};
+// Best effort: leftovers of takeovers (wsbx-heavy-N.lock.stale-...) older than 60 minutes are removed.
+const sweepStale = () => {
+  try {
+    for (const name of fs.readdirSync(os.tmpdir())) {
+      if (!/^wsbx-heavy-\d\.lock\.stale-/.test(name)) continue;
+      const old = path.join(os.tmpdir(), name);
+      if (Date.now() - fs.statSync(old).mtimeMs > 60 * MINUTE) fs.rmSync(old, { recursive: true, force: true });
+    }
+  } catch {
+    // in use or gone: the next claim tries again
+  }
 };
 
 async function takeSlot() {
   let lastNote = 0;
   for (;;) {
+    sweepStale();
     for (const dir of slots) if (claim(dir)) return dir;
     for (const dir of slots) {
       if (!stale(dir)) continue;
+      // An atomic rename, so that of several processes that see the slot stale only one takes it over.
+      const moved = dir + '.stale-' + process.pid + '-' + process.hrtime.bigint();
+      try {
+        fs.renameSync(dir, moved);
+      } catch {
+        continue; // someone else won
+      }
+      if (!stale(moved)) {
+        try {
+          fs.renameSync(moved, dir); // a fresh claim slipped in between the check and the move: put it back
+        } catch {
+          // claimed again meanwhile
+        }
+        continue;
+      }
       console.log('taking over a stale test slot: ' + dir);
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(moved, { recursive: true, force: true });
       if (claim(dir)) return dir;
     }
     if (Date.now() - lastNote >= MINUTE) {
@@ -94,7 +128,9 @@ const run = (file, fileArgs) =>
 
 let held = null;
 const release = () => {
-  if (held) fs.rmSync(held, { recursive: true, force: true });
+  // Only while owner.json still names this process and our start time: a slot someone took over is theirs.
+  const o = held ? readOwner(held) : null;
+  if (held && o && o.pid === process.pid && o.started === ownStarted) fs.rmSync(held, { recursive: true, force: true });
   held = null;
 };
 for (const sig of ['SIGINT', 'SIGTERM']) {
@@ -106,7 +142,10 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 
 let code = 1;
 try {
-  if (useSlot) held = await takeSlot();
+  if (useSlot) {
+    held = await takeSlot();
+    process.env.WSBX_HEAVY_SLOT = held; // the npm/pnpm/yarn/bun shims below this run never wait for a slot
+  }
   code = await run(npmCli(), ['run', 'build']);
   if (code === 0) code = await run(path.join('dist', 'bin', 'sandbox.js'), ['self-test', ...args]);
 } catch (e) {

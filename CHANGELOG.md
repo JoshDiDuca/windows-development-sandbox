@@ -10,6 +10,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 - `sandbox git push [--force]`: pushes the current branch from the PC with your own sign-in and no repo hooks (https only; github.com or a host you trust; force is force-with-lease and needs the branch typed exactly). A typed confirmation (`--confirm`) now matches case-sensitively, so a branch `Main` can be confirmed. The log page's unpushed marks come from the ahead count when the commits form a plain chain (one git process instead of two).
 - **The projects' repos are tidied when work goes quiet.** `sandbox.gitGcWhenQuiet` (default on, yours only): 2 minutes after a project's last session ends, and before an orderly close (`sandbox stop`, a headless idle shutdown), `git gc --auto` runs at low priority in each project repo of this boot that has a `.git` folder and full git access, one repo at a time under a heavy-I/O slot, at most 60 s (30 s in a close).
+- `npm`, `pnpm`, `yarn` and `bun` installs on the mapped share wait for a heavy-I/O slot (`%TEMP%\wsbx-heavy-1.lock` / `-2.lock`, the ones `npm test` and the agents use) before they start, so several installs no longer pile up on the share: `install`, `ci`, `add`, `remove`, `update`, `dedupe` and `link` only; `run`, `exec`, `test` and installs outside the mapped folders never wait. It waits at most 10 minutes (`AGENT_HEAVY_WAIT_MS`), then runs without a slot, and says what it waits for. `npm test` marks its own slot (`WSBX_HEAVY_SLOT`) so its npm calls never wait.
 
 ## 1.41.0 (2026-12-22)
 

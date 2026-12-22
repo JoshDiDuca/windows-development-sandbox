@@ -593,9 +593,9 @@ class Launcher {
   }
 
   /**
-   * Always started, never "is one running?": it serves this launch only, and ends at once when another one already does
-   * (sync/ownership.ts). The path is absolute: the watcher runs from another folder, and a relative --config there would
-   * make it exit silently.
+   * Always started, never "is one running?": it serves this launch only, and ends at once when another one already
+   * does (sync/ownership.ts). The path is absolute: the watcher runs from another folder, and a relative --config
+   * there would make it exit silently.
    */
   private startWatcher(launchId: string): void {
     const { config } = this.options;

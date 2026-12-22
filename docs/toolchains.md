@@ -184,15 +184,29 @@ in them. So the sandbox sets pnpm to a flat `node_modules` (`pnpm_config_node_li
 settings (`rc` for pnpm 7 to 10, `config.yaml` for 11): copies instead of hard links, and the store in `C:\nvm\pnpm-store`
 on the sandbox disk, because pnpm 11 fails with a SQLite disk I/O error when its store is on a mapped folder. yarn
 berry's download cache is `C:\AgentData\tools\yarn-berry` (kept between sandboxes), Bun's cache is on local disk and
-Gradle's file watching is off. npm workspaces with `file:` links and Deno's `node_modules` mode still fail there: use a
-folder on `C:\` outside them. Bun cannot write its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`), so
+Gradle's file watching is off. Deno's `node_modules` mode still fails there: use a folder on `C:\` outside them.
+
+npm, pnpm, yarn and bun workspaces and `file:`, `link:` and `portal:` dependencies need links in the root
+`node_modules`, so `npm.exe`, `pnpm.exe`, `yarn.exe` and `bun.exe` shims (`tools\shims\node-pm`) look at an install
+(`install`, `ci`, `add`, `remove`, `update`, `dedupe`, `link`, a bare `pnpm` or `yarn`, `bun pm migrate`) in a mapped
+project. When the project's root is a workspace (`workspaces` in package.json, or `pnpm-workspace.yaml`) or has a
+dependency that starts with `file:`, `link:`, `portal:`, `./` or `../`, its `node_modules` is shown from a local
+folder through the bind filter before the real tool runs: `C:\nvm\local-binds\<hash>` (lost at the wipe; the next
+install refills it from the kept caches; in a new sandbox, run the install before building). With the build disk on the
+code uses the disk instead (`p\nm-<hash>`); that path has not been measured. The
+root is the nearest folder up from where you run it (at most 6 levels, never above the mapped folder, never past the
+repository's root), so each git worktree gets its own. For pnpm and bun each workspace member's own `node_modules` is bound too (members from `pnpm-workspace.yaml` and `workspaces`, at most 500, 3 levels deep). Nothing is written to the share, the share's own
+`node_modules` is hidden from the sandbox, not changed, and the PC's `node_modules` stays as it is. A `node_modules`
+that git tracks files in is never bound. A plain single-package project installs on the share as before; yarn's PnP
+linker needs no bind. Every other command (`run`, `exec`, `-g` installs) passes straight through. `AGENT_NODE_BIND=0`
+turns it off. Bun cannot write its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`), so
 `bun` in front of it is a small shim (`tools\shims\bun`): `bun install`, `add`, `remove` and `update` resolve the
 lockfile with `--lockfile-only` in a copy of the project's manifests under `C:\nvm\bun-mirror` (package.json, `bun.lock`,
 `bunfig.toml`, `.npmrc`, `patches\` and the package.json of every workspace member, found up to 3 levels deep), copy
 the lockfile and changed package.json files back, then run `bun install --frozen-lockfile` in place. A `file:`,
 `link:` or relative dependency that is not a workspace member cannot be resolved there: the shim then runs the command
-with `--no-save` and says the lockfile was not updated. `AGENT_BUN_SHIM=0` turns the shim off. Workspace member links
-need symlinks, so a Bun workspace's `node_modules` still fails to link on the share (the lockfile is written).
+with `--no-save` and says the lockfile was not updated. `AGENT_BUN_SHIM=0` turns the shim off. A Bun workspace's
+member links work through the bound `node_modules` above.
 
 ### PATH
 

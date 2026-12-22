@@ -1,0 +1,16 @@
+// Stand-in for the real npm and for BuildDisk.exe in the node-bind test: appends "<exe name>|<cwd>|<arguments>" to the
+// file in FAKE_PM_LOG. FAKE_PM_EXIT is its exit code.
+using System;
+using System.IO;
+
+static class FakePm
+{
+    static int Main()
+    {
+        string line = Environment.CommandLine;
+        string args = line.Substring(line.IndexOf(".exe", StringComparison.OrdinalIgnoreCase) + 4).TrimStart('"', ' ');
+        string me = Path.GetFileName(Environment.GetCommandLineArgs()[0]);
+        File.AppendAllText(Environment.GetEnvironmentVariable("FAKE_PM_LOG"), me + "|" + Environment.CurrentDirectory + "|" + args + "\n");
+        return int.Parse(Environment.GetEnvironmentVariable("FAKE_PM_EXIT") ?? "0");
+    }
+}

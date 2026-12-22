@@ -71,7 +71,7 @@ export const eventFeedSuite: Suite = {
     await feed.start();
     await settle();
     t.check(
-      polled.join() === ',' && timers.some((x) => x.ms === 15000),
+      polled.length === 1 && polled[0] === undefined && timers.some((x) => x.ms === 15000),
       'a helper that cannot start: polled at once, and again on the old interval',
     );
     broken = false;
@@ -93,6 +93,7 @@ export const eventFeedSuite: Suite = {
     t.check(
       helpers[1]!.args.at(-1) === '50' && polled.length === 1,
       'after it ends it starts again after a longer wait, from the last record it handed over',
+      JSON.stringify({ helpers: helpers.map((h) => h.args), polled, waits: timers.map((x) => x.ms) }),
     );
 
     const files: string[] = [];

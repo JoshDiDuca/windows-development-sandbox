@@ -71,7 +71,7 @@ export class EventFeed {
       this.ended(e instanceof Error ? e.message : String(e), false, 0);
       return;
     }
-    let readyAt = 0;
+    let readyAt: number | undefined;
     const giveUp = this.ports.later(READY_LIMIT_MS, () => helper.kill());
     helper.listen(
       (text) => {
@@ -83,7 +83,7 @@ export class EventFeed {
       },
       (why) => {
         giveUp();
-        this.ended(why, readyAt > 0, readyAt > 0 ? this.ports.now() - readyAt : 0);
+        this.ended(why, readyAt !== undefined, readyAt === undefined ? 0 : this.ports.now() - readyAt);
       },
     );
   }

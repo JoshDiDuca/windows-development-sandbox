@@ -13,7 +13,7 @@ import { realContainedDeps, sandboxStateAsync, spawnDetached } from '../host/san
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
 import { AuditCollector, AuditLog, readAuditSettings } from '../host/audit/index.js';
-import { readMarkedProjects, saveDataSize, watchAndMark } from '../host/guard/index.js';
+import { readMarkedProjects, saveDataSize, watchAndMark, type Marking } from '../host/guard/index.js';
 import { sizeWithin } from '../core/disk.js';
 import {
   autoRestartAllowed,
@@ -187,7 +187,8 @@ export class Watcher {
   private auditTimer: NodeJS.Timeout | null = null;
   private awake: KeepAwake | null = null;
   private views: ViewOptions[] = [];
-  private stops: (() => void | Promise<void>)[] = [];
+  private stops: (() => void)[] = [];
+  private marking: Marking | null = null;
   private watchdogTimer: NodeJS.Timeout | null = null;
   /** This PC's memory, read by one long-running HostTools instead of a program per sample. */
   private memoryStream: HostMemoryStream | null = null;
@@ -234,7 +235,10 @@ export class Watcher {
       // The sandbox is gone: this process ends within minutes whatever happens below (it must never outlive the
       // sandbox).
       setTimeout(() => {
-        this.note('final work took too long; stopped.');
+        this.note(
+          'final work took too long; stopped.' +
+            (this.marking?.owed() ? ' The search for programs to mark was cut off: some may be unmarked.' : ''),
+        );
         fs.rmSync(watcherPidFile(this.dataPath), { force: true });
         process.exit(0);
       }, END_DEADLINE_MS).unref();
@@ -318,7 +322,7 @@ export class Watcher {
         }, AUDIT_FLUSH_MS)
       : null;
     // storage.markSandboxFiles: programs and scripts that appear in the projects get the "from the internet" mark.
-    const stopMarking = watchAndMark(readMarkedProjects(storageRoot, dataPath), (m) => this.note(m));
+    this.marking = watchAndMark(readMarkedProjects(storageRoot, dataPath), (m) => this.note(m));
     // network.forwardPorts: localhost on this PC reaches servers in the sandbox while it runs.
     const stopForwards = startPortForwards(
       readForwards(storageRoot, dataPath),
@@ -335,7 +339,7 @@ export class Watcher {
         return [];
       }
     });
-    this.stops = [...viewStops, stopForwards, stopMarking];
+    this.stops = [...viewStops, stopForwards];
     // sandbox.clipboard "text": copies between this PC and the sandbox, only while its window is in front
     // (host/clipboard).
     const clip = readClipboardSettings(storageRoot, dataPath);
@@ -529,15 +533,14 @@ export class Watcher {
     this.awake?.stop();
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.memoryStream?.stop();
-    const stopping = this.stops.map((stop) => stop());
+    this.stops.forEach((stop) => stop());
+    const marked = this.marking?.stop().catch((e: unknown) => this.note('marking files: ' + errMsg(e)));
     if (this.auditTimer) clearInterval(this.auditTimer);
     try {
       this.audit?.stop();
     } catch (e) {
       this.note('audit: ' + errMsg(e));
     }
-    // Programs a full watch missed are still being marked.
-    await Promise.all(stopping).catch((e: unknown) => this.note('marking files: ' + errMsg(e)));
     for (const v of this.views) {
       try {
         const s = new WorkspaceView(v).syncAll();
@@ -574,6 +577,8 @@ export class Watcher {
     // An all-users install: the record of whose sandbox this was goes, and the group loses access to the folders.
     const sharing = sharingDeps(PACKAGE_ROOT);
     if (sharing) endSharing(sharing, this.dataPath);
+    // Last, so a long search for programs a full watch missed holds up nothing above.
+    await marked;
     fs.rmSync(watcherPidFile(this.dataPath), { force: true });
   }
 }

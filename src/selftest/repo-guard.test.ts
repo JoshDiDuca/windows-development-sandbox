@@ -4,8 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   isMarked,
+  LONGEST_WAIT_MS,
   markFromSandbox,
+  MissedChanges,
+  QUIET_MS,
   RepoGuard,
+  TIME_MARGIN_MS,
   watchAndMark,
   watchedProjects,
   watchProject,
@@ -262,42 +266,78 @@ export const repoGuardSuite: Suite = {
       kinds.join(),
     );
     const notes: string[] = [];
-    const stop = watchAndMark([marked], (n) => notes.push(n));
+    const marking = watchAndMark([marked], (n) => notes.push(n));
     t.write(path.join(marked, 'bin', 'tool.exe'), 'MZ');
     const live = await t.waitFor(() => isMarked(path.join(marked, 'bin', 'tool.exe')), 5000);
     t.check(Boolean(live), 'while it watches, a program that appears is marked within a second or two');
     // Writing the mark fires a change event for the same file: it must not be marked (and reported) again and again.
     await new Promise((resolve) => setTimeout(resolve, 3500));
-    await stop();
+    await marking.stop();
     t.check(notes.length === 1, 'a marked program is marked once, not again every second', String(notes.length));
 
     // Written in one go while this process cannot listen, so Windows' list of changed names overflows.
     const flood = t.dir('flood');
-    t.write(path.join(flood, 'before.exe'), 'MZ');
-    await new Promise((resolve) => setTimeout(resolve, 50));
     let missed = 0;
-    const stopFlood = watchAndMark([flood]);
+    const flooding = watchAndMark([flood]);
     const stopSecond = watchProject(flood, { changed: () => undefined, missed: () => missed++ });
     t.equal(watchedProjects(), 1, 'two features that follow one project share one watch');
     const flooded = Array.from({ length: 400 }, (_, i) =>
       path.join(flood, 'a-folder-with-a-long-name-' + (i % 5), 'a-program-with-a-long-name-' + i + '.exe'),
     );
     flooded.forEach((file) => t.write(file, 'MZ'));
-    const all = await t.waitFor(() => flooded.every(isMarked), 20000);
-    t.check(missed > 0, 'the test did overflow the watch', String(missed));
-    t.check(
-      Boolean(all),
-      'programs whose names Windows dropped are found and marked',
-      flooded.filter((file) => !isMarked(file)).length + ' of ' + flooded.length + ' not marked',
-    );
-    t.check(!isMarked(path.join(flood, 'before.exe')), 'a program from before the watch is left alone');
-    // A second flood during the rest after a search: stopping searches for it at once.
-    const last = flooded.map((file) => file.replace(/\.exe$/, '-2.exe'));
-    last.forEach((file) => t.write(file, 'MZ'));
-    await t.waitFor(() => missed > 1, 5000);
+    await t.waitFor(() => missed > 0, 5000);
+    const owed = flooding.owed();
     stopSecond();
-    await stopFlood();
-    t.check(last.every(isMarked), 'what a last flood hid is marked before the watch ends');
-    t.equal(watchedProjects(), 0, 'the watch closes with its last listener');
+    await flooding.stop();
+    t.equal(
+      [owed, flooded.filter((file) => !isMarked(file)).length, flooding.owed(), watchedProjects()],
+      [true, 0, false, 0],
+      'programs whose names Windows dropped are found and marked at the close',
+    );
+
+    t.section('when the names a full watch lost are looked for');
+    let now = 1_000_000;
+    const start = now;
+    let works = true;
+    const searches: { project: string; since: number }[] = [];
+    const lost = new MissedChanges(
+      (project, since) => {
+        searches.push({ project, since: since + TIME_MARGIN_MS });
+        return Promise.resolve(works);
+      },
+      () => now,
+    );
+    const look = async (at: number): Promise<number> => {
+      now = at;
+      lost.look();
+      await new Promise((resolve) => setImmediate(resolve));
+      return searches.length;
+    };
+    lost.follow('a');
+    lost.lost('a');
+    now += QUIET_MS - 1;
+    lost.changed('a');
+    const busy = await look(now + QUIET_MS - 1);
+    const quietAt = now + 1;
+    t.equal([busy, await look(quietAt)], [0, 1], 'a search waits until nothing has changed for a while');
+    lost.lost('a');
+    const lostAt = now;
+    for (; now < lostAt + LONGEST_WAIT_MS - 1000; now += 1000) lost.changed('a');
+    const tooEarly = await look(lostAt + LONGEST_WAIT_MS - 1);
+    works = false;
+    lost.changed('a');
+    const bound = await look(lostAt + LONGEST_WAIT_MS);
+    t.equal([tooEarly, bound], [1, 2], 'a project that never goes quiet is searched at the upper bound');
+    t.equal(await look(now + LONGEST_WAIT_MS), 2, 'a search that did not complete is not repeated on its own');
+    works = true;
+    const closedAt = now;
+    await lost.close();
+    lost.lost('a');
+    await lost.close();
+    t.equal(
+      searches.map((s) => s.since),
+      [start, quietAt, quietAt, closedAt],
+      'the close searches at once; each search starts from the last one that completed',
+    );
   },
 };

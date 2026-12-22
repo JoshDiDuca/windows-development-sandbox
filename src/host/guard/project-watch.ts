@@ -6,11 +6,8 @@ import path from 'node:path';
 export interface ProjectListener {
   /** A file or folder changed (`file`: its path inside the project). */
   readonly changed: (event: fs.WatchEventType, file: string) => void;
-  /**
-   * More changed at once than Windows could hold: it dropped the names of some changes made since `since` (ms, when
-   * the watch started).
-   */
-  readonly missed: (since: number) => void;
+  /** More changed at once than Windows could hold: it dropped the names of some changes. */
+  readonly missed: () => void;
 }
 
 interface Shared {
@@ -34,12 +31,11 @@ export function watchProject(folder: string, listener: ProjectListener): () => v
   let shared = open.get(key);
   if (!shared) {
     const listeners = new Set<ProjectListener>();
-    const since = Date.now();
     const watcher = fs.watch(folder, { recursive: true }, (event, file) => {
       // No name is how Node passes on that Windows' buffer overflowed.
       for (const each of [...listeners])
         if (file) each.changed(event, file);
-        else each.missed(since);
+        else each.missed();
     });
     shared = { watcher, listeners };
     open.set(key, shared);

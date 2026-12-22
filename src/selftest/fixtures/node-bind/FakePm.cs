@@ -11,6 +11,11 @@ static class FakePm
         string args = line.Substring(line.IndexOf(".exe", StringComparison.OrdinalIgnoreCase) + 4).TrimStart('"', ' ');
         string me = Path.GetFileName(Environment.GetCommandLineArgs()[0]);
         File.AppendAllText(Environment.GetEnvironmentVariable("FAKE_PM_LOG"), me + "|" + Environment.CurrentDirectory + "|" + args + "\n");
+        string watch = Environment.GetEnvironmentVariable("FAKE_PM_WATCH"); // a file whose text is logged while this tool runs
+        if (!string.IsNullOrEmpty(watch))
+        {
+            File.AppendAllText(Environment.GetEnvironmentVariable("FAKE_PM_LOG"), "watch|" + (File.Exists(watch) ? File.ReadAllText(watch) : "none") + "\n");
+        }
         return int.Parse(Environment.GetEnvironmentVariable("FAKE_PM_EXIT") ?? "0");
     }
 }

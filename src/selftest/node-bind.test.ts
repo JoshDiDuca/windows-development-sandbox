@@ -16,6 +16,7 @@ export const nodeBindSuite: Suite = {
   covers: [
     'sandbox/csharp/NodePmShim.cs',
     'sandbox/csharp/WorkspaceMembers.cs',
+    'sandbox/csharp/HeavySlot.cs',
     'sandbox/csharp/BuildDisk.cs',
     'src/selftest/fixtures/node-bind/',
   ],
@@ -29,8 +30,14 @@ export const nodeBindSuite: Suite = {
     t.section('build');
     const fake = path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'node-bind', 'FakePm.cs');
     const failed = [
-      await compile([csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs')], path.join(bin, 'npm.exe')),
-      await compile([csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs')], path.join(bin, 'pnpm.exe')),
+      await compile(
+        [csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs'), csharp('HeavySlot.cs')],
+        path.join(bin, 'npm.exe'),
+      ),
+      await compile(
+        [csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs'), csharp('HeavySlot.cs')],
+        path.join(bin, 'pnpm.exe'),
+      ),
       await compile(csharp('BuildDisk.cs'), path.join(bin, 'BuildDisk.exe')),
       await compile(fake, path.join(bin, 'fake-npm.exe')),
       await compile(fake, path.join(bin, 'fake-bd.exe')),
@@ -48,6 +55,8 @@ export const nodeBindSuite: Suite = {
       }
       return dir;
     };
+    // Every shim run gets its own TEMP, so its heavy-I/O slots (HeavySlot.cs) are private to the test.
+    const slotTemp = fs.realpathSync.native(t.dir('slot temp'));
     const run = async (cwd: string, args: string[], env: Record<string, string> = {}, exe = 'npm.exe') => {
       fs.rmSync(log, { force: true });
       const r = await runProcess(path.join(bin, exe), args, {
@@ -59,6 +68,10 @@ export const nodeBindSuite: Suite = {
           AGENT_BUILD_DISK_EXE: path.join(bin, 'fake-bd.exe'),
           AGENT_MAPPED_ROOTS: mappedRoot,
           FAKE_PM_LOG: log,
+          TEMP: slotTemp,
+          TMP: slotTemp,
+          WSBX_HEAVY_SLOT: '',
+          AGENT_HEAVY_WAIT_MS: '3000',
           ...env,
         },
       });
@@ -161,6 +174,77 @@ export const nodeBindSuite: Suite = {
         'workspaces "' + pattern + '": only the member inside the workspace is bound',
       );
     }
+
+    t.section('the heavy-I/O slot');
+    const slotDir = (n: number): string => path.join(slotTemp, 'wsbx-heavy-' + n + '.lock');
+    const freeSlots = (): void => {
+      for (const n of [1, 2]) fs.rmSync(slotDir(n), { recursive: true, force: true });
+    };
+    const hold = (n: number, pid: number): void => {
+      fs.mkdirSync(slotDir(n));
+      fs.writeFileSync(
+        path.join(slotDir(n), 'owner.json'),
+        JSON.stringify({ pid, started: new Date().toISOString(), cwd: 'C:\\other', tool: 'npm ci' }),
+      );
+    };
+    const ownerPid = (n: number): number | undefined => {
+      try {
+        return (JSON.parse(fs.readFileSync(path.join(slotDir(n), 'owner.json'), 'utf8')) as { pid: number }).pid;
+      } catch {
+        return undefined;
+      }
+    };
+    const watch = { FAKE_PM_WATCH: path.join(slotDir(1), 'owner.json') };
+    const watched = (calls: string[]): { pid: number; tool: string; cwd: string } | undefined => {
+      const line = calls.find((c) => c.startsWith('watch|{'));
+      return line ? (JSON.parse(line.slice(6)) as { pid: number; tool: string; cwd: string }) : undefined;
+    };
+    const dead = Number((await runProcess(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'])).out);
+
+    freeSlots();
+    const free = await run(root, ['ci'], watch);
+    const owner = watched(free.calls);
+    t.check(
+      !!owner && owner.pid > 0 && owner.tool === 'npm ci' && owner.cwd === root,
+      'free slots: slot 1 is taken for the install, with its owner record',
+      JSON.stringify(owner),
+    );
+    t.check(!fs.existsSync(slotDir(1)) && !fs.existsSync(slotDir(2)), 'and both slots are gone after the run');
+
+    hold(1, process.pid);
+    hold(2, process.pid);
+    const busy = await run(root, ['install']);
+    t.includes(busy.err, 'waiting for a heavy-I/O slot', 'both slots held by a live process: the shim says it waits');
+    t.includes(busy.err, 'running without one', 'and runs without one after the wait');
+    t.equal(busy.calls[busy.calls.length - 1], 'fake-npm.exe|' + root + '|install', 'the real tool still runs');
+    t.check(ownerPid(1) === process.pid && ownerPid(2) === process.pid, 'the other process keeps both slots');
+
+    freeSlots();
+    hold(1, dead);
+    hold(2, process.pid);
+    const takeover = await run(root, ['install'], watch);
+    t.check(!takeover.err.includes('waiting'), 'a slot held by a dead pid is taken over at once');
+    const taken = watched(takeover.calls);
+    t.check(!!taken && taken.pid !== dead, 'with the shim as its new owner');
+    t.check(
+      !fs.existsSync(slotDir(1)) && ownerPid(2) === process.pid,
+      'and given back, while the live holder keeps its slot',
+    );
+
+    freeSlots();
+    hold(1, process.pid);
+    hold(2, process.pid);
+    const outer = t.dir('outer slot');
+    t.check(
+      !(await run(root, ['install'], { WSBX_HEAVY_SLOT: outer })).err.includes('waiting'),
+      'WSBX_HEAVY_SLOT naming an existing folder: no wait, even with both slots held',
+    );
+    t.check(!(await run(root, ['run', 'x'])).err.includes('waiting'), 'npm run x never waits');
+    t.check(
+      !(await run(root, ['install'], { SANDBOX_NODEPM_SHIM: '1' })).err.includes('waiting'),
+      'a nested install (SANDBOX_NODEPM_SHIM=1) never waits',
+    );
+    freeSlots();
 
     t.section('pass-through');
     for (const [label, args, env] of [

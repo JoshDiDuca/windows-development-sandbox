@@ -1,0 +1,247 @@
+// The heavy-I/O slot an npm, pnpm, yarn or bun INSTALL takes before it touches the mapped share (compiled into
+// NodePmShim.exe; docs/toolchains.md). The slots are the folders scripts/test.mjs and the agents use by hand,
+// %TEMP%\wsbx-heavy-1.lock and -2.lock, with the same owner.json and the same stale rule, so the shim and the test
+// runner agree. A folder is claimed with CreateDirectoryW, which fails when it exists (Directory.CreateDirectory
+// succeeds silently). Waits are bounded: after AGENT_HEAVY_WAIT_MS (10 minutes) the tool runs without a slot.
+// Compiled inside the sandbox with csc.exe (C# 5).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Web.Script.Serialization;
+
+static class HeavySlot
+{
+    const int PollMs = 2000;
+    const int NoteMs = 60000;
+    const int DefaultWaitMs = 600000;
+    const int HandMadeStaleMinutes = 60;
+    const int OwnedStaleMinutes = 45;
+    const long MaxOwnerBytes = 4096;
+
+    /// <summary>Set by the console's Ctrl+C handler: a shim that is still waiting then exits 130 without starting the tool.</summary>
+    public static volatile bool Interrupted;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectoryW(string path, IntPtr attributes);
+
+    /// <summary>
+    /// Waits for a free slot and claims it; returns the slot folder, or null when none is needed (WSBX_HEAVY_SLOT names an
+    /// existing folder: an outer process holds one) or none came free in time. `cancelled` is true when Ctrl+C came first.
+    /// </summary>
+    public static string Take(string label, string cwd, out bool cancelled)
+    {
+        cancelled = false;
+        string held = Environment.GetEnvironmentVariable("WSBX_HEAVY_SLOT");
+        if (!string.IsNullOrEmpty(held) && Directory.Exists(held))
+        {
+            return null;
+        }
+        string[] slots = Slots();
+        int waitMs = WaitMs();
+        DateTime begin = DateTime.UtcNow;
+        DateTime lastNote = DateTime.MinValue;
+        while (true)
+        {
+            string got = Claim(slots, label, cwd);
+            if (got != null)
+            {
+                Environment.SetEnvironmentVariable("WSBX_HEAVY_SLOT", got);
+                return got;
+            }
+            if (Interrupted)
+            {
+                cancelled = true;
+                return null;
+            }
+            double waited = (DateTime.UtcNow - begin).TotalMilliseconds;
+            if (waited >= waitMs)
+            {
+                Console.Error.WriteLine(label.Split(' ')[0] + ": no slot after " + Span(waitMs) + "; running without one.");
+                return null;
+            }
+            if ((DateTime.UtcNow - lastNote).TotalMilliseconds >= NoteMs)
+            {
+                lastNote = DateTime.UtcNow;
+                Console.Error.WriteLine(label.Split(' ')[0] + ": waiting for a heavy-I/O slot (" + Holder(slots[0]) + "); going ahead anyway at " + DateTime.Now.AddMilliseconds(waitMs - waited).ToString("HH:mm") + ".");
+            }
+            System.Threading.Thread.Sleep((int)Math.Max(10, Math.Min(PollMs, waitMs - waited)));
+        }
+    }
+
+    /// <summary>Gives the slot back: owner.json first, then the folder. Anything that fails is left for the stale rule.</summary>
+    public static void Release(string dir)
+    {
+        if (string.IsNullOrEmpty(dir))
+        {
+            return;
+        }
+        try
+        {
+            File.Delete(Path.Combine(dir, "owner.json"));
+            Directory.Delete(dir);
+        }
+        catch (Exception)
+        {
+            // someone else already took it over, or it is in use: the pid rule frees it
+        }
+    }
+
+    static string[] Slots()
+    {
+        string temp = Path.GetTempPath();
+        return new string[] { Path.Combine(temp, "wsbx-heavy-1.lock"), Path.Combine(temp, "wsbx-heavy-2.lock") };
+    }
+
+    static int WaitMs()
+    {
+        int ms;
+        string text = Environment.GetEnvironmentVariable("AGENT_HEAVY_WAIT_MS");
+        return !string.IsNullOrEmpty(text) && int.TryParse(text, out ms) && ms >= 0 ? ms : DefaultWaitMs;
+    }
+
+    static string Span(int ms)
+    {
+        return ms >= 60000 ? (ms / 60000) + " min" : (ms / 1000.0).ToString("0.#") + " s";
+    }
+
+    /// <summary>One pass: a free slot, else a stale one taken over. Null when every slot is held.</summary>
+    static string Claim(string[] slots, string label, string cwd)
+    {
+        foreach (string dir in slots)
+        {
+            if (Create(dir, label, cwd))
+            {
+                return dir;
+            }
+        }
+        foreach (string dir in slots)
+        {
+            if (!IsStale(dir))
+            {
+                continue;
+            }
+            try
+            {
+                File.Delete(Path.Combine(dir, "owner.json"));
+                Directory.Delete(dir);
+            }
+            catch (Exception)
+            {
+                continue; // not ours to remove: keep waiting
+            }
+            if (Create(dir, label, cwd))
+            {
+                return dir; // a failed claim means another process won
+            }
+        }
+        return null;
+    }
+
+    static bool Create(string dir, string label, string cwd)
+    {
+        if (!CreateDirectoryW(dir, IntPtr.Zero))
+        {
+            return false;
+        }
+        Dictionary<string, object> owner = new Dictionary<string, object>();
+        owner["pid"] = Process.GetCurrentProcess().Id;
+        owner["started"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        owner["cwd"] = cwd;
+        owner["tool"] = label;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "owner.json"), new JavaScriptSerializer().Serialize(owner));
+        }
+        catch (Exception)
+        {
+            // the folder is the lock; a missing record only makes it a "hand-made" one
+        }
+        return true;
+    }
+
+    /// <summary>The same rule as scripts/test.mjs stale(): hand-made over 60 minutes, owned when its pid is gone or over 45 minutes.</summary>
+    static bool IsStale(string dir)
+    {
+        if (!Directory.Exists(dir))
+        {
+            return false;
+        }
+        double age = (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir)).TotalMinutes;
+        Dictionary<string, object> owner = ReadOwner(dir);
+        object pid;
+        if (owner == null || !owner.TryGetValue("pid", out pid) || !(pid is int))
+        {
+            return age > HandMadeStaleMinutes;
+        }
+        return !Running((int)pid) || age > OwnedStaleMinutes;
+    }
+
+    static bool Running(int pid)
+    {
+        try
+        {
+            Process.GetProcessById(pid);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false; // no such process
+        }
+        catch (Exception)
+        {
+            return true; // cannot say: treat as running
+        }
+    }
+
+    static Dictionary<string, object> ReadOwner(string dir)
+    {
+        try
+        {
+            FileInfo file = new FileInfo(Path.Combine(dir, "owner.json"));
+            if (!file.Exists || file.Length > MaxOwnerBytes)
+            {
+                return null;
+            }
+            return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file.FullName)) as Dictionary<string, object>;
+        }
+        catch (Exception)
+        {
+            return null; // not JSON we can read: a hand-made lock
+        }
+    }
+
+    /// <summary>Who holds the slot, for the waiting line: owner.json text through a printable-only filter.</summary>
+    static string Holder(string dir)
+    {
+        Dictionary<string, object> owner = ReadOwner(dir);
+        if (owner == null)
+        {
+            return "taken by hand";
+        }
+        string started = Text(owner, "started");
+        return "pid " + Printable(Text(owner, "pid")) + ", " + Printable(Text(owner, "tool")) + " in " + Printable(Text(owner, "cwd")) + ", since " + Printable(started.Length >= 16 ? started.Substring(11, 5) : "?");
+    }
+
+    static string Text(Dictionary<string, object> owner, string key)
+    {
+        object value;
+        return owner.TryGetValue(key, out value) && value != null ? value.ToString() : "?";
+    }
+
+    static string Printable(string text)
+    {
+        StringBuilder sb = new StringBuilder();
+        foreach (char c in text)
+        {
+            if (sb.Length >= 200)
+            {
+                break;
+            }
+            sb.Append(c >= 32 && c < 127 ? c : '?');
+        }
+        return sb.ToString();
+    }
+}

@@ -40,19 +40,35 @@ static class NodePmShim
             Console.Error.WriteLine(name + " shim: the real " + name + " was not found (AGENT_REAL_" + name.ToUpperInvariant() + ").");
             return 1;
         }
-        Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; };
+        Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; HeavySlot.Interrupted = true; };
         string raw = ArgumentsOf(Environment.CommandLine);
         string cwd = Environment.CurrentDirectory;
         // Re-entry guard: a shim started by an install this shim began (a lifecycle script, a nested npm) passes straight
         // through, and the real tool is only ever the absolute path from AGENT_REAL_*: never found on PATH.
         bool inside = Environment.GetEnvironmentVariable("SANDBOX_NODEPM_SHIM") == "1";
-        if (!inside && Environment.GetEnvironmentVariable("AGENT_NODE_BIND") != "0")
+        List<string> tokens = inside ? null : Split(raw);
+        string folder = cwd;
+        string slot = null;
+        bool install = !inside && IsInstall(name, tokens, ref folder, cwd);
+        if (install)
         {
-            List<string> tokens = Split(raw);
-            string folder = cwd;
-            if (IsInstall(name, tokens, ref folder, cwd))
+            // Everything this install starts passes straight through, and an install on the share waits for a heavy-I/O
+            // slot (HeavySlot.cs) first: bounded, and never when an outer process already holds one.
+            Environment.SetEnvironmentVariable("SANDBOX_NODEPM_SHIM", "1");
+            if (IsMapped(folder.TrimEnd('\\') + "\\", MappedRoots()))
             {
-                Environment.SetEnvironmentVariable("SANDBOX_NODEPM_SHIM", "1");
+                bool cancelled;
+                slot = HeavySlot.Take(name + " " + Verb(tokens), cwd, out cancelled);
+                if (cancelled)
+                {
+                    return 130;
+                }
+            }
+        }
+        try
+        {
+            if (install && Environment.GetEnvironmentVariable("AGENT_NODE_BIND") != "0")
+            {
                 try
                 {
                     Bind(folder, MappedRoots(), name == "pnpm" || name == "bun");
@@ -62,8 +78,25 @@ static class NodePmShim
                     Console.Error.WriteLine(name + " shim: node_modules was not redirected to the sandbox disk (" + e.Message + ")");
                 }
             }
+            return Run(real, raw, cwd);
         }
-        return Run(real, raw, cwd);
+        finally
+        {
+            HeavySlot.Release(slot);
+        }
+    }
+
+    /// <summary>The first word that is not a flag: `ci` in `npm --silent ci`.</summary>
+    static string Verb(List<string> tokens)
+    {
+        foreach (string t in tokens)
+        {
+            if (!t.StartsWith("-"))
+            {
+                return t;
+            }
+        }
+        return "";
     }
 
     // ---- the decision ----

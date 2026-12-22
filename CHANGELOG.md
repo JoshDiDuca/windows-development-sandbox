@@ -6,6 +6,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- `npm`, `pnpm`, `yarn` and `bun` installs on the mapped share wait for a heavy-I/O slot (`%TEMP%\wsbx-heavy-1.lock` / `-2.lock`, the ones `npm test` and the agents use) before they start, so several installs no longer pile up on the share: `install`, `ci`, `add`, `remove`, `update`, `dedupe` and `link` only; `run`, `exec`, `test` and installs outside the mapped folders never wait. It waits at most 10 minutes (`AGENT_HEAVY_WAIT_MS`), then runs without a slot, and says what it waits for. `npm test` marks its own slot (`WSBX_HEAVY_SLOT`) so its npm calls never wait.
+
 ## 1.41.0 (2026-12-22)
 
 ### Starting a sandbox

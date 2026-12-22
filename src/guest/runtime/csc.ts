@@ -24,7 +24,7 @@ const SOURCES = {
   openssl: ['OpenSsl.cs'],
   cargoshim: ['CargoShim.cs'],
   bunshim: ['BunShim.cs', 'WorkspaceMembers.cs'],
-  nodepmshim: ['NodePmShim.cs', 'WorkspaceMembers.cs'],
+  nodepmshim: ['NodePmShim.cs', 'WorkspaceMembers.cs', 'HeavySlot.cs'],
   linkgate: ['LinkGate.cs'],
   linkshim: ['LinkShim.cs'],
   pathsync: ['PathSync.cs'],

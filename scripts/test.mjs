@@ -106,7 +106,10 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 
 let code = 1;
 try {
-  if (useSlot) held = await takeSlot();
+  if (useSlot) {
+    held = await takeSlot();
+    process.env.WSBX_HEAVY_SLOT = held; // the npm/pnpm/yarn/bun shims below this run never wait for a slot
+  }
   code = await run(npmCli(), ['run', 'build']);
   if (code === 0) code = await run(path.join('dist', 'bin', 'sandbox.js'), ['self-test', ...args]);
 } catch (e) {

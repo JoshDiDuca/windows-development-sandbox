@@ -199,7 +199,18 @@ repository's root), so each git worktree gets its own. For pnpm and bun each wor
 `node_modules` is hidden from the sandbox, not changed, and the PC's `node_modules` stays as it is. A `node_modules`
 that git tracks files in is never bound. A plain single-package project installs on the share as before; yarn's PnP
 linker needs no bind. Every other command (`run`, `exec`, `-g` installs) passes straight through. `AGENT_NODE_BIND=0`
-turns it off. Bun cannot write its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`), so
+turns it off.
+
+The same shims make an install verb (`install`, `ci`, `add`, `remove`, `update`, `dedupe`, `link` and their aliases) in a
+mapped project wait for a heavy-I/O slot first: the `%TEMP%\wsbx-heavy-1.lock` and `-2.lock` folders `npm test` and the
+agents use by hand, with an `owner.json` (pid, start time, folder, command) and the same stale rule (a lock without an
+owner is stale after 60 minutes; one with an owner when its process is gone or after 45 minutes). It polls every 2 s,
+says what it waits for at once and every minute, and after 10 minutes (`AGENT_HEAVY_WAIT_MS`) runs without a slot.
+Ctrl+C while waiting exits 130 without starting the tool. Everything the install starts (lifecycle scripts, a nested
+npm) runs with `WSBX_HEAVY_SLOT` set and never waits; `run`, `exec`, `x`, `test` and `start` never wait, and neither does
+an install outside the mapped folders.
+
+Bun cannot write its lockfile in a mapped folder (`EINVAL ... NtSetInformationFile`), so
 `bun` in front of it is a small shim (`tools\shims\bun`): `bun install`, `add`, `remove` and `update` resolve the
 lockfile with `--lockfile-only` in a copy of the project's manifests under `C:\nvm\bun-mirror` (package.json, `bun.lock`,
 `bunfig.toml`, `.npmrc`, `patches\` and the package.json of every workspace member, found up to 3 levels deep), copy

@@ -230,8 +230,7 @@ export const liveWorktreeTidySuite: Suite = {
       report: (m) => lines.push(m),
     };
     // A program started with its working folder inside e and a command line that does not name it: ProcCwd.exe,
-    // compiled
-    // here as the sandbox does, must report that folder.
+    // compiled here as the sandbox does, must report that folder.
     const helper = path.join(t.dir('proccwd'), 'ProcCwd.exe');
     const built = await runProcess(CSC, [
       '/nologo',

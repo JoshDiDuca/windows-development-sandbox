@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.42.2 (2026-12-22)
 
 ### Agent accounts
 - `agent-account`, `claude-<name>` and `claude-user` work: their program was never copied into the sandbox, so every one of them failed with "Cannot find module".

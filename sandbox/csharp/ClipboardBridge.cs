@@ -1,5 +1,5 @@
 // The clipboard bridge's helper in the sandbox: ClipboardBridge serve --max-bytes N --sides both|toPc|toSandbox --listen any|loopback --port N. It keeps text on this clipboard as a promise (ClipboardOffer.cs): every paste asks the PC's helper (HostTools clipboard-link) what the newest copy is and gives that text, or nothing when no answer comes in time; never an older text.
-// The PC's helper connects to it (ClipboardLink.cs). Lines to the PC: "hello E" (E = the newest PC change this side knows of), "copy E BASE64" and "other E" (a copy made here, as text or as something that is not text), "ask ID" (a program is pasting). Lines from the PC: "hello", "changed E" (the PC has a newer copy; no text), and the answers "text ID BASE64", "none ID" (the PC's copy is not text), "yours ID" (the copy made here is the newest), "away ID" (the sandbox window is not in front).
+// The PC's helper connects to it (ClipboardLink.cs). Lines to the PC: "hello E C" (the answer to its hello; E = the newest PC change this side knows of, C = 1 when the newest copy it knows of was made here), "copy E BASE64" and "other E" (a copy made here, as text or as something that is not text), "ask ID" (a program is pasting). Lines from the PC: "hello", "changed E" (the PC has a newer copy; no text), "keep E" (after a hello: it has none), and the answers "text ID BASE64", "none ID" (the PC's copy is not text), "yours ID" (the copy made here is the newest), "away ID" (the sandbox window is not in front).
 // stdin: first "token T", then nothing until it closes. stdout: "ready", "linked", "unlinked", "stat late" and "stat nolink" (a paste got nothing because the PC did not answer in time, or is not connected). Also `ClipboardBridge watch --parent PID`: prints "changed" per copy made here, until PID ends (the terminal viewer's Ctrl+C guard; SbxClipboardWatch.Run). Never prints text. Exit 0 when stdin closes, 2 on a usage error, 3 when the clipboard or the port cannot be used. C# 5.
 using System;
 using System.ComponentModel;
@@ -136,7 +136,11 @@ public static class SbxClipboardBridge
             }
             if (line == "hello")
             {
-                ToPeer("hello " + epoch);
+                ToPeer("hello " + epoch + (copiedHere ? " 1" : " 0"));
+            }
+            else if (line.StartsWith("keep ", StringComparison.Ordinal))
+            {
+                epoch = line.Substring(5);
                 if (copiedHere)
                 {
                     // Copied while there was no connection: the PC hears of it now.
@@ -332,8 +336,7 @@ public static class SbxClipboardBridge
         }
         if (!ToPeer("ask " + asked.ToString(CultureInfo.InvariantCulture)))
         {
-            Say("stat nolink");
-            return null;
+            return WithoutPc();
         }
         long end = Clock.ElapsedMilliseconds + AnswerMs;
         string got;
@@ -351,11 +354,27 @@ public static class SbxClipboardBridge
             got = answer;
             answer = null;
         }
-        if (got == null)
+        if (got != null)
         {
-            Say(Connected() ? "stat late" : "stat nolink");
+            return got;
         }
-        return got;
+        if (!Connected())
+        {
+            return WithoutPc();
+        }
+        Say("stat late");
+        return null;
+    }
+
+    /// <summary>No PC to ask: copy and paste inside the sandbox goes on, and the PC's text is not there.</summary>
+    private static string WithoutPc()
+    {
+        if (copiedHere && own != null)
+        {
+            return "yours";
+        }
+        Say("stat nolink");
+        return null;
     }
 
     private static int Usage()

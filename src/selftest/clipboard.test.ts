@@ -210,11 +210,11 @@ export const clipboardSuite: Suite = {
       { bridge: true, toPc: true, toSandbox: true, line: 'text both ways (Protected Client on)' },
       'session.json tells the guest about the bridge',
     );
-    const link = readClipboardSettings(run.storageRoot, run.dataPath)?.link;
+    const given = readClipboardSettings(run.storageRoot, run.dataPath)?.link;
     const handed = SecretsFileSchema.parse(f.readJson(path.join(run.dataPath, 'secrets', gen.launchId + '.json')));
-    t.equal(handed.clipboard, link, 'the one-shot secrets file and the watcher get the same port and token');
+    t.equal(handed.clipboard, given, 'the one-shot secrets file and the watcher get the same port and token');
     t.check(
-      link !== undefined && !fs.readFileSync(gen.sessionPath, 'utf8').includes(link.token),
+      given !== undefined && !fs.readFileSync(gen.sessionPath, 'utf8').includes(given.token),
       'the token is not in session.json, which the guest keeps',
     );
     const rows = launchSummary(run, gen as GeneratedSandbox, null);
@@ -298,6 +298,9 @@ export const clipboardSuite: Suite = {
       JSON.stringify(add),
     );
 
+    const waits = async (happened: () => boolean, name: string): Promise<void> =>
+      t.check(Boolean(await t.waitFor(happened, 10000, 5)), name);
+
     t.section('PC bridge');
     class FakePort implements HostClipboardPort {
       readonly sent: string[] = [];
@@ -350,15 +353,15 @@ export const clipboardSuite: Suite = {
     {
       const h = hostOf({ toPc: false });
       h.bridge.start();
-      await t.waitFor(() => connects(h.ports[0]) === 1, 'the helper is told to connect');
+      await waits(() => connects(h.ports[0]) === 1, 'the helper is told to connect');
       t.equal(h.ports[0]!.sent[0], 'sides 0 1', 'the direction is set before anything is connected');
       h.ports[0]!.says('unlinked');
-      await t.waitFor(() => connects(h.ports[0]) === 2, 'a sandbox that does not answer yet is tried again');
+      await waits(() => connects(h.ports[0]) === 2, 'a sandbox that does not answer yet is tried again');
       h.ports[0]!.says('linked');
       for (const line of ['stat copied', 'stat sent', 'stat sent', 'stat refused', 'stat older', 'stat failed'])
         h.ports[0]!.says(line);
       h.ports[0]!.ends();
-      await t.waitFor(() => connects(h.ports[1]) === 1, 'a helper that ended is started and connected again');
+      await waits(() => connects(h.ports[1]) === 1, 'a helper that ended is started and connected again');
       h.bridge.stop();
       t.check(h.ports[1]!.stopped, 'stop ends the helper');
       t.check(
@@ -372,7 +375,7 @@ export const clipboardSuite: Suite = {
       let asked = 0;
       const h = hostOf({}, () => Promise.resolve(++asked < 3 ? null : '172.20.0.2'));
       h.bridge.start();
-      await t.waitFor(() => connects(h.ports[0]) === 1, 'without an address yet it asks again, then connects');
+      await waits(() => connects(h.ports[0]) === 1, 'without an address yet it asks again, then connects');
       h.bridge.stop();
     }
     {
@@ -387,7 +390,7 @@ export const clipboardSuite: Suite = {
       );
       const other = hostOf({}, undefined, 60000);
       other.bridge.start();
-      await t.waitFor(() => connects(other.ports[0]) === 1, 'connecting');
+      await waits(() => connects(other.ports[0]) === 1, 'connecting');
       other.ports[0]!.says('refused');
       other.ports[0]!.says('refused');
       t.equal(other.notes.filter((n) => /refused this PC/.test(n)).length, 1, 'a helper that refuses: said once');
@@ -422,15 +425,15 @@ export const clipboardSuite: Suite = {
       });
       const silent = (): number => log.filter((l) => /clipboard helper is not connected/.test(l)).length;
       bridge.start();
-      await t.waitFor(() => silent() === 1, 'a PC whose helper does not run is named in the log');
+      await waits(() => silent() === 1, 'a PC whose helper does not run is named in the log');
       helpers[0]!.says('linked');
       helpers[0]!.says('stat late');
       helpers[0]!.says('stat late');
       t.equal(log.filter((l) => /a paste got nothing/.test(l)).length, 1, 'missed pastes are logged once, not each');
       helpers[0]!.says('unlinked');
-      await t.waitFor(() => silent() === 2, 'and again when the connection is lost');
+      await waits(() => silent() === 2, 'and again when the connection is lost');
       helpers[0]!.ends();
-      await t.waitFor(() => helpers.length === 2, 'a helper that ended is started again');
+      await waits(() => helpers.length === 2, 'a helper that ended is started again');
       bridge.stop();
     }
     {

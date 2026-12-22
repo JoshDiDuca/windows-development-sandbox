@@ -55,6 +55,8 @@ namespace AgentSandbox
         private static uint epoch = (uint)new Random().Next(1, FirstEpochLimit);
         /// <summary>The sandbox has not been told of the present epoch (its window is not in front).</summary>
         private static bool untold;
+        /// <summary>Something was copied on this PC since this helper started.</summary>
+        private static bool witnessed;
         private static uint seen;
         private static uint countedFor;
         private static long secondStart;
@@ -193,10 +195,17 @@ namespace AgentSandbox
         {
             // A copy made here a moment ago counts, also when its event is still on its way.
             LookAtClipboard();
-            if (parts[0] == "hello" && parts.Length == 2)
+            if (parts[0] == "hello" && parts.Length == 3)
             {
-                // A sandbox helper that does not know this PC's newest change, or a new helper on either side.
-                if (parts[1] != Epoch())
+                bool known = parts[1] == Epoch();
+                // What was here before this helper started may be older than a copy it knows was made in there.
+                if (!toSandbox || known || (parts[2] == "1" && !witnessed))
+                {
+                    pcNewest = pcNewest && known;
+                    untold = false;
+                    ToPeer("keep " + Epoch());
+                }
+                else
                 {
                     pcNewest = true;
                     TellChanged();
@@ -326,6 +335,7 @@ namespace AgentSandbox
                 return;
             }
             seen = now;
+            witnessed = true;
             bool first = !pcNewest;
             pcNewest = true;
             TellLater();

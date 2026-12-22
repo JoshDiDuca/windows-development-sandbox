@@ -12,6 +12,7 @@ import {
   flightLogFile,
   flightVerdict,
   HostLog,
+  Pace,
   programLogFile,
   readFreezes,
   type RecorderReply,
@@ -72,6 +73,14 @@ export const flightRecorderSuite: Suite = {
       cases.map(redactCommandLine),
       'the same text as redact.ts',
     );
+
+    t.section('a state that lasts');
+    await runProcess(exe, ['pace', t.at('pace.txt')]);
+    const pace = new Pace();
+    const seconds = Array.from({ length: 7200 }, (_, i) => i);
+    const told = seconds.filter((s) => pace.due(s < 100 ? 'in create' : 'in delete', s * 1000));
+    t.equal(read(t.at('pace.txt')).trim().split(/\r?\n/).map(Number), told, 'both sides write at the same moments');
+    t.check(told.includes(100) && told.length < 30, 'at a change at once, else rarely', told.join());
 
     const root = t.dir('recorder');
     fs.mkdirSync(path.join(root, 'project'));
@@ -144,6 +153,11 @@ export const flightRecorderSuite: Suite = {
         'the answer still comes, with the stuck heartbeat pending, its age and its step',
         JSON.stringify(answer?.beats),
       );
+      t.equal(
+        answer?.beats.find((b) => b.name === 'folder second')?.step,
+        'start',
+        'a round that hangs before its first step does not show the last step of the round before',
+      );
       const local = (): string =>
         fs
           .readdirSync(path.join(root, 'local'))
@@ -171,7 +185,12 @@ export const flightRecorderSuite: Suite = {
       );
 
       t.matches(flight(), /SUSPECTS: long-command\.exe .* 26,600 characters/, 'the verdict names the suspect');
-      const [freeze] = readFreezes(storageRoot);
+      // The waits come with the snapshot, which can be a moment later than the first verdict.
+      const freeze = await t.waitFor(async () => {
+        await watch.ask();
+        const [kept] = readFreezes(storageRoot);
+        return kept && kept.suspects.length > 0 && kept.suspects[0]!.kernelWaits !== null ? kept : null;
+      });
       t.check(
         freeze?.suspects[0]?.pid === started[1]!.pid && freeze?.suspects[0]?.kernelWaits !== null,
         'the freeze is kept, the longest command line first, with what its threads wait for',

@@ -267,11 +267,12 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   runs, or no connection after earlier replies, so the VM or its network stopped); or "never reached", which says
   nothing about the sandbox.
 - **Which program did it?** `sandbox freeze-report` on your PC prints the last freeze: what stopped, and the programs
-  that started in the minute before and had not ended, the longest command line first, with those whose threads wait
+  that started in the 3 minutes before and had not ended, the longest command line first, with those whose threads wait
   inside Windows marked. Below that it compares all recorded freezes and says how many that is. A suspect is a lead,
   not proof. The recorder looks once a second, so a program that ran for less than that can be missing; it had ended,
   so it is no suspect. Every start and end is in `<storage>\logs\host-programs-<data>.log` (at most 2 files of 2 MB),
-  the freezes in `<storage>\logs\freezes` (the newest 20). A freeze needs `attach.enabled` and `sandbox.networking`
+  the freezes in `<storage>\logs\freezes` (the newest 20): per freeze a record and a log of its own with the 10 minutes
+  before, the start and what came after (about 1 MB at most), which later lines cannot push out. A freeze needs `attach.enabled` and `sandbox.networking`
   to be recorded. When the whole VM stops there is no freeze record, only the last suspects in the crash report.
 - **It just vanished.** When Windows logged nothing, but the sandbox was working and left no word of leaving, it counts
   as a crash ("ended suddenly while it was working"; the guest cannot tell a closed window from a crash). The report

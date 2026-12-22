@@ -44,7 +44,7 @@ const OLD_LOG = [
   '2026-12-22T17:01:31.355Z the PC helper started watching this sandbox',
   '2026-12-22T17:04:12.862Z sandbox 18:04:07 | STUCK: local disk 1 ms, data folder pending 5.6 s in create, folder P pending 5.0 s in delete; taking a snapshot of every program',
   '2026-12-22T17:04:12.864Z snapshot   5900 bash since 18:03:42 [EventPairLow=3 Executive=2] "C:\\git\\bash.exe" -c "cat...',
-  '2026-12-22T17:04:12.881Z snapshot   18:02:11 + 41 early.exe early',
+  '2026-12-22T17:04:12.881Z snapshot   18:00:11 + 41 early.exe early',
   '2026-12-22T17:04:12.881Z snapshot   18:03:23 + 42 done.exe done',
   '2026-12-22T17:04:12.882Z snapshot   18:03:42 + 5900 bash.exe "C:\\git\\bash.exe" -c "cat...',
   '2026-12-22T17:04:12.883Z snapshot   18:03:55 - 42 done.exe',
@@ -64,7 +64,7 @@ export const freezeReportSuite: Suite = {
         program(1, 'conhost.exe', 5),
         program(2, 'bash.exe', 19, { characters: 26_600, waits: 'EventPairLow=3 Executive=2' }),
         program(3, 'ended.exe', 30, { characters: 30_000, endedUtc: ago(10) }),
-        program(4, 'old.exe', 61, { characters: 30_000 }),
+        program(4, 'old.exe', 181, { characters: 30_000 }),
         program(5, 'after.exe', -5, { characters: 30_000 }),
         program(6, 'unread.exe', 1, { characters: -1 }),
         program(7, 'ended-by-it.exe', 40, { endedUtc: ago(-20) }),
@@ -74,7 +74,7 @@ export const freezeReportSuite: Suite = {
     t.equal(
       found.suspects.map((s) => s.name),
       ['bash.exe', 'conhost.exe', 'ended-by-it.exe', 'unread.exe'],
-      'started in the minute before and running when it froze, the longest command line first',
+      'started in the 3 minutes before and running when it froze, the longest command line first',
     );
     t.equal(found.started, 5, 'those that ended in time are counted');
     t.equal(

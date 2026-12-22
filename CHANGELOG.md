@@ -9,7 +9,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ## Unreleased
 
 ### Freezes
-- A freeze now names its suspects. The sandbox's recorder notes every program it sees start: when, by which program, the real length of its command line and its first 200 characters without credentials, and when and how it ended. Your PC gets this over TCP every 10 seconds, so before shared folders stop. When they stop, the verdict lists the programs that started in the minute before and had not ended, the longest command line first. This does not stop freezes: it shows what to look at.
+- A freeze now names its suspects. The sandbox's recorder notes every program it sees start: when, by which program, the real length of its command line and its first 200 characters without credentials, and when and how it ended. Your PC gets this over TCP every 10 seconds, so before shared folders stop. When they stop, the verdict lists the programs that started in the 3 minutes before and had not ended, the longest command line first. This does not stop freezes: it shows what to look at.
+- A long freeze no longer pushes out how it began. While nothing changes, the sandbox and your PC write one line a minute, later one every 10 minutes, instead of one every second. Each freeze also gets a log of its own on your PC with the minutes before it, its start and what came after (about 1 MB at most, the newest 20). A sandbox that develops this tool finds the last 3 in `C:\AgentLaunch\pc-logs\freezes`.
+- The recorder names the right step of a file operation that hangs. It could show the last step of the one before.
 - New command `sandbox freeze-report` (also on the Logs page): the last freeze with its suspects, and all recorded freezes compared. It keeps the newest 20 and also reads logs from before this version, which have no lengths.
 
 ### Fixes

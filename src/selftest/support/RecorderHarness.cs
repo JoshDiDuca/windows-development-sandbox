@@ -17,6 +17,21 @@ static class RecorderHarness
             File.WriteAllLines(args[2], Array.ConvertAll(File.ReadAllLines(args[1]), Redact.CommandLine));
             return 0;
         }
+        // "pace <file>": the seconds at which a state that changes only at second 100 gets a line, over two hours.
+        if (args.Length == 2 && args[0] == "pace")
+        {
+            Pace pace = new Pace();
+            List<string> told = new List<string>();
+            for (int second = 0; second < 7200; second++)
+            {
+                if (pace.Due(second < 100 ? "in create" : "in delete", second * 1000L))
+                {
+                    told.Add(second.ToString());
+                }
+            }
+            File.WriteAllLines(args[1], told.ToArray());
+            return 0;
+        }
         if (args[0] == "wait")
         {
             Thread.Sleep(120000);
@@ -49,6 +64,12 @@ static class RecorderHarness
         }));
         setup.Beats.Add(new KeyValuePair<string, Action<Action<string>>>("new process", Beat.NewProcess()));
         setup.Beats.Add(new KeyValuePair<string, Action<Action<string>>>("Windows files", Beat.SystemFile()));
+        // Hangs before it names a step, after a round that ended in "delete".
+        setup.Beats.Add(new KeyValuePair<string, Action<Action<string>>>("folder second", step =>
+        {
+            hang();
+            step("delete");
+        }));
         new Recorder(setup).Run(false);
         return 0;
     }

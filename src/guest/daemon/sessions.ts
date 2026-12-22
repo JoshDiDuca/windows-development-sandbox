@@ -153,6 +153,8 @@ const agentProgram = async (
   say('Preparing ' + req.harness);
   await agents.provision(req.harness, harness, env, false);
   const launch = agents.resolveLaunch(req.harness, harness);
+  if (launch.viaCmd && req.args.some((a) => /[\^&|<>%!()\r\n"]/.test(a)))
+    throw new Error(req.harness + ' starts through a batch file, and cmd.exe would change these arguments.');
   const base = [...launch.args, ...agentArguments(req.harness, harness, session.codex)];
   return {
     command: commandLine(launch.file, [...base, ...req.args]),

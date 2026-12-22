@@ -49,6 +49,7 @@ import { pnpmRcSuite } from './pnpm-rc.test.js';
 import { bunShimSuite } from './bun-shim.test.js';
 import { sdkResolverSuite } from './sdk-resolver.test.js';
 import { nodeBindSuite } from './node-bind.test.js';
+import { shimArgsSuite } from './shim-args.test.js';
 import { configSuite } from './config.test.js';
 import { recommendSuite } from './recommend.test.js';
 import { clipboardSuite } from './clipboard.test.js';
@@ -201,6 +202,7 @@ export const SUITES: Suite[] = [
   bunShimSuite,
   sdkResolverSuite,
   nodeBindSuite,
+  shimArgsSuite,
   agentPathsSuite,
   agentSettingsSuite,
   claudeSettingsSuite,

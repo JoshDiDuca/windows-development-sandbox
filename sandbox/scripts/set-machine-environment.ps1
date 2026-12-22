@@ -27,7 +27,21 @@ function Join-Folders([string[]]$folders) {
         $seen[$key] = $true
         $folder.Trim()
     }
-    return ($kept -join ';')
+    # The npm / pnpm / yarn shims go before the tools' bin folder (corepack writes pnpm.cmd and yarn.cmd there), also
+    # when they are added after it (path-plan.ts nodeShimsBeforeBin).
+    $list = [System.Collections.ArrayList]@($kept)
+    $keys = @($list | ForEach-Object { Get-Key $_ })
+    for ($i = 0; $i -lt $keys.Count; $i++) {
+        if (-not $keys[$i].EndsWith('\shims\node-pm')) { continue }
+        $bin = [array]::IndexOf($keys, $keys[$i].Substring(0, $keys[$i].Length - 'shims\node-pm'.Length) + 'bin')
+        if ($bin -ge 0 -and $bin -lt $i) {
+            $shims = $list[$i]
+            $list.RemoveAt($i)
+            $list.Insert($bin, $shims)
+        }
+        break
+    }
+    return ($list -join ';')
 }
 
 foreach ($folder in @($settings.create)) {

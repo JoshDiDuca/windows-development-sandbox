@@ -62,7 +62,8 @@ public sealed class SbxLineLink
     private const int KeepAliveIdleMs = 10000;
     private const int KeepAliveEveryMs = 1000;
     private const int MaxWaitingClients = 4;
-    private const string Auth = "auth ";
+    /// <summary>The number is the version of the lines: helpers of different versions refuse each other here.</summary>
+    private const string Auth = "clipboard-1 ";
     private const string Welcome = "welcome";
 
     private readonly TcpClient client;
@@ -231,9 +232,10 @@ public sealed class SbxLineLink
         return difference == 0;
     }
 
-    /// <summary>The PC's side: connects and shows the token. Null when that did not work.</summary>
-    public static SbxLineLink Connect(IPAddress address, int port, string token)
+    /// <summary>The PC's side: connects and shows the token. Null when that did not work; refused = something answered, but not a helper of this version that knows the token.</summary>
+    public static SbxLineLink Connect(IPAddress address, int port, string token, out bool refused)
     {
+        refused = false;
         TcpClient client = new TcpClient(AddressFamily.InterNetwork);
         try
         {
@@ -251,6 +253,7 @@ public sealed class SbxLineLink
                 client.ReceiveTimeout = 0;
                 return link;
             }
+            refused = true;
             link.Close();
             return null;
         }
@@ -266,10 +269,10 @@ public sealed class SbxLineLink
         }
     }
 
-    /// <summary>The sandbox's side: listens and calls onLink (on a thread of its own) for every peer that knows the token. Returns the port.</summary>
-    public static int Listen(bool anyAddress, string token, Action<SbxLineLink> onLink)
+    /// <summary>The sandbox's side: listens and calls onLink (on a thread of its own) for every peer that knows the token. Throws SocketException when the port is taken.</summary>
+    public static void Listen(bool anyAddress, int port, string token, Action<SbxLineLink> onLink)
     {
-        TcpListener listener = new TcpListener(anyAddress ? IPAddress.Any : IPAddress.Loopback, 0);
+        TcpListener listener = new TcpListener(anyAddress ? IPAddress.Any : IPAddress.Loopback, port);
         listener.Start();
         int waiting = 0;
         Background(delegate
@@ -333,6 +336,5 @@ public sealed class SbxLineLink
                 });
             }
         });
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 }

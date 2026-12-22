@@ -40,7 +40,14 @@ const SOURCES = {
   sdkresolver: ['SandboxSdkResolver.cs', 'SdkChoice.cs'],
   hygiene: ['Hygiene.cs', 'HygieneOs.cs', 'HygieneRules.cs', 'HygieneDisk.cs'],
   agentnotice: ['AgentNotice.cs'],
-  clipboardbridge: ['ClipboardBridge.cs', 'ClipboardText.cs', 'ClipboardWatch.cs', 'ClipboardEvents.cs'],
+  clipboardbridge: [
+    'ClipboardBridge.cs',
+    'ClipboardText.cs',
+    'ClipboardWatch.cs',
+    'ClipboardEvents.cs',
+    'ClipboardLink.cs',
+    'ClipboardOffer.cs',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type Helper = keyof typeof SOURCES;

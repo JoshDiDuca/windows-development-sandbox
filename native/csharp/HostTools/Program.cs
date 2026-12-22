@@ -8,7 +8,7 @@
 //   user-path --add|--remove D  D first on, or off, your PATH; exit 3 when PATH would be too long
 //   user-path --has D  exit 0 when D is on your stored PATH, 1 when not
 //   web-helper --server-pid N   which Windows account is at the other end of a loopback connection (WebHelper.cs), until stdin closes
-//   clipboard-bridge --max-bytes N   the sandbox window in front (fg 1/0) and this PC's clipboard text, until stdin closes
+//   clipboard-link --max-bytes N   text copied between this PC and the sandbox over a direct connection, until stdin closes
 //   minidump <file>            the exception, faulting module and stack modules of a crash dump, as JSON (MiniDump.cs)
 //   process-start --pid N      when process N started, as UTC ticks (ProcessStart.cs); empty when it is gone
 //   protect | unprotect        DPAPI for the current user (Protect.cs): base64 on stdin, base64 on stdout
@@ -123,7 +123,7 @@ static class Program
                     return Usage();
                 }
                 return AgentSandbox.WebHelper.Serve(serverPid);
-            case "clipboard-bridge":
+            case "clipboard-link":
                 int maxBytes;
                 if (!options.TryGetValue("max-bytes", out value) || !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out maxBytes) || maxBytes < 1 || maxBytes > MaxClipboardBytes)
                 {
@@ -166,7 +166,7 @@ static class Program
 
     static int Usage()
     {
-        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-bridge --max-bytes N | minidump <file> | process-start --pid N | protect | unprotect");
+        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-link --max-bytes N | minidump <file> | process-start --pid N | protect | unprotect");
         return 2;
     }
 

@@ -1,4 +1,4 @@
-// Test harness for the live clipboard suite: runs a clipboard helper in a PRIVATE window station and desktop, so the real clipboard (the owner's, or another agent's) is never touched. ClipboardHarness <helper.exe> [helper arguments...]: "{self}" in an argument is replaced by this process's id. stdin lines go to the helper, except "harness-copy <base64 UTF-8>" (this process puts that text on the isolated clipboard, WITHOUT the bridge's marker, like a user's copy; answer "harness-ok" or "harness-fail") and "harness-names" (answer "harness-names <station> <desktop>"). The helper's stdout lines come back unchanged. Exit code: the helper's; 3 (after "harness-unavailable <win32 error>") when the station or desktop cannot be made. C# 5.
+// Test harness for the live clipboard suite: runs a clipboard helper in a PRIVATE window station and desktop, so the real clipboard (the owner's, or another agent's) is never touched. ClipboardHarness <helper.exe> [helper arguments...]: "{self}" in an argument is replaced by this process's id. stdin lines go to the helper, except "harness-copy <base64 UTF-8>" (this process puts that text on the isolated clipboard, WITHOUT the bridge's marker, like a user's copy; answer "harness-ok" or "harness-fail") "harness-names" (answer "harness-names <station> <desktop>") and "harness-paste" (this process pastes text like a program would; answer "harness-pasted <milliseconds> <base64, or - for nothing>"). The helper's stdout lines come back unchanged. Exit code: the helper's; 3 (after "harness-unavailable <win32 error>") when the station or desktop cannot be made. C# 5.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -98,6 +98,9 @@ public static class ClipboardHarness
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool EmptyClipboard();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr GetClipboardData(uint format);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr SetClipboardData(uint format, IntPtr memory);
@@ -227,6 +230,40 @@ public static class ClipboardHarness
         }
     }
 
+    /// <summary>Pastes from the clipboard of this window station; null when it gets no text.</summary>
+    private static string Paste()
+    {
+        bool opened = false;
+        for (int attempt = 0; attempt < 20 && !opened; attempt++)
+        {
+            opened = NativeMethods.OpenClipboard(IntPtr.Zero);
+            if (!opened)
+            {
+                Thread.Sleep(5);
+            }
+        }
+        if (!opened)
+        {
+            return null;
+        }
+        try
+        {
+            IntPtr handle = NativeMethods.GetClipboardData(CfUnicodeText);
+            if (handle == IntPtr.Zero)
+            {
+                return null;
+            }
+            IntPtr pointer = NativeMethods.GlobalLock(handle);
+            string text = Marshal.PtrToStringUni(pointer);
+            NativeMethods.GlobalUnlock(handle);
+            return text;
+        }
+        finally
+        {
+            NativeMethods.CloseClipboard();
+        }
+    }
+
     private static int Unavailable(int error)
     {
         Say("harness-unavailable " + error);
@@ -342,6 +379,12 @@ public static class ClipboardHarness
                     done = false;
                 }
                 Say(done ? "harness-ok" : "harness-fail");
+            }
+            else if (line == "harness-paste")
+            {
+                Stopwatch clock = Stopwatch.StartNew();
+                string text = Paste();
+                Say("harness-pasted " + clock.ElapsedMilliseconds + " " + (text == null ? "-" : Convert.ToBase64String(Encoding.UTF8.GetBytes(text))));
             }
             else if (line == "harness-names")
             {

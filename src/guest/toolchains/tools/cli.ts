@@ -65,9 +65,10 @@ const toolVars: Partial<Record<CliName, () => Record<string, string>>> = {
 };
 
 /**
- * tools\shims\openssl.exe (sandbox/csharp/OpenSsl.cs), a launcher for Git's ucrt64\bin\openssl.exe (mingw64 in older releases). A real .exe so
- * programs that call CreateProcess directly (Rust's Command::new("openssl")) find it, and only the shim is on PATH:
- * that folder itself would bring Git's runtime DLLs along and could shadow MinGW's gcc from the C/C++ step.
+ * tools\shims\openssl.exe (sandbox/csharp/OpenSsl.cs), a launcher for the openssl.exe in Git's ucrt64\bin (mingw64 in
+ * older releases). A real .exe so programs that call CreateProcess directly (Rust's Command::new("openssl")) find it,
+ * and only the shim is on PATH: that folder itself would bring Git's runtime DLLs along and could shadow MinGW's gcc
+ * from the C/C++ step.
  */
 const shimOpenssl = async (env: ToolEnv): Promise<void> => {
   if (!gitPlatformFile(gitRoot(), path.join('bin', 'openssl.exe'))) {

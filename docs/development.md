@@ -186,6 +186,10 @@ Keep these the way they are:
   pnpm runs hoisted (mapped folders refuse links) and Bun's cache is on local disk. Downloads fall back to the GitHub
   page when the API rate limit hits. nvm's TEMP is on the data disk (it unpacks to TEMP and moves, which fails onto a
   mapped folder). `.gitattributes` fixes line endings.
+- Git is kept in `C:\AgentData\tools\git` and runs from `C:\nvm\tools\git`: take the folder from `gitRoot()`
+  (`guest/runtime/paths.ts`) when it is needed, never a fixed path and never before the toolchains are done (until the
+  copy has its stamp it answers with the store). The store's root also holds agents' files (it was `/` in their Git
+  Bash): never list, copy or delete them.
 - Under an all-users install, `Set-Acl` on a storage folder re-propagates over the whole subtree (minutes): change only
   what differs and write a folder's own DACL without walking it (`native/csharp/FolderSecurity.cs`).
 - In `ci.yml` and `release.yml` a `pwsh` step ends with the exit code of its last native command: end with `exit 0`

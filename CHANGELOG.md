@@ -8,6 +8,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+### Git on the sandbox's own disk
+- Git, its bash and its Unix tools run from the sandbox's own disk (`C:\nvm\tools\git`), so fewer programs run over the shared folder. `C:\AgentData\tools\git` stays the kept Git: each boot copies Git's own folders from it (about 8 seconds, beside the other steps) and uses the copy only when every file matches. Otherwise Git runs from the kept folder as before, and the boot summary says why.
+- `git config --system` still writes to the kept Git, so the setting lasts. Other files put into Git's folders (`/`, `/etc`, `/usr/bin` in Git Bash) now go with the sandbox.
+- HTTPS clone, fetch and push work again with a recent Git copied from your PC: its certificate path (`ucrt64`) was not corrected, only the older `mingw64` one. The `openssl` command is back for the same reason.
+
 ### Background programs on your PC
 - Every launch gets its own background sync, also when the one before it is still finishing, hangs or was ended. Before, a launch that found the old one finishing started none, and the sandbox ran without clipboard, history copy, audit and git-hook guard.
 - A background sync ends when its sandbox is gone, also when that was closed and started again within a minute; its last work never touches what a newer launch put in the data folder.

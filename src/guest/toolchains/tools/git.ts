@@ -95,8 +95,8 @@ const installGuard = async (env: ToolEnv, access: Exclude<GitAccess, 'full'>, re
 
 /**
  * Git copied from this PC keeps its installer's absolute paths in etc\gitconfig, e.g. http.sslCAInfo =
- * C:/Program Files/Git/ucrt64/etc/ssl/certs/ca-bundle.crt (mingw64 in older releases), which does not exist here: every HTTPS clone/fetch failed
- * with "error setting certificate file". Point it at the bundle inside this copy.
+ * C:/Program Files/Git/ucrt64/etc/ssl/certs/ca-bundle.crt (mingw64 in older releases), which does not exist here:
+ * every HTTPS clone/fetch failed with "error setting certificate file". Point it at the bundle inside this copy.
  */
 const pointAtOwnCertificates = (root: string): void => {
   const config = path.join(root, 'etc', 'gitconfig');
@@ -153,8 +153,8 @@ const UPDATE_WARNING = (reason: string): string =>
 
 /**
  * Replaces a Git whose MSYS runtime is too old for mapped folders (sed -i, rm, mv, rmdir fail there). Boot only:
- * sessions may run from it (when there is no local copy), and their shell snapshots name its usr\bin. The new copy is built beside the old one and swapped
- * by two renames, so a failure at any point leaves the old Git in place.
+ * sessions may run from it (when there is no local copy), and their shell snapshots name its usr\bin. The new copy is
+ * built beside the old one and swapped by two renames, so a failure at any point leaves the old Git in place.
  */
 async function upgradeGit(root: string, release: string, hostGit: string, hostCopy: boolean): Promise<void> {
   if (duringSession()) {

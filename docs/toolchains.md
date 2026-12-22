@@ -236,7 +236,7 @@ toolchain that is not installed yet, still gets it from its own settings and det
 file you put in `C:\AgentData\tools\bin` as a workaround is no longer needed and can be deleted.
 
 Git's `usr\bin` (coreutils) is last on PATH, after MSVC's folder, and its `link.exe` is renamed to
-`link-coreutils.exe` in the sandbox's copy of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
+`link-coreutils.exe` in the sandbox's copies of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
 builds fail with os error 1392.
 
 ## Databases
@@ -396,7 +396,12 @@ With `storage.buildDisk.enabled`, build outputs of Unreal projects (and any fold
 - Agent sessions in Microsoft's current pseudo console (downloaded once; `provisioning.conpty`), so the screen stays
   clean when you resize and the mouse wheel scrolls back
 - Git for Windows with Git Bash, with only your name and email
-  (the MSYS runtime must be 3.6 or newer, or Git Bash's `rm`, `mv`, `rmdir` and `sed -i` fail on mapped folders; a Git with an older runtime is replaced at boot, never while sessions run, by this PC's copy if that is new enough, else a fixed PortableGit 2.x release from GitHub (`src/shared/git/portable.ts`, checksummed; a Git that cannot report its runtime is kept, and the answer is remembered per Git build), kept in `C:\AgentData\tools\git`; a failed replacement keeps the old Git and warns)
+  (the MSYS runtime must be 3.6 or newer, or Git Bash's `rm`, `mv`, `rmdir` and `sed -i` fail on mapped folders; a Git with an older runtime is replaced at boot, never while sessions run, by this PC's copy if that is new enough, else a fixed PortableGit 2.x release from GitHub (`src/shared/git/portable.ts`, checksummed; a Git that cannot report its runtime is kept, and the answer is remembered per Git build), kept in `C:\AgentData\tools\git`; a failed replacement keeps the old Git and warns).
+  Git and its Unix tools run from the sandbox's own disk: each boot copies Git's own folders to `C:\nvm\tools\git`
+  (about 360 MB, some 8 seconds beside the other steps) and compares every file's size and time with the kept Git.
+  When that fails or the disk is short, Git runs from `C:\AgentData\tools\git` and the boot summary says why.
+  `git config --system` writes to the kept Git and lasts; other files put into Git's folders (Git Bash's `/`,
+  `/etc`, `/usr/bin`) go with the sandbox, so put programs in `C:\AgentData\tools\bin`
 - Your Claude settings, CLAUDE.md, commands, agents, skills, plugins and MCP servers, with credentials stripped
 - Conversation history and claude-mem, synced both ways ([what comes back](security.md#coming-back))
 - For games: Mesa, or `sandbox.vGpu: true` for the GPU; audio; game data from a mapped folder; Unreal Engine tools

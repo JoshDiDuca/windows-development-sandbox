@@ -248,7 +248,14 @@ export const agentAccountsSuite: Suite = {
     );
     t.equal(
       clash.shims.map((s) => s.file).sort(),
-      ['claude-user-user-x', 'claude-user-user-x.cmd', 'claude-user-x', 'claude-user-x.cmd', 'claude-x', 'claude-x.cmd'],
+      [
+        'claude-user-user-x',
+        'claude-user-user-x.cmd',
+        'claude-user-x',
+        'claude-user-x.cmd',
+        'claude-x',
+        'claude-x.cmd',
+      ],
       'an old alias never replaces an account command',
     );
     const bin = t.dir('bin');

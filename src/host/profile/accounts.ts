@@ -400,7 +400,12 @@ export class AccountStore {
    * `target` is already the active account and nothing says whether the live login is it (the saved copy may be
    * older).
    */
-  private keepLive(credentials: unknown, state: Record<string, unknown>, target: Account, active: string | null): boolean {
+  private keepLive(
+    credentials: unknown,
+    state: Record<string, unknown>,
+    target: Account,
+    active: string | null,
+  ): boolean {
     this.keepKey(state);
     if (!hasSubscription(credentials)) return false;
     const live: Login = { kind: 'subscription', credentials, oauthAccount: state.oauthAccount ?? null };
@@ -421,7 +426,7 @@ export class AccountStore {
     const email = emailOf(live.oauthAccount);
     if (unclear)
       this.loginNotes.push(
-        "The sandbox's login could not be identified, so it was left as it is (a copy is kept as \"" +
+        'The sandbox\'s login could not be identified, so it was left as it is (a copy is kept as "' +
           name +
           '"). To put the saved "' +
           target.name +
@@ -439,7 +444,7 @@ export class AccountStore {
       );
     else
       this.loginNotes.push(
-        "The sandbox's login could not be matched to a saved account, so none was overwritten. It is kept as \"" +
+        'The sandbox\'s login could not be matched to a saved account, so none was overwritten. It is kept as "' +
           name +
           '". If it is one of yours: sandbox account remove <name>, then sandbox account rename ' +
           name +

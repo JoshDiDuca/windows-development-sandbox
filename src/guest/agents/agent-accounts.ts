@@ -186,7 +186,6 @@ export function commandProblem(command: string, taken: ReadonlySet<string>): str
  */
 export function joinPasted(text: string): string {
   return text
-    // eslint-disable-next-line no-control-regex
     .replace(/\u001b\[20[01]~/g, '')
     .split(/[\r\n]+/)
     .map((line) => line.trim())

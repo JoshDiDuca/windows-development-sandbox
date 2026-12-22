@@ -70,6 +70,9 @@ export const linkShimSuite: Suite = {
       'no temp copies are left',
     );
 
+    await run(mapped, ['/LIB', '/OUT:out\\a.lib', 'a.obj'], mappedEnv);
+    t.excludes(recorded(), 'PDBALTPATH', 'link.exe /LIB is not given an option only the linker knows');
+
     t.section('a UTF-16 response file');
     const spaced = under('my project');
     const rsp = path.join(spaced, 'link.rsp');

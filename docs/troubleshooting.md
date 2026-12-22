@@ -295,9 +295,10 @@ read, now and then, or every time on a folder shared with this PC (the workspace
 - **What the sandbox does.** On the MSVC host, Rust links with lld (`rust.linker` `"lld"`, the default; the boot
   summary says `rust linking: lld`). If it still happens, check `rust.linker` is not `"gnu"` and that no
   `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` or `.cargo\config.toml` sets `link.exe` again.
-- **Other build tools** that run `link.exe` (CMake, MSBuild, `cl /link`) have no such switch: build into the sandbox's own
-  disk (`rust.targetDir` `"local"`, or an output folder under `C:\`) and copy the result into the workspace.
-- **Nothing to do on your PC**: this is not caused by disk health or AV on the host.
+- **Other build tools** that run `link.exe` (CMake, MSBuild, `cl /link`, Unreal) get the sandbox's stand-in for it: it
+  links on the sandbox's own disk and copies the result back, and a copy that is not whole fails the link. The boot
+  summary line `MSVC linking:` says whether it is in place. If that line is a WARNING, build into the sandbox's own disk
+  (`C:\nvm\work\<project>`) and restart the sandbox.
 
 ## The PC froze or restarted during heavy builds
 

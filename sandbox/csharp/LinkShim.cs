@@ -150,6 +150,19 @@ static class LinkShim
         return null;
     }
 
+    /// <summary>Whether this makes a library (lib.exe, or link.exe /LIB as UnrealBuildTool calls it), which records no .pdb.</summary>
+    static bool IsLibrarian(List<string> args)
+    {
+        if (Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location).Equals("lib", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return args.Exists(delegate(string a)
+        {
+            return a.Equals("/LIB", StringComparison.OrdinalIgnoreCase) || a.Equals("-LIB", StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
     /// <summary>Null when nothing is on a mapped root (pass through); otherwise the rewritten arguments.</summary>
     static Plan MakePlan(List<string> args, string[] roots)
     {
@@ -261,7 +274,7 @@ static class LinkShim
             }
         }
         // The program records where its .pdb is: keep that the real place, not the local folder.
-        if (pdbReal != null && !hasAltPath && Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location).Equals("link", StringComparison.OrdinalIgnoreCase))
+        if (pdbReal != null && !hasAltPath && !IsLibrarian(flat))
         {
             flat.Add("/PDBALTPATH:" + pdbReal);
         }

@@ -15,6 +15,7 @@ Work that keeps the sandbox standing and makes this repo quicker, cheaper and ca
 
 | # | Size | Do | Why | Done when |
 |---|---|---|---|---|
+| P0-2 | S | **Unreal links onto the workspace: prove the new link shim in a real build.** Run one UnrealBuildTool build of a project on the share, once with UBA and once with `-NoUBA`, and check its `.dll`, `.lib`, `.exp` and `.pdb` for zeros | The cause is fixed and shown with UbaCli (builds-all-languages 3.1c), but no real UnrealBuildTool run has used the new shim yet | Both builds link without error 9666 or `[NoUba]` retries, and no output is zeros |
 | P0-1 | L | **The sandbox freezes: its mapped folders stop answering.** Prove what hangs (evidence: `.worktrees/notes/freeze-2026-12-22.md`), then fix that cause, or design the hot work off the shares if it is a Windows bug | Twice on 2026-12-22 (12:33:55 on 1.38, 13:32:31 on 1.42.1): every agent and session lost, with healthy memory, disk and share latency seconds before | The cause is proven, and the work that froze it (parallel git, greps, builds, Unreal, 10 or more agents) runs for days with no limit on agents and no freeze |
 
 ## 1. Crashes and stalls

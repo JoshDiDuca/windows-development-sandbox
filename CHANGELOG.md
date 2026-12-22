@@ -6,6 +6,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Unreal and MSVC builds
+- Unreal builds in the workspace no longer get `.lib` and `.dll` files full of zeros (CVT1107, LNK1107, LNK1123). The sandbox's stand-in for `link.exe` crashed under Unreal Build Accelerator (error 9666), and UnrealBuildTool's second try then linked straight into the shared folder. It now runs under the accelerator, and links locally and copies back for every other caller, UnrealBuildTool included.
+- A link whose result cannot be copied back whole now fails with a message instead of passing with a damaged file.
+- Files the linker adds by itself (`.exp` beside an import library, `.alt.*`) are copied back too.
+- Every boot checks the stand-in in each MSVC version folder and repairs it, without building it again when it is right. If it cannot be built, the boot summary says so.
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts

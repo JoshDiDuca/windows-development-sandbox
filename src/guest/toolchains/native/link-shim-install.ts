@@ -154,7 +154,7 @@ async function realFiles(dir: string): Promise<RealFile[]> {
   return files.sort((a, b) => (a.to < b.to ? -1 : 1));
 }
 
-/** Brings sandbox-real\ up to date; gives what it was made from. Files are copied only when that changed or one lacks. */
+/** Brings sandbox-real\ up to date and gives what it was made from. Copies only when that changed or a file is gone. */
 async function syncRealFolder(dir: string, stamped: string | undefined): Promise<{ real: string; changed: boolean }> {
   const files = await realFiles(dir);
   const real = crypto

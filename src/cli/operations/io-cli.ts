@@ -3,7 +3,15 @@
 // fails and says what to type instead (the askRequired rule).
 import type { Answer, Asker, OperationIO, Question, Tone } from '../../app/kernel/index.js';
 import { ioFromAsker } from '../../app/kernel/index.js';
-import { askChoice, askChoices, askName, askRequired, askSecret, askTyped } from '../../core/prompt.js';
+import {
+  typedWordMatches,
+  askChoice,
+  askChoices,
+  askName,
+  askRequired,
+  askSecret,
+  askTyped,
+} from '../../core/prompt.js';
 import { fail } from '../../core/util/index.js';
 import type { CliOptions } from '../args.js';
 import { c, ProgressLine } from '../output/index.js';
@@ -40,7 +48,7 @@ async function ask(q: Question, options: CliOptions): Promise<Answer> {
       // A typed confirmation is answered only by typing the word (or --confirm <word>), never by --yes.
       if (q.typed) {
         if (options.confirm !== undefined) {
-          if (options.confirm.trim().toLowerCase() === q.typed) return true;
+          if (typedWordMatches(options.confirm, q.typed)) return true;
           fail('--confirm ' + options.confirm + ' is not the word asked for.', 'Type ' + q.typed + ' to confirm.');
         }
         if (!interactive())

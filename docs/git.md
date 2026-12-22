@@ -17,6 +17,7 @@ sandbox git stage <files...> | --all       sandbox git unstage <files...> | --al
 sandbox git stage-hunk <file> --old-start n --new-start n --header "@@ ... @@" [--unstage]
 sandbox git message                  the message the commit starts with
 sandbox git commit [-m "text"] [--identity id] [--remember]
+sandbox git push [--force] [--confirm <branch>]
 sandbox git identity list | add <id> <name> <email> | remove <id> | use <id>
 ```
 
@@ -40,6 +41,13 @@ your projects ([projects](projects.md)).
 - **Staging** is per file and per change (hunk). It writes the project's real index; if an agent is using git in the
   project at that moment the command says so and nothing is changed.
 - The branch only moves from where it was: if an agent committed meanwhile you are told to refresh.
+
+## What a push does
+Push runs on this PC only, with your own git sign-in (credential helper), no repo hooks and no helper the project's
+config names. Only https remotes work. `github.com` is allowed; any other host asks once ("push once" or "trust from
+now on", which adds it to `git.trustedPushHosts`). `--force` is always `--force-with-lease` against what you last
+fetched, so a remote that moved is never overwritten, and it needs the branch name typed exactly (capitals count; on
+the command line `--confirm <branch>`).
 
 ## How it stays safe
 

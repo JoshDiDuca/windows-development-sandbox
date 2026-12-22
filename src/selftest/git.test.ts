@@ -22,6 +22,7 @@ import {
   validRefName,
   updateBranchRef,
 } from '../host/git/index.js';
+import { typedWordMatches } from '../core/prompt.js';
 import { cleanMessage, layoutGraph, patchForHunk } from '../app/kernel/index.js';
 import type { Suite } from './support/suite.js';
 
@@ -588,6 +589,17 @@ export const gitSuite: Suite = {
         } finally {
           pushSvc.close();
         }
+
+        t.equal(
+          [
+            typedWordMatches('Main', 'Main'),
+            typedWordMatches(' Main ', 'Main'),
+            typedWordMatches('main', 'Main'),
+            typedWordMatches('Main', 'main'),
+          ],
+          [true, true, false, false],
+          'a typed branch name must match exactly, capitals included',
+        );
 
         t.section('the graph');
         const lanes = layoutGraph([

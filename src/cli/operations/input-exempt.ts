@@ -17,6 +17,7 @@ export const CLI_INPUT_EXEMPT: Readonly<Record<string, Readonly<Record<string, s
   'git.unstage': { project: 'the command line works on the folder you are in (--workspace names another)' },
   'git.stageHunk': { project: 'the command line works on the folder you are in (--workspace names another)' },
   'git.commitChanges': { project: 'the command line works on the folder you are in (--workspace names another)' },
+  'git.push': { project: 'the command line works on the folder you are in (--workspace names another)' },
   'git.identity.use': { project: 'the command line works on the folder you are in (--workspace names another)' },
   'accounts.service.import': { file: 'the menu and the web ask for a file; the command line takes --from' },
   'sessions.restart': {

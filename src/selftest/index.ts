@@ -92,6 +92,7 @@ import { liveWorktreeTidySuite, worktreeTidySuite } from './worktree-tidy.test.j
 import { secretsSuite } from './secrets.test.js';
 import { setupSuite } from './setup.test.js';
 import { syncSuite } from './sync.test.js';
+import { eventFeedSuite } from './event-feed.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
 import { linkShimSuite } from './link-shim.test.js';
@@ -123,6 +124,7 @@ import { laneJobSuite } from './lane-job.test.js';
 export const SUITES: Suite[] = [
   // settings and project files
   configSuite,
+  eventFeedSuite,
   recommendSuite,
   clipboardSuite,
   migrateSuite,

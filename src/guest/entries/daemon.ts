@@ -5,7 +5,8 @@
 // The handlers live in daemon/ (session, exec); this file is the polling loop.
 import { startRelays } from '../daemon/relays.js';
 import { startClipboardBridge } from '../daemon/clipboard.js';
-import { startProcessCollector } from '../audit/process-audit.js';
+import { processSubscriptions } from '../audit/process-audit.js';
+import { startEventWatch } from '../audit/event-watch.js';
 import { startEventTail } from '../audit/event-tail.js';
 import { safely, safelyAsync } from '../daemon/state.js';
 import { log, warn } from '../runtime/log.js';
@@ -36,8 +37,9 @@ log('Memory governor: ' + governor.describe());
 safelyAsync('live folders', () => startLiveFolders(liveKey));
 safely('port forwards', startRelays);
 safelyAsync('clipboard', startClipboardBridge);
-safely('audit', () => startProcessCollector(() => sessions.roots()));
-safely('event tail', () => startEventTail());
+safely('audit and event tail', () =>
+  startEventWatch([...processSubscriptions(() => sessions.roots()), ...startEventTail()]),
+);
 safely('service sign-ins', startAccountWatch);
 safely('heartbeat', () => startHeartbeat(() => sessions.count));
 safelyAsync('hygiene', startHygiene);

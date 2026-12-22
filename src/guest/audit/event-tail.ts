@@ -10,10 +10,13 @@ import { isWin, dryRun, logsDir, run } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
 import { workspace } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
+import type { Subscription } from './event-feed.js';
 
 const PASS_MS = 60 * 1000;
 export const EVENT_LOG_CAP_BYTES = 2 * 1024 * 1024;
 const MAX_PROJECTS = 16;
+/** What parseEventTail takes at once. */
+const EVENTS_PER_PARSE = 100;
 
 const wevtutil = (): string => path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'wevtutil.exe');
 
@@ -23,18 +26,16 @@ const LOGS = [
   { name: 'Application', ids: [1000, 1001, 1002] },
 ] as const;
 
-const queryFor = (ids: readonly number[], after: number): string =>
-  '*[System[(' +
-  ids.map((i) => 'EventID=' + i).join(' or ') +
-  ')' +
-  (after > 0 ? ' and EventRecordID>' + after : '') +
-  ']]';
+const predicateFor = (ids: readonly number[]): string => '(' + ids.map((i) => 'EventID=' + i).join(' or ') + ')';
 
 const two = (n: number): string => String(n).padStart(2, '0');
 
-/** Starts the tail for the daemon's life; `projects` gives the folders of the active projects. */
-export function startEventTail(projects: () => readonly string[] = activeProjects): void {
-  if (!isWin || dryRun) return;
+/**
+ * Starts the tail for the daemon's life: Unreal crash folders are counted each minute, and the event logs' new records
+ * come through the subscriptions returned. `projects` gives the folders of the active projects.
+ */
+export function startEventTail(projects: () => readonly string[] = activeProjects): Subscription[] {
+  if (!isWin || dryRun) return [];
   const d = new Date();
   const boot =
     '' +
@@ -46,13 +47,12 @@ export function startEventTail(projects: () => readonly string[] = activeProject
     two(d.getMinutes()) +
     two(d.getSeconds());
   const file = path.join(logsDir, 'events-' + boot + '.log');
-  const last = new Map<string, number>();
   const crashCounts = new Map<string, number>();
-  let busy = false;
   let full = false;
 
   const append = async (lines: readonly string[]): Promise<void> => {
     if (!lines.length || full) return;
+    await fs.promises.mkdir(logsDir, { recursive: true });
     const size = await fs.promises.stat(file).then(
       (s) => s.size,
       () => 0,
@@ -65,33 +65,54 @@ export function startEventTail(projects: () => readonly string[] = activeProject
     }
   };
 
-  const pass = async (): Promise<void> => {
-    if (busy) return;
-    busy = true;
+  let counting = false;
+  const countCrashes = async (): Promise<void> => {
+    if (counting) return;
+    counting = true;
     try {
-      await fs.promises.mkdir(logsDir, { recursive: true });
-      for (const l of LOGS) {
-        const after = last.get(l.name) ?? 0;
-        const r = await execResultAsync(
-          wevtutil(),
-          ['qe', l.name, '/q:' + queryFor(l.ids, after), '/rd:true', '/c:20', '/f:xml'],
-          { maxBytes: 8 * 1024 * 1024 },
-        );
-        if (r.status !== 0) continue;
-        const { records, newest } = parseEventTail(r.stdout, l.name, after);
-        last.set(l.name, newest);
-        await append(records.map(tailLine));
-      }
       await append(await unrealCrashLines(projects(), crashCounts));
     } catch (e) {
       warn('events: ' + errMsg(e));
     } finally {
-      busy = false;
+      counting = false;
     }
   };
   log('Events: new crash and error events go to ' + file + ' (kept after the sandbox closes).');
-  void pass();
-  setInterval(() => void pass(), PASS_MS).unref?.();
+  void countCrashes();
+  setInterval(() => void countCrashes(), PASS_MS).unref?.();
+
+  return LOGS.map((l): Subscription => {
+    const take = async (xml: string, lost: number): Promise<number> => {
+      if (lost) warn('events: ' + lost + ' ' + l.name + ' log records were overwritten before they could be read');
+      const events = xml.split('</Event>');
+      let newest = 0;
+      for (let i = 0; i < events.length; i += EVENTS_PER_PARSE) {
+        const part = events.slice(i, i + EVENTS_PER_PARSE).join('</Event>') + '</Event>';
+        const parsed = parseEventTail(part, l.name, 0);
+        newest = Math.max(newest, parsed.newest);
+        await append(parsed.records.map(tailLine));
+      }
+      return newest;
+    };
+    return {
+      name: l.name,
+      log: l.name,
+      predicate: predicateFor(l.ids),
+      start: 'recent',
+      pollMs: PASS_MS,
+      take: async (xml, lost) => void (await take(xml, lost)),
+      async poll(after) {
+        const more = after ? ' and EventRecordID>' + after : '';
+        const r = await execResultAsync(
+          wevtutil(),
+          ['qe', l.name, '/q:*[System[' + predicateFor(l.ids) + more + ']]', '/rd:true', '/c:20', '/f:xml'],
+          { maxBytes: 8 * 1024 * 1024 },
+        );
+        if (r.status !== 0) return after;
+        return (await take(r.stdout, 0)) || after;
+      },
+    };
+  });
 }
 
 /** The project folders the sandbox works in: the launch folder and the projects registered since. */

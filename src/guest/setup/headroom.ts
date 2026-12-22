@@ -23,7 +23,7 @@ const HEADROOM_LOG_LIMIT = 20 * 1024 * 1024;
 const HEADROOM_LOG_COPIES = 2;
 const LOG_CHECK_MS = 60_000;
 
-/** Keeps headroom.log under its limit while the proxy runs (the daemon calls this once; the proxy has the file open). */
+/** Keeps headroom.log under its limit while the proxy runs (called once by the daemon; the proxy has the file open). */
 export function startHeadroomLogTrim(): void {
   setInterval(() => void rotateOpenLog(HEADROOM_LOG, HEADROOM_LOG_LIMIT, HEADROOM_LOG_COPIES), LOG_CHECK_MS).unref();
 }

@@ -115,6 +115,7 @@ import { menuSuite } from './menu.test.js';
 import { menuPerfSuite } from './menu-perf.test.js';
 import { resumeSuite } from './resume.test.js';
 import { testRunnerSuite } from './test-runner.test.js';
+import { laneJobSuite } from './lane-job.test.js';
 
 /** Every suite, in the order they run. The live ones come last: they are the slowest and need Windows. */
 export const SUITES: Suite[] = [
@@ -172,6 +173,7 @@ export const SUITES: Suite[] = [
   // pure helpers and the command line
   layoutSuite,
   testRunnerSuite,
+  laneJobSuite,
   bootRunnerSuite,
   buildDiskGuestSuite,
   liveBuildDiskSuite,

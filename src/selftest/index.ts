@@ -10,6 +10,7 @@ import { errMsg } from '../core/util/index.js';
 import { createFixtures } from './support/fixtures.js';
 import { createHarness, type RunningHarness } from './support/harness.js';
 import { liveTestsAvailable } from './support/live.js';
+import { watchMachinePath } from './support/machine-path.js';
 import type { Suite } from './support/suite.js';
 import { changedFiles, describeSelection, findMentions, loadReach, selectSuites } from './runner/affected.js';
 import { runWithLanes, printSummaryRows } from './runner/lanes-run.js';
@@ -302,6 +303,27 @@ export async function selfTest(
   suiteNames: string[] = [],
   options: SelfTestOptions = {},
 ): Promise<number> {
+  // The whole run (all lanes) must leave the machine's PATH as it found it.
+  // Only this run's own temp folders count (the run id is in their names; lanes inherit it): another agent's run on
+  // the same machine may be writing too, and is not this run's fault.
+  const watching = !LANE_MODE && onThrowawayMachine();
+  if (watching) process.env.AGENT_SANDBOX_TEST_RUN = Math.random().toString(36).slice(2, 8) + '-';
+  const changed = watching ? await watchMachinePath() : null;
+  const code = await runSelfTest(packageRoot, suiteNames, options);
+  const runId = process.env.AGENT_SANDBOX_TEST_RUN ?? '';
+  const added = changed && runId ? (await changed()).filter((f) => f.includes('agent-sandbox-test-' + runId)) : [];
+  if (!added.length) return code;
+  console.log(
+    '\nFAIL  the run changed the machine PATH (a test wrote the real registry): added ' +
+      added.length +
+      ' folders, e.g. ' +
+      added.slice(0, 3).join('; ') +
+      '\n1 TEST(S) FAILED (machine PATH guard; the line "ALL TESTS PASSED" above does not count)',
+  );
+  return 1;
+}
+
+async function runSelfTest(packageRoot: string, suiteNames: string[], options: SelfTestOptions): Promise<number> {
   if (!onThrowawayMachine()) {
     console.error(
       "The self-test only runs inside a Windows Sandbox, so it can never change this PC.\nRun it there: `sandbox start` in this folder, then `npm test` in the sandbox's terminal.",

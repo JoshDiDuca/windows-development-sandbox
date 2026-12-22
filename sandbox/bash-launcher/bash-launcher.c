@@ -317,13 +317,17 @@ static WCHAR *without_glob(WCHAR *arguments)
 {
     size_t size = length_of(arguments), count = 0;
     WCHAR **args = allocate((size / 2 + 2) * sizeof(WCHAR *));
+    BOOL *raw = allocate((size / 2 + 2) * sizeof(BOOL));
     WCHAR *rest = arguments;
     Slice word;
     BOOL closed = TRUE;
     while (next_word(&rest, &word, &closed)) {
         WCHAR *copy = allocate((word.length + 1) * sizeof(WCHAR));
         append(copy, word.text, word.length);
-        args[count++] = unquote(copy);
+        // An @word stays as it is: it names a file of arguments, which the runtime reads in this mode too.
+        raw[count] = *copy == L'@';
+        args[count] = raw[count] ? copy : unquote(copy);
+        count++;
     }
     size_t text = command_text(args, count);
     const WCHAR *restore = add_noglob();
@@ -331,7 +335,8 @@ static WCHAR *without_glob(WCHAR *arguments)
     WCHAR *out = allocate((size * 3 + count * 3 + 400) * sizeof(WCHAR)), *end = out;
     for (size_t i = 0; i < count; i++) {
         if (i == text) end = quote_literally(end, restore);
-        if (i != text || *args[i]) end = quote_literally(end, args[i]);
+        if (raw[i]) end = append_text(end, args[i]);
+        else if (i != text || *args[i]) end = quote_literally(end, args[i]);
         *end++ = L' ';
     }
     *end = 0;
@@ -530,6 +535,17 @@ static HANDLE tie(HANDLE process)
     return job;
 }
 
+/** The line with the target as the program's name when the caller named this program by a path ($0 and $BASH show it). */
+static WCHAR *name_target(const Settings *settings, WCHAR *line)
+{
+    const WCHAR *end = behind_program(line), *c = line;
+    while (c < end && *c != L'\\' && *c != L'/' && *c != L':') c++;
+    if (c == end) return line;
+    WCHAR *out = allocate((length_of(settings->target) + length_of(end) + 3) * sizeof(WCHAR));
+    append_text(append_text(append_text(append_text(out, L"\""), settings->target), L"\""), end);
+    return out;
+}
+
 /** As Git's launcher starts bash: same console or none, the standard handles, and Ctrl+C left to bash. */
 static DWORD start(const Settings *settings, WCHAR *line)
 {
@@ -577,6 +593,9 @@ void entry(void)
         own = allocate((length + 1) * sizeof(WCHAR));
         append(own, line, length);
     }
-    if (!settings.wrapper) leave_path(settings.path_folder);
+    if (!settings.wrapper) {
+        own = name_target(&settings, own);
+        leave_path(settings.path_folder);
+    }
     ExitProcess(start(&settings, own));
 }

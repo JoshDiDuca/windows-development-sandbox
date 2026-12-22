@@ -1,6 +1,6 @@
 // Puts sandbox/bash-launcher/bash.exe in front of Git Bash, so that no bash ever gets a long command line (the .c file
 // says why and how). Two copies on the sandbox's own disk: `bin\bash.exe` stands for Git's bin\bash.exe, which Claude
-// Code starts, and the `path` folder stands for the bash and sh of Git's usr\bin, which programs find on PATH. The
+// Code starts, and `usr\bin` stands for the bash and sh of Git's usr\bin, which programs find on PATH. The
 // files of Git itself stay as they are. Pure of the runtime modules, so the self-test runs it on a temp folder.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +42,7 @@ export async function installBashLauncher(plan: BashLauncherPlan): Promise<BashL
   const program = await fs.promises.readFile(plan.shipped);
   const texts = path.join(plan.base, 'run');
   const bin = path.join(plan.base, 'bin');
-  const onPath = path.join(plan.base, 'path');
+  const onPath = path.join(plan.base, 'usr', 'bin');
   for (const folder of [texts, bin, onPath]) await fs.promises.mkdir(folder, { recursive: true });
   const put = async (folder: string, name: string, target: string, last: string): Promise<void> => {
     const settings = [target, texts, plan.border ?? BASH_LINE_BORDER, plan.wordLimit ?? GLOB_WORD_LIMIT, last];

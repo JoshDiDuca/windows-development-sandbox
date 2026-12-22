@@ -23,7 +23,7 @@ interface Answer {
 }
 
 /** Starts a program with exactly this text behind its name; the bytes it writes come back one character each. */
-function start(exe: string, tail: string, env: Record<string, string> = {}): Promise<Answer> {
+function start(exe: string, tail: string, env: Record<string, string | undefined> = {}): Promise<Answer> {
   if (tail.length > LONGEST) throw new Error('a test line is too long');
   return new Promise((resolve, reject) => {
     const child = spawn(exe, [tail], {
@@ -59,6 +59,7 @@ const TEXTS: Record<string, string> = {
   'aliases and functions': "shopt -s expand_aliases\nalias hi='echo hello'\nhi there\nf() { return 3; }\nf; echo $?",
   'exec and streams': 'echo e >&2; exec bash -c "echo inner; exit 4"',
   'what bash knows about itself': 'echo "$- [${MSYS-unset}] $SHLVL $BASH_SUBSHELL $MSYSTEM ${BASH_SOURCE[0]}"',
+  'what the programs it starts see': `printenv MSYS; echo $?; bash -c 'echo "$0 \${MSYS-unset}"'; exec sh -c 'echo "$0"'`,
   'no text at all': '',
 };
 
@@ -67,6 +68,7 @@ const TAILS = [
   'a\\b"c d" "C:\\x y\\z" C:\\a\\b"c" \'it\'\'s\' "it\'s"',
   '"a""b" "a\\\\" "tail\\\\\\\\" b "x\\"y" \'a\\b\' "a\\b\\\\c"',
   '\\\\srv\\share\\"x y" a\\\\"b" a\\"b" "" \'\' "@x" x@y',
+  '"\\"\\"" "\'" \'"\' "\\\\" "cr\r\nlf" " " C:\\a\\',
   '"line\nbreak" "tab\there" \udc00 "\ud800" "never closed \\" x',
 ];
 
@@ -90,7 +92,7 @@ function gitRoot(): string | undefined {
 
 async function sameAsGit(t: Harness, git: string, shipped: string): Promise<void> {
   // Just enough for the program's own path and an option for Git's launcher: every line below is longer.
-  const border = (base: string): number => base.length + 34;
+  const border = (base: string): number => base.length + 38;
   const install = (name: string, wordLimit: number, long = true): Promise<BashLauncher> => {
     const base = t.dir(name);
     return installBashLauncher({ shipped, gitRoot: git, base, border: long ? border(base) : LONGEST, wordLimit });
@@ -100,16 +102,23 @@ async function sameAsGit(t: Harness, git: string, shipped: string): Promise<void
     'long line': await install('it is long', 8000),
     'long line with a long word': await install('it is very long', 1),
   };
+  const words = path.join(t.dir('words'), 'more words.txt');
+  t.write(words, 'one "two three" four');
   const pairs = (launcher: BashLauncher): [string, string][] => [
     [path.join(git, 'bin', 'bash.exe'), launcher.bash],
     [path.join(git, 'usr', 'bin', 'sh.exe'), path.join(launcher.pathFolder, 'sh.exe')],
   ];
   for (const [route, launcher] of Object.entries(routes)) {
     t.section(route);
+    const base = path.dirname(path.dirname(launcher.pathFolder));
     for (const [real, ours] of pairs(launcher)) {
       // argv[0] is the caller's word for the program, so $0 without a name differs by the path alone.
-      const compare = async (label: string, tail: string, env: Record<string, string> = {}): Promise<void> => {
-        const long = ours.length + 1 + tail.length > border(path.dirname(launcher.pathFolder));
+      const compare = async (
+        label: string,
+        tail: string,
+        env: Record<string, string | undefined> = {},
+      ): Promise<void> => {
+        const long = ours.length + 1 + tail.length > border(base);
         if (route !== 'short line' && !long) throw new Error('not a long line: ' + tail);
         const [want, got] = [await start(real, tail, env), await start(ours, tail, env)];
         const same = JSON.stringify(want) === JSON.stringify(got);
@@ -121,15 +130,30 @@ async function sameAsGit(t: Harness, git: string, shipped: string): Promise<void
       for (const [i, tail] of TAILS.entries())
         await compare('words as written, ' + (i + 1), '-c ' + quoted('printf "[%s]" "$@"') + ' x ' + tail);
       // A caller that cuts a long text into arguments, below the runtime's own cut, and lets bash join them.
-      const pieces = ['printf "%s|" "$#" "it', "'s ", '\\\\\" * {a} "; ', 'exit 6'].map(quoted).join(' ');
+      const pieces = ['printf "%s|" "$#" "it', "'s ", '\\\\" * {a} "; ', 'exit 6'].map(quoted).join(' ');
       await compare('a text in several arguments', '-c ' + quoted('IFS=; eval "$*"') + ' x ' + pieces);
-      await compare('MSYS options stay', '-c ' + quoted('echo "[$MSYS]"') + ' x', { MSYS: 'winsymlinks:native' });
+      await compare('a file of arguments', '-c ' + quoted('printf "[%s]" "$@"') + ' x @"' + words + '" @none');
+      await compare('no name behind the text', '-c ' + quoted('echo "$0 $BASH"; echo no name behind this'));
+      for (const LC_ALL of ['C', 'en_US.UTF-8'])
+        await compare('Unicode with LC_ALL=' + LC_ALL, '-c ' + quoted('printf "$1" | od -An -tx1') + ' x é漢', {
+          LC_ALL,
+        });
+      await compare('no MSYS variable', '-c ' + quoted(TEXTS['what the programs it starts see']!) + ' x', {
+        MSYS: undefined,
+      });
+      await compare('MSYS options stay', '-c ' + quoted('echo "MSYS is [$MSYS]"') + ' x', {
+        MSYS: 'winsymlinks:native',
+      });
     }
-    t.check(
-      fs.readdirSync(path.join(path.dirname(launcher.pathFolder), 'run')).length === 0,
-      'no text is left on the disk',
-    );
+    t.check(fs.readdirSync(path.join(base, 'run')).length === 0, 'no text is left on the disk');
   }
+  t.section('the file is gone before bash reads it');
+  const lost = await start(
+    path.join(git, 'usr', 'bin', 'bash.exe'),
+    '@"' + path.join(t.dir('empty'), '1-2.args') + '"',
+  );
+  t.equal(lost.code, 127, 'bash ends with an error');
+  t.includes(lost.err, 'No such file or directory', 'that says so');
   t.section("options for Git's launcher");
   const cd = '--cd=' + windows + ' -c ' + quoted('pwd') + ' x';
   t.equal(

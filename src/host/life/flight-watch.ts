@@ -1,6 +1,7 @@
 // The PC's side of the sandbox's flight recorder: asks it over TCP what it sees (no mapped folder), and notes
-// beside that what this PC sees by itself (its own read of each mapped folder, the VM's CPU time, its helper's slow
-// rounds) in <storage>\logs\host-flight-<data>.log. Everything the sandbox answers is hostile: size cap, zod, plainText.
+// beside that what this PC sees by itself (its read of each mapped folder, the VM's CPU time, its helper's slow
+// rounds) in <storage>\logs\host-flight-<data>.log. Everything the sandbox answers is hostile: size cap, zod,
+// plainText.
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';

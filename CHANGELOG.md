@@ -6,6 +6,19 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Agent accounts
+- `agent-account`, `claude-<name>` and `claude-user` work: their program was never copied into the sandbox, so every one of them failed with "Cannot find module".
+- Switching accounts never loses a login. The sandbox's login is saved to the account it belongs to (by its account ID or e-mail, or unchanged tokens), and a login that is nobody's is kept as `kept-1` instead of overwriting another. Using the account that is already active no longer puts older tokens back.
+- A switch replaces only the login: MCP server sign-ins stay.
+- The account commands work in Git Bash and in Claude's Bash tool.
+- A token pasted over several lines is joined, or refused with a message; it is never saved cut off.
+- `claude-<name>` says before it starts that `/login` and `/logout` there act on the main login.
+
+### Fixed
+- claude-mem: one damaged side database (the vector store) no longer stops the memory database from being saved. The stored copy is kept, the damaged one is renamed to `.corrupt-<number>`, and the warning comes once.
+
 ## 1.42.1 (2026-12-22)
 
 ### Web UI

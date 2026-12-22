@@ -20,6 +20,9 @@ The menu has the same under Maintenance > Web UI (keys `s`, `o`, `x`). The addre
 after the last page closes (5 when no sandbox runs), except while LAN access is on: then it stays up so a phone can
 come back later. None of these can be set by a project.
 
+A server that was running during an update can still serve the old page (one from 1.38 or earlier always does): run
+`sandbox web stop`, then `sandbox web open`.
+
 ## Shells and closing sessions
 
 **New shell** on the Sessions page opens PowerShell in a project of the running sandbox and shows its terminal. On the

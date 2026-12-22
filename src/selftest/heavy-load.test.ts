@@ -31,6 +31,8 @@ import {
   cappedMemoryMb,
   decideMemory,
   isStartMemoryFailure,
+  refusalVerdict,
+  vmAliveIn,
   learn,
   learnRefusal,
   measuredFreeMb,
@@ -226,9 +228,22 @@ export const heavyLoadSuite: Suite = {
           startEv(12080, 'Virtual SMB Device failed to restore'),
           startEv(12050, 'failed to restore'),
         ]) &&
-        !isStartMemoryFailure([startEv(3275, 'something else')]) &&
+        isStartMemoryFailure([startEv(3275, 'Zuordnung nicht möglich')]) &&
+        !isStartMemoryFailure([startEv(3275, 'x', 'Microsoft-Windows-Hyper-V-VmSwitch')]) &&
         !isStartMemoryFailure([startEv(3122, 'Not enough memory in the system', 'Microsoft-Windows-Kernel-Power')]),
       'a refusal is 3275 (direct map) or 3122; 12050 and 12080 alone are other faults and never retry the memory',
+    );
+    const tasks = (image: string): string => '"' + image + '","4","Services","0","1,024 K"\r\n';
+    t.check(
+      refusalVerdict(true, false, 12_000) === 'memory-failed' &&
+        refusalVerdict(true, true, 60_000) === null &&
+        refusalVerdict(true, null, 60_000) === null &&
+        refusalVerdict(true, false, 3_000) === null &&
+        refusalVerdict(false, false, 60_000) === null &&
+        vmAliveIn(tasks('vmmemWindowsSandbox')) === true &&
+        vmAliveIn(tasks('vmmemWSL')) === false &&
+        vmAliveIn('') === null,
+      'a refusal counts only when no sandbox VM is left once ours has had time to appear',
     );
     // Retries shrink by about 8 % (1 GB at least), always converge to the 4 GB floor, and stop with the time budget.
     const walk = [45056];

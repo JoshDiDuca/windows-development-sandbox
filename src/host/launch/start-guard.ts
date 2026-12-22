@@ -15,10 +15,30 @@ const EVENTS_EVERY_MS = 6_000;
 const CLOSE_WAIT_MS = 20_000;
 const CLOSE_POLL_MS = 500;
 const VM_WAIT_MS = 5_000;
+/** A refusal is judged this long after the start at the earliest: our VM's memory process exists by then. */
+export const VERDICT_AFTER_MS = 12_000;
 
 export type StartOutcome = 'up' | 'memory-failed' | 'unknown';
 
-/** Waits until the sandbox of `launchId` reports itself, or Hyper-V logged a memory refusal since `since`. */
+/**
+ * What a memory refusal in the event log means for this start (pure). The event does not say whose VM it was (WSL or
+ * Docker log the same ids), so it only counts when no Windows Sandbox VM holds memory once ours has had time to
+ * appear. `vmAlive` null: the processes could not be listed. Null answer: keep watching.
+ */
+export function refusalVerdict(refused: boolean, vmAlive: boolean | null, sinceStartMs: number): 'memory-failed' | null {
+  return refused && vmAlive === false && sinceStartMs >= VERDICT_AFTER_MS ? 'memory-failed' : null;
+}
+
+/** Whether a Windows Sandbox VM holds memory in this `tasklist` output; null when it lists nothing (pure). */
+export function vmAliveIn(tasklist: string): boolean | null {
+  const rows = parseTasklist(tasklist);
+  return rows.length ? rows.some((row) => isVmMemory(row.image)) : null;
+}
+
+/**
+ * Waits until the sandbox of `launchId` reports itself, or Hyper-V logged a memory refusal since `since` (when the
+ * start began) and no sandbox VM is left. A sandbox that reported, or whose VM is alive, is never called failed.
+ */
 export async function watchStart(
   dataPath: string,
   storageRoot: string,
@@ -27,12 +47,20 @@ export async function watchStart(
 ): Promise<StartOutcome> {
   const run = new RunDir(dataPath);
   const deadline = Date.now() + WINDOW_MS;
+  const up = (): boolean => run.readSandboxStatus()?.launchId === launchId;
   let nextEvents = 0;
+  let refused = false;
   while (Date.now() < deadline) {
-    if (run.readSandboxStatus()?.launchId === launchId) return 'up';
-    if (Date.now() >= nextEvents) {
+    if (up()) return 'up';
+    if (!refused && Date.now() >= nextEvents) {
       nextEvents = Date.now() + EVENTS_EVERY_MS;
-      if (isStartMemoryFailure(await readStopEventsAsync(since, storageRoot))) return 'memory-failed';
+      refused = isStartMemoryFailure(await readStopEventsAsync(since, storageRoot));
+    }
+    const sinceStart = Date.now() - since.getTime();
+    if (refused && sinceStart >= VERDICT_AFTER_MS) {
+      forgetTasklist();
+      const verdict = refusalVerdict(refused, vmAliveIn(await readTasklistAsync()), sinceStart);
+      if (verdict && !up()) return verdict;
     }
     await sleep(POLL_MS);
   }

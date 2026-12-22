@@ -39,13 +39,12 @@ export function vgpuCappedMb(askedMb: number, freeMb: number): number {
   return Math.max(Math.min(askedMb, cap), Math.min(askedMb, MIN_MB));
 }
 
-const isHyperV = (e: StopEvent): boolean => e.provider.toLowerCase().startsWith('microsoft-windows-hyper-v');
-
-/** Is this the event that says Hyper-V could not give the VM its memory? (3275 direct map, 3122 not enough memory) */
+/**
+ * Is this the event that says Hyper-V could not give a VM its memory? (3275 direct map, 3122 not enough memory) By
+ * provider and id: the message is translated on a non-English Windows.
+ */
 function isMemoryEvent(e: StopEvent): boolean {
-  if (!isHyperV(e)) return false;
-  if (e.id === 3275) return /direct map allocation/i.test(e.process);
-  return e.id === 3122 && /not enough memory in the system/i.test(e.process);
+  return e.provider.toLowerCase() === 'microsoft-windows-hyper-v-worker' && (e.id === 3275 || e.id === 3122);
 }
 
 /**

@@ -43,11 +43,7 @@ import { SandboxChannel } from '../host/channel/index.js';
 import { ProjectRegistry } from '../host/projects/registry.js';
 import { ContainedStorage, setNameOf, storageOf } from '../host/storage/index.js';
 import { clearSecrets } from '../host/secrets/index.js';
-import {
-  HostClipboardBridge,
-  openHostClipboard,
-  readClipboardSettings,
-} from '../host/clipboard/index.js';
+import { HostClipboardBridge, openHostClipboard, readClipboardSettings } from '../host/clipboard/index.js';
 import { clearLiveRecord } from '../host/engines/index.js';
 import { endSharing, sharingDeps } from '../host/sharing/index.js';
 import { PACKAGE_ROOT } from '../core/package-info.js';

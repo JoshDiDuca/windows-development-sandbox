@@ -36,7 +36,7 @@ sealed class Programs
         get { return table.Count; }
     }
 
-    /// <summary>The starts and ends of the last two minutes, for the PC.</summary>
+    /// <summary>The starts and ends of the last 200 seconds, for the PC.</summary>
     public object[] Offered()
     {
         return table.Offered();
@@ -224,6 +224,7 @@ sealed class Programs
     private void Watch()
     {
         int round = 0;
+        Pace failed = new Pace();
         while (true)
         {
             try
@@ -236,7 +237,10 @@ sealed class Programs
             }
             catch (Exception e)
             {
-                say("programs could not be listed: " + e.Message);
+                if (failed.Due(e.Message, Recorder.Clock.ElapsedMilliseconds))
+                {
+                    say("programs could not be listed: " + e.Message);
+                }
             }
             Thread.Sleep(EveryMs);
         }

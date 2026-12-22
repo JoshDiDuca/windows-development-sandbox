@@ -40,8 +40,9 @@ sealed class ProgramEntry
 
 sealed class ProgramTable
 {
-    // A program that started a minute before the shares stopped is still offered once the snapshot has its waits.
-    private const int KeepMs = 120 * 1000;
+    // A program that started 3 minutes before the shares stopped (the PC's SUSPECT_MS) is still offered once the
+    // snapshot has its waits.
+    private const int KeepMs = 200 * 1000;
     private const int MaxRecent = 600;
     private const int MaxOffered = 300;
     private const int MaxHandles = 2048;
@@ -150,7 +151,7 @@ sealed class ProgramTable
     }
 
     /// <summary>
-    /// Programs that started or ended in the last two minutes, for the PC, from memory: those still running first when there
+    /// Programs that started or ended in the last 200 seconds, for the PC, from memory: those still running first when there
     /// are too many.
     /// </summary>
     public object[] Offered()

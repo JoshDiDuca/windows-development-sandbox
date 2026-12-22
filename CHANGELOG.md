@@ -6,13 +6,22 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.42.0 (2026-12-22)
 
-- `sandbox git push [--force]`: pushes the current branch from the PC with your own sign-in and no repo hooks (https only; github.com or a host you trust; force is force-with-lease and needs the branch typed exactly). A typed confirmation (`--confirm`) now matches case-sensitively, so a branch `Main` can be confirmed. The log page's unpushed marks come from the ahead count when the commits form a plain chain (one git process instead of two).
-- **Merged, clean worktrees are removed when work goes quiet.** `sandbox.removeMergedWorktrees` (default on; a project file can turn it off, never on): in a project's repo, 2 minutes after its last session ends, a worktree under `.worktrees` is removed only when its branch is merged into the local default branch, its tree is clean (the only ignored entries are whole build folders such as `node_modules`, `dist` or `target`; an ignored file, even inside `build/`, keeps it), no stash names it, no session, running program (by command line, path or working folder) or local bind uses it, the build disk has no bound folder and its index is over 2 hours old. The branch is kept; never at an orderly close.
-- **The projects' repos are tidied when work goes quiet.** `sandbox.gitGcWhenQuiet` (default on, yours only): 2 minutes after a project's last session ends, and before an orderly close (`sandbox stop`, a headless idle shutdown), `git gc --auto` runs at low priority in each project repo of this boot that has a `.git` folder and full git access, one repo at a time under a heavy-I/O slot, at most 60 s (30 s in a close).
-- **The sandbox's own helpers start faster.** Once the sandbox is ready, the daemon gives its .NET helpers native images in the background, so each call starts about 2-3 times faster (for example `vswhere` 122 -> 53 ms). It runs at idle priority, skips when memory is low, and turns off with `sandbox.nativeImages`.
-- `npm`, `pnpm`, `yarn` and `bun` installs on the mapped share wait for a heavy-I/O slot (`%TEMP%\wsbx-heavy-1.lock` / `-2.lock`, the ones `npm test` and the agents use) before they start, so several installs no longer pile up on the share: `install`, `ci`, `add`, `remove`, `update`, `dedupe` and `link` only; `run`, `exec`, `test` and installs outside the mapped folders never wait. It waits at most 10 minutes (`AGENT_HEAVY_WAIT_MS`), then runs without a slot, and says what it waits for. `npm test` marks its own slot (`WSBX_HEAVY_SLOT`) so its npm calls never wait.
+### Starting a sandbox
+- **The sandbox's own helpers start faster.** Once the sandbox is ready, its .NET helpers are compiled ahead of time in the background, so each call starts about 2-3 times faster (for example `vswhere` 122 -> 53 ms). It runs at idle priority, skips when memory is low, and turns off with `sandbox.nativeImages`.
+
+### Git
+- **`sandbox git push [--force]`** pushes the current branch from the PC with your own sign-in and without running the repo's hooks. Only https, to github.com or a host you trust. A force push is force-with-lease and asks you to type the branch name exactly.
+- A typed confirmation (`--confirm`) is now case-sensitive, so a branch named `Main` can be confirmed.
+- The log page finds unpushed commits faster when the history is a straight line.
+
+### When work goes quiet
+- **Merged, clean worktrees are removed.** 2 minutes after a project's last session ends, a worktree under `.worktrees` is removed only when its branch is merged into the local default branch, nothing in it is uncommitted (ignored files keep it too, except whole build folders such as `node_modules`, `dist` or `target`), no stash names it, no session, running program or local bind uses it, the build disk has no folder bound there and its Git index is more than 2 hours old. The branch is kept, and nothing is removed while the sandbox closes. On by default (`sandbox.removeMergedWorktrees`); a project file can only turn it off.
+- **Project repos are tidied.** 2 minutes after a project's last session ends, and before an orderly close (`sandbox stop`, a headless idle shutdown), `git gc --auto` runs at low priority in each project repo that has a `.git` folder and full Git access, one at a time, for at most 60 s (30 s while closing). On by default (`sandbox.gitGcWhenQuiet`); only you can set it.
+
+### Builds and folders
+- **Package installs on the mapped share take turns.** `npm`, `pnpm`, `yarn` and `bun` `install`, `ci`, `add`, `remove`, `update`, `dedupe` and `link` wait for a heavy-I/O slot (`%TEMP%\wsbx-heavy-1.lock` or `-2.lock`, the same ones `npm test` and agents use), so several installs no longer pile up on the share. Other commands, and installs outside the mapped folders, never wait. After 10 minutes (`AGENT_HEAVY_WAIT_MS`) an install runs anyway, and it says what it is waiting for.
 
 ## 1.41.0 (2026-12-22)
 

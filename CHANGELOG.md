@@ -17,6 +17,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - `git config --system` still writes to the kept Git, so the setting lasts. Other files put into Git's folders (`/`, `/etc`, `/usr/bin` in Git Bash) now go with the sandbox.
 - HTTPS clone, fetch and push work again with a recent Git copied from your PC: its certificate path (`ucrt64`) was not corrected, only the older `mingw64` one. The `openssl` command is back for the same reason.
 
+## 1.42.4 (2026-12-22)
+
+### Freezes
+- The freeze recorder reaches your PC now. Since 1.42.3 your PC never asked the sandbox at all, because a check turned every address down, so a freeze left no record on it. This does not stop freezes: it records what stopped.
+- When your PC cannot reach the recorder, `host-flight-<data>.log` says why.
+
 ## 1.42.3 (2026-12-22)
 
 ### Clipboard

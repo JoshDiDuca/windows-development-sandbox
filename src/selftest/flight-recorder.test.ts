@@ -90,6 +90,19 @@ export const flightRecorderSuite: Suite = {
       await watch.ask();
       t.includes(flight(), 'the sandbox answers', 'the PC logs the first answer');
 
+      // The real check takes the PC's network adapters as an optional second argument: an array index there made it
+      // turn every address down, and the PC never asked at all.
+      const passed: number[] = [];
+      const counted = (...given: unknown[]): boolean => passed.push(given.length) > 0;
+      const reached = await askRecorder(endpoint, counted);
+      t.check(reached.kind === 'answer' && passed.every((n) => n === 1), 'the address check gets the address alone');
+      const refused = await askRecorder(endpoint, () => false);
+      t.check(
+        refused.kind === 'unreachable' && refused.why.includes('127.0.0.1 is not on'),
+        'a refused address is named with the reason',
+        JSON.stringify(refused),
+      );
+
       const wrong = await askRecorder({ ...endpoint, token: 'x'.repeat(32) }, loopback);
       t.equal(wrong.kind, 'silent', 'a wrong token: the connection opens and nothing is said');
 

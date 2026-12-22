@@ -48,7 +48,8 @@ export type RecorderReply =
   | { readonly kind: 'answer'; readonly answer: RecorderAnswer }
   /** The connection opened (the sandbox's network stack is alive) but no valid reply came. */
   | { readonly kind: 'silent' }
-  | { readonly kind: 'unreachable' };
+  /** No connection; `why` is what this PC said about it. */
+  | { readonly kind: 'unreachable'; readonly why: string };
 
 /**
  * Asks the recorder once: one line `<version> <type> <token>`, then that type's text. Only addresses `allowed`
@@ -60,14 +61,20 @@ export async function askRecorder(
   answerMs: number = ANSWER_MS,
 ): Promise<RecorderReply> {
   const { port, token } = endpoint;
-  if (!port || !token) return { kind: 'unreachable' };
+  if (!port || !token) return { kind: 'unreachable', why: 'the sandbox named no port' };
   let silent = false;
-  for (const address of (endpoint.addresses ?? []).filter(allowed)) {
+  const why: string[] = [];
+  for (const address of endpoint.addresses ?? []) {
+    if (!allowed(address)) {
+      why.push(address + ' is not on a Hyper-V network of this PC');
+      continue;
+    }
     const reply = await askOne(address, port, token, answerMs);
     if (reply.kind === 'answer') return reply;
-    silent ||= reply.kind === 'silent';
+    if (reply.kind === 'silent') silent = true;
+    else why.push(address + ' port ' + port + ': ' + reply.why);
   }
-  return { kind: silent ? 'silent' : 'unreachable' };
+  return silent ? { kind: 'silent' } : { kind: 'unreachable', why: why.join(', ') || 'the sandbox named no address' };
 }
 
 function askOne(host: string, port: number, token: string, answerMs: number): Promise<RecorderReply> {
@@ -77,7 +84,7 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
     let bytes = 0;
     const chunks: Buffer[] = [];
     let timer = setTimeout(() => done(), CONNECT_MS);
-    function done(): void {
+    function done(why = 'no reply in ' + seconds(CONNECT_MS)): void {
       clearTimeout(timer);
       socket.destroy();
       let answer: RecorderAnswer | undefined;
@@ -86,7 +93,8 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
       } catch {
         // Cut short or not JSON: no answer.
       }
-      resolve(answer ? { kind: 'answer', answer } : { kind: connected ? 'silent' : 'unreachable' });
+      if (answer) resolve({ kind: 'answer', answer });
+      else resolve(connected ? { kind: 'silent' } : { kind: 'unreachable', why });
     }
     socket.once('connect', () => {
       connected = true;
@@ -102,7 +110,7 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
       } else chunks.push(chunk);
     });
     socket.once('end', () => done());
-    socket.once('error', () => done());
+    socket.once('error', (e: NodeJS.ErrnoException) => done(e.code ?? e.message));
   });
 }
 
@@ -144,6 +152,7 @@ export class FlightWatch {
   private lastAnswer = '';
   private missedAt = 0;
   private missLine = 0;
+  private missWhy = '';
   private reading: Promise<void> | null = null;
   private launchId = '';
   private lastLine = 0;
@@ -225,7 +234,8 @@ export class FlightWatch {
       const ok = reply.kind === 'answer' && reply.answer.launchId === endpoint.launchId;
       if (ok) this.answered(reply.answer);
       else {
-        this.missed(reply.kind === 'unreachable' ? 'unreachable' : 'silent');
+        if (reply.kind === 'unreachable') this.missed('unreachable', reply.why);
+        else this.missed('silent');
         // A new sandbox publishes a new port. Never waited for: the file is in a folder the sandbox may be holding.
         void this.refresh();
       }
@@ -296,21 +306,23 @@ export class FlightWatch {
     );
   }
 
-  private missed(kind: 'unreachable' | 'silent'): void {
+  private missed(kind: 'unreachable' | 'silent', why = ''): void {
     const next: State = kind === 'silent' ? 'silent' : this.lastAnswer ? 'stopped' : 'never';
     const now = Date.now();
     if (!this.missedAt) this.missedAt = now;
     // The asks come every second at first; a line that says the same is written every 10 s.
-    if (next === this.state && (next === 'never' || now - this.missLine < CALM_MS)) return;
+    const sameReason = why === this.missWhy;
+    if (next === this.state && ((next === 'never' && sameReason) || now - this.missLine < CALM_MS)) return;
     this.state = next;
+    this.missWhy = why;
     this.missLine = now;
     const what =
       next === 'never'
-        ? 'never reached (says nothing about the sandbox: firewall or network)'
+        ? 'never reached (says nothing about the sandbox): ' + clean(why)
         : 'the sandbox does not answer at all ' +
           (next === 'silent'
             ? '(connection opened, no reply: the VM runs; its recorder did not answer)'
-            : '(no connection after earlier replies: the VM or its network stopped)');
+            : '(no connection after earlier replies: the VM or its network stopped; ' + clean(why) + ')');
     this.log.line(
       'VERDICT: ' + what + (this.lastAnswer ? ', last answer ' + this.lastAnswer : '') + '; ' + this.pcSide(),
     );

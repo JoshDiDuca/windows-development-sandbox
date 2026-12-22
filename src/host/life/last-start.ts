@@ -11,6 +11,8 @@ const LastStartSchema = z.object({
   version: z.string().max(64),
   askedMb: z.number().int().min(0).max(4194304),
   freeMb: z.number().int().min(0).max(4194304),
+  /** The free and zero page lists then (the part of freeMb that is not cache); absent when Windows was not asked. */
+  freeZeroMb: z.number().int().min(0).max(4194304).optional(),
 });
 export type LastStart = z.output<typeof LastStartSchema>;
 

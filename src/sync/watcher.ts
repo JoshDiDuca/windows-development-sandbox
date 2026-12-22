@@ -387,7 +387,7 @@ export class Watcher {
       // The moment this PC gets low: which programs hold the memory (one line, once per low period).
       if (memory && step.changed && step.state.low) {
         const logFile = path.join(this.storageRoot, 'logs', 'host-memory-' + path.basename(this.dataPath) + '.log');
-        void readLaunchMemoryAsync(5).then((reading) =>
+        void readLaunchMemoryAsync({ top: 5, noCim: true }).then((reading) =>
           appendHostLine(logFile, launchMemoryLine('this PC is low', null, reading, memory.availableMb)),
         );
       }
@@ -498,7 +498,10 @@ export class Watcher {
             : last
               ? vanishedCause(mine, last.started, orderly, endedAt.getTime())
               : null;
-      const saved = last && cause ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause) : null;
+      const saved =
+        last && cause
+          ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId)
+          : null;
       const closed =
         explained?.kind === 'closed'
           ? orderly

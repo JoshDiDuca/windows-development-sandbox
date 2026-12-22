@@ -29,7 +29,15 @@ import { copyRuntime, stageGitIdentity, stageHooks } from './stage.js';
 import { decideProjectToolchains } from './toolchains.js';
 import { buildLaunchPlan } from './launch-plan.js';
 import { startSizeMb, StartSizeMemory } from './start-retry.js';
-import { cappedMemoryMb, decideMemory, GUEST, memoryNote, residentNote, resolveMemoryMb } from './wsb-file.js';
+import {
+  cappedMemoryMb,
+  decideMemory,
+  GUEST,
+  memoryNote,
+  residentNote,
+  resolveMemoryMb,
+  VGPU_RESERVE_MB,
+} from './wsb-file.js';
 
 /** The handed-over sign-ins still shared in the configs the sandbox boots with, as the secrets-file field. */
 function withSharedAccounts(
@@ -141,7 +149,13 @@ export function generateSandbox(
   // With vGPU Hyper-V must map the VM's memory directly, so the size follows the free memory (start-retry).
   const freeMb = Math.floor((o.freeMemoryBytes ?? os.freemem()) / 1048576);
   const vgpuMb = config.sandbox.vGpu
-    ? startSizeMb(residentMb, freeMb, new StartSizeMemory(storageRoot).read(), Date.now())
+    ? startSizeMb(
+        residentMb,
+        freeMb,
+        new StartSizeMemory(storageRoot).read(),
+        Date.now(),
+        config.sandbox.reserveHostMb + VGPU_RESERVE_MB,
+      )
     : residentMb;
   const memoryMb =
     o.memoryCapMb === undefined ? vgpuMb : Math.max(Math.min(vgpuMb, o.memoryCapMb), Math.min(vgpuMb, 4096));

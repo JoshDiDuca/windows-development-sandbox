@@ -34,11 +34,13 @@ export {
   type SizeRatios,
 } from './start-retry.js';
 export {
+  awaitWithNotice,
+  closedRecently,
   launchMemoryLine,
   measuredFreeMb,
   parseLaunchMemory,
   readLaunchMemoryAsync,
-  settleBeforeSizing,
+  SETTLE_SECONDS,
   type LaunchMemory,
 } from './launch-memory.js';
 export { closeFailedStart, watchStart, type StartOutcome } from './start-guard.js';

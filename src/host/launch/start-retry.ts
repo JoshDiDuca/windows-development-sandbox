@@ -66,7 +66,7 @@ export function nextRetryMb(currentMb: number, elapsedMs: number): number | null
   return Math.max(MIN_MB, roundDown(shrunk));
 }
 
-const RatioSchema = z.number().min(0.05).max(3);
+const RatioSchema = z.number().min(0.05).max(1);
 const RatiosSchema = z.object({
   /** The size (as a ratio of the free memory measured before the start) that started, and when. */
   ok: RatioSchema.nullable(),
@@ -79,7 +79,7 @@ export type SizeRatios = z.output<typeof RatiosSchema>;
 
 /** The ratio of a size to the free memory it was sized from (pure). */
 export function ratioOf(mb: number, freeMb: number): number {
-  return freeMb > 0 ? Math.min(3, Math.max(0.05, mb / freeMb)) : 0.05;
+  return freeMb > 0 ? Math.min(1, Math.max(0.05, mb / freeMb)) : 0.05;
 }
 
 /**
@@ -104,16 +104,28 @@ export function ratioSizeMb(freeMb: number, ratios: SizeRatios | null, now: numb
 }
 
 /**
- * The size to start with: the learned ratio of the free memory when there is one, else the first-time margin rule;
- * never above `askedMb`, never below 4 GB (pure).
+ * The size to start with: the learned ratio of the free memory when there is one, else all of it; always at most what
+ * is free minus the PC's own reserve (`reserveMb`: sandbox.reserveHostMb plus the vGPU reserve), so probing upward can
+ * never starve this PC; never above `askedMb`, never below 4 GB (pure).
  */
-export function startSizeMb(askedMb: number, freeMb: number, ratios: SizeRatios | null, now: number): number {
+export function startSizeMb(
+  askedMb: number,
+  freeMb: number,
+  ratios: SizeRatios | null,
+  now: number,
+  reserveMb: number,
+): number {
+  const cap = roundDown(freeMb - reserveMb);
   const learned = ratioSizeMb(freeMb, ratios, now);
-  if (learned === null) return vgpuCappedMb(askedMb, freeMb);
-  return Math.max(Math.min(askedMb, learned), Math.min(askedMb, MIN_MB));
+  const wanted = Math.min(learned ?? cap, cap);
+  return Math.max(Math.min(askedMb, wanted), Math.min(askedMb, MIN_MB));
 }
 
-/** What a finished launch teaches (pure): `startedMb` started, `refusedMb` (the smallest refused) did not, or null. */
+/**
+ * What a finished launch teaches (pure): `startedMb` started, `refusedMb` (the smallest refused) did not, or null.
+ * Without a refusal the working ratio is never lowered: a start can be small because of the ask or the PC's reserve,
+ * which are not limits Windows set.
+ */
 export function learn(
   previous: SizeRatios | null,
   freeMb: number,
@@ -121,8 +133,9 @@ export function learn(
   refusedMb: number | null,
   now: number,
 ): SizeRatios {
+  const ratio = ratioOf(startedMb, freeMb);
   return {
-    ok: ratioOf(startedMb, freeMb),
+    ok: refusedMb === null ? Math.max(previous?.ok ?? 0, ratio) : ratio,
     okAt: now,
     refused: refusedMb === null ? (previous?.refused ?? null) : ratioOf(refusedMb, freeMb),
     refusedAt: refusedMb === null ? (previous?.refusedAt ?? 0) : now,

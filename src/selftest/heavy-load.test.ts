@@ -36,7 +36,8 @@ import {
   measuredFreeMb,
   nextRetryMb,
   parseLaunchMemory,
-  settleBeforeSizing,
+  closedRecently,
+  awaitWithNotice,
   startSizeMb,
   vgpuCappedMb,
   type LaunchMemory,
@@ -60,6 +61,7 @@ import {
   hostPressure,
   lowReason,
   memoryWasFineLine,
+  didNotStart,
   relatedEvents,
   trustedLastSeen,
   severeHost,
@@ -251,15 +253,16 @@ export const heavyLoadSuite: Suite = {
     const afterOkRefused: SizeRatios = { ok: 0.8, okAt: 2000, refused: 0.82, refusedAt: 1000 };
     // A refusal after the last success: the working ratio again, no probing until something worked after it.
     const afterRefusal: SizeRatios = { ok: 0.8, okAt: 1000, refused: 0.9, refusedAt: 2000 };
+    const reserve = 4096;
     t.equal(
       [
-        startSizeMb(65536, free, afterOk, 2000),
-        startSizeMb(65536, free, afterOkRefused, 2000),
-        startSizeMb(65536, free, afterRefusal, 3000),
-        startSizeMb(65536, free, afterRefusal, 2000 + 4 * day),
-        startSizeMb(40000, free, afterOk, 2000),
-        startSizeMb(65536, free, null, 2000),
-        startSizeMb(65536, free, { ok: null, okAt: 0, refused: 0.9, refusedAt: 2000 }, 3000),
+        startSizeMb(65536, free, afterOk, 2000, reserve),
+        startSizeMb(65536, free, afterOkRefused, 2000, reserve),
+        startSizeMb(65536, free, afterRefusal, 3000, reserve),
+        startSizeMb(65536, free, afterRefusal, 2000 + 4 * day, reserve),
+        startSizeMb(40000, free, afterOk, 2000, reserve),
+        startSizeMb(65536, free, null, 2000, reserve),
+        startSizeMb(65536, free, { ok: null, okAt: 0, refused: 0.9, refusedAt: 2000 }, 3000, reserve),
       ],
       [
         Math.floor((free * 0.83) / 1024) * 1024,
@@ -267,10 +270,28 @@ export const heavyLoadSuite: Suite = {
         Math.floor((free * 0.8) / 1024) * 1024,
         Math.floor((free * 0.83) / 1024) * 1024,
         39 * 1024,
-        vgpuCappedMb(65536, free),
+        free - reserve,
         Math.floor((free * 0.9 * 0.92) / 1024) * 1024,
       ],
       'ratio of the measured free memory: probe +3 % after a success, never above a refusal; the working ratio after a refusal; a refusal is forgotten after 3 days; never above the ask',
+    );
+    // However high the learned ratio climbs, a size never takes the PC's own reserve (reserveHostMb + vGPU reserve).
+    const highest: SizeRatios = { ok: 1, okAt: 2000, refused: null, refusedAt: 0 };
+    const bigReserve = 12 * 1024;
+    t.check(
+      [highest, afterOk, ok(0.97), null].every(
+        (r) => startSizeMb(65536, free, r, 2000, bigReserve) <= free - bigReserve,
+      ) &&
+        startSizeMb(65536, 5000, highest, 2000, bigReserve) === 4096 &&
+        learn(null, free, 60 * 1024, null, 1).ok === 1,
+      'the probe can never pass free memory minus the reserve, nor the 4 GB floor; a ratio is never above 1',
+    );
+    // L2: a start that was small because of the ask never lowers the working ratio.
+    t.check(
+      learn(ok(0.9), 50 * 1024, 30 * 1024, null, 3000).ok === 0.9 &&
+        Math.abs((learn(ok(0.6), 50 * 1024, 40 * 1024, null, 3000).ok ?? 0) - 0.8) < 1e-9 &&
+        Math.abs((learn(ok(0.9), 50 * 1024, 40 * 1024, 44 * 1024, 3000).ok ?? 0) - 0.8) < 1e-9,
+      'a start capped by the ask keeps the working ratio; a start after a refusal sets it',
     );
     // Learning: a start after refusals keeps the working and the smallest refused ratio; refusals alone keep it.
     const learned = learn(null, free, 40 * 1024, 44 * 1024, 5000);
@@ -286,7 +307,14 @@ export const heavyLoadSuite: Suite = {
       'a start remembers the size that worked and the refused one; a launch without a refusal keeps the old refusal',
     );
     // The free memory comes from Windows' own counters, else from os.freemem().
-    const reading: LaunchMemory = { freeZeroMb: 1000, standbyMb: 40000, availableMb: 41000, vmRunning: false, top: [] };
+    const reading: LaunchMemory = {
+      freeZeroMb: 1000,
+      standbyMb: 40000,
+      availableMb: 41000,
+      vmRunning: false,
+      waitedMs: 0,
+      top: [],
+    };
     t.check(
       measuredFreeMb(reading, 12345) === 41000 &&
         measuredFreeMb(null, 12345) === 12345 &&
@@ -296,46 +324,26 @@ export const heavyLoadSuite: Suite = {
           0,
       'an unreadable or nonsense answer falls back to os.freemem()',
     );
-    // A closing sandbox's VM is waited for (bounded), then the memory is read once more.
-    let settleClock = 0;
-    const reads: boolean[] = [true, true, false];
-    let readCount = 0;
-    const settled = await settleBeforeSizing(
-      {
-        read: () => {
-          const vmRunning = reads[Math.min(readCount++, reads.length - 1)] ?? false;
-          return Promise.resolve({ ...reading, vmRunning, availableMb: 30000 + readCount * 1000 });
-        },
-        sleep: (ms) => {
-          settleClock += ms;
-          return Promise.resolve();
-        },
-        now: () => settleClock,
-      },
-      30000,
-      1500,
+    // The wait for a closing sandbox's VM happens only when the last sandbox ended under 2 minutes ago.
+    const nowMs = Date.parse('2026-12-21T12:00:00Z');
+    t.check(
+      closedRecently({ lastSeen: '2026-12-21T11:00:00Z', ended: { at: '2026-12-21T11:59:00Z' } }, nowMs) &&
+        !closedRecently({ lastSeen: '2026-12-21T11:00:00Z', ended: { at: '2026-12-21T11:50:00Z' } }, nowMs) &&
+        closedRecently({ lastSeen: '2026-12-21T11:59:30Z' }, nowMs) &&
+        !closedRecently(null, nowMs) &&
+        !closedRecently({ lastSeen: 'nonsense' }, nowMs),
+      'a sandbox that closed under 2 minutes ago is waited for; an older or unknown end is not',
     );
-    settleClock = 0;
-    const stuckVm = await settleBeforeSizing(
-      {
-        read: () => Promise.resolve({ ...reading, vmRunning: true }),
-        sleep: (ms) => {
-          settleClock += ms;
-          return Promise.resolve();
-        },
-        now: () => settleClock,
-      },
-      30000,
-      1500,
+    let notices = 0;
+    const fast = await awaitWithNotice(Promise.resolve(7), () => notices++, 50);
+    const slowValue = await awaitWithNotice(
+      new Promise<number>((r) => setTimeout(() => r(8), 120)),
+      () => notices++,
+      20,
     );
     t.check(
-      settled?.availableMb === 34000 &&
-        readCount === 4 &&
-        stuckVm?.vmRunning === true &&
-        settleClock >= 30000 &&
-        settleClock < 33000,
-      'a VM that is still exiting is waited for and the memory read again after it; a VM that never goes ends the wait after the budget',
-      String(settled?.availableMb) + ' ' + readCount + ' ' + settleClock,
+      fast === 7 && slowValue === 8 && notices === 1,
+      'the waiting line is shown only when the reading takes longer than the delay',
     );
 
     t.section("the agents' job backstop");
@@ -1251,6 +1259,7 @@ export const heavyLoadSuite: Suite = {
       {
         hostMemoryLog: '2026-12-21T12:55:00Z | RAM free/total MB 49315/63170 | commit free/limit MB 73502/91842\n',
         start: { askedMb: 45056, freeMb: 49315, version: '1.38.0' },
+        didNotStart: true,
       },
     );
     t.check(
@@ -1263,6 +1272,23 @@ export const heavyLoadSuite: Suite = {
         refusedText.includes('44 GB asked, 48 GB free') &&
         !refusedText.includes('did not run out of memory'),
       'a failed start is reported as "did not start" with the size asked and the free memory; stale last-seen stamps and unrelated later events are ignored',
+    );
+    // L4: a refusal is "did not start" only within 2 minutes of the same launch; a long-lived sandbox is a crash.
+    const launched = {
+      launchId: 'L1',
+      at: Date.parse('2026-12-21T12:55:00Z'),
+      version: '1.38.0',
+      askedMb: 1,
+      freeMb: 1,
+    };
+    const refusalEvent = { ...refusal, process: 'unable to restore direct map allocation' };
+    t.check(
+      didNotStart([refusalEvent], launched, 'L1') &&
+        !didNotStart([refusalEvent], launched, 'L2') &&
+        !didNotStart([refusalEvent], launched, undefined) &&
+        !didNotStart([refusalEvent], null, 'L1') &&
+        !didNotStart([{ ...refusalEvent, at: '2026-12-21T15:00:00Z' }], launched, 'L1'),
+      'a memory refusal is a failed start only just after the same launch',
     );
     const dumps = path.join(t.at('crash-dumps'), 'Minidump');
     fs.mkdirSync(dumps, { recursive: true });

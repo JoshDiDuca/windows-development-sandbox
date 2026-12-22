@@ -58,6 +58,8 @@ export interface CrashExtra {
   readonly dumpShows?: readonly string[];
   /** What the launch asked for (last-start.json): the "did not start" report names it. */
   readonly start?: Pick<LastStart, 'askedMb' | 'freeMb' | 'version'>;
+  /** The sandbox never started: a memory refusal right after its launch (see didNotStart). */
+  readonly didNotStart?: boolean;
 }
 
 /** Events later than this after the last sighting are not the sandbox's end (a 12-17 report blamed one 14 h later). */
@@ -80,6 +82,28 @@ export function trustedLastSeen(lastSeen: string, launchAtMs: number | null): st
   const seen = Date.parse(lastSeen);
   if (launchAtMs === null || !Number.isFinite(seen) || seen >= launchAtMs) return lastSeen;
   return new Date(launchAtMs).toISOString();
+}
+
+/** A memory refusal counts as "did not start" only this long after the launch it belongs to. */
+const START_REFUSAL_MS = 2 * 60 * 1000;
+
+/**
+ * Did this sandbox never start? (pure) Only a 3275/3122 within about 2 minutes of its own launch counts, and only when
+ * `launch` (last-start.json) is the launch being reported: a sandbox that ran for hours and died near such an event
+ * is a crash.
+ */
+export function didNotStart(
+  events: readonly StopEvent[],
+  launch: LastStart | null,
+  launchId: string | undefined,
+): boolean {
+  if (!launch || !launchId || launch.launchId !== launchId) return false;
+  return isStartMemoryFailure(
+    events.filter((e) => {
+      const gap = Date.parse(e.at) - launch.at;
+      return Number.isFinite(gap) && gap >= -5000 && gap <= START_REFUSAL_MS;
+    }),
+  );
 }
 
 /** The "what happened" sentence of a sandbox that never started because Windows refused its memory (pure). */
@@ -296,7 +320,7 @@ export function crashReportText(
   const freeze = freezeLine(cause, lastSeen);
   const meaning = findingLines(unique);
   // A sandbox that never started did not run out of memory while running: no such line then.
-  const refused = isStartMemoryFailure(unique);
+  const refused = extra.didNotStart === true;
   const fine = refused ? null : memoryWasFineLine(extra.hostMemoryLog ?? '');
   const dumps = extra.dumps ?? [];
   const vgpu = extra.vgpu
@@ -444,8 +468,9 @@ export function saveCrashReport(
   dataPath: string,
   lastSeen: string,
   known: StopCause | null = null,
+  launchId?: string,
 ): string | null {
-  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known)?.file ?? null;
+  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known, launchId)?.file ?? null;
 }
 
 /** saveCrashReport, also naming the VM dump. The report is copied to the data folder as well (copyReportToData). */
@@ -454,6 +479,7 @@ export function saveCrashReportFull(
   dataPath: string,
   lastSeenStamp: string,
   known: StopCause | null = null,
+  launchId?: string,
 ): SavedReport | null {
   const launch = new LastStartRecord(storageRoot).read();
   const lastSeen = trustedLastSeen(lastSeenStamp, launch?.at ?? null);
@@ -483,6 +509,7 @@ export function saveCrashReportFull(
     ...(graphics.length ? { graphics } : {}),
     ...(dumpShows.length ? { dumpShows } : {}),
     ...(memoryNow ? { hostMemoryNow: hostMemoryLine(memoryNow) } : {}),
+    ...(didNotStart(events, launch, launchId) ? { didNotStart: true } : {}),
     ...(launch ? { start: { askedMb: launch.askedMb, freeMb: launch.freeMb, version: launch.version } } : {}),
   });
   fs.writeFileSync(file, text);

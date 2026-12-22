@@ -17,6 +17,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - The logs of the background sync and the web UI have a line at the start and at the end: process, version, launch and why it ended.
 - One launch at a time for all data folders: Windows runs one sandbox.
 
+### Unreal and MSVC builds
+- Unreal builds in the workspace no longer get `.lib` and `.dll` files full of zeros (CVT1107, LNK1107, LNK1123). The sandbox's stand-in for `link.exe` crashed under Unreal Build Accelerator (error 9666), and UnrealBuildTool's second try then linked straight into the shared folder. It now runs under the accelerator, and links locally and copies back for every other caller, UnrealBuildTool included.
+- A link whose result cannot be copied back whole now fails with a message instead of passing with a damaged file.
+- Files the linker adds by itself (`.exp` beside an import library, `.alt.*`) are copied back too.
+- Every boot checks the stand-in in each MSVC version folder and repairs it, without building it again when it is right. If it cannot be built, the boot summary says so.
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts

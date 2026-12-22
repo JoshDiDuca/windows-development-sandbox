@@ -16,6 +16,7 @@ import { planLanes, workerCount } from './runner/lanes.js';
 import { doneMarker, parseLaneJobLine, parseMarkers, suiteMarker } from './runner/markers.js';
 import { inParallel, runProcess } from './support/spawn.js';
 import { findOnPath } from '../core/util/index.js';
+import { SYSTEM } from '../shared/system.js';
 import type { Suite } from './support/suite.js';
 
 const fake = (name: string, extra: Partial<Suite> = {}): Suite => ({
@@ -31,6 +32,7 @@ const reachOf = (files: string[], source = ''): SuiteReach => ({ files: new Set(
 export const testRunnerSuite: Suite = {
   name: 'test-runner',
   title: 'test runner: --affected selection, lanes, markers, and that every source file is claimed by a suite',
+  covers: ['scripts/LaneJob.cs'],
   run: async (t) => {
     t.section('--affected picks suites');
     const suites = [
@@ -238,7 +240,7 @@ else {
     const own = await throughHelper('run', 125);
     t.check(
       own.text.includes('live 1') && own.text.includes('code 125') && said.length === 1,
-      'exit code 125 without the marker is the lane\'s own exit code',
+      "exit code 125 without the marker is the lane's own exit code",
       own.text,
     );
     const lines = parseLaneJobLine('@@lane-job left 7 Some Tool.exe\r');
@@ -246,14 +248,14 @@ else {
       lines?.kind === 'left' && lines.pid === 7 && lines.image === 'Some Tool.exe',
       'an image name with spaces is read whole',
     );
-    const none: string[] = [];
-    const without = await LaneJobs.build((l) => none.push(l), { root: t.dir('no-helper-source') });
+    const warnings: string[] = [];
+    const without = await LaneJobs.build((l) => warnings.push(l), { root: t.dir('no-helper-source') });
     without.unavailable('again');
     const command = { file: 'x', args: [] };
     t.check(
-      without.wrap(command) === command && none.length === 1,
+      without.wrap(command) === command && warnings.length === 1,
       'no helper source: lanes run directly and it is said once',
-      none.join('; '),
+      warnings.join('; '),
     );
     const flaky = { name: 'live-x', checks: 1, failed: 0, seconds: 1, note: null, output: ['second'] };
     const log = logLines([{ ...flaky, flaky: true, firstAttempt: ['first'] }]);
@@ -262,6 +264,46 @@ else {
       'the log keeps what a flaky suite printed when it failed',
       log.join('\n'),
     );
+
+    // The real helper, end to end: a detached process holds the lane's stdout pipe and outlives the lane.
+    if (process.platform !== 'win32' || !fs.existsSync(SYSTEM.csc())) t.skip('needs the .NET Framework compiler');
+    else {
+      const real = await LaneJobs.build((l) => said.push(l), { cacheDir: t.dir('lane-job-cache') });
+      const leaves = `const c = require('node:child_process').spawn(process.execPath,
+  ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'inherit' });
+c.unref();
+const [suite, done] = process.argv.slice(1);
+console.log(suite); console.log(c.pid); console.log(done);`;
+      const before = said.length;
+      const started = Date.now();
+      const outs = await runChild(
+        'live',
+        ['alpha'],
+        new Map([['alpha', fake('alpha')]]),
+        () => undefined,
+        { file: process.execPath, args: ['-e', leaves, suiteMarker('alpha'), doneMarker('alpha', 1, 0, 0.1)] },
+        real,
+      );
+      const pid = Number(outs[0].output[0]);
+      const gone = await t.waitFor(() => {
+        try {
+          process.kill(pid, 0);
+          return null;
+        } catch {
+          return true; // no such process: the job ended it
+        }
+      }, 10000);
+      t.check(
+        said.length === before && outs.length === 1 && outs[0].failed === 0 && Date.now() - started < 45000,
+        'a lane ends although a process it left still holds its output pipe',
+        said.join('; ') + ' / ' + outs.map((o) => o.output.join('|')).join(';'),
+      );
+      t.check(
+        pid > 0 && gone === true && real.summary()?.includes('node.exe (live)') === true,
+        'the helper ends what the lane left and names it',
+        pid + ' / ' + real.summary(),
+      );
+    }
 
     t.section('--affected on master');
     const git = findOnPath(['git.exe']);

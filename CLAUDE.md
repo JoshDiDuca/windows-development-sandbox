@@ -39,7 +39,8 @@ designs in docs/design/; user docs in docs/README.md. What to improve next: docs
 **Security**
 - **No cheap fixes: fix the root cause, cleanly.** First prove the cause (a log, a measurement, a reproduction), then
   change the rule or design that is wrong. A longer timeout, a retry, a faster poll, a lower limit, a swallowed error or
-  a revert is not a fix. If the root cause is out of reach (a Windows bug), say so, and design it out of the way. Not
+  a revert is not a fix. If the root cause is out of reach (a Windows bug), design it out of the way. Telling agents
+  to avoid something is only a mitigation: a last resort, called that, with the real fix kept open in the backlog. Not
   proven yet? Say "likely", never "fixed".
 - **The guest is hostile.** Host code never executes guest data, never follows links under the data folder
   (`assertNoLinks`), keeps its own state outside it, checks everything from `run/` with zod, prints guest text through

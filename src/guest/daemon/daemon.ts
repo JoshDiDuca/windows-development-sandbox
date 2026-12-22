@@ -9,7 +9,10 @@ import { sessions } from './sessions.js';
 import { startBuildDisk } from './build-disk.js';
 import { governor } from '../governor/index.js';
 import { respond, safely } from './state.js';
-import { run } from '../runtime/paths.js';
+import { isWin, run, testMode } from '../runtime/paths.js';
+import { session } from '../runtime/session.js';
+import { NativeImageQueue } from '../runtime/ngen.js';
+import { useNativeImages } from '../runtime/csc.js';
 import { withRequestSecrets } from '../runtime/secrets.js';
 import { liveFolders, liveFoldersReady } from './live.js';
 import { record, warn } from '../runtime/log.js';
@@ -33,7 +36,16 @@ export class Daemon {
     this.watchLag();
     buildTrim.start();
     startBuildDisk();
+    this.startNativeImages();
     void this.loop();
+  }
+
+  /** sandbox.nativeImages: precompiles the helpers in the background once the boot is ready (guest/runtime/ngen.ts). */
+  private startNativeImages(): void {
+    if (!isWin || testMode || session.nativeImages === false) return;
+    const queue = new NativeImageQueue();
+    useNativeImages(queue);
+    queue.start().catch((e) => warn('native images: ' + errMsg(e)));
   }
 
   /** One tick at a time: a slow scan delays the next one, never overlaps it. */

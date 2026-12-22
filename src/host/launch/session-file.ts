@@ -132,6 +132,7 @@ export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSess
     },
     codex: config.codex,
     pressureResponse: config.sandbox.pressureResponse,
+    nativeImages: config.sandbox.nativeImages,
     apps: config.apps,
     auditProcesses: config.audit.enabled && config.audit.processes,
     agentHomes: Object.assign({}, ...Object.values(config.harnesses).map((h) => h.home?.env ?? {})),

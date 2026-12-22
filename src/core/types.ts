@@ -310,6 +310,8 @@ export interface GuestSession {
   codex?: Config['codex'];
   /** sandbox.pressureResponse: the daemon slows builds down when memory runs low. */
   pressureResponse?: boolean;
+  /** sandbox.nativeImages: the daemon precompiles the helpers in the background (missing = true). */
+  nativeImages?: boolean;
   /** The agent-hygiene settings (null = "off"); launch folders of older versions lack it: the defaults apply. */
   hygiene?: {
     endSessionProcesses: boolean;

@@ -1,15 +1,13 @@
 // When history and claude-mem move: in before every launch, out every minute while the sandbox runs (history) and
-// once more when it closes (history + claude-mem). The watcher runs detached on the host for the sandbox's lifetime.
-// Its pid file and log live in host-only storage, never in the data folder the sandbox can write.
+// once more when it closes (history + claude-mem). The watcher runs detached on the host for the sandbox's lifetime;
+// which one serves which launch, and when it ends, is ownership.ts. Its record and log live in host-only storage, never
+// in the data folder the sandbox can write.
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeFileAtomic } from '../shared/io/index.js';
 import { refuseInSelfTest } from '../host/test-guard.js';
-import { captureOutput, errMsg, sleep } from '../core/util/index.js';
-import { SYSTEM } from '../shared/system.js';
-import { hostToolsExe, nativeScript } from '../host/native.js';
+import { errMsg, sleep } from '../core/util/index.js';
 import { RepoGuardStore } from '../host/guard/index.js';
-import { realContainedDeps, sandboxStateAsync, spawnDetached } from '../host/sandbox/index.js';
+import { realContainedDeps, spawnDetached } from '../host/sandbox/index.js';
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
 import { AuditCollector, AuditLog, readAuditSettings } from '../host/audit/index.js';
@@ -53,6 +51,7 @@ import { clearLiveRecord } from '../host/engines/index.js';
 import { endSharing, sharingDeps } from '../host/sharing/index.js';
 import { PACKAGE_ROOT } from '../core/package-info.js';
 import { HistoryOut } from './history.js';
+import { realTenureWorld, Tenure, watcherLog, type Gone } from './ownership.js';
 import { syncBackAsync } from './sync-cycle.js';
 import os from 'node:os';
 
@@ -66,104 +65,16 @@ const WATCHDOG_MS = 10000;
 const HOST_LOG_EVERY_MS = 60000;
 /** After the sandbox closed: a moment for its last writes to land before the final sync. */
 const SETTLE_MS = 3000;
-/** The longest the watcher may take after the sandbox closed (final syncs) before it stops anyway. */
-const END_DEADLINE_MS = 3 * 60 * 1000;
 /** Measuring the data folder for storage.warnDataGb may take this long at most. */
 const SIZE_BUDGET_MS = 20000;
-
-function hostRunDir(dataPath: string): string {
-  return path.join(storageOf(dataPath), 'run');
-}
-
-function watcherPidFile(dataPath: string): string {
-  return path.join(hostRunDir(dataPath), 'watcher-' + path.basename(dataPath) + '.pid');
-}
-
-function watcherLog(dataPath: string): string {
-  return path.join(storageOf(dataPath), 'logs', 'host-sync-' + path.basename(dataPath) + '.log');
-}
-
-/** Signal 0 only asks whether the process exists. pid 0 would mean "my own process group", so it never counts. */
-function alive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** The start time from HostTools (a few ms) when it is built; '' when it is not, cannot be built or answers badly. */
-function startTicksFromHostTools(pid: number, storageRoot: string): string {
-  try {
-    const exe = hostToolsExe(storageRoot);
-    if (!exe) return '';
-    const out = captureOutput(exe, ['process-start', '--pid', String(pid)], { timeout: 5000 }).trim();
-    return /^\d{1,20}$/.test(out) ? out : '';
-  } catch {
-    // hostToolsExe refuses in the self-test and may fail to build: the PowerShell script answers instead.
-    return '';
-  }
-}
-
-/** When a process started, as UTC ticks (a string, too big for a JSON number), or '' when it is gone or unreadable. */
-export function processStartTicks(pid: number, storageRoot?: string): string {
-  if (!Number.isInteger(pid) || pid <= 0) return '';
-  const fast = storageRoot ? startTicksFromHostTools(pid, storageRoot) : '';
-  if (fast !== '') return fast;
-  const out = captureOutput(
-    SYSTEM.powershell(),
-    nativeScript('scripts/get-process-start.ps1', ['-ProcessId', String(pid)]),
-    {
-      timeout: 20000,
-    },
-  ).trim();
-  return /^\d{1,20}$/.test(out) ? out : '';
-}
-
-/** What the pid file holds: the pid and when that process started. A bare number (an older file) has no start. */
-export function parseWatcherPid(text: string): { readonly pid: number; readonly start: string } | null {
-  const trimmed = text.trim();
-  if (/^\d{1,10}$/.test(trimmed)) return { pid: Number(trimmed), start: '' };
-  try {
-    const value: unknown = JSON.parse(trimmed);
-    if (typeof value !== 'object' || value === null) return null;
-    const { pid, start } = value as { pid?: unknown; start?: unknown };
-    if (typeof pid !== 'number' || !Number.isInteger(pid) || typeof start !== 'string') return null;
-    return { pid, start };
-  } catch {
-    return null;
-  }
-}
-
-/** Whether a pid file's process is the watcher that wrote it: alive, and (when recorded) started at the same moment. */
-export function pidFileIsLive(text: string, startOf: (pid: number) => string = processStartTicks): boolean {
-  const record = parseWatcherPid(text);
-  if (!record || !alive(record.pid)) return false;
-  // No recorded start (an older file): the pid is all there is to go on.
-  if (record.start === '') return true;
-  const now = startOf(record.pid);
-  // A process whose start cannot be read is not taken for the watcher; its file is stale.
-  return now === record.start;
-}
-
-export function watcherRunning(dataPath: string): boolean {
-  try {
-    const storageRoot = storageOf(dataPath);
-    return pidFileIsLive(fs.readFileSync(watcherPidFile(dataPath), 'utf8'), (pid) =>
-      processStartTicks(pid, storageRoot),
-    );
-  } catch {
-    return false;
-  }
-}
 
 /** What the watcher may do about a crash: start the sandbox again (resume.restartAfterCrash), with this CLI. */
 export interface WatcherResume {
   readonly restartAfterCrash: boolean;
   readonly entry?: string;
   readonly config?: string;
+  /** The launch to serve; none (started by hand): the one on record. */
+  readonly launchId?: string;
 }
 
 /** The ways the sandbox itself ends badly (the PC going down takes the watcher with it, so it never gets here). */
@@ -187,7 +98,7 @@ export class Watcher {
   private auditTimer: NodeJS.Timeout | null = null;
   private awake: KeepAwake | null = null;
   private views: ViewOptions[] = [];
-  private stops: (() => void)[] = [];
+  private stops: ((abandon?: boolean) => void)[] = [];
   private watchdogTimer: NodeJS.Timeout | null = null;
   /** This PC's memory, read by one long-running HostTools instead of a program per sample. */
   private memoryStream: HostMemoryStream | null = null;
@@ -208,43 +119,62 @@ export class Watcher {
     this.ledger = new SessionLedger(this.storageRoot, dataPath);
   }
 
-  /** Runs until the sandbox has closed and the final sync is done (or the end deadline passed). */
+  /**
+   * Runs until its sandbox is gone and the final sync is done (or the end deadline passed). Does nothing when another
+   * watcher serves this launch.
+   */
   async run(): Promise<void> {
     refuseInSelfTest('start the background sync');
-    if (watcherRunning(this.dataPath)) return;
-    fs.mkdirSync(hostRunDir(this.dataPath), { recursive: true });
-    fs.mkdirSync(path.dirname(watcherLog(this.dataPath)), { recursive: true });
-    writeFileAtomic(
-      watcherPidFile(this.dataPath),
-      JSON.stringify({ pid: process.pid, start: processStartTicks(process.pid, this.storageRoot) }),
-    );
-    this.start();
-    this.holdContained();
+    const tenure = await Tenure.take(realTenureWorld(this.dataPath, this.resume.launchId));
+    if (!tenure) return;
     try {
-      await sleep(FIRST_SYNC_MS);
-      // Unknown (tasklist failed) is not "closed": keep going until Windows says it is gone.
-      while ((await sandboxStateAsync()) !== 'stopped') {
-        this.life.beat();
-        this.noteSessions();
-        await this.syncAsync(false);
-        await sleep(WATCH_INTERVAL_MS);
-      }
-      this.recordEnd();
-      await sleep(SETTLE_MS);
-      // The sandbox is gone: this process ends within minutes whatever happens below (it must never outlive the
-      // sandbox).
-      setTimeout(() => {
-        this.note('final work took too long; stopped.');
-        fs.rmSync(watcherPidFile(this.dataPath), { force: true });
-        process.exit(0);
-      }, END_DEADLINE_MS).unref();
-      await this.syncAsync(true);
-    } finally {
-      await this.stop();
-      await this.releaseContained();
+      this.start();
+    } catch (e) {
+      // What did start keeps running: history and the guards are worth more than none of it.
+      this.note('could not start everything: ' + errMsg(e));
     }
-    // After stop(): its pid file is gone, so the sandbox started again gets a watcher of its own.
+    this.holdContained();
+    await tenure.pause(FIRST_SYNC_MS);
+    while (!(await tenure.look())) {
+      await this.round(tenure);
+      await tenure.pause(WATCH_INTERVAL_MS);
+    }
+    await this.finish(tenure, tenure.gone);
+    // The sandbox started again gets a watcher of its own: this one only holds its own launch.
     this.restartAfterCrash();
+  }
+
+  /** One minute's work. A failure is noted: it never ends the watcher while the sandbox runs. */
+  private async round(tenure: Tenure): Promise<void> {
+    try {
+      if (tenure.replaced()) return;
+      this.life.beat(new Date(), tenure.launchId || undefined);
+      this.noteSessions();
+      await this.syncAsync(false);
+    } catch (e) {
+      this.note('this round failed: ' + errMsg(e));
+    }
+  }
+
+  /**
+   * The sandbox is gone. What ran alongside it stops first (a next sandbox's watcher needs the ports and the
+   * clipboard), then the last work, each part only while no newer launch has the data folder.
+   */
+  private async finish(tenure: Tenure, gone: Gone | null): Promise<void> {
+    try {
+      this.stop(tenure.replaced());
+      let ours = await tenure.whileOurs(() => this.recordEnd(tenure.launchId || undefined));
+      if (ours) {
+        if (gone?.kind === 'closed') await sleep(SETTLE_MS);
+        await this.syncAsync(true, tenure);
+        ours = await tenure.whileOurs(() => this.cleanUp());
+      }
+      if (ours) this.saveSize();
+      else this.audit?.release();
+    } catch (e) {
+      this.note('the last work failed: ' + errMsg(e));
+    }
+    await this.releaseContained();
   }
 
   /** Contained storage of this data set (only when a mounted image is on record), else null. */
@@ -273,7 +203,7 @@ export class Watcher {
   /** The sandbox is gone and the last sync done: let go of the image, which dismounts it when nothing else holds it. */
   private async releaseContained(): Promise<void> {
     try {
-      const result = await this.contained()?.release('watcher');
+      const result = await this.contained()?.release('watcher', process.pid);
       if (result)
         this.note(
           result.dismounted
@@ -416,7 +346,8 @@ export class Watcher {
   }
 
   /** The repo guard, then history and (at the end) claude-mem back to this PC. */
-  private async syncAsync(final: boolean): Promise<void> {
+  private async syncAsync(final: boolean, tenure?: Tenure): Promise<void> {
+    if (tenure?.replaced()) return;
     try {
       for (const finding of new RepoGuardStore(this.dataPath).check()) {
         this.note('SECURITY: neutralised a git ' + finding.kind + ' added inside the sandbox: ' + finding.detail);
@@ -427,7 +358,7 @@ export class Watcher {
     }
     recordLastVpn(this.storageRoot, this.dataPath);
     try {
-      const s = await syncBackAsync(this.dataPath, final, this.history);
+      const s = await syncBackAsync(this.dataPath, final, this.history, tenure && ((work) => tenure.whileOurs(work)));
       if (s.history || final)
         this.note(
           (final ? 'sandbox closed; final sync: ' : '') + 'history ' + s.history + ', claude-mem ' + s.claudeMem,
@@ -469,7 +400,7 @@ export class Watcher {
   }
 
   /** How the sandbox ended (and a crash report when it crashed), for the next launch. */
-  private recordEnd(): void {
+  private recordEnd(launchId: string | undefined): void {
     try {
       const last = this.life.read();
       const endedAt = new Date();
@@ -508,11 +439,12 @@ export class Watcher {
             ? 'stopped in order (not a crash)'
             : 'closed on this PC (not a crash)'
           : null;
-      this.life.end(cause, endedAt, saved?.file ?? null, {
+      const extra = {
         ...(heartbeatAgeS !== null ? { heartbeatAgeS } : {}),
         ...(closed ? { closed } : {}),
         ...(saved?.dump ? { dump: saved.dump } : {}),
-      });
+      };
+      this.life.end(cause, endedAt, saved?.file ?? null, extra, launchId);
       this.cause = cause;
       // Ended with nothing wrong (its window closed, or it shut itself down idle): on purpose.
       if (!cause) this.ledger.markClosedOnPurpose();
@@ -523,14 +455,19 @@ export class Watcher {
     }
   }
 
-  /** Stops what start() started, syncs the filtered workspaces a last time and records the data folder's size. */
-  private async stop(): Promise<void> {
-    this.clipboard?.stop();
+  /** Stops what start() started. `abandon`: a newer launch has the views, so what they still held back is dropped. */
+  private stop(abandon: boolean): void {
+    // The clipboard's files go with cleanUp(), when they are still this launch's.
+    this.clipboard?.stop(true);
     this.awake?.stop();
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.memoryStream?.stop();
-    this.stops.forEach((stop) => stop());
+    this.stops.forEach((stop) => stop(abandon));
     if (this.auditTimer) clearInterval(this.auditTimer);
+  }
+
+  /** The last work in the data folder: no launch of it is under way or has begun since (Tenure.whileOurs). */
+  private cleanUp(): void {
     try {
       this.audit?.stop();
     } catch (e) {
@@ -544,35 +481,32 @@ export class Watcher {
         this.note('workspace ' + v.host + ': final sync failed: ' + errMsg(e));
       }
     }
-    // For the next launch's storage.warnDataGb, only when it can be measured quickly (a big data folder takes minutes).
-    try {
-      const bytes = sizeWithin(this.dataPath, SIZE_BUDGET_MS);
-      if (bytes !== null) saveDataSize(this.storageRoot, this.dataPath, bytes);
-    } catch {
-      /* best effort */
-    }
-    // Asked once for both checks below: a new sandbox that already started has files of its own there.
-    const state = await sandboxStateAsync();
     // One-shot secrets the sandbox never read (it stopped early) and any login copy left in a launch folder.
     try {
-      if (state === 'stopped') {
-        clearSecrets(this.storageRoot, this.dataPath);
-        clearClipboardFiles(this.dataPath);
-      }
+      clearSecrets(this.storageRoot, this.dataPath);
+      clearClipboardFiles(this.dataPath);
     } catch (e) {
       this.note('could not remove the one-shot secrets: ' + errMsg(e));
     }
     // Live folders (HCS): their shares ended with the sandbox, so their record and key go too.
     try {
-      if (state === 'stopped' && clearLiveRecord(this.storageRoot, this.dataPath))
-        this.note('live folders: record cleared');
+      if (clearLiveRecord(this.storageRoot, this.dataPath)) this.note('live folders: record cleared');
     } catch (e) {
       this.note('could not clear the live-folder record: ' + errMsg(e));
     }
     // An all-users install: the record of whose sandbox this was goes, and the group loses access to the folders.
     const sharing = sharingDeps(PACKAGE_ROOT);
     if (sharing) endSharing(sharing, this.dataPath);
-    fs.rmSync(watcherPidFile(this.dataPath), { force: true });
+  }
+
+  /** For the next launch's storage.warnDataGb, only when it can be measured quickly (a big folder takes minutes). */
+  private saveSize(): void {
+    try {
+      const bytes = sizeWithin(this.dataPath, SIZE_BUDGET_MS);
+      if (bytes !== null) saveDataSize(this.storageRoot, this.dataPath, bytes);
+    } catch {
+      /* best effort */
+    }
   }
 }
 

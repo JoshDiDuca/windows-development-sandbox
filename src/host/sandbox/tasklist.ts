@@ -16,9 +16,10 @@ export interface TasklistRunners {
 }
 
 const REAL_RUNNERS: TasklistRunners = {
-  sync: () =>
-    spawnSync(SYSTEM.tasklist(), ARGS, { encoding: 'utf8', windowsHide: true, timeout: TASKLIST_TIMEOUT_MS }).stdout ??
-    '',
+  sync: () => {
+    const run = spawnSync(SYSTEM.tasklist(), ARGS, { encoding: 'utf8', windowsHide: true, timeout: TASKLIST_TIMEOUT_MS });
+    return run.status === 0 ? run.stdout : '';
+  },
   async: () =>
     new Promise<string>((resolve) => {
       let out = '';
@@ -31,9 +32,10 @@ const REAL_RUNNERS: TasklistRunners = {
         clearTimeout(timer);
         resolve('');
       });
-      child.on('close', () => {
+      // Cut off (a PC too busy for it): half a list would read as "no sandbox runs", which ends the background sync.
+      child.on('close', (code) => {
         clearTimeout(timer);
-        resolve(out);
+        resolve(code === 0 ? out : '');
       });
     }),
 };

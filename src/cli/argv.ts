@@ -20,3 +20,18 @@ export function hoistConfig(argv: string[]): string[] {
 export function withoutConfig(argv: string[]): string[] {
   return argv.filter((a, i) => a !== '--config' && argv[i - 1] !== '--config' && !a.startsWith('--config='));
 }
+
+/**
+ * A program nobody sees (the background sync, the web UI, an unattended update, a restart after a crash) ends with its
+ * work. Without this, one that failed half-way stayed behind for as long as anything it had opened (a timer, a helper
+ * program) was open.
+ */
+export function endsWithItsWork(argv: readonly string[]): boolean {
+  const command = withoutConfig([...argv]).find((a) => !a.startsWith('-')) ?? '';
+  return (
+    command === '_watch' ||
+    command === '_web' ||
+    (command === 'update' && argv.includes('--unattended')) ||
+    (command === 'resume' && argv.includes('--auto'))
+  );
+}

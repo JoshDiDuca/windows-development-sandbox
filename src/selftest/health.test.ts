@@ -53,7 +53,7 @@ function fakeSystem(over: Partial<SystemProbe> = {}): SystemProbe {
   return {
     processes: () => [],
     pidAlive: () => false,
-    stop: () => undefined,
+    stop: () => false,
     registryPath: () => null,
     updateTaskExists: () => null,
     icacls: () => null,
@@ -587,10 +587,14 @@ async function staleState(t: Harness): Promise<void> {
 
   const wenv = fakeEnv(t, 'watchers');
   const pidFile = path.join(wenv.storageRoot, 'run', 'watcher-default.pid');
-  t.write(pidFile, '4242');
+  t.write(pidFile, JSON.stringify({ pid: 4242, start: '777' }));
   fs.utimesSync(pidFile, longAgo, longAgo);
   const infos = watcherRecords(wenv.storageRoot, Date.now());
-  t.equal([infos.length, infos[0].pid], [1, 4242], 'watcher records are read with their pid');
+  t.equal(
+    [infos.length, infos[0].pid, infos[0].start],
+    [1, 4242, '777'],
+    'watcher records are read with their pid and when it started',
+  );
   const alive = (pid: number): boolean => pid === 4242;
   const node = (): string => 'node.exe';
   t.equal(
@@ -614,6 +618,11 @@ async function staleState(t: Harness): Promise<void> {
     'a watcher that is gone is not an orphan',
   );
   t.equal(
+    orphanWatchers([{ ...infos[0], start: '' }], { running: false, alive, image: node }).length,
+    0,
+    'a record that cannot prove which process it is is never acted on',
+  );
+  t.equal(
     orphanWatchers([{ ...infos[0], ageMs: 60_000 }], { running: false, alive, image: node }).length,
     0,
     'a young watcher is spared',
@@ -629,9 +638,9 @@ async function staleState(t: Harness): Promise<void> {
   const system = fakeSystem({
     processes: () => [{ image: 'node.exe', pid: 4242, session: 1 }],
     pidAlive: (pid) => live.has(pid),
-    stop: (pid) => {
+    stop: ({ pid }) => {
       stopped.push(pid);
-      live.delete(pid);
+      return live.delete(pid);
     },
   });
   const orphan = await lookAt({ ...wenv, system }, 'sandbox-orphan-watchers');

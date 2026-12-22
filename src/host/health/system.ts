@@ -2,7 +2,7 @@
 // interface so tests give their own answers on temp folders; the real one only reads, apart from stop().
 import { spawnSync } from 'node:child_process';
 import { SYSTEM, system32 } from '../../shared/system.js';
-import { refuseInSelfTest } from '../test-guard.js';
+import { endProcess, type ProcessId } from '../helpers/index.js';
 import { listProcesses, type TaskRow } from '../sharing/index.js';
 import { SHARING_GROUP } from './acl-read.js';
 
@@ -16,8 +16,8 @@ export { SHARING_GROUP } from './acl-read.js';
 export interface SystemProbe {
   processes(): TaskRow[];
   pidAlive(pid: number): boolean;
-  /** Ends one process (the caller has checked it is the right one). */
-  stop(pid: number): void;
+  /** Ends exactly the process that was recorded (its pid and when it started); false when it is not that one. */
+  stop(id: ProcessId, storageRoot: string): boolean;
   /** The unexpanded PATH of this user or of the PC, or null when it cannot be read. */
   registryPath(scope: 'user' | 'machine'): string | null;
   /** Is the automatic-update task there? null when it cannot be asked. */
@@ -71,10 +71,8 @@ export class WindowsProbe implements SystemProbe {
     }
   }
 
-  stop(pid: number): void {
-    refuseInSelfTest('stop programs');
-    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) throw new Error('Not a process to stop: ' + pid);
-    process.kill(pid);
+  stop(id: ProcessId, storageRoot: string): boolean {
+    return id.pid !== process.pid && endProcess(id, storageRoot);
   }
 
   registryPath(scope: 'user' | 'machine'): string | null {

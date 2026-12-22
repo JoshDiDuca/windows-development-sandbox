@@ -22,7 +22,7 @@ import {
 import { classifyInput } from '../shared/web/index.js';
 import { bootSilent, FIRST_STATUS_MS } from '../host/channel/index.js';
 import { sandboxStateOf } from '../host/sandbox/index.js';
-import { parseWatcherPid, pidFileIsLive } from '../sync/index.js';
+import { parseWatcherPid, pidFileIsLive } from '../host/helpers/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Suite } from './support/suite.js';

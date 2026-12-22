@@ -90,21 +90,30 @@ export function syncBack(dataPath: string, final: boolean): SyncSummary {
   return summary;
 }
 
+/** Runs work that needs the data folder to itself; false when a newer launch has it (then nothing was done). */
+export type WhileOurs = (work: () => void) => Promise<boolean>;
+
 /**
- * syncBack for the background watcher: the history part does not block and only moves what grew. `finishing` runs what
- * follows it (claude-mem, the state file), or not at all when a newer launch owns the data folder by then.
+ * syncBack for the background watcher: the history part does not block and only moves what grew. `whileOurs` guards
+ * the parts a newer launch of the same data folder must never meet (sign-ins, claude-mem, the state file).
  */
 export async function syncBackAsync(
   dataPath: string,
   final: boolean,
   history: HistoryOut,
-  finishing: (work: () => void) => void = (work) => work(),
+  whileOurs: WhileOurs = (work) => {
+    work();
+    return Promise.resolve(true);
+  },
 ): Promise<SyncSummary> {
-  const state = startSyncBack(dataPath, final);
   const summary: SyncSummary = { history: 0, claudeMem: 'disabled' };
+  const found: { state: SyncState | null } = { state: null };
+  await whileOurs(() => (found.state = startSyncBack(dataPath, final)));
+  const { state } = found;
   if (!state) return summary;
   if (state.syncHistory) summary.history = await history.run(toPaths(state, dataPath));
-  finishing(() => finishSyncBack(dataPath, state, final, summary));
+  // Only the last sync changes the state; writing back what was read a while ago could undo a newer launch's.
+  if (final) await whileOurs(() => finishSyncBack(dataPath, state, final, summary));
   return summary;
 }
 

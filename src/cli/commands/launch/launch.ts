@@ -69,7 +69,7 @@ import {
 } from '../../../host/life/index.js';
 import { memoryProtectionWarning } from '../../../shared/memory/index.js';
 import { isWithin } from '../../../shared/paths/index.js';
-import { watcherRunning } from '../../../sync/index.js';
+import { endHungSync, readSync } from '../../../sync/index.js';
 import { protectionsOf } from '../../../core/local-config/index.js';
 import { errMsg, fail } from '../../../core/util/index.js';
 import { askYesNo } from '../../../core/prompt.js';
@@ -143,26 +143,31 @@ class Launcher {
       const setUp = await offerSetupWhenOff(this.ctx);
       if (setUp !== undefined) return setUp;
     }
-    // One launch at a time per data folder: released once the sandbox has started (or the launch failed).
-    if (!generateOnly) this.releaseLaunchLock = acquireLaunchLock(this.ctx.storageRoot, this.ctx.dataPath);
+    // Several sessions: the launch of the first one, inside, takes the lock.
+    if (options.sessions.length && (generateOnly || !sandboxRunningOrFail())) return await this.launchSessions();
+    // One launch at a time: released once the sandbox has started (or the launch failed).
+    if (!generateOnly)
+      this.releaseLaunchLock = await acquireLaunchLock(this.ctx.storageRoot, this.ctx.dataPath, {
+        say: (line) => console.log(line),
+      });
     try {
       if (!generateOnly && sandboxRunningOrFail()) {
-        this.releaseLaunchLock();
+        await this.releaseLaunchLock();
         // Another user's sandbox: an agent session in a project it has, when it is shared; nothing else.
         const ctx = await useSharedSandbox(
           this.ctx,
           options.noAgent ? { kind: 'owner-only', what: 'start a sandbox' } : { kind: 'use' },
         );
+        if (!ctx.borrowed) this.mendWatcher();
         return options.noAgent ? startIntoRunning(ctx, RELAUNCHER) : launchIntoRunning(ctx, RELAUNCHER);
       }
-      if (options.sessions.length) return await this.launchSessions();
       return await this.launchHere();
     } finally {
-      this.releaseLaunchLock();
+      await this.releaseLaunchLock();
     }
   }
 
-  private releaseLaunchLock: () => void = () => undefined;
+  private releaseLaunchLock: () => Promise<void> = () => Promise.resolve();
 
   /** agentCommands follows the config: a setting changed in the file takes effect here too. Never blocks. */
   private syncAgentCommands(): void {
@@ -386,14 +391,19 @@ class Launcher {
       reopen = extras.extraProjects ? [] : await sessionsToResume(ctx, run);
       this.record(run, generated);
       this.share(generated);
-      generated = await this.startWithMemoryRetry(engine, generated, generate, reading);
-      this.releaseLaunchLock();
+      const stopWatching = this.watchForInterrupt(generated.launchId);
+      try {
+        generated = await this.startWithMemoryRetry(engine, generated, generate, reading);
+      } finally {
+        stopWatching();
+      }
+      await this.releaseLaunchLock();
     } catch (e) {
       // No sandbox will read the one-shot file (logins, the GitHub token): it does not wait for the next launch.
       clearSecrets(ctx.storageRoot, run.dataPath);
       throw e;
     }
-    this.startWatcher();
+    this.startWatcher(generated.launchId);
     await startWebOnLaunch(this.ctx);
     if (reopen.length) await this.reopenAfterBoot(generated.launchId, reopen);
     return this.afterStart(run, generated);
@@ -582,11 +592,44 @@ class Launcher {
     console.log(reopenedText(opened, reopen.length, reopen));
   }
 
-  /** Absolute: the watcher runs from another folder, and a relative --config there would make it exit silently. */
-  private startWatcher(): void {
+  /**
+   * Always started, never "is one running?": it serves this launch only, and ends at once when another one already does
+   * (sync/ownership.ts). The path is absolute: the watcher runs from another folder, and a relative --config there would
+   * make it exit silently.
+   */
+  private startWatcher(launchId: string): void {
     const { config } = this.options;
-    if (!watcherRunning(this.ctx.dataPath))
-      spawnDetached(this.ctx.entry, ['_watch', ...(config ? ['--config', path.resolve(config)] : [])]);
+    spawnDetached(this.ctx.entry, [
+      '_watch',
+      '--launch',
+      launchId,
+      ...(config ? ['--config', path.resolve(config)] : []),
+    ]);
+  }
+
+  /** A sandbox that runs without its watcher (it was ended), or with one that hangs, gets a new one. */
+  private mendWatcher(): void {
+    const { state, launchId } = readSync(this.ctx.dataPath);
+    if (!launchId || (state !== 'off' && state !== 'silent')) return;
+    if (state === 'silent' && !endHungSync(this.ctx.dataPath, launchId)) return;
+    this.startWatcher(launchId);
+    console.log(c.yellow('The background sync of this sandbox had stopped; it is started again.'));
+  }
+
+  /**
+   * Ctrl+C or a closed terminal while the start is being checked: the sandbox may be up already, so it still gets its
+   * watcher (which ends by itself when there is no sandbox). Returns the function that stops listening.
+   */
+  private watchForInterrupt(launchId: string): () => void {
+    const signals = ['SIGINT', 'SIGBREAK', 'SIGHUP'] as const;
+    const onSignal = (): void => {
+      this.startWatcher(launchId);
+      process.exit(130);
+    };
+    for (const signal of signals) process.on(signal, onSignal);
+    return () => {
+      for (const signal of signals) process.off(signal, onSignal);
+    };
   }
 
   /** Waits for the boot; the VPN's outcome is said whether the boot worked or not (a failed tunnel can be why). */

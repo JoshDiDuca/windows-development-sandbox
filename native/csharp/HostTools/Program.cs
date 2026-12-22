@@ -11,6 +11,7 @@
 //   clipboard-bridge --max-bytes N   the sandbox window in front (fg 1/0) and this PC's clipboard text, until stdin closes
 //   minidump <file>            the exception, faulting module and stack modules of a crash dump, as JSON (MiniDump.cs)
 //   process-start --pid N      when process N started, as UTC ticks (ProcessStart.cs); empty when it is gone
+//   process-end --pid N --start T   ends process N only when it started at T (those ticks); exit 3 when it did not
 //   protect | unprotect        DPAPI for the current user (Protect.cs): base64 on stdin, base64 on stdout
 //   perplexity-vault           the Perplexity app's own Credential Manager entries (PerplexityVault.cs), read-only, as JSON
 using System;
@@ -153,6 +154,14 @@ static class Program
                 }
                 Console.Out.Write(AgentSandbox.ProcessStart.Ticks(startPid));
                 return 0;
+            case "process-end":
+                int endPid;
+                string startedAt;
+                if (!options.TryGetValue("pid", out value) || !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out endPid) || endPid < 1 || !options.TryGetValue("start", out startedAt) || startedAt.Length == 0)
+                {
+                    return Usage();
+                }
+                return AgentSandbox.ProcessStart.End(endPid, startedAt);
             case "protect":
                 return AgentSandbox.Protect.Run(true);
             case "unprotect":
@@ -166,7 +175,7 @@ static class Program
 
     static int Usage()
     {
-        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-bridge --max-bytes N | minidump <file> | process-start --pid N | protect | unprotect");
+        Console.Error.WriteLine("Usage: HostTools keep-awake --owner-pid N | stop-events --since <ISO time> | memory-status | hide-window --wait S | show-window [--handles a,b] | user-path --add|--remove|--has <folder> | web-helper --server-pid N | clipboard-bridge --max-bytes N | minidump <file> | process-start --pid N | process-end --pid N --start T | protect | unprotect");
         return 2;
     }
 

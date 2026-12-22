@@ -66,6 +66,7 @@ function limitedStatus(view: SandboxView, folder: string): SandboxStatus {
       daemon: '-',
       account: null,
       syncWatcher: false,
+      sync: 'unknown',
     },
     here: { folder, project: null, guest: null },
     roots: [],

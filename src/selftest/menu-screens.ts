@@ -219,6 +219,7 @@ export function renderScreens(dir: string): string {
         daemon: 'pong',
         account: 'work',
         syncWatcher: true,
+        sync: 'serving',
       },
       here: { folder: 'C:\\Projects\\api', project: 'api', guest: 'C:\\Projects\\api' },
       roots: [],

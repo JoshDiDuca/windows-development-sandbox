@@ -8,6 +8,7 @@
 //   BuildDisk flush <mountDir>                                 FlushFileBuffers on the volume
 //   BuildDisk detach <image> <mountDir>                        unmount, flush, detach
 //   BuildDisk bind <virtualRoot> <target>                      the folder shows <target> (a folder on the disk)
+//   BuildDisk bind-local <...\node_modules>                    the folder shows a local folder this tool picks (disk or C:\nvm\local-binds)
 //   BuildDisk unbind <virtualRoot>                             removes that mapping
 //   BuildDisk backing <path>                                   the real folder of the share behind a path
 // Exit codes: 0 done, 1 failed, 2 refused, 4 nothing there, 5 dirty, 6 no room, 7 in use or access denied, 8 attached
@@ -90,6 +91,10 @@ static class BuildDisk
             {
                 return Bind(args[1], args[2]);
             }
+            if (args.Length == 2 && args[0] == "bind-local")
+            {
+                return BindLocal(args[1]);
+            }
             if (args.Length == 2 && args[0] == "unbind")
             {
                 return Unbind(args[1]);
@@ -98,7 +103,7 @@ static class BuildDisk
             {
                 return Backing(args[1]);
             }
-            Console.WriteLine("Usage: BuildDisk attach <image> <mountDir> <maxGb> <minFreeGb> | dirty <mountDir> | flush <mountDir> | detach <image> <mountDir> | bind <virtualRoot> <target> | unbind <virtualRoot> | backing <path>");
+            Console.WriteLine("Usage: BuildDisk attach <image> <mountDir> <maxGb> <minFreeGb> | dirty <mountDir> | flush <mountDir> | detach <image> <mountDir> | bind <virtualRoot> <target> | bind-local <node_modules folder> | unbind <virtualRoot> | backing <path>");
             return ExitRefused;
         }
         catch (RefusedException e)
@@ -301,6 +306,62 @@ static class BuildDisk
         int hr = NativeMethods.BfSetupFilter(IntPtr.Zero, 0, virtualRoot, target, IntPtr.Zero, 0);
         Console.WriteLine("BfSetupFilter 0x" + hr.ToString("X8"));
         return hr == 0 || hr == ErrorAlreadyMapped ? ExitOk : ExitFailed;
+    }
+
+    private static string LocalBindsRoot()
+    {
+        string root = IsTest() ? Environment.GetEnvironmentVariable("AGENT_LOCAL_BINDS") : null;
+        return string.IsNullOrEmpty(root) ? "C:\\nvm\\local-binds" : root.TrimEnd('\\');
+    }
+
+    /// <summary>FNV-1a over the lower-cased path's UTF-16 units, 8 hex digits (plan.ts fnv1a, CargoShim.TargetOf).</summary>
+    private static string Fnv1a(string text)
+    {
+        uint hash = 2166136261;
+        foreach (char c in text.ToLowerInvariant())
+        {
+            hash = unchecked((hash ^ c) * 16777619);
+        }
+        return hash.ToString("x8");
+    }
+
+    /// <summary>
+    /// bind-local: shows `virtualRoot` (a node_modules folder, nothing else) from a local folder this tool picks: the
+    /// build disk's p\nm-hash when the disk is mounted, else C:\nvm\local-binds\hash\node_modules. The caller never
+    /// names the target. Records the root in local-binds\binds.txt so the daemon unbinds it at shutdown.
+    /// </summary>
+    private static int BindLocal(string virtualRoot)
+    {
+        virtualRoot = FullPath(virtualRoot);
+        if (!string.Equals(Path.GetFileName(virtualRoot), "node_modules", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new RefusedException("only a folder named node_modules can be bound: " + virtualRoot);
+        }
+        string disk = MountRoot().TrimEnd('\\');
+        string local = LocalBindsRoot();
+        if (virtualRoot.StartsWith(disk + "\\", StringComparison.OrdinalIgnoreCase) || virtualRoot.StartsWith(local + "\\", StringComparison.OrdinalIgnoreCase) || IsProtected(virtualRoot))
+        {
+            throw new RefusedException("this folder cannot be redirected: " + virtualRoot);
+        }
+        string hash = Fnv1a(virtualRoot);
+        string target = Directory.Exists(Path.Combine(disk, ".builddisk"))
+            ? Path.Combine(Path.Combine(Path.Combine(disk, "p"), "nm-" + hash), "node_modules")
+            : Path.Combine(Path.Combine(local, hash), "node_modules");
+        Directory.CreateDirectory(target);
+        int hr = NativeMethods.BfSetupFilter(IntPtr.Zero, 0, virtualRoot, target, IntPtr.Zero, 0);
+        Console.WriteLine("BfSetupFilter 0x" + hr.ToString("X8") + " " + target);
+        if (hr != 0 && hr != ErrorAlreadyMapped)
+        {
+            return ExitFailed;
+        }
+        Directory.CreateDirectory(local);
+        string record = Path.Combine(local, "binds.txt");
+        bool known = File.Exists(record) && Array.Exists(File.ReadAllLines(record), delegate(string line) { return string.Equals(line.Trim(), virtualRoot, StringComparison.OrdinalIgnoreCase); });
+        if (!known)
+        {
+            File.AppendAllText(record, virtualRoot + "\r\n");
+        }
+        return ExitOk;
     }
 
     private static bool IsProtected(string path)

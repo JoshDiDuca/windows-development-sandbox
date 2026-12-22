@@ -19,6 +19,7 @@ import { duringSession } from '../../runtime/project-context.js';
 import { session } from '../../runtime/session.js';
 import { sandboxScriptsDir } from '../../../shared/scripts.js';
 import { mergeRc } from './pnpm-rc.js';
+import { nodePmShims } from '../runtimes.js';
 import { pickNodeVersion, pickSpreadVersions, type NodeRelease } from '../../../core/detect/versions.js';
 
 const NVM_HOME = tool('nvm');
@@ -197,6 +198,11 @@ export async function setupNode(env: ToolEnv, versions: ToolVersions, config: To
   env.summary.push('node: ' + main + ' (from ' + versions.node.source + ', switch with nvm use)');
   env.summary.push("playwright: ready (Edge; browsers it downloads are kept; in tests use channel: 'msedge')");
   await packageManagers(env, config, main);
+  await nodePmShims(env, config.corepack ? ['npm', 'pnpm', 'yarn'] : ['npm'], {
+    AGENT_REAL_NPM: path.join(NVM_SYMLINK, 'npm.cmd'),
+    AGENT_REAL_PNPM: tool('bin', 'pnpm.cmd'),
+    AGENT_REAL_YARN: tool('bin', 'yarn.cmd'),
+  });
 }
 
 /**

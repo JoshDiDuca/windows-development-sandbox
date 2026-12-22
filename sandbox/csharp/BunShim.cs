@@ -28,8 +28,6 @@ static class BunShim
     static readonly string[] KeepFlags = { "--production", "-p", "--ignore-scripts", "--verbose", "--silent", "--no-progress", "--no-summary", "--force", "-f", "--no-cache", "--no-verify", "--registry", "--backend", "--linker", "--cache-dir", "--network-concurrency", "--concurrent-scripts", "--omit", "--filter", "-F" };
     static readonly string[] ValueFlags = { "--registry", "--backend", "--linker", "--cache-dir", "--network-concurrency", "--concurrent-scripts", "--omit", "--filter", "-F" };
     static readonly string[] DependencyFields = { "dependencies", "devDependencies", "optionalDependencies", "peerDependencies" };
-    const int MaxMembers = 500;
-    const int MaxDepth = 3;
     const int MaxPatchFiles = 2000;
 
     static int Main()
@@ -336,85 +334,9 @@ static class BunShim
             {
                 continue;
             }
-            Expand(root, "", segments, 0, 0, members);
+            WorkspaceMembers.Expand(root, "", segments, 0, 0, members);
         }
         return members;
-    }
-
-    static void Expand(string root, string rel, string[] segments, int index, int depth, List<string> found)
-    {
-        if (found.Count >= MaxMembers || depth > MaxDepth)
-        {
-            return;
-        }
-        if (index == segments.Length)
-        {
-            if (rel.Length > 0 && !found.Contains(rel) && File.Exists(Path.Combine(root, rel, "package.json")))
-            {
-                found.Add(rel);
-            }
-            return;
-        }
-        string segment = segments[index];
-        if (segment == "**")
-        {
-            Expand(root, rel, segments, index + 1, depth, found);
-        }
-        string folder = Path.Combine(root, rel);
-        if (!Directory.Exists(folder) || depth >= MaxDepth)
-        {
-            return;
-        }
-        if (segment.IndexOf('*') < 0)
-        {
-            Expand(root, Path.Combine(rel, segment), segments, index + 1, depth + 1, found);
-            return;
-        }
-        foreach (string dir in Directory.GetDirectories(folder))
-        {
-            string name = Path.GetFileName(dir);
-            if (name == "node_modules" || name.StartsWith("."))
-            {
-                continue;
-            }
-            if (segment == "**")
-            {
-                Expand(root, Path.Combine(rel, name), segments, index, depth + 1, found);
-            }
-            else if (WildMatch(segment, name))
-            {
-                Expand(root, Path.Combine(rel, name), segments, index + 1, depth + 1, found);
-            }
-        }
-    }
-
-    public static bool WildMatch(string pattern, string name)
-    {
-        string[] parts = pattern.Split('*');
-        int at = 0;
-        for (int i = 0; i < parts.Length; i++)
-        {
-            if (i == 0)
-            {
-                if (!name.StartsWith(parts[0], StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-                at = parts[0].Length;
-                continue;
-            }
-            int found = parts[i].Length == 0 ? name.Length : name.IndexOf(parts[i], at, StringComparison.OrdinalIgnoreCase);
-            if (found < 0)
-            {
-                return false;
-            }
-            if (i == parts.Length - 1 && parts[i].Length > 0 && !name.EndsWith(parts[i], StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-            at = found + parts[i].Length;
-        }
-        return true;
     }
 
     /// <summary>The first dependency (name=value) the mirror cannot resolve: file:, link:, portal: or a relative path that is not the root or a member; null when there is none.</summary>

@@ -25,7 +25,11 @@ export type StartOutcome = 'up' | 'memory-failed' | 'unknown';
  * Docker log the same ids), so it only counts when no Windows Sandbox VM holds memory once ours has had time to
  * appear. `vmAlive` null: the processes could not be listed. Null answer: keep watching.
  */
-export function refusalVerdict(refused: boolean, vmAlive: boolean | null, sinceStartMs: number): 'memory-failed' | null {
+export function refusalVerdict(
+  refused: boolean,
+  vmAlive: boolean | null,
+  sinceStartMs: number,
+): 'memory-failed' | null {
   return refused && vmAlive === false && sinceStartMs >= VERDICT_AFTER_MS ? 'memory-failed' : null;
 }
 

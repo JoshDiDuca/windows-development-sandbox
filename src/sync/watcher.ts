@@ -44,7 +44,6 @@ import { ProjectRegistry } from '../host/projects/registry.js';
 import { ContainedStorage, setNameOf, storageOf } from '../host/storage/index.js';
 import { clearSecrets } from '../host/secrets/index.js';
 import {
-  clearClipboardFiles,
   HostClipboardBridge,
   openHostClipboard,
   readClipboardSettings,
@@ -555,10 +554,7 @@ export class Watcher {
     const state = await sandboxStateAsync();
     // One-shot secrets the sandbox never read (it stopped early) and any login copy left in a launch folder.
     try {
-      if (state === 'stopped') {
-        clearSecrets(this.storageRoot, this.dataPath);
-        clearClipboardFiles(this.dataPath);
-      }
+      if (state === 'stopped') clearSecrets(this.storageRoot, this.dataPath);
     } catch (e) {
       this.note('could not remove the one-shot secrets: ' + errMsg(e));
     }

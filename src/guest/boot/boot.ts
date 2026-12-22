@@ -100,11 +100,12 @@ function startDaemon(env: NodeJS.ProcessEnv, secrets: SecretsFile): void {
       AGENT_LOG_PREFIX: 'daemon',
       // The agent's environment (it may hold API keys): the daemon moves it into memory and removes this at once.
       // The live-folder key (projects.liveFolders "hcs") goes the same way into the daemon's own state.
-      ...(secrets.harnessEnvironment || secrets.liveFoldersKey
+      ...(secrets.harnessEnvironment || secrets.liveFoldersKey || secrets.clipboard
         ? {
             [BOOT_SECRETS_VARIABLE]: JSON.stringify({
               ...(secrets.harnessEnvironment ? { harnessEnvironment: secrets.harnessEnvironment } : {}),
               ...(secrets.liveFoldersKey ? { liveFoldersKey: secrets.liveFoldersKey } : {}),
+              ...(secrets.clipboard ? { clipboard: secrets.clipboard } : {}),
             }),
           }
         : {}),

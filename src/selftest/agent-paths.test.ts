@@ -344,7 +344,7 @@ export const agentPathsSuite: Suite = {
       exists: (f: string): boolean => tree.has(f.toLowerCase()),
       list: (d: string): string[] => names[d.toLowerCase()] ?? [],
     };
-    const both = installedToolPaths('C:\\T', toolsFs);
+    const both = installedToolPaths('C:\\T', toolsFs, new Set(), {});
     t.equal(
       both.append,
       [
@@ -379,7 +379,7 @@ export const agentPathsSuite: Suite = {
       'c:\\t\\shims\\cargo\\cargo.exe',
     ]);
     const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
-    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']), {});
     t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
     t.check(
       wired.vars.AGENT_REAL_CARGO === 'C:\\T\\rust\\cargo\\bin\\cargo.exe' &&
@@ -388,7 +388,7 @@ export const agentPathsSuite: Suite = {
     );
     rustTree.delete('c:\\t\\shims\\lld-link.exe');
     rustTree.delete('c:\\t\\shims\\cargo\\cargo.exe');
-    const bare = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    const bare = installedToolPaths('C:\\T', rustFs, new Set(['python']), {});
     t.check(!bare.prepend.length && !bare.vars.AGENT_REAL_CARGO, 'without the shim files nothing is wired');
     t.equal(
       findStrayWrappers('C:\\bin', () => [

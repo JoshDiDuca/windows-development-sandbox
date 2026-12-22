@@ -213,6 +213,18 @@ export const nodeBindSuite: Suite = {
     );
     t.check(!fs.existsSync(slotDir(1)) && !fs.existsSync(slotDir(2)), 'and both slots are gone after the run');
 
+    const oldLeft = slotDir(1) + '.stale-1-1';
+    const newLeft = slotDir(1) + '.stale-2-2';
+    for (const dir of [oldLeft, newLeft]) fs.mkdirSync(dir);
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+    fs.utimesSync(oldLeft, twoHoursAgo, twoHoursAgo);
+    await run(root, ['ci']);
+    t.check(
+      !fs.existsSync(oldLeft) && fs.existsSync(newLeft),
+      'a takeover leftover older than 60 minutes is removed, a new one stays',
+    );
+    fs.rmSync(newLeft, { recursive: true, force: true });
+
     hold(1, alive);
     hold(2, alive);
     const busy = await run(root, ['install']);

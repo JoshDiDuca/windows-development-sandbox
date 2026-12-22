@@ -195,6 +195,7 @@ static class HeavySlot
     /// <summary>One pass: a free slot, else a stale one taken over. Null when every slot is held.</summary>
     static string Claim(string[] slots, string label, string cwd)
     {
+        SweepStale(slots);
         foreach (string dir in slots)
         {
             if (Create(dir, label, cwd))
@@ -266,9 +267,41 @@ static class HeavySlot
         }
         catch (Exception)
         {
-            // the folder is the lock; a missing record only makes it a "hand-made" one
+            // No owner record: nobody could tell the slot is ours (and release would leave it), so do not keep it.
+            try
+            {
+                Directory.Delete(dir, true);
+            }
+            catch (Exception)
+            {
+                // left for the stale rule
+            }
+            return false;
         }
         return true;
+    }
+
+    /// <summary>Best effort: leftovers of takeovers (`wsbx-heavy-N.lock.stale-...`) older than 60 minutes are removed.</summary>
+    static void SweepStale(string[] slots)
+    {
+        foreach (string slot in slots)
+        {
+            try
+            {
+                string parent = Path.GetDirectoryName(slot);
+                foreach (string old in Directory.GetDirectories(parent, Path.GetFileName(slot) + ".stale-*"))
+                {
+                    if ((DateTime.UtcNow - Directory.GetLastWriteTimeUtc(old)).TotalMinutes > HandMadeStaleMinutes)
+                    {
+                        Directory.Delete(old, true);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // in use or gone: the next claim tries again
+            }
+        }
     }
 
     /// <summary>The same rule as scripts/test.mjs stale(): hand-made over 60 minutes, owned when its pid is gone or over 45 minutes.</summary>

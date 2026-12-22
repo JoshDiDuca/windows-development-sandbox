@@ -48,14 +48,33 @@ const claim = (dir) => {
     return false;
   }
   const started = new Date().toISOString();
-  fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: process.pid, started, cwd: process.cwd() }));
+  try {
+    fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: process.pid, started, cwd: process.cwd() }));
+  } catch {
+    // No owner record: release() would leave the slot, so do not keep it.
+    fs.rmSync(dir, { recursive: true, force: true });
+    return false;
+  }
   ownStarted = started;
   return true;
+};
+// Best effort: leftovers of takeovers (wsbx-heavy-N.lock.stale-...) older than 60 minutes are removed.
+const sweepStale = () => {
+  try {
+    for (const name of fs.readdirSync(os.tmpdir())) {
+      if (!/^wsbx-heavy-\d\.lock\.stale-/.test(name)) continue;
+      const old = path.join(os.tmpdir(), name);
+      if (Date.now() - fs.statSync(old).mtimeMs > 60 * MINUTE) fs.rmSync(old, { recursive: true, force: true });
+    }
+  } catch {
+    // in use or gone: the next claim tries again
+  }
 };
 
 async function takeSlot() {
   let lastNote = 0;
   for (;;) {
+    sweepStale();
     for (const dir of slots) if (claim(dir)) return dir;
     for (const dir of slots) {
       if (!stale(dir)) continue;

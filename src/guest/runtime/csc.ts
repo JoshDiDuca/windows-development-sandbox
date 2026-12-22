@@ -43,6 +43,12 @@ const SOURCES = {
 
 export type Helper = keyof typeof SOURCES;
 
+/** Set by the daemon (null in the boot process, which exits): every helper that is ready gets a native image. */
+let nativeImages: { enqueue(exe: string): void } | null = null;
+export function useNativeImages(queue: { enqueue(exe: string): void } | null): void {
+  nativeImages = queue;
+}
+
 function sourceOf(name: Helper): string[] {
   return SOURCES[name].map((file) => path.join(launchDir, 'sandbox', 'csharp', file));
 }
@@ -127,7 +133,10 @@ function checkCompiler(): void {
 /** %TEMP%\agent-sandbox\<name>-<hash>.exe, compiled from this launch's source the first time it is needed. */
 export function ensureCompiled(name: Helper): string {
   const exe = exePath(name);
-  if (exists(exe)) return exe;
+  if (exists(exe)) {
+    nativeImages?.enqueue(exe);
+    return exe;
+  }
   checkCompiler();
   mkdirp(path.dirname(exe));
   const tmp = tmpName(exe);
@@ -139,6 +148,7 @@ export function ensureCompiled(name: Helper): string {
     throw failure(name, (result.stdout ?? '') + (result.stderr ?? ''));
   }
   place(tmp, exe);
+  nativeImages?.enqueue(exe);
   return exe;
 }
 
@@ -147,7 +157,10 @@ const compiling = onceEach(
     new Promise((resolve, reject) => {
       try {
         const exe = exePath(name);
-        if (exists(exe)) return resolve(exe);
+        if (exists(exe)) {
+          nativeImages?.enqueue(exe);
+          return resolve(exe);
+        }
         checkCompiler();
         mkdirp(path.dirname(exe));
         const tmp = tmpName(exe);
@@ -163,6 +176,7 @@ const compiling = onceEach(
               return reject(failure(name, output));
             }
             place(tmp, exe);
+            nativeImages?.enqueue(exe);
             resolve(exe);
           } catch (e) {
             reject(e instanceof Error ? e : new Error(String(e)));

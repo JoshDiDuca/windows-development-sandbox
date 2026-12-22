@@ -107,6 +107,10 @@
           ],
           "description": "Sandbox RAM in MB (>= 2048), or \"auto\": based on this PC's total RAM and commit limit, not momentary free RAM. It leaves the larger of reserveHostMb and 12.5% of RAM free for this PC (plus 4 GB with vGPU), and respects maxMemoryMb and maxMemoryPercent."
         },
+        "nativeImages": {
+          "type": "boolean",
+          "description": "Precompile the sandbox's own .NET helpers in the background after boot (about 20 s of CPU at low priority, once per boot): each helper call then starts in about 35 ms instead of 130 ms. Yours only."
+        },
         "vGpu": {
           "type": "boolean",
           "description": "Virtual GPU. Off by default: Microsoft notes it widens the sandbox attack surface. The sandbox then uses this PC's graphics card, and with some graphics drivers heavy use can freeze the whole PC: turn it on only when a program in the sandbox needs the GPU (the mesa toolchain gives software OpenGL without it). Browsers in the sandbox never use it (they draw in software)."

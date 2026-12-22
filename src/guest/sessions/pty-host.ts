@@ -7,6 +7,7 @@ import { ensureCompiledAsync } from '../runtime/csc.js';
 import { portOpen } from '../runtime/ports.js';
 import { logsDir, run, toolsDir } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
+import { ptyHostInput } from './cmdline.js';
 
 export function ensurePtyHostAsync(): Promise<string> {
   return ensureCompiledAsync('ptyhost');
@@ -90,7 +91,8 @@ export function sessionBuildEnv(id: string, env: NodeJS.ProcessEnv): Record<stri
 
 /**
  * Starts ptyhost detached, so closing a terminal tab never kills the agent; when the agent exits, ptyhost closes the
- * session's job and everything it started ends.
+ * session's job and everything it started ends. The command lines go through stdin: an agent's can be nearly as long
+ * as Windows allows, and quoted again as arguments they would make ptyhost's own longer still.
  */
 export function startPtyHost(o: PtyHostOptions): ChildProcess {
   fs.mkdirSync(run.treesDir, { recursive: true });
@@ -109,11 +111,18 @@ export function startPtyHost(o: PtyHostOptions): ChildProcess {
   delete env.PTYHOST_CONPTY;
   const dll = conptyDll();
   if (dll) env.PTYHOST_CONPTY = dll;
-  return spawn(
-    o.exe,
-    [String(o.port), o.token, String(o.cols), String(o.rows), ptyHostLog(o.id), o.command, o.restartCommand],
-    { cwd: o.cwd, env, detached: true, stdio: 'ignore', windowsHide: true },
-  );
+  const input = ptyHostInput(o.command, o.restartCommand);
+  const child = spawn(o.exe, [String(o.port), o.token, String(o.cols), String(o.rows), ptyHostLog(o.id)], {
+    cwd: o.cwd,
+    env,
+    detached: true,
+    stdio: ['pipe', 'ignore', 'ignore'],
+    windowsHide: true,
+  });
+  // A ptyhost that could not start or ended at once: waitForPtyHost reports it, the broken pipe says nothing more.
+  child.stdin?.on('error', () => undefined);
+  child.stdin?.end(input);
+  return child;
 }
 
 /** How long `ptyhost --end-tree` may take (a process snapshot and a few TerminateProcess calls). */

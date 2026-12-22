@@ -6,6 +6,13 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Freezes
+- An agent's command line (a long first prompt) reaches the sandbox's session host by stdin, no longer as an argument that was quoted a second time. Before, a prompt that was fine by itself could make the session host's own command line long enough to be in the range that freezes a sandbox, or too long to start.
+- `sandbox exec` with a command longer than cmd.exe accepts (8,191 characters) gets cmd.exe's own answer, "The command line is too long.", without starting programs with it.
+- An extension name in a project's `.vscode/extensions.json` can no longer make a very long command line.
+
 ## 1.42.4 (2026-12-22)
 
 ### Freezes

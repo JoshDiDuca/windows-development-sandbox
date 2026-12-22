@@ -89,7 +89,8 @@ const BY_DATABASE: Readonly<Record<string, readonly string[]>> = {
   mongodb: ['mongodb.mongodb-vscode'],
   redis: ['redis.redis-for-vscode'],
 };
-export const EXTENSION_ID = /^[\w-]+\.[\w-]+$/;
+/** publisher.name. Bounded: a project names these, and they all go on one command line (at most 50 of them). */
+export const EXTENSION_ID = /^[\w-]{1,100}\.[\w-]{1,100}$/;
 
 /** The extensions to have: always EditorConfig, then per toolchain and database in use, the project's, and yours. */
 export function vscodeExtensions(o: {

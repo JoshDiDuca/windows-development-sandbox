@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isWin } from '../core/util/index.js';
-import { commandLine, shellLaunch } from '../guest/sessions/cmdline.js';
+import { cmdRefusal, commandLine, ptyHostInput, shellLaunch } from '../guest/sessions/cmdline.js';
 import { runNode } from './support/fixtures.js';
 import type { Suite } from './support/suite.js';
 
@@ -91,6 +91,19 @@ export const cmdlineSuite: Suite = {
         'cmd /d /c <agent>.cmd passes &, |, <, >, ^, % and quotes through to the agent unchanged',
       );
     } else t.skip('end-to-end cmd.exe quoting run (not Windows, or the temp path has spaces)');
+
+    t.section('long command lines');
+    t.equal(
+      ptyHostInput('agent "a\nb"', 'agent --continue').split('\0'),
+      ['agent "a\nb"', 'agent --continue', ''],
+      'ptyhost gets both command lines on stdin as they are, line breaks and quotes included',
+    );
+    await t.throws(() => ptyHostInput('a\0b', 'a'), 'zero character', 'a zero character cannot shift the two lines');
+    t.equal(
+      [cmdRefusal('12345', 5), cmdRefusal('123456', 5)],
+      [null, 'The command line is too long.'],
+      "a line at cmd.exe's limit still runs; one over it gets cmd's own answer without a program start",
+    );
 
     t.section('plain shell sessions');
     const paths = { pwsh: 'C:/T/pwsh/pwsh.exe', powershell: 'C:/W/powershell.exe', cmd: 'C:/W/cmd.exe' };

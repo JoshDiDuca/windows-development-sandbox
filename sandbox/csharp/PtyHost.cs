@@ -3,6 +3,10 @@
 // .NET Framework csc.exe, so this is C# 5 (no string interpolation, no ?., no expression-bodied members).
 //
 // Usage: ptyhost.exe <port> <token> <cols> <rows> <logFile> <commandLine> [<restartCommandLine>]
+//        ptyhost.exe <port> <token> <cols> <rows> <logFile>
+//                                              the two command lines come on stdin, UTF-8, each ended by a zero
+//                                              character. The daemon uses this: as arguments they would be quoted
+//                                              again, and ptyhost's own command line longer than the program's
 //        ptyhost.exe --end-tree <recordFile>   ends what a ptyhost that was itself ended (Task Manager, a crash) left
 //                                              running, from the process tree it recorded (PTYHOST_TREE_FILE)
 //
@@ -53,9 +57,9 @@ static class PtyHost
         {
             return ProcessTree.EndRecorded(args[1]);
         }
-        if (args.Length < 6)
+        if (args.Length < 5)
         {
-            Console.Error.WriteLine("usage: ptyhost <port> <token> <cols> <rows> <logFile> <commandLine> [<restartCommandLine>]");
+            Console.Error.WriteLine("usage: ptyhost <port> <token> <cols> <rows> <logFile> [<commandLine> [<restartCommandLine>]]");
             return 2;
         }
         Log log = new Log(args[4]);
@@ -66,8 +70,26 @@ static class PtyHost
         };
         try
         {
+            string command;
+            string restart;
+            if (args.Length == 5)
+            {
+                string[] lines = ReadCommandLines(Console.OpenStandardInput());
+                if (lines == null)
+                {
+                    log.Write("FATAL the command lines did not arrive complete on stdin");
+                    return 2;
+                }
+                command = lines[0];
+                restart = lines[1];
+            }
+            else
+            {
+                command = args[5];
+                restart = args.Length > 6 ? args[6] : "";
+            }
             ClientHub hub = new ClientHub(Encoding.UTF8.GetBytes(args[1]), short.Parse(args[2]), short.Parse(args[3]), log);
-            SessionHost host = new SessionHost(hub, log, args[5], args.Length > 6 && args[6].Length > 0 ? args[6] : args[5]);
+            SessionHost host = new SessionHost(hub, log, command, restart.Length > 0 ? restart : command);
             new Listener(int.Parse(args[0]), hub, host, log).Start();
             NoticeWatch notices = new NoticeWatch(hub);
             return host.Run();
@@ -76,6 +98,16 @@ static class PtyHost
         {
             log.Write("FATAL " + e);
             return 1;
+        }
+    }
+
+    /// <summary>The command line and the restart one, each ended by a zero character; null when the text was cut off.</summary>
+    static string[] ReadCommandLines(Stream input)
+    {
+        using (StreamReader reader = new StreamReader(input, new UTF8Encoding(false)))
+        {
+            string[] parts = reader.ReadToEnd().Split('\0');
+            return parts.Length == 3 && parts[0].Length > 0 && parts[2].Length == 0 ? parts : null;
         }
     }
 }

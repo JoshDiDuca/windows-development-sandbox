@@ -7,6 +7,7 @@ import { ensureCompiledAsync } from '../runtime/csc.js';
 import { execResultAsync } from '../runtime/process.js';
 import { isWin } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
+import { cmdRefusal } from '../sessions/cmdline.js';
 import { withRegistryPathAsync } from '../setup/environment.js';
 import { errMsg } from '../../core/util/errors.js';
 import { closeTidy } from './close-tidy.js';
@@ -53,6 +54,12 @@ export async function execCommand(req: Extract<GuestRequest, { kind: 'exec' }>):
   // In a project registered after boot, its own environment (its Node, Python, database variables).
   const env = await withRegistryPathAsync(provisioner.provisionedFor(req.cwd)?.env ?? process.env);
   const line = 'chcp 65001>nul & ' + req.command.map(quoteForCmd).join(' ');
+  // cmd.exe never runs such a line: its answer is given without starting jobrun and cmd with it.
+  const refusal = cmdRefusal(line);
+  if (refusal) {
+    respond(req.id, { ok: false, message: 'exit 1', exitCode: 1, stdout: '', stderr: refusal + '\r\n' });
+    return;
+  }
   let child: ChildProcess;
   try {
     child = await startCommand(line, req.cwd, env);

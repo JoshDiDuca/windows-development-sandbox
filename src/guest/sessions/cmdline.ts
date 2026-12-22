@@ -34,6 +34,20 @@ export function commandLine(file: string, args: string[]): string {
     : [file, ...args].map(quoteArg).join(' ');
 }
 
+/** What ptyhost reads on stdin: the command line and the restart one, each ended by a zero character (PtyHost.cs). */
+export function ptyHostInput(command: string, restartCommand: string): string {
+  if ((command + restartCommand).includes('\0')) throw new Error('A command line cannot contain a zero character.');
+  return command + '\0' + restartCommand + '\0';
+}
+
+/** The longest command cmd.exe runs (learn.microsoft.com: "Command prompt line string limitation"). */
+const CMD_LINE_MAX = 8191;
+
+/** cmd.exe's own answer to a command it cannot run because of its length; null when it can. */
+export function cmdRefusal(line: string, max = CMD_LINE_MAX): string | null {
+  return line.length > max ? 'The command line is too long.' : null;
+}
+
 /** A plain shell session's program: which shell, its absolute path and its arguments. */
 export interface ShellLaunch {
   readonly name: 'pwsh' | 'powershell' | 'cmd';

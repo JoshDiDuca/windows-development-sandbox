@@ -6,10 +6,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.42.5 (2026-12-22)
 
 ### Freezes
-- Git Bash no longer gets a command line of more than 8,000 characters from the programs that start it: Claude Code, and every program that finds `bash` or `sh` on PATH outside Git Bash. A line of 26,600 characters made Git Bash hang, also in a plain Windows Sandbox, and here all shared folders then stopped. A small program in front of Git Bash takes the long line and hands the command over in a private file. Not yet confirmed with a real long command.
+- Git Bash no longer gets a command line of more than 8,000 characters from the programs that start it: Claude Code, and every program that finds `bash` or `sh` on PATH outside Git Bash. A line of 26,600 characters made Git Bash hang, also in a plain Windows Sandbox, and here all shared folders then stopped. A small program in front of Git Bash takes the long line and hands the command over in a private file. This goes around the hang; its cause inside Git Bash is not found yet, and it is not yet confirmed with a real long command. Still open: a very long command that Git Bash itself, or a program started from it, hands to another Git Bash.
 - A long argument now reaches Git Bash whole. Before, everything behind about 8,186 characters was cut off without a word.
 
 ## 1.42.4 (2026-12-22)

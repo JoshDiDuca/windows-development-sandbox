@@ -1,5 +1,5 @@
 // The PC's side of the sandbox's flight recorder: asks it over TCP what it sees (no mapped folder), and notes
-// beside that what this PC sees by itself (its read of each mapped folder, the VM's CPU time, its helper's slow
+// beside that what this PC sees by itself (the VM's CPU time, its helper's slow
 // rounds) in <storage>\logs\host-flight-<data>.log. Everything the sandbox answers is hostile: size cap, zod,
 // plainText.
 import fs from 'node:fs';
@@ -21,15 +21,13 @@ const CONNECT_MS = 3_000;
 const ANSWER_MS = 5_000;
 const MAX_ANSWER_BYTES = 512 * 1024;
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
-/** A round of the helper's own work, or a read of a folder, slower than this is written down. */
+/** A round of the helper's own work slower than this is written down. */
 const SLOW_MS = 2_000;
-/** This many reads may hang at once: Node's pool for file work has four threads, and the helper needs the rest. */
-const MAX_PENDING_READS = 2;
-const MAX_FOLDERS = 4;
 
 const Ms = z.number().nonnegative();
 export const RecorderAnswerSchema = z.object({
   v: z.literal(1),
+  type: z.literal('status'),
   launchId: z.string().max(64),
   upSeconds: Ms,
   samplerAgeMs: Ms,
@@ -47,7 +45,7 @@ export type RecorderReply =
   | { readonly kind: 'unreachable' };
 
 /**
- * Asks the recorder once: the token, then its status text. Only addresses `allowed` accepts are tried (on the PC: its
+ * Asks the recorder once: one line `<version> <type> <token>`, then that type's text. Only addresses `allowed` accepts are tried (on the PC: its
  * own Hyper-V network). Never rejects.
  */
 export async function askRecorder(
@@ -88,7 +86,7 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
       connected = true;
       clearTimeout(timer);
       timer = setTimeout(() => done(), answerMs);
-      socket.write(token + '\n');
+      socket.write('1 status ' + token + '\n');
     });
     socket.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
@@ -100,41 +98,6 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
     socket.once('end', () => done());
     socket.once('error', () => done());
   });
-}
-
-/** The folders the PC shares into the sandbox of this launch, from the PC's own copy of its session.json. */
-const LaunchFoldersSchema = z.object({
-  workspaceHost: z.string().max(4096),
-  mappedProjects: z.array(z.object({ host: z.string().max(4096) })).max(512),
-});
-
-/** A small file to read in a folder: the data folder's pressure file, a repo's HEAD; else the folder is listed. */
-async function readSomething(folder: string): Promise<void> {
-  for (const parts of [['logs', 'memory-pressure.txt'], ['.git', 'HEAD'], ['package.json']]) {
-    let file = folder;
-    let plain = true;
-    for (const part of parts) {
-      file = path.join(file, part);
-      const stat = await fs.promises.lstat(file).catch(() => null);
-      // A link is never followed: the folder's content is not this PC's own.
-      plain = stat !== null && !stat.isSymbolicLink();
-      if (!plain) break;
-    }
-    if (!plain || !(await fs.promises.lstat(file)).isFile()) continue;
-    const handle = await fs.promises.open(file, 'r');
-    try {
-      await handle.read(Buffer.alloc(64), 0, 64, 0);
-    } finally {
-      await handle.close();
-    }
-    return;
-  }
-  const dir = await fs.promises.opendir(folder);
-  try {
-    await dir.read();
-  } finally {
-    await dir.close();
-  }
 }
 
 type State = 'none' | 'off' | 'never' | 'answering' | 'silent' | 'stopped';
@@ -163,10 +126,10 @@ export class FlightWatch {
   private launchId = '';
   private lastLine = 0;
   private snapshot = { n: 0, lines: 0 };
-  private vmSeen = new Map<number, number>();
-  private folders: { readonly launchId: string; readonly list: readonly string[] } | null = null;
-  private readonly reads = new Map<string, number>();
-  private readonly readMs = new Map<string, string>();
+  /** Each VM process's CPU time, and when it last changed. */
+  private readonly vmSeen = new Map<number, { readonly cpuMs: number; readonly movedAt: number }>();
+  /** Kept while it answers: the file it came from is the sandbox's, so it is read only when needed. */
+  private endpoint: RecorderEndpoint | null = null;
   private readonly rounds = new Map<string, number>();
 
   constructor(private readonly o: FlightWatchOptions) {
@@ -220,7 +183,9 @@ export class FlightWatch {
     if (this.asking) return;
     this.asking = true;
     try {
-      const endpoint = await readGuestValidAsync(RecorderEndpointSchema, new RunDir(this.o.dataPath).recorderFile);
+      this.noteVm();
+      const endpoint =
+        this.endpoint ?? (await readGuestValidAsync(RecorderEndpointSchema, new RunDir(this.o.dataPath).recorderFile));
       if (!endpoint) return;
       if (endpoint.launchId !== this.launchId) {
         this.launchId = endpoint.launchId;
@@ -229,14 +194,16 @@ export class FlightWatch {
         this.lastAnswer = '';
         this.state = 'none';
       }
-      this.readFolders(await this.launchFolders(endpoint.launchId));
       if (endpoint.off !== undefined) {
         if (this.state !== 'off') this.log.line('no view from the sandbox: ' + clean(endpoint.off));
         this.state = 'off';
         return;
       }
       const reply = await askRecorder(endpoint, this.o.allowed);
-      if (reply.kind === 'answer' && reply.answer.launchId === endpoint.launchId) this.answered(reply.answer);
+      const ok = reply.kind === 'answer' && reply.answer.launchId === endpoint.launchId;
+      // After a miss the file is read again: a new sandbox publishes a new port.
+      this.endpoint = ok ? endpoint : null;
+      if (ok) this.answered(reply.answer);
       else this.missed(reply.kind === 'unreachable' ? 'unreachable' : 'silent');
     } catch (e) {
       this.log.line('could not look at the sandbox: ' + clean(e instanceof Error ? e.message : String(e)));
@@ -291,59 +258,26 @@ export class FlightWatch {
     this.state = next;
   }
 
-  /** What this PC sees by itself: its folders, the VM's CPU time, what the helper is doing. */
+  private noteVm(): void {
+    for (const p of this.o.vm?.() ?? []) {
+      if (this.vmSeen.get(p.pid)?.cpuMs !== p.cpuMs) this.vmSeen.set(p.pid, { cpuMs: p.cpuMs, movedAt: Date.now() });
+    }
+  }
+
+  /** What this PC sees by itself: the VM's CPU time and what the helper is doing. */
   private pcSide(): string {
     const now = Date.now();
-    const folders = [...this.readMs].map(([folder, ms]) => {
-      const since = this.reads.get(folder);
-      return path.basename(folder) + ' ' + (since && now - since > SLOW_MS ? 'pending ' + seconds(now - since) : ms);
-    });
     const vm = (this.o.vm?.() ?? []).map((p) => {
-      const before = this.vmSeen.get(p.pid);
-      this.vmSeen.set(p.pid, p.cpuMs);
-      return p.name + ' ' + p.pid + (before === undefined ? '' : ' +' + Math.round(p.cpuMs - before) + ' ms') + ' CPU';
+      const still = now - (this.vmSeen.get(p.pid)?.movedAt ?? now);
+      return p.name + ' ' + p.pid + ' CPU ' + seconds(p.cpuMs) + ', unchanged for ' + seconds(still);
     });
     const busy = [...this.rounds].map(([name, since]) => name + ' for ' + seconds(now - since));
     return [
-      folders.length ? 'PC reads: ' + folders.join(', ') : '',
-      vm.length ? 'VM: ' + vm.join(', ') : 'VM CPU time not readable here',
+      vm.length ? 'VM: ' + vm.join('; ') : 'VM CPU time not readable here',
       busy.length ? 'helper busy with ' + busy.join(', ') : '',
     ]
       .filter(Boolean)
       .join('; ');
-  }
-
-  private async launchFolders(launchId: string): Promise<readonly string[]> {
-    if (this.folders?.launchId === launchId) return this.folders.list;
-    const file = path.join(this.o.storageRoot, 'launches', launchId, 'session.json');
-    let list: string[] = [this.o.dataPath];
-    try {
-      const session = LaunchFoldersSchema.parse(JSON.parse(await fs.promises.readFile(file, 'utf8')));
-      list = [...new Set([...list, session.workspaceHost, ...session.mappedProjects.map((p) => p.host)])];
-    } catch {
-      // No launch folder to read: the data folder only.
-    }
-    this.folders = { launchId, list: list.slice(0, MAX_FOLDERS) };
-    return this.folders.list;
-  }
-
-  /** Starts a read of each folder that has none under way; a slow or failed one is written when it ends. */
-  private readFolders(folders: readonly string[]): void {
-    for (const folder of folders) {
-      if (this.reads.has(folder) || this.reads.size >= MAX_PENDING_READS) continue;
-      const started = Date.now();
-      this.reads.set(folder, started);
-      void readSomething(folder)
-        .then(
-          () => this.readMs.set(folder, Date.now() - started + ' ms'),
-          (e: NodeJS.ErrnoException) => this.readMs.set(folder, 'failed (' + (e.code ?? 'error') + ')'),
-        )
-        .finally(() => {
-          this.reads.delete(folder);
-          const took = Date.now() - started;
-          if (took > SLOW_MS) this.log.line('this PC took ' + seconds(took) + ' to read ' + folder);
-        });
-    }
   }
 }
 

@@ -1,5 +1,6 @@
-// The record's way out of the sandbox when no mapped folder answers: the PC's watcher connects, sends the token and
-// gets the fixed status text, all from memory. One connection at a time, no commands. Only when attach is on, and
+// The record's way out of the sandbox when no mapped folder answers: the PC's watcher connects, sends one line
+// "<version> <type> <token>" and gets that type's fixed text (only "status" so far), all from memory. An unknown
+// version or type gets nothing. One connection at a time, no commands. Only when attach is on, and
 // only from the sandbox's own subnet (firewall rule AgentSandbox-Recorder). C# 5.
 using System;
 using System.Collections.Generic;
@@ -18,6 +19,7 @@ using System.Web.Script.Serialization;
 sealed class Outside
 {
     public const string RuleName = "AgentSandbox-Recorder";
+    private const string Version = "1";
     private const int MaxRequest = 128;
     private const int RequestMs = 2000;
     private const int SendMs = 5000;
@@ -155,7 +157,7 @@ sealed class Outside
                 {
                     client.Connect(IPAddress.Loopback, listening);
                     NetworkStream stream = client.GetStream();
-                    byte[] ask = Encoding.ASCII.GetBytes(token + "\n");
+                    byte[] ask = Encoding.ASCII.GetBytes(Version + " status " + token + "\n");
                     stream.Write(ask, 0, ask.Length);
                     byte[] buffer = new byte[4096];
                     while (stream.Read(buffer, 0, buffer.Length) > 0)
@@ -199,7 +201,10 @@ sealed class Outside
             }
             length += read;
         }
-        if (!Matches(request, Array.IndexOf(request, (byte)'\n', 0, length)))
+        int end = Array.IndexOf(request, (byte)'\n', 0, length);
+        string[] parts = end < 0 ? new string[0] : Encoding.ASCII.GetString(request, 0, end).Split(' ');
+        // Another message type gets its own case here and in flight-watch.ts.
+        if (parts.Length != 3 || !Matches(parts[2]) || parts[0] != Version || parts[1] != "status")
         {
             return;
         }
@@ -209,13 +214,13 @@ sealed class Outside
         stream.Write(answer, 0, answer.Length);
     }
 
-    /// <summary>Takes the same time whatever the offered bytes are.</summary>
-    private bool Matches(byte[] offered, int length)
+    /// <summary>Takes the same time whatever the offered characters are.</summary>
+    private bool Matches(string offered)
     {
-        int difference = length ^ token.Length;
+        int difference = offered.Length ^ token.Length;
         for (int i = 0; i < token.Length; i++)
         {
-            difference |= offered[i] ^ (byte)token[i];
+            difference |= (i < offered.Length ? offered[i] : 0) ^ token[i];
         }
         return difference == 0;
     }

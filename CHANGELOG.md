@@ -6,6 +6,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Added
+- A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
+- Who connects to a session, leaves and resizes is logged (the kind only, never an address or token).
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts
@@ -15,10 +21,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - The account commands work in Git Bash and in Claude's Bash tool.
 - A token pasted over several lines is joined, or refused with a message; it is never saved cut off.
 - `claude-<name>` says before it starts that `/login` and `/logout` there act on the main login.
-
-### Added
-- A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
-- Who connects to a session, leaves and resizes is logged (the kind only, never an address or token).
 
 ### Fixes
 - The .NET SDK 9.0.3xx for Visual Studio's MSBuild now installs; it never did (PowerShell refused the script's name).

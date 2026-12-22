@@ -298,6 +298,7 @@ sealed class Recorder
         long clock = Clock.ElapsedMilliseconds;
         Dictionary<string, object> status = new Dictionary<string, object>();
         status["v"] = 1;
+        status["type"] = "status";
         status["launchId"] = setup.LaunchId;
         status["upSeconds"] = clock / 1000;
         status["programsAgeMs"] = programs.Age;

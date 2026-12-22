@@ -10,7 +10,7 @@ import { realContainedDeps, spawnDetached } from '../host/sandbox/index.js';
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
 import { AuditCollector, AuditLog, readAuditSettings } from '../host/audit/index.js';
-import { readMarkedProjects, saveDataSize, watchAndMark } from '../host/guard/index.js';
+import { readMarkedProjects, saveDataSize, watchAndMark, type Marking } from '../host/guard/index.js';
 import { sizeWithin } from '../core/disk.js';
 import {
   autoRestartAllowed,
@@ -95,6 +95,9 @@ export class Watcher {
   private awake: KeepAwake | null = null;
   private views: ViewOptions[] = [];
   private stops: ((abandon?: boolean) => void)[] = [];
+  private marking: Marking | null = null;
+  /** The last search for programs to mark, once stop() began it. */
+  private marked: Promise<void> = Promise.resolve();
   private watchdogTimer: NodeJS.Timeout | null = null;
   /** This PC's memory, read by one long-running HostTools instead of a program per sample. */
   private memoryStream: HostMemoryStream | null = null;
@@ -147,6 +150,8 @@ export class Watcher {
     await this.finish(tenure, tenure.gone);
     // The sandbox started again gets a watcher of its own: this one only holds its own launch.
     this.restartAfterCrash();
+    // Last, so a long search holds up nothing above. The end deadline may cut it off.
+    await this.marked;
   }
 
   /** One minute's work. A failure is noted: it never ends the watcher while the sandbox runs. */
@@ -250,7 +255,7 @@ export class Watcher {
         }, AUDIT_FLUSH_MS)
       : null;
     // storage.markSandboxFiles: programs and scripts that appear in the projects get the "from the internet" mark.
-    const stopMarking = watchAndMark(
+    this.marking = watchAndMark(
       readMarkedProjects(storageRoot, dataPath),
       (m) => this.note(m),
       (work) => void this.flight.round('marking files', work),
@@ -271,7 +276,7 @@ export class Watcher {
         return [];
       }
     });
-    this.stops = [...viewStops, stopForwards, stopMarking];
+    this.stops = [...viewStops, stopForwards];
     // sandbox.clipboard "text": copies between this PC and the sandbox, only while its window is in front
     // (host/clipboard).
     const clip = readClipboardSettings(storageRoot, dataPath);
@@ -473,6 +478,15 @@ export class Watcher {
     this.flight.stop();
     this.hostLog.flush();
     this.stops.forEach((stop) => stop(abandon));
+    // Also when a newer launch began: its own watch knows nothing of what this one missed.
+    const { marking } = this;
+    if (marking) {
+      process.once('exit', () => {
+        if (marking.owed())
+          this.note('the search for programs to mark was cut off or did not see everything: some may be unmarked');
+      });
+      this.marked = marking.stop().catch((e: unknown) => this.note('marking files: ' + errMsg(e)));
+    }
     if (this.auditTimer) clearInterval(this.auditTimer);
   }
 

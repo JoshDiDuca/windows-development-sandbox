@@ -74,6 +74,7 @@ const PURE_GUEST = [
   'guest/setup/path-plan.js',
   'guest/toolchains/catalogue.js',
   'guest/toolchains/tools/vscode-profile.js',
+  'guest/toolchains/tools/git-local.js',
   'guest/governor/decide.js',
   'guest/governor/core.js',
   'guest/daemon/live-folders.js',

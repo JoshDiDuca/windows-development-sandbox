@@ -6,6 +6,17 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Fixes
+- Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
+- The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
+
+### Git on the sandbox's own disk
+- Git, its bash and its Unix tools run from the sandbox's own disk (`C:\nvm\tools\git`), so fewer programs run over the shared folder. `C:\AgentData\tools\git` stays the kept Git: each boot copies Git's own folders from it (about 8 seconds, beside the other steps) and uses the copy only when every file matches. Otherwise Git runs from the kept folder as before, and the boot summary says why.
+- `git config --system` still writes to the kept Git, so the setting lasts. Other files put into Git's folders (`/`, `/etc`, `/usr/bin` in Git Bash) now go with the sandbox.
+- HTTPS clone, fetch and push work again with a recent Git copied from your PC: its certificate path (`ucrt64`) was not corrected, only the older `mingw64` one. The `openssl` command is back for the same reason.
+
 ## 1.42.3 (2026-12-22)
 
 ### Clipboard

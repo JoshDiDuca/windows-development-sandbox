@@ -1,9 +1,9 @@
 // The running sandbox as a whole: what it is doing, its window, and stopping it. Returns data, never prints.
 import type { SandboxStatus, SessionStatus } from '../../core/types.js';
-import { errMsg, fail, safeText } from '../../core/util/index.js';
+import { fail, safeText } from '../../core/util/index.js';
 import { SandboxChannel } from '../../host/channel/index.js';
 import { RepoGuardStore } from '../../host/guard/index.js';
-import { SessionLedger } from '../../host/life/index.js';
+import { BEAT_STALE_MS, lastBeatAge, SessionLedger } from '../../host/life/index.js';
 import type { Registry, RegistryEntry } from '../../host/projects/index.js';
 import { hideSandboxWindow, isSandboxRunning, showSandboxWindow } from '../../host/sandbox/index.js';
 import { RunDir, type ProjectStatus } from '../../shared/channel/index.js';
@@ -90,24 +90,22 @@ export class SandboxService {
     const { ctx } = this;
     const running = isSandboxRunning();
     const run = new RunDir(ctx.dataPath);
-    const channel = new SandboxChannel(ctx.dataPath);
     // The owner's repo guard, logins and watcher are their host state, outside the folders shared with this user.
     const guard = ctx.borrowed ? null : new RepoGuardStore(ctx.dataPath);
     const sandbox = run.readSandboxStatus();
     const registry = running ? registryOf(ctx).read() : null;
     const ready = running && sandbox?.phase === 'ready';
-    const daemon = ready
-      ? await channel.ping().then(
-          (r) => r.message,
-          (e: unknown) => 'no answer (' + errMsg(e) + ')',
-        )
-      : '-';
     const here = running ? locateHere(ctx, sandbox) : { project: null, guestDir: null };
     const sessionList = running ? await new SessionsService(ctx).list() : [];
     const provisioning = running ? run.listProjectStatus() : [];
     const ports = ready && sandbox ? await new DatabasesService(ctx).runningPorts(sandbox.guestWorkspace) : null;
     const findings = guard?.findings() ?? [];
     const startedAt = Number(/^(\d+)-/.exec(registry?.launchId ?? sandbox?.launchId ?? '')?.[1]) || null;
+    // From its heartbeat, not a ping: open pages ask every few seconds, and a ping makes both sides write and delete
+    // files the other one has just used.
+    const daemon = ready
+      ? helperAnswer(lastBeatAge(ctx.dataPath, startedAt), sessionList.filter((s) => s.phase === 'running').length)
+      : '-';
     const protection = memoryProtectionWarning(ctx.loaded.config.sandbox.pressureResponse);
     const all = registry?.projects ?? [];
     const facts = { here: here.project?.name ?? null, provisioning, sessions: sessionList, ports, findings };
@@ -191,6 +189,14 @@ export class SandboxService {
       30,
     );
   }
+}
+
+/** The helper's state in words, from the age of its last heartbeat (ms, null: none in this sandbox). */
+export function helperAnswer(beatAge: number | null, sessions: number): string {
+  if (beatAge === null) return 'no answer (no heartbeat yet)';
+  if (beatAge < BEAT_STALE_MS) return 'pong (' + sessions + ' session(s) running)';
+  const seconds = Math.round(beatAge / 1000);
+  return 'no answer (last heartbeat ' + (seconds < 120 ? seconds + ' s' : Math.floor(seconds / 60) + ' min') + ' ago)';
 }
 
 /** One project: its setup, databases, running sessions and repo guard findings (sandbox text through safeText). */

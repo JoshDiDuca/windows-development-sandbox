@@ -17,6 +17,8 @@ export const FrameType = {
   Console: 21,
   /** The replay after CONSOLE is complete (empty payload); old viewers ignore it. */
   Replayed: 22,
+  /** [cols:2][rows:2], only inside a replay: the output that follows was written at this console size. */
+  Size: 23,
 } as const;
 
 /**

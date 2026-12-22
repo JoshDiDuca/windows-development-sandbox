@@ -11,6 +11,8 @@ export interface ConnectionEvents {
   resync(): void;
   /** The screen replay is complete (the session said so, or the page decided so). */
   replayed(): void;
+  /** During a replay: the output that follows was written at this size. */
+  size(cols: number, rows: number): void;
   /** Which console the session runs on. */
   console(kind: 'conpty' | 'windows'): void;
   readOnly(value: boolean): void;
@@ -83,6 +85,8 @@ export class TerminalConnection {
         this.events.state('connected');
       } else if (message.t === 'replayed') {
         this.events.replayed();
+      } else if (message.t === 'size') {
+        this.events.size(message.cols, message.rows);
       } else if (message.t === 'console') {
         this.events.console(message.kind);
       } else if (message.t === 'restarting') {

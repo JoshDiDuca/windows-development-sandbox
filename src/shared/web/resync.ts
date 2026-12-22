@@ -45,6 +45,14 @@ export class Resync {
     return this.resyncing;
   }
 
+  /** The replay was parsed away from the screen: what to write instead of it (reset, the finished screen, the end). */
+  finish(screen: string): Uint8Array[] {
+    if (!this.resyncing) return [];
+    this.resyncing = false;
+    this.started = false;
+    return [this.reset, encoder.encode(screen), SYNC_END_BYTES];
+  }
+
   /** What to write to the terminal for this chunk of output. */
   output(bytes: Uint8Array, now: number): Uint8Array[] {
     if (!this.resyncing) return [bytes];

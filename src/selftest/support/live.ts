@@ -168,6 +168,9 @@ export function startDaemon(
     // The daemon's live-folder state: a temp folder, never C:\ProgramData of the machine running the test.
     AGENT_DAEMON_STATE_DIR: f.at(path.basename(data) + '-daemon-state'),
     AGENT_LOG_PREFIX: 'daemon',
+    // Guest test mode: the daemon never writes the machine PATH/environment (it did, and every run left its temp
+    // agent folder in the machine PATH until cmd.exe could no longer find programs past 8191 characters).
+    AGENT_SANDBOX_TEST: '1',
     AGENT_NO_TABS: '1',
     ...options.env,
   };

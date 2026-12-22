@@ -18,7 +18,7 @@ import {
   type Endpoint,
   type Frame,
 } from '../../shared/pty/index.js';
-import { parseClientMessage, type ServerMessage } from '../../shared/web/index.js';
+import { parseClientMessage, validSize, type ServerMessage } from '../../shared/web/index.js';
 
 /** The browser is slower than the sandbox: past this much waiting to be sent, output is held back in the socket. */
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
@@ -139,6 +139,14 @@ export class TerminalBridge {
           flush();
           this.console(frame.payload.toString('utf8'));
           break;
+        case FrameType.Size: {
+          // Inside a replay: what follows was written at this size (out of range: dropped, the guest is hostile).
+          flush();
+          const size =
+            frame.payload.length === 4 ? validSize(frame.payload.readInt16LE(0), frame.payload.readInt16LE(2)) : null;
+          if (size) this.tell({ t: 'size', ...size });
+          break;
+        }
         case FrameType.Replayed:
           flush();
           this.tell({ t: 'replayed' });

@@ -28,6 +28,38 @@ export function expandVars(value: string, env: Readonly<Record<string, string | 
   return value.replace(/%([^%;\\]+)%/g, (whole, name: string) => lower.get(name.toLowerCase()) ?? whole);
 }
 
+/** cmd.exe cannot start external programs once PATH passes 8191 characters; warn well before. */
+export const PATH_WARN_CHARS = 8000;
+
+/**
+ * The PATH folders a child process should get: %VAR% expanded (from `env`), empty parts and quotes dropped, duplicates
+ * (case, trailing `\`) dropped, folders `exists` says are missing dropped. The order is kept. Pure: the caller does
+ * the stats (see environment.ts, one async batch with a cache).
+ */
+export function compactPath(
+  value: string,
+  env: Readonly<Record<string, string | undefined>>,
+  exists: (folder: string) => boolean,
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const folder of splitPath(expandVars(value, env))) {
+    const key = pathKey(folder);
+    if (seen.has(key) || !exists(folder)) continue;
+    seen.add(key);
+    result.push(folder);
+  }
+  return result;
+}
+
+/** The `count` folders that take the most characters of a PATH (for the warning when it is too long). */
+export function pathContributors(folders: readonly string[], count = 5): string[] {
+  return [...folders]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, count)
+    .map((f) => f.length + ' ' + f);
+}
+
 export interface PathPlanInput {
   /** In the order they should have: earlier entries win. */
   readonly entries: readonly string[];

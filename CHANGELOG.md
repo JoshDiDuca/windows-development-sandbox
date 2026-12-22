@@ -6,6 +6,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Fixes
+- Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them.
+- The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts

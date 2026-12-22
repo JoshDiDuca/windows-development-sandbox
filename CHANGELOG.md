@@ -6,6 +6,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Claude
+- **Plugins and settings you change inside the sandbox now survive a restart.** Installed, enabled and disabled plugins, their marketplaces and `env` keys of `settings.json` were replaced by your PC's copy at every boot. They are now merged key by key: what you changed inside wins, everything else still follows your PC.
+- One plugin from two marketplaces is no longer on twice, a plugin whose files are missing is left off, and a marketplace of uploaded plugins recorded under another user's home is pointed at its copy.
+
 ## 1.42.1 (2026-12-22)
 
 ### Web UI

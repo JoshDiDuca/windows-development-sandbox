@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertNoLinks } from '../../core/util/index.js';
-import { mergeSandboxLayer } from '../../shared/claude/index.js';
+import { markLayerKeys, mergeSandboxLayer, PLUGIN_BASE_FILE, PluginBaseSchema } from '../../shared/claude/index.js';
 import { readJsonFile, writeJsonAtomic } from '../../shared/io/json.js';
 import { hostDataRoot } from '../storage/index.js';
 import { readUntrusted, sandboxClaudeDir, writeSandboxJson } from './claude-login.js';
@@ -49,6 +49,11 @@ export function mergeIntoRunningSandbox(dataPath: string, layer: Record<string, 
   const file = path.join(dir, 'settings.json');
   const live = fs.existsSync(file) ? readUntrusted(file, MAX_BYTES) : {};
   if (live === null) return false;
-  writeSandboxJson(file, mergeSandboxLayer(live, layer));
+  const written = mergeSandboxLayer(live, layer);
+  writeSandboxJson(file, written);
+  // So the next boot knows these keys as the layer's, not as something you changed inside the sandbox.
+  const baseFile = path.join(dir, PLUGIN_BASE_FILE);
+  const base = PluginBaseSchema.safeParse(readUntrusted(baseFile, MAX_BYTES));
+  if (base.success) writeSandboxJson(baseFile, markLayerKeys(base.data, layer, written));
   return true;
 }

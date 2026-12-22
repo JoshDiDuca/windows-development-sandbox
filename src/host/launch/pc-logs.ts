@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { assertNoLinks, ensureDir } from '../../core/util/index.js';
+import { allFreezes, freezeReport } from '../life/freeze-report.js';
 
 const PACKAGE_NAME = 'windows-development-sandbox';
 const MAX_PACKAGE_JSON_BYTES = 256 * 1024;
@@ -82,6 +83,7 @@ const README = [
   'They are not part of the repo: never copy them into the workspace and never commit them.',
   '',
   'crashes\\   the newest crash reports (what Windows logged when a sandbox ended, plus the memory log)',
+  'freeze-report.txt   the last freeze, the programs that had just started, and all recorded freezes compared',
   '*.log       the last 256 KB of the PC memory log, the host watcher log, the flight log and the live-folders log',
   '',
 ].join('\r\n');
@@ -114,6 +116,8 @@ export function stagePcLogs(storageRoot: string, dataPath: string, launchPath: s
     ensureDir(path.join(target, 'crashes'));
     fs.writeFileSync(path.join(target, 'crashes', name), text);
   }
+  const freezes = allFreezes(storageRoot);
+  if (freezes.length) fs.writeFileSync(path.join(target, 'freeze-report.txt'), freezeReport(freezes));
   const data = path.basename(dataPath);
   const tails: readonly (readonly [string, string])[] = [
     [path.join(storageRoot, 'logs', 'host-memory-' + data + '.log'), 'host-memory.log'],

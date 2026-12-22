@@ -37,6 +37,15 @@ export class HostLog {
     this.repeats = 0;
   }
 
+  /** Many different lines in one write, none folded. */
+  lines(texts: readonly string[], at: Date = new Date()): void {
+    if (!texts.length) return;
+    this.flush(at);
+    this.last = '';
+    const stamp = '\n' + at.toISOString() + ' ';
+    this.write(texts.map((t) => t.replace(/[\r\n]+/g, ' ').slice(0, MAX_LINE)).join(stamp), at);
+  }
+
   private write(text: string, at: Date): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });

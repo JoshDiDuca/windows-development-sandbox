@@ -8,6 +8,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+### Freezes
+- A freeze now names its suspects. The sandbox's recorder notes every program it sees start: when, by which program, the real length of its command line and its first 200 characters without credentials, and when and how it ended. Your PC gets this over TCP every 10 seconds, so before shared folders stop. When they stop, the verdict lists the programs that started in the minute before and had not ended, the longest command line first. This does not stop freezes: it shows what to look at.
+- New command `sandbox freeze-report` (also on the Logs page): the last freeze with its suspects, and all recorded freezes compared. It keeps the newest 20 and also reads logs from before this version, which have no lengths.
+
 ### Fixes
 - Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
 - The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.

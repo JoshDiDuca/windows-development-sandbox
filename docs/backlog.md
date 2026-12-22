@@ -1,6 +1,6 @@
-# Backlog: faster development
+# Backlog: stable, fast, cheap to work on
 
-Work that makes this repo quicker, cheaper and calmer to work on. Product features are in [roadmap.md](roadmap.md).
+Work that keeps the sandbox standing and makes this repo quicker, cheaper and calmer to work on. Product features are in [roadmap.md](roadmap.md).
 
 - **Pick from the top.** One item per branch. Only open work is listed, with no status notes: the branch that ships an
   item deletes it here (the changelog keeps the history).
@@ -8,21 +8,37 @@ Work that makes this repo quicker, cheaper and calmer to work on. Product featur
 - Numbers below: 2026-12-22, a sandbox with 32 cores and 42 GB. *Est.* means not measured yet.
 - Size: S under an hour, M a few hours, L a day or more (agent time).
 
-## 1. Waiting on tests
+## 1. Crashes and stalls (first)
+
+From the review of 2026-12-22. That day a sandbox froze for 18 minutes before it ended, and nobody was told.
+
+| # | Size | Do | Why | Done when |
+|---|---|---|---|---|
+| R1 | M | Notice a frozen sandbox: heartbeat age and a TCP check of a session's port every 10 s in the watcher; suspect at 60 s, hung at 120 s, ignoring samples after the PC slept. Save evidence once on the PC (timed read and write, disk queue, `vmmem*` CPU, Hyper-V events), tell the owner, offer restart and resume. Never end the VM unasked | The heartbeat is only read after the sandbox is gone | The daemon suspended on a real PC gives a notice within 130 s, and the evidence says VM or share |
+| R2 | S | A share probe that can report a hang: own thread, local log first (`MemoryLog.cs`) | The warning is written to the share that hangs | A blocked probe shows as pending in the local log within 10 s |
+| R3 | M | Name every daemon block and follow Windows' event log instead of starting `wevtutil` every 15 s | 261 blocks in one 23-hour boot, 48.7 s the longest, none with a cause | Each block line names its work; no process started while idle |
+| R4 | M | One heavy-slot helper on two named mutexes (`slot.exe run -- <command>`), replacing the lock folders in `scripts/test.mjs`, `HeavySlot.cs` and `heavy-slot.ts` | Three copies of the rules; taking over a stale slot can let two in; all of them poll | 20 contenders never exceed 2 holders; a killed holder frees its slot at once |
+| R6 | M | The C: guard names the writer: free space from the governor's 2-second sample; under 3 GB, tell the agents which folder grows; trim regenerable caches, largest first, never one in use | C: fell to 145 MB while the guard removed five empty folders | A test volume that fills up gives a notice naming the writer |
+| R7 | S | A failure that repeats 3 times becomes one open problem in `sandbox status`, the web UI and `doctor`, cleared on success | "claude-mem save failed" was logged every 2 minutes for a day | One visible problem instead of hundreds of lines |
+| R8 | M | Reproduce the freeze: one worktree, `npm test` with recursive greps, R1 and R2 on | The trigger is unknown; load is not proven to be the cause | It is reproduced, or an hour of it runs clean |
+| R9 | S | Fallback console: put its conhost in a kill-on-close job (`PtyHost.cs`) | A ptyhost killed in mid-output leaves a conhost running (only without conpty) | No conhost left after 50 kills |
+
+## 2. Waiting on tests
 
 A full run takes 260 s. The pool lanes finish at 102 s; everyone then waits for the live lane, which runs 18 suites one
 at a time.
 
 | # | Size | Do | Why | Done when |
 |---|---|---|---|---|
+| T3 | S | Find why `git-gc` takes 51 s for 10 checks; use a smaller repo or run its cases at once | Second longest suite; it took 206 s and failed once under load | Under 15 s, same checks |
 | T1 | M | Split the live lane into 2-3 lanes (`runner/lanes.ts`). First list which live suites share a port, named job, pipe or temp name; those stay together | The live lane is 60 % of the wait. *Est.* 260 s to about 130 s | Full run under 140 s, 5 runs in a row with no new flakes |
 | T2 | M | Cut `live-terminal` (97 s, 56 checks) into 3 suites by section | It is the longest suite, so it caps T1 | No live suite over 40 s, same checks |
-| T3 | S | Find why `git-gc` takes 51 s for 10 checks; use a smaller repo or run its cases at once | Second longest suite | Under 15 s, same checks |
 | T4 | L | Make `--affected` narrow: import the file, not the barrel, in tests and hot modules | 296 of 958 source files each trigger over half of the suites. A log-rotation change runs 86 of 101 | Under 100 files trigger half the suites |
 | T5 | S | Remember a pass by git tree hash; `npm test` on the same tree says so and stops (`--force` runs it) | 1.42.1 ran nearly every suite 3 times before release | A second run on an unchanged tree takes seconds. Never used by CI |
 | T6 | S | Print progress every 30 s: suites left, slowest one running, time left | Agents and people cannot tell slow from stuck | A silent run never lasts over 30 s |
+| T7 | S | List the suites that needed a re-run in every release's log; one that repeats blocks the next release until it is fixed | A live suite that fails and then passes alone counts as passed, which can hide a real fault | The release log names them |
 
-## 2. Dead processes and stuck waits
+## 3. Dead processes and stuck waits
 
 | # | Size | Do | Why | Done when |
 |---|---|---|---|---|
@@ -31,16 +47,15 @@ at a time.
 
 Rule for all of these: end only what we started, by job or by recorded pid and start time. Never by name.
 
-## 3. Tokens
+## 4. Tokens
 
 | # | Size | Do | Why | Done when |
 |---|---|---|---|---|
-| K1 | S | Move shipped plans to `docs/design/done/` with a one-line index | `docs/design` is 1.16 MB (*est.* 290,000 tokens), mostly finished work that searches still hit | Only open designs stay in `docs/design/` |
+| K1 | S | Move shipped plans to `docs/design/done/` with a one-line index, and drop "Recently shipped" from `roadmap.md` (it stops at 1.17.0) | `docs/design` is 1.16 MB (*est.* 290,000 tokens), mostly finished work that searches still hit | Only open designs stay in `docs/design/` |
 | K2 | M | Split the largest files by job: `PtyHost.cs` (104 KB), `app.test.ts` (85 KB), `remote.test.ts` (67 KB), `heavy-load.test.ts` (66 KB) | One full read costs *est.* 16,000 to 26,000 tokens; `PtyHost.cs` changed 13 times in two weeks | None over 40 KB, no behaviour change |
 | K3 | S | A `--brief` test output: failures, the summary's failed rows and the last line only | Agents read about 100 summary rows to learn "passed" | A passing run prints under 10 lines |
-| K4 | S | Trim `roadmap.md`: drop "Recently shipped" (it stops at 1.17.0) | Stale, and the changelog has it | The roadmap lists open work only |
 
-## 4. Areas of the sandbox to target
+## 5. Areas of the sandbox to target
 
 Where time or trouble keeps showing up. Measure first, then add a numbered item.
 
@@ -52,7 +67,7 @@ Where time or trouble keeps showing up. Measure first, then add a numbered item.
 - **Terminal host (`PtyHost.cs`):** consoles left behind, resize and replay. Every change needs the live suites.
 - **Memory under load:** `MemGov.cs` and launch sizing. A crash here loses every session.
 
-## 5. Needs a real PC (the owner)
+## 6. Needs a real PC (the owner)
 
 - Fresh 1.42 sandbox: boot time with background ngen (`sandbox.nativeImages`), and helper calls under 60 ms.
 - Build one real project per language on 1.41 or later (.NET and npm/pnpm first).

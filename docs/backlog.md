@@ -2,7 +2,8 @@
 
 Work that makes this repo quicker, cheaper and calmer to work on. Product features are in [roadmap.md](roadmap.md).
 
-- **Pick from the top.** One item per branch. Delete the item when it ships (the changelog keeps the history).
+- **Pick from the top.** One item per branch. Only open work is listed, with no status notes: the branch that ships an
+  item deletes it here (the changelog keeps the history).
 - **Measure before and after**, and put both numbers in the commit.
 - Numbers below: 2026-12-22, a sandbox with 32 cores and 42 GB. *Est.* means not measured yet.
 - Size: S under an hour, M a few hours, L a day or more (agent time).
@@ -25,10 +26,8 @@ at a time.
 
 | # | Size | Do | Why | Done when |
 |---|---|---|---|---|
-| P1 | M | Run each test lane in its own kill-on-close job (**in progress**, 1.42.2) | About one console was left behind per test run | A full run leaves no new process |
-| P2 | M | Say who holds a folder open (Restart Manager or handle list), read-only, in `sandbox doctor` | 5 empty worktree folders could not be deleted, and nothing could say why | It names the process and pid |
-| P3 | S | A wait that ends: a helper that waits for a pid **or** a result, and reports "died without a result" | Agents have waited hours on a process that was already gone | Used by the test runner and named in CLAUDE.md |
-| P4 | S | Note the first failure of a flaky suite in the log (**in progress**, 1.42.2) | `live-terminal` failed once in 1.42.0 and the reason was lost | The log holds both attempts |
+| P1 | M | Say who holds a folder open (Restart Manager or handle list), read-only, in `sandbox doctor` | 5 empty worktree folders could not be deleted, and nothing could say why | It names the process and pid |
+| P2 | S | A wait that ends: a helper that waits for a pid **or** a result, and reports "died without a result" | Agents have waited hours on a process that was already gone | Used by the test runner and named in CLAUDE.md |
 
 Rule for all of these: end only what we started, by job or by recorded pid and start time. Never by name.
 

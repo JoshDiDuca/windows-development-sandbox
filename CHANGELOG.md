@@ -6,6 +6,13 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Fixes
+- The .NET SDK 9.0.3xx for Visual Studio's MSBuild now installs; it never did (PowerShell refused the script's name).
+- A starting sandbox is only closed and retried smaller when Windows refused memory and no sandbox VM is left, so another VM's error (WSL, Docker) no longer closes a healthy one. The refusal is also recognised on non-English Windows.
+- A session's PATH keeps folders that do not exist yet, so a tool installed later is found.
+
 ## 1.42.1 (2026-12-22)
 
 ### Web UI

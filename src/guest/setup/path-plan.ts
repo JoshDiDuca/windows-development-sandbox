@@ -31,10 +31,14 @@ export function expandVars(value: string, env: Readonly<Record<string, string | 
 /** cmd.exe cannot start external programs once PATH passes 8191 characters; warn well before. */
 export const PATH_WARN_CHARS = 8000;
 
+/** Temp folders of self-test runs: once gone they never come back, and they have filled a PATH before. */
+const TEST_LEFTOVER = /[\\/]agent-sandbox-test-/i;
+
 /**
  * The PATH folders a child process should get: %VAR% expanded (from `env`), empty parts and quotes dropped, duplicates
- * (case, trailing `\`) dropped, folders `exists` says are missing dropped. The order is kept. Pure: the caller does
- * the stats (see environment.ts, one async batch with a cache).
+ * (case, trailing `\`) dropped. A folder `exists` says is missing stays (an install may create it later), except a
+ * self-test leftover, or when the PATH would pass PATH_WARN_CHARS: then every missing folder goes. The order is kept.
+ * Pure: the caller does the stats (see environment.ts, one async batch with a cache).
  */
 export function compactPath(
   value: string,
@@ -45,11 +49,11 @@ export function compactPath(
   const result: string[] = [];
   for (const folder of splitPath(expandVars(value, env))) {
     const key = pathKey(folder);
-    if (seen.has(key) || !exists(folder)) continue;
+    if (seen.has(key) || (TEST_LEFTOVER.test(folder) && !exists(folder))) continue;
     seen.add(key);
     result.push(folder);
   }
-  return result;
+  return result.join(';').length <= PATH_WARN_CHARS ? result : result.filter(exists);
 }
 
 /** The `count` folders that take the most characters of a PATH (for the warning when it is too long). */

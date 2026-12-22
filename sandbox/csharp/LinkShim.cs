@@ -1,11 +1,20 @@
-// link.exe and lib.exe stand-in for the sandbox's own MSVC copies (link-shim.ts renames the real ones to link.real.exe
-// and lib.real.exe next to it). link.exe writing onto a mapped folder (the workspace share) leaves files full of
-// zeros, so when an output (/OUT, /PDB, /ILK, /IMPLIB, /MANIFESTFILE, /MAP, /PGD, /WINMDFILE, or the .lib/.exp/.pdb/.ilk
-// next to /OUT) is on a mapped root, the real tool links into a folder under C:\nvm\link-shim and the results are
-// copied back afterwards. Otherwise the real tool runs with the arguments untouched. Response files (@file, UTF-16
-// or UTF-8) are read, and a rewritten copy is made in the local folder; the original is never changed.
+// link.exe and lib.exe stand-in for the sandbox's own MSVC copies (link-shim.ts installs it and keeps the real tools).
+// The real linker writes its outputs through memory-mapped files, and on a mapped folder (the workspace share) that
+// leaves files full of zeros. There are three ways to run it:
+// - Under Unreal Build Accelerator (UbaDetours.dll is loaded in this process) UBA takes the outputs in memory and
+//   writes them itself, whole. It picks its rules by the program's file name, so the real tool must be called link.exe
+//   there: the copy in sandbox-real\ is run, which has its own DLLs beside it (link.real.exe gets no rules and leaves
+//   zeros).
+// - When an output (/OUT, /PDB, /ILK, /IMPLIB, /MANIFESTFILE, /MAP, /PGD, /WINMDFILE, or the .lib/.exp/.pdb/.ilk next
+//   to /OUT) is on a mapped root, whoever the caller is: link.real.exe links into a folder under C:\nvm\link-shim, and
+//   the results are copied back and checked. Response files (@file, UTF-16 or UTF-8) are read, and a rewritten copy is
+//   made in the local folder; the original is never changed.
+// - Otherwise link.real.exe runs with the arguments untouched.
+// A link that cannot be planned, or whose copy is not whole, fails: it never passes with a damaged file.
 // AGENT_LINK_SHIM=0 turns it into pure pass-through. AGENT_MAPPED_ROOTS (semicolon list) adds mapped roots;
-// AGENT_LINK_SHIM_BASE moves the local folder (tests). Compiled inside the sandbox with csc.exe (C# 5).
+// AGENT_LINK_SHIM_BASE moves the local folder (tests). Compiled inside the sandbox with csc.exe (C# 5), always with
+// /platform:x64: UbaDetours reads a program's import table as 64-bit entries before it runs, and an AnyCPU program has
+// 32-bit ones, so it crashed there (0xc0000005) or not by the luck of the file's layout.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,12 +34,19 @@ static class LinkShim
     static int Main()
     {
         string self = Assembly.GetExecutingAssembly().Location;
-        string real = Path.Combine(Path.GetDirectoryName(self), Path.GetFileNameWithoutExtension(self) + ".real.exe");
+        string folder = Path.GetDirectoryName(self);
+        string tool = Path.GetFileNameWithoutExtension(self);
         string rawArgs = ArgumentsOf(Environment.CommandLine);
+        bool uba = GetModuleHandleW("UbaDetours.dll") != IntPtr.Zero;
+        string real = uba ? Path.Combine(folder, "sandbox-real", tool + ".exe") : Path.Combine(folder, tool + ".real.exe");
         if (!File.Exists(real))
         {
             Console.Error.WriteLine("link shim: the real tool was not found: " + real);
             return 1;
+        }
+        if (uba)
+        {
+            return Run(real, rawArgs);
         }
         Plan plan = null;
         if (Environment.GetEnvironmentVariable("AGENT_LINK_SHIM") != "0")
@@ -38,15 +54,16 @@ static class LinkShim
             try
             {
                 string[] roots = Roots();
-                if (MayBeMapped(rawArgs, roots) && !CalledByUnrealBuildTool())
+                if (MayBeMapped(rawArgs, roots))
                 {
-                    plan = MakePlan(Tokenize(rawArgs, false), roots);
+                    plan = MakePlan(Tokenize(rawArgs), roots);
                 }
             }
             catch (Exception e)
             {
-                // A shim fault must never break a link that would work: run the real tool as it is.
-                Console.Error.WriteLine("link shim: not used (" + e.Message + ")");
+                // Running the real tool as it is would leave files full of zeros and say it worked.
+                Console.Error.WriteLine("link shim: could not prepare a local link: " + e.Message);
+                return 1;
             }
         }
         if (plan == null)
@@ -298,7 +315,7 @@ static class LinkShim
             rf.Encoding = Encoding.Default; // not valid UTF-8: an ANSI file
             text = rf.Encoding.GetString(bytes, skip, bytes.Length - skip);
         }
-        rf.Tokens = Tokenize(text, true);
+        rf.Tokens = Tokenize(text);
         return rf;
     }
 
@@ -369,6 +386,8 @@ static class LinkShim
     static extern bool GetExitCodeProcess(IntPtr h, out uint code);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr GetModuleHandleW(string name);
 
     // Runs the tool with the caller's own console handles; CreateProcess directly, because System.Diagnostics.Process
     // costs about 30 ms of start-up on every one of the many links a build makes.
@@ -390,142 +409,6 @@ static class LinkShim
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         return unchecked((int)code);
-    }
-
-    [DllImport("ntdll.dll")]
-    static extern int NtQueryInformationProcess(IntPtr h, int cls, ref ProcessBasic info, int size, out int returned);
-    [DllImport("kernel32.dll")]
-    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    static extern bool QueryFullProcessImageNameW(IntPtr h, int flags, StringBuilder name, ref int size);
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct ProcessBasic
-    {
-        public IntPtr ExitStatus, PebBase, AffinityMask, BasePriority, UniqueProcessId, InheritedFromUniqueProcessId;
-    }
-
-    /// <summary>UnrealBuildTool's links already come out intact on a mapped folder: its own tools call straight through.</summary>
-    public static bool IsUnrealBuildToolName(string imageFile)
-    {
-        string name = Path.GetFileNameWithoutExtension(imageFile ?? "");
-        return name.StartsWith("UnrealBuildTool", StringComparison.OrdinalIgnoreCase)
-            || name.StartsWith("UbaAgent", StringComparison.OrdinalIgnoreCase)
-            || name.StartsWith("UbaHost", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>UE 5.x runs UnrealBuildTool as "dotnet UnrealBuildTool.dll" (Build.bat): the parent is then dotnet.exe.</summary>
-    public static bool IsDotnetHostName(string imageFile)
-    {
-        return string.Equals(Path.GetFileNameWithoutExtension(imageFile ?? ""), "dotnet", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>Whether a dotnet.exe command line runs UnrealBuildTool.dll.</summary>
-    public static bool RunsUnrealBuildToolDll(string commandLine)
-    {
-        return (commandLine ?? "").IndexOf("UnrealBuildTool.dll", StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
-    [DllImport("kernel32.dll")]
-    static extern bool ReadProcessMemory(IntPtr h, IntPtr address, byte[] buffer, int size, out IntPtr read);
-
-    /// <summary>The command line of a 64-bit process from its PEB (the handle needs QUERY_INFORMATION and VM_READ); null when it cannot be read.</summary>
-    static string ReadCommandLine(IntPtr process)
-    {
-        if (IntPtr.Size != 8)
-        {
-            return null;
-        }
-        ProcessBasic info = new ProcessBasic();
-        int returned;
-        if (NtQueryInformationProcess(process, 0, ref info, Marshal.SizeOf(typeof(ProcessBasic)), out returned) != 0 || info.PebBase == IntPtr.Zero)
-        {
-            return null;
-        }
-        byte[] pointer = new byte[8];
-        IntPtr read;
-        // PEB.ProcessParameters at +0x20; RTL_USER_PROCESS_PARAMETERS.CommandLine (a UNICODE_STRING) at +0x70.
-        if (!ReadProcessMemory(process, new IntPtr(info.PebBase.ToInt64() + 0x20), pointer, 8, out read))
-        {
-            return null;
-        }
-        long parameters = BitConverter.ToInt64(pointer, 0);
-        byte[] unicode = new byte[16];
-        if (parameters == 0 || !ReadProcessMemory(process, new IntPtr(parameters + 0x70), unicode, 16, out read))
-        {
-            return null;
-        }
-        int length = BitConverter.ToUInt16(unicode, 0);
-        long buffer = BitConverter.ToInt64(unicode, 8);
-        if (length == 0 || length > 32768 || buffer == 0)
-        {
-            return null;
-        }
-        byte[] text = new byte[length];
-        if (!ReadProcessMemory(process, new IntPtr(buffer), text, length, out read))
-        {
-            return null;
-        }
-        return Encoding.Unicode.GetString(text, 0, length);
-    }
-
-    static bool CalledByUnrealBuildTool()
-    {
-        try
-        {
-            ProcessBasic info = new ProcessBasic();
-            int returned;
-            if (NtQueryInformationProcess(Process.GetCurrentProcess().Handle, 0, ref info, Marshal.SizeOf(typeof(ProcessBasic)), out returned) != 0)
-            {
-                return false;
-            }
-            int parentId = info.InheritedFromUniqueProcessId.ToInt32();
-            IntPtr parent = OpenProcess(0x1000, false, parentId); // QUERY_LIMITED_INFORMATION
-            if (parent == IntPtr.Zero)
-            {
-                return false;
-            }
-            string image;
-            try
-            {
-                StringBuilder name = new StringBuilder(1024);
-                int size = name.Capacity;
-                if (!QueryFullProcessImageNameW(parent, 0, name, ref size))
-                {
-                    return false;
-                }
-                image = name.ToString();
-            }
-            finally
-            {
-                CloseHandle(parent);
-            }
-            if (IsUnrealBuildToolName(image))
-            {
-                return true;
-            }
-            if (!IsDotnetHostName(image))
-            {
-                return false; // any other parent: no command line is read
-            }
-            IntPtr reader = OpenProcess(0x0410, false, parentId); // QUERY_INFORMATION | VM_READ
-            if (reader == IntPtr.Zero)
-            {
-                return false;
-            }
-            try
-            {
-                return RunsUnrealBuildToolDll(ReadCommandLine(reader));
-            }
-            finally
-            {
-                CloseHandle(reader);
-            }
-        }
-        catch (Exception)
-        {
-            return false; // cannot tell: use the shim
-        }
     }
 
     /// <summary>A cheap look before any parsing: only a mapped working folder, or a mapped root in the arguments or in a response file, needs the full plan.</summary>
@@ -586,8 +469,8 @@ static class LinkShim
                 continue;
             }
             FileInfo dst = new FileInfo(to);
-            // Only what this link wrote, or what the real folder lacks or holds differently (a clean, or all zeros).
-            if (src.LastWriteTimeUtc < started && dst.Exists && dst.Length == src.Length)
+            // Only what this link wrote, or what the real folder lacks or holds damaged (a clean, or zeros).
+            if (src.LastWriteTimeUtc < started && dst.Exists && dst.Length == src.Length && !HoldsZeros(from, to))
             {
                 continue;
             }
@@ -601,6 +484,7 @@ static class LinkShim
                     File.Delete(to);
                 }
                 File.Move(tmp, to);
+                CheckCopy(from, to);
             }
             catch (Exception e)
             {
@@ -608,6 +492,121 @@ static class LinkShim
                 try { File.Delete(to); } catch (Exception) { /* a half file must not stay; the error below says so */ }
                 Console.Error.WriteLine("link shim: could not copy " + to + ": " + e.Message);
                 return false;
+            }
+        }
+        return true;
+    }
+
+    const int Block = 65536;
+
+    /// <summary>Throws unless the copy is as long as the original, holds data, and equals it in every sampled block.</summary>
+    static void CheckCopy(string from, string to)
+    {
+        long length = new FileInfo(from).Length;
+        if (new FileInfo(to).Length != length)
+        {
+            throw new IOException("the copy has another size than the linker's file");
+        }
+        bool data = length == 0;
+        Sample(from, to, delegate(byte[] a, byte[] b, int size)
+        {
+            for (int i = 0; i < size; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    throw new IOException("the copy differs from the linker's file");
+                }
+            }
+            data |= !IsZero(b, size);
+        });
+        if (!data && AllZeros(to))
+        {
+            throw new IOException("the file is all zeros");
+        }
+    }
+
+    /// <summary>Whether a file from an earlier build has only zeros where the linker's file has data.</summary>
+    static bool HoldsZeros(string from, string to)
+    {
+        bool found = false;
+        Sample(from, to, delegate(byte[] a, byte[] b, int size)
+        {
+            found |= IsZero(b, size) && !IsZero(a, size);
+        });
+        return found;
+    }
+
+    /// <summary>Reads the same 32 blocks, spread from the first to the last, of two files of one length.</summary>
+    static void Sample(string from, string to, Action<byte[], byte[], int> each)
+    {
+        const int Samples = 32;
+        byte[] a = new byte[Block];
+        byte[] b = new byte[Block];
+        using (FileStream x = OpenShared(from))
+        using (FileStream y = OpenShared(to))
+        {
+            long blocks = (x.Length + Block - 1) / Block;
+            long last = -1;
+            for (int i = 0; i < Samples; i++)
+            {
+                long at = blocks <= Samples ? i : i * (blocks - 1) / (Samples - 1);
+                if (at >= blocks || at == last)
+                {
+                    continue;
+                }
+                last = at;
+                x.Position = at * Block;
+                y.Position = at * Block;
+                int size = Fill(x, a);
+                if (Fill(y, b) != size)
+                {
+                    throw new IOException("the copy ends early");
+                }
+                each(a, b, size);
+            }
+        }
+    }
+
+    static FileStream OpenShared(string file)
+    {
+        return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
+    }
+
+    static int Fill(Stream s, byte[] buffer)
+    {
+        int size = 0;
+        int read;
+        while (size < buffer.Length && (read = s.Read(buffer, size, buffer.Length - size)) > 0)
+        {
+            size += read;
+        }
+        return size;
+    }
+
+    static bool IsZero(byte[] buffer, int size)
+    {
+        for (int i = 0; i < size; i++)
+        {
+            if (buffer[i] != 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool AllZeros(string file)
+    {
+        byte[] buffer = new byte[Block];
+        using (FileStream s = OpenShared(file))
+        {
+            int size;
+            while ((size = Fill(s, buffer)) > 0)
+            {
+                if (!IsZero(buffer, size))
+                {
+                    return false;
+                }
             }
         }
         return true;
@@ -628,7 +627,7 @@ static class LinkShim
     /// Arguments as link.exe reads them: split on white space, a double quote switches grouping on and off (it is not
     /// part of the value) and a backslash means nothing special. Newlines split only response files.
     /// </summary>
-    static List<string> Tokenize(string text, bool unused)
+    static List<string> Tokenize(string text)
     {
         List<string> result = new List<string>();
         StringBuilder cur = new StringBuilder();

@@ -279,7 +279,7 @@ export const liveTerminalSuite: Suite = {
           'const cp = require("child_process");\n' +
             'cp.spawn(process.env.ComSpec, ["/c", ' +
             JSON.stringify(t.at(name + '.cmd')) +
-            '], { stdio: "ignore", windowsHide: true }).unref();\n' +
+            '], { stdio: "ignore", windowsHide: true });\n' +
             'setTimeout(() => {}, ' +
             (name.startsWith('jr') ? 600000 : 2500) +
             ');\n',
@@ -336,31 +336,40 @@ export const liveTerminalSuite: Suite = {
           stdio: 'ignore',
           windowsHide: true,
         });
-        const ping = await t.waitFor(() => pidsOf(name + '.exe')[0] ?? null, WAIT.screen);
-        t.check(ping !== null, 'the program leaves a program running that the process tree cannot see (' + id + ')');
-        if (!off) {
-          const m = await t.waitFor(() => marker(id), WAIT.screen);
-          t.check(
-            m !== null && m.kind === 'agent' && m.job.startsWith(jobName + '-Session-'),
-            'the running session is listed with its job and kind',
-            JSON.stringify(m),
-          );
-        }
-        await t.waitFor(() => host.exitCode !== null, 30000);
-        if (ping !== null) {
-          if (off) {
-            // Control: without the job (PTYHOST_END_PROCESSES=0) the same program survives its session.
-            await new Promise((r) => setTimeout(r, 1500));
-            t.check(alive(ping), 'with endSessionProcesses off, it survives (the job is what ends it)');
-            stop(ping);
-          } else {
-            const gone = await t.waitFor(() => !alive(ping), 10000);
-            t.check(gone !== null, 'when the session ends, its job ends what the program started', 'pid ' + ping);
-            stop(ping);
-            t.check(marker(id) === null, "and the session's marker is deleted");
-            const log = fs.readFileSync(t.at(id + '.log'), 'utf8');
-            t.includes(log, 'session job closed', 'ptyhost logs that it closed the session job');
+        try {
+          const ping = await t.waitFor(() => pidsOf(name + '.exe')[0] ?? null, WAIT.screen);
+          t.check(ping !== null, 'the program leaves a program running that the process tree cannot see (' + id + ')');
+          if (!off) {
+            const m = await t.waitFor(() => marker(id), WAIT.screen);
+            t.check(
+              m !== null && m.kind === 'agent' && m.job.startsWith(jobName + '-Session-'),
+              'the running session is listed with its job and kind',
+              JSON.stringify(m),
+            );
           }
+          await t.waitFor(() => host.exitCode !== null, 30000);
+          if (ping !== null) {
+            if (off) {
+              // Control: without the job (PTYHOST_END_PROCESSES=0) the same program survives its session.
+              await new Promise((r) => setTimeout(r, 1500));
+              t.check(alive(ping), 'with endSessionProcesses off, it survives (the job is what ends it)');
+            } else {
+              const gone = await t.waitFor(() => !alive(ping), 10000);
+              t.check(gone !== null, 'when the session ends, its job ends what the program started', 'pid ' + ping);
+              stop(ping);
+              t.check(marker(id) === null, "and the session's marker is deleted");
+              const log = fs.readFileSync(t.at(id + '.log'), 'utf8');
+              t.includes(log, 'session job closed', 'ptyhost logs that it closed the session job');
+            }
+          }
+        } finally {
+          // Whatever the case above saw, what it started is ended here: a PING left running keeps its file, and with it
+          // the test's folder. The spawner waits for its cmd, so nothing can still start one after the session.
+          if (host.exitCode === null) host.kill();
+          await t.waitFor(() => host.exitCode !== null || host.signalCode !== null, 10000);
+          for (const pid of pidsOf(name + '.exe')) stop(pid);
+          const gone = await t.waitFor(() => pidsOf(name + '.exe').length === 0, 10000);
+          t.check(gone !== null, 'no ' + name + ' is left running');
         }
       }
 

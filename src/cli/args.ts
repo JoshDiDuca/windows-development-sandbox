@@ -120,7 +120,7 @@ const HELP_ORDER = [
   ['Projects & accounts', ['projects', 'account']],
   ['Data', ['data', 'storage', 'build-disk', 'clean', 'sync']],
   ['Web', ['web']],
-  ['Health', ['setup', 'doctor', 'repair', 'logs', 'audit', 'update', 'migrate', 'config']],
+  ['Health', ['setup', 'doctor', 'repair', 'logs', 'freeze-report', 'audit', 'update', 'migrate', 'config']],
   ['Advanced', ['generate', 'agent-commands', 'vpn', 'github']],
 ] as const satisfies readonly (readonly [string, readonly string[]])[];
 

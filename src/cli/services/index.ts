@@ -27,6 +27,7 @@ export { WebService, webSession } from './web-service.js';
 export { HealthService, type SetupReport } from './health-service.js';
 export { ProjectsService, type ProjectRow, type ProjectSettings, type ProjectsListing } from './projects-service.js';
 export {
+  helperAnswer,
   SandboxService,
   type OtherSession,
   type ProjectInfo,

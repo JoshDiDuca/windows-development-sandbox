@@ -12,8 +12,12 @@ import {
   flightLogFile,
   flightVerdict,
   HostLog,
+  Pace,
+  programLogFile,
+  readFreezes,
   type RecorderReply,
 } from '../host/life/index.js';
+import type { ProgramChange } from '../host/life/index.js';
 import { RunDir, type RecorderEndpoint } from '../shared/channel/index.js';
 import type { Suite } from './support/suite.js';
 import { runProcess } from './support/spawn.js';
@@ -70,8 +74,19 @@ export const flightRecorderSuite: Suite = {
       'the same text as redact.ts',
     );
 
+    t.section('a state that lasts');
+    await runProcess(exe, ['pace', t.at('pace.txt')]);
+    const pace = new Pace();
+    const seconds = Array.from({ length: 7200 }, (_, i) => i);
+    const told = seconds.filter((s) => pace.due(s < 100 ? 'in create' : 'in delete', s * 1000));
+    t.equal(read(t.at('pace.txt')).trim().split(/\r?\n/).map(Number), told, 'both sides write at the same moments');
+    t.check(told.includes(100) && told.length < 30, 'at a change at once, else rarely', told.join());
+
     const root = t.dir('recorder');
     fs.mkdirSync(path.join(root, 'project'));
+    const helpers = ['hang-command.exe', 'long-command.exe'].map((name) => path.join(t.dir('bin'), name));
+    for (const helper of helpers) fs.copyFileSync(exe, helper);
+    const started: ReturnType<typeof spawn>[] = [];
     const child = spawn(exe, [root], { stdio: 'ignore', windowsHide: true });
     try {
       const endpoint = await t.waitFor<RecorderEndpoint>(() => {
@@ -106,6 +121,25 @@ export const flightRecorderSuite: Suite = {
       const wrong = await askRecorder({ ...endpoint, token: 'x'.repeat(32) }, loopback);
       t.equal(wrong.kind, 'silent', 'a wrong token: the connection opens and nothing is said');
 
+      t.section('programs that start, with the real length of their command line');
+      const program = (name: string): Promise<ProgramChange | null> =>
+        t.waitFor(async () => {
+          const reply = await askRecorder(endpoint, loopback);
+          const found = reply.kind === 'answer' ? reply.answer.changes.find((p) => p.name === name) : undefined;
+          return found && (name === 'hang-command.exe' || found.characters >= 0) ? found : null;
+        });
+      started.push(spawn(helpers[0]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
+      const unread = await program('hang-command.exe');
+      t.equal(unread?.characters, -1, 'a program whose command line cannot be read is on record without a length');
+      started.push(spawn(helpers[1]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
+      const long = await program('long-command.exe');
+      t.check(
+        long?.characters === 26_600 && long.text.length < 210 && !long.text.includes('made-up-secret'),
+        'the next one is still read: real length, short text, no secret',
+        JSON.stringify(long),
+      );
+      t.equal(long?.parent, process.pid, 'and who started it');
+
       t.section('a heartbeat and a folder writer that stop answering');
       const stall = t.write(path.join(root, 'stall'), '');
       const stuck = await t.waitFor<RecorderReply>(async () => {
@@ -118,6 +152,11 @@ export const flightRecorderSuite: Suite = {
         !!project && project.pendingMs > 5000 && project.step === 'rename',
         'the answer still comes, with the stuck heartbeat pending, its age and its step',
         JSON.stringify(answer?.beats),
+      );
+      t.equal(
+        answer?.beats.find((b) => b.name === 'folder second')?.step,
+        'start',
+        'a round that hangs before its first step does not show the last step of the round before',
       );
       const local = (): string =>
         fs
@@ -145,6 +184,25 @@ export const flightRecorderSuite: Suite = {
         'the PC writes the verdict and what is pending',
       );
 
+      t.matches(flight(), /SUSPECTS: long-command\.exe .* 26,600 characters/, 'the verdict names the suspect');
+      // The waits come with the snapshot, which can be a moment later than the first verdict.
+      const freeze = await t.waitFor(async () => {
+        await watch.ask();
+        const [kept] = readFreezes(storageRoot);
+        return kept && kept.suspects.length > 0 && kept.suspects[0]!.kernelWaits !== null ? kept : null;
+      });
+      t.check(
+        freeze?.suspects[0]?.pid === started[1]!.pid && freeze?.suspects[0]?.kernelWaits !== null,
+        'the freeze is kept, the longest command line first, with what its threads wait for',
+        JSON.stringify(freeze),
+      );
+      started[1]!.kill();
+      const ended = await t.waitFor(async () => {
+        await watch.ask();
+        return /- \S+ \d+ long-command\.exe exit /.test(read(programLogFile(storageRoot, dataPath)));
+      });
+      t.check(!!ended, 'its end reaches the PC with an exit code');
+
       fs.rmSync(stall);
       const caughtUp = await t.waitFor(() => data().includes('everything answers again'));
       t.check(!!caughtUp && data().includes('STUCK: '), 'after the release the folder gets every line', data());
@@ -157,8 +215,8 @@ export const flightRecorderSuite: Suite = {
       t.includes(flight(), 'VERDICT: the sandbox does not answer at all (no connection', 'is its own verdict');
       const verdicts = flightVerdict(flight());
       t.check(
-        verdicts.length === 2 && verdicts[0]!.includes('shared folders do not') && verdicts[1]!.includes('at all'),
-        'the crash report gets both: the shares hung while it answered, then it stopped',
+        verdicts.length === 3 && verdicts[0]!.includes('shared folders do not') && verdicts[1]!.includes('at all'),
+        'the crash report gets both (the shares hung while it answered, then it stopped) and the suspects',
         verdicts.join(' | '),
       );
       t.includes(flight(), 'last answer ', 'the stop time is known');
@@ -170,6 +228,7 @@ export const flightRecorderSuite: Suite = {
       t.includes(read(flightLogFile(storageRoot, never)), 'never reached', 'is not read as a stopped VM');
     } finally {
       child.kill();
+      for (const helper of started) helper.kill();
     }
   },
 };

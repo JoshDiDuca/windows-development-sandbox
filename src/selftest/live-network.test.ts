@@ -89,12 +89,25 @@ export const liveNetworkSuite: Suite = {
     const pcPort = portOf(free);
     free.close();
     await new Promise((r) => setTimeout(r, 200));
-    const stop = startPortForwards([{ pc: pcPort, sandbox: 3000 }], () => '127.0.0.1');
+    let asked = 0;
+    const stop = startPortForwards([{ pc: pcPort, sandbox: 3000 }], () => {
+      asked++;
+      return '127.0.0.1';
+    });
     await new Promise((r) => setTimeout(r, 300));
     const forwarded = await talk(pcPort, '', 'ping');
-    stop();
+    const again = await talk(pcPort, '', 'ping');
+    const askedWhileUp = asked;
     relay.close();
-    t.equal(forwarded, 'echo:ping', "localhost:<pc> on this PC reaches the sandbox's relay");
+    await talk(pcPort, '', 'ping');
+    await talk(pcPort, '', 'ping');
+    stop();
+    t.equal([forwarded, again], ['echo:ping', 'echo:ping'], "localhost:<pc> on this PC reaches the sandbox's relay");
+    t.check(
+      askedWhileUp === 1 && asked > 1,
+      "the sandbox's address is looked up once, and again after a connection failed",
+      askedWhileUp + ', ' + asked,
+    );
 
     t.section('cargo shim');
     const out = path.join(t.dir('cargoshim'), 'cargo.exe');

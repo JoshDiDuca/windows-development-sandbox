@@ -72,6 +72,7 @@ import { storageHelperSuite } from './storage-helper.test.js';
 import { hcsSuite } from './hcs.test.js';
 import { liveFoldersSuite } from './live-folders.test.js';
 import { gitAccessSuite } from './git-access.test.js';
+import { gitLocalSuite } from './git-local.test.js';
 import { gitSuite } from './git.test.js';
 import { guestBootSuite } from './guest-boot.test.js';
 import { hostileInputSuite } from './hostile-input.test.js';
@@ -96,6 +97,8 @@ import { syncSuite } from './sync.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
 import { linkShimSuite } from './link-shim.test.js';
+import { freezeLogSuite } from './freeze-log.test.js';
+import { freezeReportSuite } from './freeze-report.test.js';
 import { bashLauncherSuite } from './bash-launcher.test.js';
 import { gitRuntimeSuite } from './git-runtime.test.js';
 import { flightRecorderSuite } from './flight-recorder.test.js';
@@ -167,6 +170,7 @@ export const SUITES: Suite[] = [
   heavyLoadSuite,
   vmCrashSuite,
   gitAccessSuite,
+  gitLocalSuite,
   gitSuite,
   repoGuardSuite,
   worktreeTidySuite,
@@ -189,6 +193,8 @@ export const SUITES: Suite[] = [
   bashLauncherSuite,
   gitRuntimeSuite,
   flightRecorderSuite,
+  freezeLogSuite,
+  freezeReportSuite,
   persistedInstallsSuite,
   steamSuite,
   enginesSuite,

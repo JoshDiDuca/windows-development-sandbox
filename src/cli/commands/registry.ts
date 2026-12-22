@@ -13,7 +13,16 @@ import { unrealOverview } from '../../app/features/unreal/index.js';
 import { unityOverview } from '../../app/features/unity/index.js';
 import { definitionHandler } from '../operations/index.js';
 import { fail } from '../../core/util/index.js';
-import { claudeHost, config, doctor, hostCommand, logs, sync, watcher } from './maintenance/index.js';
+import {
+  claudeHost,
+  config,
+  doctor,
+  freezeReportCommand,
+  hostCommand,
+  logs,
+  sync,
+  watcher,
+} from './maintenance/index.js';
 import { engine } from './engine.js';
 import { resume } from './resume.js';
 import { vpn } from './vpn.js';
@@ -39,6 +48,7 @@ export const HANDLERS: Readonly<Partial<Record<string, Handler>>> = {
   git: definitionHandler(gitStatus),
   sync: sync,
   logs: logs,
+  'freeze-report': freezeReportCommand,
   config: config,
   doctor: doctor,
   setup: setup,

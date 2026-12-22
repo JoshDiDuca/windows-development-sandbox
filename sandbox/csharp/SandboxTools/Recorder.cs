@@ -24,6 +24,8 @@ sealed class RecorderSetup
     public bool AddFirewallRule;
     /// <summary>Test seam: see Mirror.</summary>
     public Action BeforeDataWrite;
+    /// <summary>Test seam: see ProgramTable.</summary>
+    public Func<int, string> ReadCommand;
     public List<KeyValuePair<string, Action<Action<string>>>> Beats = new List<KeyValuePair<string, Action<Action<string>>>>();
 }
 
@@ -57,6 +59,9 @@ sealed class Recorder
     private long eventEnded;
     private bool inEvent;
     private long viewerRead;
+    private readonly Pace waitingPace = new Pace();
+    private readonly Pace samplePace = new Pace();
+    private readonly Pace failedPace = new Pace();
     private string published;
 
     public Recorder(RecorderSetup setup)
@@ -72,7 +77,7 @@ sealed class Recorder
         {
             beats.Add(new Beat(beat.Key, beat.Key == "new process" ? 10000 : 1000, beat.Value));
         }
-        programs = new Programs(line => Say(line, false));
+        programs = new Programs(line => Say(line, false), setup.ReadCommand);
         if (setup.OffReason == null)
         {
             outside = new Outside(setup.Bind, setup.AddFirewallRule, setup.LaunchId, Status, line => Say(line, true));
@@ -109,14 +114,19 @@ sealed class Recorder
                     Say("the recorder itself was held up " + Seconds(gap) + ": the whole sandbox stopped or had no CPU, not only a folder", true);
                 }
                 bool trouble = Look(clock);
+                if (!trouble)
+                {
+                    waitingPace.Reset();
+                    samplePace.Reset();
+                }
+                else if (waitingPace.Due(Stuck(), clock))
+                {
+                    Say("waiting: " + Beating(), true);
+                }
                 if (clock - lastCalm >= (level == "ok" ? CalmSeconds : BusySeconds) * 1000L)
                 {
                     lastCalm = clock;
-                    level = Sample();
-                }
-                else if (trouble)
-                {
-                    Say("waiting: " + Beating(), true);
+                    level = Sample(trouble, clock);
                 }
                 Viewers();
                 // As soon as it listens, not at the next calm sample: a freeze early on needs the port on the PC.
@@ -132,7 +142,10 @@ sealed class Recorder
             }
             catch (Exception e)
             {
-                Say("a sample failed: " + e.Message, true);
+                if (failedPace.Due(e.Message, Clock.ElapsedMilliseconds))
+                {
+                    Say("a sample failed: " + e.Message, true);
+                }
             }
             if (once)
             {
@@ -176,6 +189,12 @@ sealed class Recorder
         return waiting;
     }
 
+    /// <summary>What does not answer and in which step, without how long: this changes only when something happens.</summary>
+    private string Stuck()
+    {
+        return string.Join(", ", beats.Select(b => b.State()).Where(s => s.PendingMs > Beat.SlowMs).Select(s => s.Name + " in " + s.Step));
+    }
+
     private string Beating()
     {
         return string.Join(", ", beats.Select(b =>
@@ -194,7 +213,8 @@ sealed class Recorder
         return (ms / 1000.0).ToString(ms < 10000 ? "0.0" : "0", CultureInfo.InvariantCulture) + " s";
     }
 
-    private string Sample()
+    /// <summary>The memory numbers. In trouble they keep the pace of an unchanged state too.</summary>
+    private string Sample(bool trouble, long clock)
     {
         MemoryNumbers memory = MemoryNumbers.Read();
         string level = memory.Level();
@@ -203,6 +223,10 @@ sealed class Recorder
             CultureInfo.InvariantCulture,
             "{0} {1:yyyy-MM-ddTHH:mm:ss} RAM {2}/{3} MB, commit {4}/{5} MB, C: free {6} MB\r\n",
             level, now, memory.RamUsed, memory.RamTotal, memory.CommitUsed, memory.CommitLimit, memory.DiskFree));
+        if (trouble && !samplePace.Due(level, clock))
+        {
+            return level;
+        }
         Process[] processes = Process.GetProcesses();
         Say(string.Format(
             CultureInfo.InvariantCulture,
@@ -303,9 +327,11 @@ sealed class Recorder
         status["type"] = "status";
         status["launchId"] = setup.LaunchId;
         status["upSeconds"] = clock / 1000;
+        status["utc"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
         status["programsAgeMs"] = programs.Age;
         status["programs"] = programs.Count;
         status["threads"] = programs.Threads;
+        status["changes"] = programs.Offered();
         status["beats"] = beats.Select(b =>
         {
             BeatState s = b.State();

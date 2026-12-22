@@ -7,6 +7,7 @@ import { writeFileAtomic } from '../../shared/io/index.js';
 import { vgpuWarning } from '../launch/risk-notes.js';
 import { isStartMemoryFailure } from '../launch/start-retry.js';
 import { flightLogFile, flightVerdict } from './flight-watch.js';
+import { logTail } from './host-log.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { LastStartRecord, type LastStart } from './last-start.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
@@ -241,25 +242,6 @@ export function launchHadVgpu(storageRoot: string, lastSeen: string): boolean {
   } catch {
     // No launch folder to read: unknown, so nothing is claimed.
     return false;
-  }
-}
-
-/** A tail of one of this PC's own logs (written by the watcher), without following links. */
-function hostLogTail(file: string, max: number = MEMORY_TAIL_BYTES): string {
-  try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile()) return '';
-    const length = Math.min(stat.size, max);
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buffer = Buffer.alloc(length);
-      fs.readSync(fd, buffer, 0, length, stat.size - length);
-      return buffer.toString('utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return '';
   }
 }
 
@@ -520,10 +502,13 @@ export function saveCrashReportFull(
   const info = vmwpDump ? readMiniDump(storageRoot, vmwpDump) : null;
   const dumpShows = info ? dumpLines(info) : [];
   const text = crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
-    hostMemoryLog: hostLogTail(path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log')),
-    flightLog: hostLogTail(flightLogFile(storageRoot, dataPath)),
+    hostMemoryLog: logTail(
+      path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log'),
+      MEMORY_TAIL_BYTES,
+    ),
+    flightLog: logTail(flightLogFile(storageRoot, dataPath), MEMORY_TAIL_BYTES),
     // A snapshot can follow the verdict by hundreds of lines.
-    flightVerdict: flightVerdict(hostLogTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES)),
+    flightVerdict: flightVerdict(logTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES)),
     vgpu,
     ...(heartbeat ? { lastInside: heartbeatLine(heartbeat) } : {}),
     dumps,

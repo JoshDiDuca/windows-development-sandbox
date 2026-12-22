@@ -6,6 +6,26 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Freezes
+- Git Bash in the sandbox gets a repaired runtime (`msys-2.0.dll`, built from Git for Windows' own source with a small patch). With Git's own one, every process that bash forks was given the whole command line of its parent again, up to 32,767 characters, although it never reads it; now it gets at most 8,190. This is the likely step at which long commands hang: in the one test with 29,500 characters, Git's own runtime froze the sandbox and a first build of the repair did not. It also covers what the launcher of 1.42.5 does not see, such as `bash` or `sh` started inside Git Bash, git aliases and VS Code's terminal; that part is not tested with a long command yet. Why Windows hangs there is still not known.
+- The repair is only for Git 2.56.1 (both releases). Another version keeps its own runtime, and the boot log says so. Your PC's Git is never changed, and Git's own file is kept beside the new one. `uname -r` ends in other characters than before.
+- Separately, not known to have a part in the freezes: a word of more than about 8,186 characters given to a Git Bash program by a Windows program is no longer cut off without a word, and a quoted word is no longer looked up as a file name first.
+- A freeze now names its suspects. The sandbox's recorder notes every program it sees start: when, by which program, the real length of its command line and its first 200 characters without credentials, and when and how it ended. Your PC gets this over TCP every 10 seconds, so before shared folders stop. When they stop, the verdict lists the programs that started in the 3 minutes before and had not ended, the longest command line first. This does not stop freezes: it shows what to look at.
+- A long freeze no longer pushes out how it began. While nothing changes, the sandbox and your PC write one line a minute, later one every 10 minutes, instead of one every second. Each freeze also gets a log of its own on your PC with the minutes before it, its start and what came after (about 1 MB at most, the newest 20). A sandbox that develops this tool finds the last 3 in `C:\AgentLaunch\pc-logs\freezes`.
+- The recorder names the right step of a file operation that hangs. It could show the last step of the one before.
+- New command `sandbox freeze-report` (also on the Logs page): the last freeze with its suspects, and all recorded freezes compared. It keeps the newest 20 and also reads logs from before this version, which have no lengths.
+
+### Fixes
+- Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
+- The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
+
+### Git on the sandbox's own disk
+- Git, its bash and its Unix tools run from the sandbox's own disk (`C:\nvm\tools\git`), so fewer programs run over the shared folder. `C:\AgentData\tools\git` stays the kept Git: each boot copies Git's own folders from it (about 8 seconds, beside the other steps) and uses the copy only when every file matches. Otherwise Git runs from the kept folder as before, and the boot summary says why.
+- `git config --system` still writes to the kept Git, so the setting lasts. Other files put into Git's folders (`/`, `/etc`, `/usr/bin` in Git Bash) now go with the sandbox.
+- HTTPS clone, fetch and push work again with a recent Git copied from your PC: its certificate path (`ucrt64`) was not corrected, only the older `mingw64` one. The `openssl` command is back for the same reason.
+
 ## 1.42.5 (2026-12-22)
 
 ### Freezes

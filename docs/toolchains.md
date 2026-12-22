@@ -235,6 +235,10 @@ project's own toolchains still win). Nothing is installed or changed for that: a
 toolchain that is not installed yet, still gets it from its own settings and detection. A `python` or `python.cmd`
 file you put in `C:\AgentData\tools\bin` as a workaround is no longer needed and can be deleted.
 
+Claude Code and other Windows programs start Git Bash through a small launcher (`C:\nvm\git-bash`, source in
+`sandbox/bash-launcher`). Git Bash hangs on very long command lines, so a line over 8,000 characters is handed to it in
+a private file, which Windows deletes when the command ends. Shorter lines are passed on untouched.
+
 Git's `usr\bin` (coreutils) is last on PATH, after MSVC's folder, and its `link.exe` is renamed to
 `link-coreutils.exe` in the sandbox's copy of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
 builds fail with os error 1392.

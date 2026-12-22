@@ -114,7 +114,10 @@ sealed class Outside
             }
             TcpListener listener = new TcpListener(bind, 0);
             listener.Start(8);
-            port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            int listening = ((IPEndPoint)listener.LocalEndpoint).Port;
+            Rehearse(listener, listening);
+            say(Resident.Hold());
+            port = listening;
             say("the PC can ask for this record on port " + port);
             while (true)
             {
@@ -139,6 +142,39 @@ sealed class Outside
         {
             say("the view from the PC stopped: " + e.Message);
         }
+    }
+
+    /// <summary>Asks itself once, so everything an answer needs is loaded and compiled before the PC is told the port.</summary>
+    private void Rehearse(TcpListener listener, int listening)
+    {
+        Thread asker = new Thread(() =>
+        {
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    client.Connect(IPAddress.Loopback, listening);
+                    NetworkStream stream = client.GetStream();
+                    byte[] ask = Encoding.ASCII.GetBytes(token + "\n");
+                    stream.Write(ask, 0, ask.Length);
+                    byte[] buffer = new byte[4096];
+                    while (stream.Read(buffer, 0, buffer.Length) > 0)
+                    {
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Only a rehearsal: the PC's own asks show whether it answers.
+            }
+        });
+        asker.IsBackground = true;
+        asker.Start();
+        using (TcpClient client = listener.AcceptTcpClient())
+        {
+            Answer(client);
+        }
+        asker.Join(SendMs);
     }
 
     private void Answer(TcpClient client)

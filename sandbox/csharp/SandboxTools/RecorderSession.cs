@@ -55,6 +55,7 @@ static class RecorderSession
             setup.PublishFile = null;
         }
         setup.Beats.Add(Pair("new process", Beat.NewProcess()));
+        setup.Beats.Add(Pair("Windows files", Beat.SystemFile()));
         return setup;
     }
 

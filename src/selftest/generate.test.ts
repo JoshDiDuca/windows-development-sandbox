@@ -63,6 +63,7 @@ export const generateSuite: Suite = {
       'sandbox/csharp/SandboxTools/Outside.cs',
       'sandbox/csharp/SandboxTools/Programs.cs',
       'sandbox/csharp/SandboxTools/Recorder.cs',
+      'sandbox/csharp/SandboxTools/Resident.cs',
       'sandbox/csharp/SandboxTools/RecorderSession.cs',
       'sandbox/csharp/SandboxTools/Redact.cs',
       'sandbox/csharp/LinkGate.cs',

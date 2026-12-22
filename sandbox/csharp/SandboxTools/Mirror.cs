@@ -22,8 +22,12 @@ sealed class Mirror
     private int dropped;
     private bool writing;
 
-    public Mirror(string folder, string header)
+    /// <summary>Test seam, run on the writer's thread before it writes: a test makes a folder stop answering here.</summary>
+    private readonly Action beforeWrite;
+
+    public Mirror(string folder, string header, Action beforeWrite)
     {
+        this.beforeWrite = beforeWrite;
         this.folder = folder;
         this.header = header;
         Thread thread = new Thread(Serve);
@@ -94,6 +98,10 @@ sealed class Mirror
             int done = 0;
             try
             {
+                if (beforeWrite != null && batch.Count + whole.Count > 0)
+                {
+                    beforeWrite();
+                }
                 if (lost > 0 && batch.Count > 0)
                 {
                     AppendTo(batch[0].Key, lost + " lines were dropped while this folder did not answer\r\n");

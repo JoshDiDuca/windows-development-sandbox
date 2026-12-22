@@ -6,6 +6,7 @@ import { assertNoLinks, safeText } from '../../core/util/index.js';
 import { writeFileAtomic } from '../../shared/io/index.js';
 import { vgpuWarning } from '../launch/risk-notes.js';
 import { isStartMemoryFailure } from '../launch/start-retry.js';
+import { flightLogFile } from './flight-watch.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { LastStartRecord, type LastStart } from './last-start.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
@@ -44,6 +45,8 @@ export interface DumpFile {
 /** Extra evidence for the report (all optional): this PC's own memory log lines and the dumps found. */
 export interface CrashExtra {
   readonly hostMemoryLog?: string;
+  /** The last lines this PC's watcher noted about the sandbox's flight recorder (host-flight log). */
+  readonly flightLog?: string;
   readonly dumps?: readonly DumpFile[];
   readonly hostMemoryNow?: string;
   /** The frozen sandbox's launch had vGPU on (read from its .wsb). */
@@ -238,10 +241,9 @@ export function launchHadVgpu(storageRoot: string, lastSeen: string): boolean {
   }
 }
 
-/** A tail of this PC's own memory log (written by the watcher), without following links. */
-function hostMemoryTail(storageRoot: string, dataPath: string): string {
+/** A tail of one of this PC's own logs (written by the watcher), without following links. */
+function hostLogTail(file: string): string {
   try {
-    const file = path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log');
     const stat = fs.lstatSync(file);
     if (!stat.isFile()) return '';
     const length = Math.min(stat.size, MEMORY_TAIL_BYTES);
@@ -368,6 +370,17 @@ export function crashReportText(
     ...(hostLines.length ? hostLines : ['  (none: the background sync was not running)']),
     ...(extra.hostMemoryNow ? ['  after the restart: ' + extra.hostMemoryNow] : []),
     '',
+    ...(extra.flightLog
+      ? [
+          "The sandbox's flight recorder as this PC saw it, last lines (host-flight log):",
+          ...extra.flightLog
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .slice(-40)
+            .map((l) => '  ' + safeText(l)),
+          '',
+        ]
+      : []),
     ...(extra.lastInside ? [safeText(extra.lastInside), ''] : []),
     "The sandbox's memory log, last lines (C:\\AgentData\\logs\\memory-*.log inside it):",
     ...memoryLines,
@@ -501,7 +514,8 @@ export function saveCrashReportFull(
   const info = vmwpDump ? readMiniDump(storageRoot, vmwpDump) : null;
   const dumpShows = info ? dumpLines(info) : [];
   const text = crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
-    hostMemoryLog: hostMemoryTail(storageRoot, dataPath),
+    hostMemoryLog: hostLogTail(path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log')),
+    flightLog: hostLogTail(flightLogFile(storageRoot, dataPath)),
     vgpu,
     ...(heartbeat ? { lastInside: heartbeatLine(heartbeat) } : {}),
     dumps,

@@ -25,6 +25,8 @@ import {
   cpuPercentBetween,
   KeepAwake,
   LifeRecord,
+  FlightWatch,
+  HostLog,
   appendHostLine,
   HostMemoryStream,
   readHostMemoryAsync,
@@ -198,6 +200,9 @@ export class Watcher {
   private lastHostLog = 0;
   /** Cursors of the incremental history sync (in memory: a new watcher starts with full copies). */
   private readonly history = new HistoryOut();
+  private readonly hostLog: HostLog;
+  /** The sandbox's flight recorder as seen from here, and this helper's slow rounds (host/life/flight-watch.ts). */
+  private readonly flight: FlightWatch;
 
   constructor(
     private readonly dataPath: string,
@@ -206,6 +211,8 @@ export class Watcher {
     this.storageRoot = storageOf(dataPath);
     this.life = new LifeRecord(this.storageRoot, dataPath);
     this.ledger = new SessionLedger(this.storageRoot, dataPath);
+    this.hostLog = new HostLog(watcherLog(dataPath));
+    this.flight = new FlightWatch({ dataPath, storageRoot: this.storageRoot, vm: () => this.memoryStream?.latest()?.vm });
   }
 
   /** Runs until the sandbox has closed and the final sync is done (or the end deadline passed). */
@@ -286,11 +293,7 @@ export class Watcher {
   }
 
   private note(message: string): void {
-    try {
-      fs.appendFileSync(watcherLog(this.dataPath), new Date().toISOString() + ' ' + message + '\n');
-    } catch {
-      /* ignore */
-    }
+    this.hostLog.line(message);
   }
 
   /** Everything that runs alongside the sandbox, in this order. */
@@ -301,6 +304,7 @@ export class Watcher {
     const audit = auditSettings?.enabled ? new AuditCollector(dataPath, storageRoot, auditSettings) : null;
     this.audit = audit;
     audit?.start();
+    this.flight.start();
     // Off now, but kept before: its old days still go.
     if (auditSettings && !audit)
       try {
@@ -311,14 +315,18 @@ export class Watcher {
     this.auditTimer = audit
       ? setInterval(() => {
           try {
-            audit.flush();
+            void this.flight.round('audit', () => audit.flush()).catch((e) => this.note('audit: ' + errMsg(e)));
           } catch (e) {
             this.note('audit: ' + errMsg(e));
           }
         }, AUDIT_FLUSH_MS)
       : null;
     // storage.markSandboxFiles: programs and scripts that appear in the projects get the "from the internet" mark.
-    const stopMarking = watchAndMark(readMarkedProjects(storageRoot, dataPath), (m) => this.note(m));
+    const stopMarking = watchAndMark(
+      readMarkedProjects(storageRoot, dataPath),
+      (m) => this.note(m),
+      (work) => void this.flight.round('marking files', work),
+    );
     // network.forwardPorts: localhost on this PC reaches servers in the sandbox while it runs.
     const stopForwards = startPortForwards(
       readForwards(storageRoot, dataPath),
@@ -418,7 +426,8 @@ export class Watcher {
   /** The repo guard, then history and (at the end) claude-mem back to this PC. */
   private async syncAsync(final: boolean): Promise<void> {
     try {
-      for (const finding of new RepoGuardStore(this.dataPath).check()) {
+      const findings = await this.flight.round('repo guard', () => new RepoGuardStore(this.dataPath).check());
+      for (const finding of findings) {
         this.note('SECURITY: neutralised a git ' + finding.kind + ' added inside the sandbox: ' + finding.detail);
         this.audit?.guard(finding.kind + ': ' + finding.detail);
       }
@@ -427,7 +436,7 @@ export class Watcher {
     }
     recordLastVpn(this.storageRoot, this.dataPath);
     try {
-      const s = await syncBackAsync(this.dataPath, final, this.history);
+      const s = await this.flight.round('history copy', () => syncBackAsync(this.dataPath, final, this.history));
       if (s.history || final)
         this.note(
           (final ? 'sandbox closed; final sync: ' : '') + 'history ' + s.history + ', claude-mem ' + s.claudeMem,
@@ -529,6 +538,8 @@ export class Watcher {
     this.awake?.stop();
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.memoryStream?.stop();
+    this.flight.stop();
+    this.hostLog.flush();
     this.stops.forEach((stop) => stop());
     if (this.auditTimer) clearInterval(this.auditTimer);
     try {

@@ -22,6 +22,8 @@ sealed class RecorderSetup
     public string OffReason;
     public IPAddress Bind = IPAddress.Any;
     public bool AddFirewallRule;
+    /// <summary>Test seam: see Mirror.</summary>
+    public Action BeforeDataWrite;
     public List<KeyValuePair<string, Action<Action<string>>>> Beats = new List<KeyValuePair<string, Action<Action<string>>>>();
 }
 
@@ -62,8 +64,8 @@ sealed class Recorder
         TimeSpan offset = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now);
         string header = "time     | RAM used/total MB | commit used/limit MB | C: free/total MB | heartbeats | programs; biggest (private MB). Local time, UTC"
             + (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString("hh\\:mm", CultureInfo.InvariantCulture);
-        local = new Mirror(setup.LocalFolder, header);
-        data = new Mirror(setup.DataFolder, header);
+        local = new Mirror(setup.LocalFolder, header, null);
+        data = new Mirror(setup.DataFolder, header, setup.BeforeDataWrite);
         NewName();
         foreach (KeyValuePair<string, Action<Action<string>>> beat in setup.Beats)
         {

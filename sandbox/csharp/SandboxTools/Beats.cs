@@ -136,6 +136,49 @@ sealed class Beat
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
 
+    private const uint ReadAccess = 0x80000000;
+    private const uint OpenExisting = 3;
+    private const uint NoBuffering = 0x20000000;
+    private const int Block = 4096;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateFile(string name, uint access, FileShare share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ReadFile(IntPtr file, IntPtr buffer, int bytes, out int read, IntPtr overlapped);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr VirtualAlloc(IntPtr address, IntPtr size, uint type, uint protect);
+
+    /// <summary>Reads the first block of a Windows file past the cache: that goes to where C:\Windows really is (vSMB).</summary>
+    public static Action<Action<string>> SystemFile()
+    {
+        string path = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        IntPtr buffer = VirtualAlloc(IntPtr.Zero, (IntPtr)Block, 0x3000, 0x04);
+        return step =>
+        {
+            step("open");
+            IntPtr file = CreateFile(path, ReadAccess, FileShare.Read | FileShare.Delete, IntPtr.Zero, OpenExisting, NoBuffering, IntPtr.Zero);
+            if (file == (IntPtr)(-1))
+            {
+                throw new IOException("open failed (Windows error " + Marshal.GetLastWin32Error() + ")");
+            }
+            try
+            {
+                step("read");
+                int read;
+                if (!ReadFile(file, buffer, Block, out read, IntPtr.Zero))
+                {
+                    throw new IOException("read failed (Windows error " + Marshal.GetLastWin32Error() + ")");
+                }
+            }
+            finally
+            {
+                CloseHandle(file);
+            }
+        };
+    }
+
     /// <summary>Creates, writes, flushes, renames over and deletes one tiny file, as git does with its lock files.</summary>
     public static Action<Action<string>> File(string folder)
     {

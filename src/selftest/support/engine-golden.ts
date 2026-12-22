@@ -111,6 +111,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/SandboxTools/Recorder.cs',
   'sandbox/csharp/SandboxTools/RecorderSession.cs',
   'sandbox/csharp/SandboxTools/Redact.cs',
+  'sandbox/csharp/SandboxTools/Resident.cs',
   'sandbox/csharp/SdkChoice.cs',
   'sandbox/csharp/SdkChoiceTool.cs',
   'sandbox/csharp/VsSetup.cs',

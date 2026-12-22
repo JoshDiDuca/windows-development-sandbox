@@ -1,8 +1,6 @@
 // The PC's side of the sandbox's flight recorder: asks it over TCP what it sees (no mapped folder), and notes
-// beside that what this PC sees by itself (the VM's CPU time, its helper's slow
-// rounds) in <storage>\logs\host-flight-<data>.log. Everything the sandbox answers is hostile: size cap, zod,
-// plainText.
-import fs from 'node:fs';
+// beside that what this PC sees by itself (the VM's CPU time, its helper's slow rounds) in
+// <storage>\logs\host-flight-<data>.log. Everything the sandbox answers is hostile: size cap, zod, plainText.
 import net from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
@@ -23,6 +21,10 @@ const MAX_ANSWER_BYTES = 512 * 1024;
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 /** A round of the helper's own work slower than this is written down. */
 const SLOW_MS = 2_000;
+/** A shared folder's probe pending this long counts as not answering (when the recorder takes its snapshot too). */
+const STUCK_MS = 5_000;
+
+const NOT_SHARES = 'the sandbox still answers, its shared folders do not';
 
 const Ms = z.number().nonnegative();
 export const RecorderAnswerSchema = z.object({
@@ -32,6 +34,10 @@ export const RecorderAnswerSchema = z.object({
   upSeconds: Ms,
   samplerAgeMs: Ms,
   programsAgeMs: Ms,
+  programs: Ms,
+  threads: z.record(z.string().max(40), Ms),
+  /** The sandbox's own clock (UTC) when its sampler last ran. */
+  tickUtc: z.string().max(20),
   beats: z.array(z.object({ name: z.string().max(100), lastMs: Ms, pendingMs: Ms, step: z.string().max(40) })).max(8),
   lines: z.array(z.object({ n: z.number().int().nonnegative(), text: z.string().max(400) })).max(300),
   snapshot: z.object({ n: z.number().int().nonnegative(), lines: z.array(z.string().max(600)).max(700) }).optional(),
@@ -45,8 +51,8 @@ export type RecorderReply =
   | { readonly kind: 'unreachable' };
 
 /**
- * Asks the recorder once: one line `<version> <type> <token>`, then that type's text. Only addresses `allowed` accepts are tried (on the PC: its
- * own Hyper-V network). Never rejects.
+ * Asks the recorder once: one line `<version> <type> <token>`, then that type's text. Only addresses `allowed`
+ * accepts are tried (on the PC: its own Hyper-V network). Never rejects.
  */
 export async function askRecorder(
   endpoint: RecorderEndpoint,
@@ -110,6 +116,24 @@ export interface FlightWatchOptions {
   readonly allowed?: (ip: string) => boolean;
 }
 
+/**
+ * What a flight log says about this run (since the helper last started watching), for the crash report: the last
+ * time the sandbox answered while its shared folders did not, and the last verdict.
+ */
+export function flightVerdict(log: string): string[] {
+  const lines = log.split(/\r?\n/);
+  const run = lines.slice(
+    Math.max(
+      0,
+      lines.findLastIndex((l) => l.includes('the PC helper started watching')),
+    ),
+  );
+  const verdicts = run.filter((l) => l.includes(' VERDICT: '));
+  const shares = verdicts.filter((l) => l.includes(NOT_SHARES)).at(-1);
+  const last = verdicts.at(-1);
+  return [...new Set([shares, last].filter((l): l is string => l !== undefined))];
+}
+
 export function flightLogFile(storageRoot: string, dataPath: string): string {
   return path.join(storageRoot, 'logs', 'host-flight-' + path.basename(dataPath) + '.log');
 }
@@ -123,6 +147,8 @@ export class FlightWatch {
   private state: State = 'none';
   private lastAnswer = '';
   private missedAt = 0;
+  private missLine = 0;
+  private reading: Promise<void> | null = null;
   private launchId = '';
   private lastLine = 0;
   private snapshot = { n: 0, lines: 0 };
@@ -184,8 +210,8 @@ export class FlightWatch {
     this.asking = true;
     try {
       this.noteVm();
-      const endpoint =
-        this.endpoint ?? (await readGuestValidAsync(RecorderEndpointSchema, new RunDir(this.o.dataPath).recorderFile));
+      if (!this.endpoint) await this.refresh();
+      const endpoint = this.endpoint;
       if (!endpoint) return;
       if (endpoint.launchId !== this.launchId) {
         this.launchId = endpoint.launchId;
@@ -201,15 +227,27 @@ export class FlightWatch {
       }
       const reply = await askRecorder(endpoint, this.o.allowed);
       const ok = reply.kind === 'answer' && reply.answer.launchId === endpoint.launchId;
-      // After a miss the file is read again: a new sandbox publishes a new port.
-      this.endpoint = ok ? endpoint : null;
       if (ok) this.answered(reply.answer);
-      else this.missed(reply.kind === 'unreachable' ? 'unreachable' : 'silent');
+      else {
+        this.missed(reply.kind === 'unreachable' ? 'unreachable' : 'silent');
+        // A new sandbox publishes a new port. Never waited for: the file is in a folder the sandbox may be holding.
+        void this.refresh();
+      }
     } catch (e) {
       this.log.line('could not look at the sandbox: ' + clean(e instanceof Error ? e.message : String(e)));
     } finally {
       this.asking = false;
     }
+  }
+
+  /** Reads run\\recorder.json again, one read at a time; an unreadable file keeps what was known. */
+  private refresh(): Promise<void> {
+    this.reading ??= readGuestValidAsync(RecorderEndpointSchema, new RunDir(this.o.dataPath).recorderFile)
+      .then((found) => {
+        this.endpoint = found ?? this.endpoint;
+      })
+      .finally(() => (this.reading = null));
+    return this.reading;
   }
 
   private answered(answer: RecorderAnswer): void {
@@ -228,34 +266,58 @@ export class FlightWatch {
       for (const line of answer.snapshot.lines.slice(this.snapshot.lines)) this.log.line('snapshot ' + clean(line));
       this.snapshot.lines = Math.max(this.snapshot.lines, answer.snapshot.lines.length);
     }
+    this.judge(answer);
+  }
+
+  /** Says it in plain words when something inside does not answer. */
+  private judge(answer: RecorderAnswer): void {
     const pending = answer.beats.filter((b) => b.pendingMs > SLOW_MS);
-    if (pending.length || answer.samplerAgeMs > 2 * SLOW_MS)
-      this.log.line(
-        'the sandbox answers, but ' +
+    const late = answer.samplerAgeMs > 2 * SLOW_MS;
+    if (!pending.length && !late) return;
+    const shares = pending.some(
+      (b) => b.pendingMs > STUCK_MS && (b.name === 'data folder' || b.name.startsWith('folder ')),
+    );
+    const threads = Object.entries(answer.threads)
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 6)
+      .map(([why, count]) => why + ' ' + count);
+    this.log.line(
+      (shares ? 'VERDICT: ' + NOT_SHARES : 'the sandbox still answers, but something in it is slow') +
+        ': ' +
+        clean(
           [
-            ...pending.map((b) => clean(b.name) + ' is pending ' + seconds(b.pendingMs) + ' in ' + clean(b.step)),
-            ...(answer.samplerAgeMs > 2 * SLOW_MS
-              ? ['its sampler last ran ' + seconds(answer.samplerAgeMs) + ' ago']
-              : []),
-          ].join(', ') +
-          '; ' +
-          this.pcSide(),
-      );
+            ...pending.map((b) => b.name + ' pending ' + seconds(b.pendingMs) + ' in ' + b.step),
+            'its clock last ticked ' +
+              answer.tickUtc +
+              ' UTC' +
+              (late ? ' (' + seconds(answer.samplerAgeMs) + ' ago)' : ''),
+            answer.programs + ' programs',
+            'threads: ' + threads.join(', '),
+          ].join('; '),
+        ) +
+        '; ' +
+        this.pcSide(),
+    );
   }
 
   private missed(kind: 'unreachable' | 'silent'): void {
     const next: State = kind === 'silent' ? 'silent' : this.lastAnswer ? 'stopped' : 'never';
-    if (!this.missedAt) this.missedAt = Date.now();
-    const what =
-      next === 'silent'
-        ? 'connection opened, no reply (the VM runs; its recorder did not answer)'
-        : next === 'never'
-          ? 'never reached (says nothing about the sandbox: firewall or network)'
-          : 'no connection after earlier replies (the VM or its network stopped)';
-    if (next !== this.state)
-      this.log.line(what + (this.lastAnswer ? ', last answer ' + this.lastAnswer : '') + '; ' + this.pcSide());
-    else if (next !== 'never') this.log.line(what + '; ' + this.pcSide());
+    const now = Date.now();
+    if (!this.missedAt) this.missedAt = now;
+    // The asks come every second at first; a line that says the same is written every 10 s.
+    if (next === this.state && (next === 'never' || now - this.missLine < CALM_MS)) return;
     this.state = next;
+    this.missLine = now;
+    const what =
+      next === 'never'
+        ? 'never reached (says nothing about the sandbox: firewall or network)'
+        : 'the sandbox does not answer at all ' +
+          (next === 'silent'
+            ? '(connection opened, no reply: the VM runs; its recorder did not answer)'
+            : '(no connection after earlier replies: the VM or its network stopped)');
+    this.log.line(
+      'VERDICT: ' + what + (this.lastAnswer ? ', last answer ' + this.lastAnswer : '') + '; ' + this.pcSide(),
+    );
   }
 
   private noteVm(): void {

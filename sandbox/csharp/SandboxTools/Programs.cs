@@ -17,6 +17,8 @@ sealed class Programs
     private const int MaxRecent = 600;
     private const int MaxCommand = 200;
     private const int MaxSnapshot = 700;
+    private const int MaxLine = 500;
+    private const int ThreadEveryRounds = 5;
     private const uint QueryLimited = 0x1000;
     private const int CommandLineClass = 60;
 
@@ -44,6 +46,7 @@ sealed class Programs
     private bool live;
     private bool taking;
     private long lastRound;
+    private Dictionary<string, int> threads = new Dictionary<string, int>();
 
     public Programs(Action<string> say)
     {
@@ -57,6 +60,12 @@ sealed class Programs
     public long Age
     {
         get { lock (gate) { return Recorder.Clock.ElapsedMilliseconds - lastRound; } }
+    }
+
+    /// <summary>All threads by what they wait for (or their state), counted every 5 s.</summary>
+    public Dictionary<string, int> Threads
+    {
+        get { lock (gate) { return new Dictionary<string, int>(threads); } }
     }
 
     /// <summary>While on, every start and end is also written into the record.</summary>
@@ -103,6 +112,11 @@ sealed class Programs
 
     private void Keep(string line)
     {
+        // The PC rejects an answer with a longer line.
+        if (line.Length > MaxLine)
+        {
+            line = line.Substring(0, MaxLine);
+        }
         lock (gate)
         {
             if (snapshot.Count < MaxSnapshot)
@@ -167,9 +181,8 @@ sealed class Programs
         }
     }
 
-    private static string Waits(Process process)
+    private static void Count(Process process, Dictionary<string, int> waits)
     {
-        Dictionary<string, int> waits = new Dictionary<string, int>();
         foreach (ProcessThread thread in process.Threads)
         {
             string key = thread.ThreadState == System.Diagnostics.ThreadState.Wait ? thread.WaitReason.ToString() : thread.ThreadState.ToString();
@@ -177,6 +190,35 @@ sealed class Programs
             waits.TryGetValue(key, out count);
             waits[key] = count + 1;
         }
+    }
+
+    private void CountThreads()
+    {
+        Dictionary<string, int> waits = new Dictionary<string, int>();
+        foreach (Process process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    Count(process, waits);
+                }
+                catch (InvalidOperationException)
+                {
+                    // It ended while being read.
+                }
+            }
+        }
+        lock (gate)
+        {
+            threads = waits;
+        }
+    }
+
+    private static string Waits(Process process)
+    {
+        Dictionary<string, int> waits = new Dictionary<string, int>();
+        Count(process, waits);
         return string.Join(" ", waits.OrderByDescending(w => w.Value).Select(w => w.Key + "=" + w.Value));
     }
 
@@ -231,12 +273,17 @@ sealed class Programs
     {
         int[] ids = new int[8192];
         bool first = true;
+        int round = 0;
         while (true)
         {
             try
             {
                 Round(ids, first);
                 first = false;
+                if (round++ % ThreadEveryRounds == 0)
+                {
+                    CountThreads();
+                }
             }
             catch (Exception e)
             {

@@ -53,6 +53,7 @@ sealed class Recorder
     private long bytes;
     private long lines;
     private long sampled;
+    private DateTime sampledAt;
     private long eventEnded;
     private bool inEvent;
     private long viewerRead;
@@ -126,6 +127,7 @@ sealed class Recorder
                 lock (gate)
                 {
                     sampled = clock;
+                    sampledAt = DateTime.UtcNow;
                 }
             }
             catch (Exception e)
@@ -302,6 +304,8 @@ sealed class Recorder
         status["launchId"] = setup.LaunchId;
         status["upSeconds"] = clock / 1000;
         status["programsAgeMs"] = programs.Age;
+        status["programs"] = programs.Count;
+        status["threads"] = programs.Threads;
         status["beats"] = beats.Select(b =>
         {
             BeatState s = b.State();
@@ -310,16 +314,19 @@ sealed class Recorder
                 { "name", s.Name }, { "lastMs", s.LastMs }, { "pendingMs", s.PendingMs }, { "step", s.Step }
             };
         }).ToArray();
+        // Taken whether offered or not, so the rehearsal at start compiles all of it (Outside.Rehearse).
+        Dictionary<string, object> snapshot = new Dictionary<string, object> { { "n", programs.SnapshotNumber }, { "lines", programs.Snapshot() } };
         bool offer;
         lock (gate)
         {
             status["samplerAgeMs"] = clock - sampled;
+            status["tickUtc"] = sampledAt.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
             status["lines"] = ring.Select(l => new Dictionary<string, object> { { "n", l.Key }, { "text", l.Value } }).ToArray();
             offer = inEvent || (eventEnded > 0 && clock - eventEnded < SnapshotOfferMs);
         }
         if (offer)
         {
-            status["snapshot"] = new Dictionary<string, object> { { "n", programs.SnapshotNumber }, { "lines", programs.Snapshot() } };
+            status["snapshot"] = snapshot;
         }
         return status;
     }

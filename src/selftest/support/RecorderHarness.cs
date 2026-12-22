@@ -34,7 +34,7 @@ static class RecorderHarness
         setup.Bind = IPAddress.Loopback;
         setup.BeforeDataWrite = hang;
         Action<Action<string>> project = Beat.File(Path.Combine(root, "project"));
-        setup.Beats.Add(new KeyValuePair<string, Action<Action<string>>>("project", step =>
+        setup.Beats.Add(new KeyValuePair<string, Action<Action<string>>>("folder project", step =>
         {
             project(step);
             step("rename");

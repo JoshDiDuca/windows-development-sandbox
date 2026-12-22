@@ -6,7 +6,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { redactCommandLine } from '../host/audit/index.js';
-import { askRecorder, FlightWatch, flightLogFile, HostLog, type RecorderReply } from '../host/life/index.js';
+import {
+  askRecorder,
+  FlightWatch,
+  flightLogFile,
+  flightVerdict,
+  HostLog,
+  type RecorderReply,
+} from '../host/life/index.js';
 import { RunDir, type RecorderEndpoint } from '../shared/channel/index.js';
 import type { Suite } from './support/suite.js';
 import { runProcess } from './support/spawn.js';
@@ -93,7 +100,7 @@ export const flightRecorderSuite: Suite = {
         return reply.kind === 'answer' && reply.answer.snapshot ? reply : null;
       });
       const answer = stuck?.kind === 'answer' ? stuck.answer : null;
-      const project = answer?.beats.find((b) => b.name === 'project');
+      const project = answer?.beats.find((b) => b.name === 'folder project');
       t.check(
         !!project && project.pendingMs > 5000 && project.step === 'rename',
         'the answer still comes, with the stuck heartbeat pending, its age and its step',
@@ -113,8 +120,17 @@ export const flightRecorderSuite: Suite = {
           .join('');
       t.includes(local(), 'STUCK: ', 'the local copy goes on');
       t.excludes(data(), 'STUCK: ', 'the copy on the stuck folder waits');
+      t.check(
+        !!answer && answer.programs > 0 && Object.keys(answer.threads).length > 0 && answer.tickUtc !== '',
+        'it counts programs and threads by wait reason, and says when its clock last ticked',
+        JSON.stringify(answer?.threads),
+      );
       await watch.ask();
-      t.matches(flight(), /the sandbox answers, but project is pending/, 'the PC logs what is pending');
+      t.matches(
+        flight(),
+        /VERDICT: the sandbox still answers, its shared folders do not: folder project pending/,
+        'the PC writes the verdict and what is pending',
+      );
 
       fs.rmSync(stall);
       const caughtUp = await t.waitFor(() => data().includes('everything answers again'));
@@ -125,7 +141,13 @@ export const flightRecorderSuite: Suite = {
       child.kill();
       await gone;
       await watch.ask();
-      t.includes(flight(), 'no connection after earlier replies', 'is its own state, with the time of the last reply');
+      t.includes(flight(), 'VERDICT: the sandbox does not answer at all (no connection', 'is its own verdict');
+      const verdicts = flightVerdict(flight());
+      t.check(
+        verdicts.length === 2 && verdicts[0]!.includes('shared folders do not') && verdicts[1]!.includes('at all'),
+        'the crash report gets both: the shares hung while it answered, then it stopped',
+        verdicts.join(' | '),
+      );
       t.includes(flight(), 'last answer ', 'the stop time is known');
 
       const never = t.dir('pc', 'data', 'never');

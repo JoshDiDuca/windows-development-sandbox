@@ -149,9 +149,10 @@ export function runChild(
     /** The helper's own lines are not the lane's output. */
     const take = (which: 'out' | 'err', line: string): void => {
       const own = wrapped && which === 'err' ? parseLaneJobLine(line) : null;
-      if (own?.kind === 'left') jobs?.left(label, own.image);
-      else if (own) helperFailed = own.reason;
-      else onLine(line);
+      if (!own) return onLine(line);
+      if (own.before) onLine(own.before);
+      if (own.kind === 'left') jobs?.left(label, own.image);
+      else helperFailed = own.reason;
     };
     const feed = (which: 'out' | 'err', chunk: string): void => {
       const parts = (pending[which] + chunk).split('\n');

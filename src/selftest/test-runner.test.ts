@@ -32,7 +32,6 @@ const reachOf = (files: string[], source = ''): SuiteReach => ({ files: new Set(
 export const testRunnerSuite: Suite = {
   name: 'test-runner',
   title: 'test runner: --affected selection, lanes, markers, and that every source file is claimed by a suite',
-  covers: ['scripts/LaneJob.cs'],
   run: async (t) => {
     t.section('--affected picks suites');
     const suites = [
@@ -244,9 +243,10 @@ else {
       own.text,
     );
     const lines = parseLaneJobLine('@@lane-job left 7 Some Tool.exe\r');
+    const glued = parseLaneJobLine('half a line@@lane-job left 8 node.exe');
     t.check(
-      lines?.kind === 'left' && lines.pid === 7 && lines.image === 'Some Tool.exe',
-      'an image name with spaces is read whole',
+      lines?.kind === 'left' && lines.pid === 7 && lines.image === 'Some Tool.exe' && glued?.before === 'half a line',
+      'an image name with spaces is read whole, and an unfinished lane line before the marker is kept',
     );
     const warnings: string[] = [];
     const without = await LaneJobs.build((l) => warnings.push(l), { root: t.dir('no-helper-source') });

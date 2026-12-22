@@ -55,14 +55,14 @@ static class VmDumpHarness
                 return 0;
             case "release":
                 int pid = int.Parse(args[1]);
-                Dictionary<int, int> before = VmDump.Suspensions(pid);
+                HashSet<int> before = VmDump.Suspended(pid);
                 using (Process process = Process.GetProcessById(pid))
                 {
                     NtSuspendProcess(process.Handle);
                 }
-                int held = VmDump.Suspensions(pid).Values.Sum();
+                int held = VmDump.Suspended(pid).Count;
                 VmDump.Release(pid, before);
-                Console.Out.Write(json.Serialize(new { before = before.Values.Sum(), held = held, after = VmDump.Suspensions(pid).Values.Sum() }));
+                Console.Out.Write(json.Serialize(new { before = before.Count, held = held, after = VmDump.Suspended(pid).Count }));
                 return 0;
             default:
                 return 2;

@@ -12,6 +12,7 @@ import {
   mentionsFolder,
   parseStatusZ,
   pathAliases,
+  type MappedPlace,
   type SubstDrive,
   type WorktreeFacts,
 } from './worktrees.js';
@@ -31,6 +32,8 @@ export interface TidyDeps {
   binds(folder: string): Promise<{ readonly known: boolean; readonly bound: boolean }>;
   /** The subst drives (F: is C:\Mirror\F): a program may name a worktree through any spelling. */
   readonly subst: readonly SubstDrive[];
+  /** The folders mapped from the PC (guest path and PC path): C:\Projects\X is F:\X. */
+  readonly places: readonly MappedPlace[];
   /** The command line and executable path of every running program, one per entry; null when they cannot be listed. */
   processes(): Promise<string[] | null>;
   /** The heavy slot (null: none came free, the pass is skipped). */
@@ -285,7 +288,7 @@ export async function tidyWorktrees(
     let decision = decideWorktree(facts);
     if (decision.remove) {
       running ??= await deps.processes();
-      const names = pathAliases(entry.path, deps.subst);
+      const names = pathAliases(entry.path, deps.subst, deps.places);
       decision = decideWorktree({
         ...facts,
         processesKnown: running !== null,

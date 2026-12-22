@@ -134,6 +134,22 @@ export const worktreeTidySuite: Suite = {
       pathAliases('c:/mirror/f/x/wt/', subst).includes('F:\\x\\wt'),
       'the mirror form also gives the letter form (any case, either slash)',
     );
+    const places = [{ host: 'F:\\AgentProjects', guest: 'C:\\Projects\\AgentProjects' }];
+    const chain = pathAliases('C:\\Projects\\AgentProjects\\app\\.worktrees\\wt', subst, places).map((p) =>
+      p.toLowerCase(),
+    );
+    t.check(
+      chain.includes('f:\\agentprojects\\app\\.worktrees\\wt') &&
+        chain.includes('c:\\mirror\\f\\agentprojects\\app\\.worktrees\\wt'),
+      'a mapped folder gives its PC form and, through the subst drive, its mirror form',
+    );
+    t.check(
+      mentionsFolder(
+        'F:\\AgentProjects\\app\\.worktrees\\wt\\',
+        pathAliases('C:\\Projects\\AgentProjects\\app\\.worktrees\\wt', subst, places)[1],
+      ),
+      'an F: working folder names a worktree whose git path is C:\\Projects\\AgentProjects',
+    );
     t.equal(pathAliases(wt, subst).length, 1, 'a folder on C: outside any mirror has one spelling');
     t.check(bindInside(wt, [wt + '\\node_modules']), 'a bound node_modules inside the worktree');
     t.check(!bindInside(wt, [wt + '2\\node_modules', 'C:\\p\\node_modules']), 'a sibling or parent bind is not inside');
@@ -218,7 +234,8 @@ export const liveWorktreeTidySuite: Suite = {
     fs.mkdirSync(path.join(repo, '.worktrees', 'notes'), { recursive: true });
     // d: an ignored file inside a folder named build. e: a program runs with its working folder in it.
     // f: a bound node_modules. g: a program's folder is named through a subst letter (Q: is the temp repo's folder).
-    for (const name of ['d', 'e', 'f', 'g'])
+    // h: a program's folder is named by its PC path (the repo is mapped from Z:\pc).
+    for (const name of ['d', 'e', 'f', 'g', 'h'])
       run(repo, 'worktree', 'add', '-q', '-b', name, path.join(repo, '.worktrees', name));
     t.write(path.join(repo, '.worktrees', 'd', 'src', 'build', 'x.env'), 'SECRET=1');
     t.write(path.join(repo, '.worktrees', 'f', 'node_modules', 'x', 'i.js'), 'x');
@@ -227,7 +244,7 @@ export const liveWorktreeTidySuite: Suite = {
     // The folder names git prints (a temp path may be in its short form here).
     const real = fs.realpathSync.native(repo);
     fs.writeFileSync(bindsFile, path.join(real, '.worktrees', 'f', 'node_modules') + '\r\n');
-    for (const name of ['b', 'c', 'd', 'e', 'f', 'g']) stamp(name);
+    for (const name of ['b', 'c', 'd', 'e', 'f', 'g', 'h']) stamp(name);
     const lines: string[] = [];
     let folders: string[] | null = null;
     let scans = 0;
@@ -235,9 +252,10 @@ export const liveWorktreeTidySuite: Suite = {
       git,
       inUse: () => false,
       subst: [{ letter: 'Q', target: real }],
+      places: [{ host: 'Z:\\pc', guest: real }],
       processes: () => {
         scans++;
-        return Promise.resolve([...(folders ?? []), 'Q:\\.worktrees\\g\\']);
+        return Promise.resolve([...(folders ?? []), 'Q:\\.worktrees\\g\\', 'Z:\\pc\\.worktrees\\h\\']);
       },
       binds: async (folder) => {
         const local = await readLocalBindRoots(bindsFile);
@@ -291,6 +309,7 @@ export const liveWorktreeTidySuite: Suite = {
     );
     t.check(fs.existsSync(path.join(repo, '.worktrees', 'e')), 'a worktree a running program uses stays');
     t.equal(scans, 1, 'the running programs are listed once per pass');
+    t.check(fs.existsSync(path.join(repo, '.worktrees', 'h')), 'a worktree named by its PC path stays');
     t.check(fs.existsSync(path.join(repo, '.worktrees', 'g')), 'a worktree named through a subst letter stays');
     t.check(fs.existsSync(path.join(repo, '.worktrees', 'f', 'node_modules')), 'a worktree with a local bind stays');
     t.check(fs.existsSync(path.join(repo, '.worktrees', 'notes')), 'a folder that is not a worktree is never touched');

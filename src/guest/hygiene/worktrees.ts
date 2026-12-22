@@ -111,24 +111,52 @@ export interface SubstDrive {
   readonly target: string;
 }
 
+/** A folder of this PC (`host`) and where the sandbox shows it (`guest`): C:\Projects\X is F:\X. */
+export interface MappedPlace {
+  readonly host: string;
+  readonly guest: string;
+}
+
+const MAX_SPELLINGS = 24;
+
+const tidy = (p: string): string => p.replace(/\//g, '\\').replace(/\\+$/, '');
+
+/** `folder` with its start `from` swapped for `to` (whole path segments, any case); null when not under `from`. */
+function moved(folder: string, from: string, to: string): string | null {
+  const f = tidy(from);
+  const lower = folder.toLowerCase();
+  if (f.length === 0 || (lower !== f.toLowerCase() && !lower.startsWith(f.toLowerCase() + '\\'))) return null;
+  return tidy(to) + folder.slice(f.length);
+}
+
 /**
- * Every spelling of a folder through the subst drives, the folder itself first: `F:\x` is also `C:\Mirror\F\x`, in
- * both directions. A program may name the folder in any of them. 8.3 short names are NOT normalised: a program only
- * has its folder in that form when it was started that way, and that is accepted as unseen.
+ * Every spelling of a folder, the folder itself first. One folder has several names in the sandbox: a mapped folder is
+ * `C:\Projects\X` (guest) and `F:\X` (on the PC), and `F:\X` is `C:\Mirror\F\X` (the subst drive). Each relation
+ * is followed in both directions until nothing new appears (at most 24 spellings), so a program may name
+ * the folder in any of them. 8.3 short names are NOT normalised: a program only has its folder in that form when it was
+ * started that way, and that is accepted as unseen.
  */
-export function pathAliases(folder: string, subst: readonly SubstDrive[]): string[] {
-  const own = folder.replace(/\//g, '\\').replace(/\\+$/, '');
-  const lower = own.toLowerCase();
-  const spellings = [own];
-  for (const drive of subst) {
-    const letter = drive.letter.replace(/:.*$/, '').toUpperCase() + ':';
-    const target = drive.target.replace(/\//g, '\\').replace(/\\+$/, '');
-    if (lower === letter.toLowerCase() || lower.startsWith(letter.toLowerCase() + '\\'))
-      spellings.push(target + own.slice(2));
-    else if (lower === target.toLowerCase() || lower.startsWith(target.toLowerCase() + '\\'))
-      spellings.push(letter + own.slice(target.length));
+export function pathAliases(
+  folder: string,
+  subst: readonly SubstDrive[],
+  places: readonly MappedPlace[] = [],
+): string[] {
+  const pairs: [string, string][] = [
+    ...subst.map((d): [string, string] => [d.letter.replace(/:.*$/, '').toUpperCase() + ':', d.target]),
+    ...places.map((p): [string, string] => [p.guest, p.host]),
+  ];
+  const seen = new Map<string, string>([[tidy(folder).toLowerCase(), tidy(folder)]]);
+  const queue = [...seen.values()];
+  for (let i = 0; i < queue.length; i++) {
+    for (const [one, other] of pairs) {
+      for (const next of [moved(queue[i], one, other), moved(queue[i], other, one)]) {
+        if (next === null || seen.size >= MAX_SPELLINGS || seen.has(next.toLowerCase())) continue;
+        seen.set(next.toLowerCase(), next);
+        queue.push(next);
+      }
+    }
   }
-  return [...new Set(spellings)];
+  return [...seen.values()];
 }
 
 /** Whether a command line or executable path (any case, either slash) names the folder or something inside it. */

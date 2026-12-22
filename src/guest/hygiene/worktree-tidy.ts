@@ -63,6 +63,7 @@ function daemonDeps(): TidyDeps {
     git: path.join(toolsDir, 'git', 'cmd', 'git.exe'),
     inUse: (folder) => sessions.busyIn(folder),
     subst: session.substDrives ?? [],
+    places: [...(session.mappedProjects ?? []), { host: session.workspaceHost, guest: session.workspace }],
     processes: listPrograms,
     binds: async (folder) => {
       // A node_modules bound to a local folder inside the worktree keeps it (the mapping outlives the folder).

@@ -181,7 +181,10 @@ export function runChild(
     let killedBy = '';
     const timer = setTimeout(() => {
       killedBy = 'the lane did not finish within ' + Math.round(deadlineMs / 1000) + ' s and was stopped';
-      if (child.pid) spawn(SYSTEM.taskkill(), ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true });
+      // Ending the helper closes the lane's job, which ends exactly what the lane started. Without the helper there is
+      // only the process tree.
+      if (wrapped) child.kill();
+      else if (child.pid) spawn(SYSTEM.taskkill(), ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true });
       else child.kill();
     }, deadlineMs);
     child.stdout.setEncoding('utf8').on('data', (d: string) => feed('out', d));

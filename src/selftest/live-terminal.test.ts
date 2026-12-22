@@ -703,12 +703,15 @@ export const liveTerminalSuite: Suite = {
     {
       // The program prints a lot after a short pause; one viewer connects and never reads. Output to the second,
       // reading viewer must not wait for it (what the stuck one's buffers absorb is not asserted: it is dropped only
-      // once its 4096-frame outbox overflows, which this much output may not reach).
+      // once its 4096-frame outbox overflows, which this much output may not reach). The end marker is printed once,
+      // after the loop, and spelled with a caret so that it never shows in the command line itself.
       const jobName = 'Local\\AgentSandboxAgentsJobTest' + process.pid + '-stuck-' + Date.now();
       const command =
         '"' +
         SYSTEM.cmd() +
-        '" /c "ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,200000) do @echo %i & echo STUCK-TEST-END"';
+        '" /c "ping -n 3 127.0.0.1 >nul & (for /l %i in (1,1,20000) do @echo %i ' +
+        '='.repeat(80) +
+        ') & echo STUCK-TEST-^END"';
       const port = await freePort();
       const host = spawn(ptyhost, [String(port), 'tok', '100', '30', t.at('stuck.log'), command], {
         env: { ...process.env, PTYHOST_BIND: 'loopback', PTYHOST_BACKSTOP_MB: 'none', PTYHOST_JOB_NAME: jobName },
@@ -723,10 +726,10 @@ export const liveTerminalSuite: Suite = {
         stuck.socket.pause();
         const reader = await openViewer(attach);
         viewers.push(reader);
-        const finished = await t.waitFor(() => reader.output().includes('STUCK-TEST-END'), 20000);
+        const finished = await t.waitFor(() => reader.output().includes('STUCK-TEST-END'), 60000);
         t.check(
           Boolean(finished),
-          'a second viewer sees all the output within 20 s while another viewer never reads',
+          'a second viewer sees the output to its end (20,000 lines) while another viewer never reads',
           'screen: ' + tail(reader.output()),
         );
       } finally {

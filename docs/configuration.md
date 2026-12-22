@@ -505,8 +505,17 @@ sandbox's Claude folder. The copy is limited to 250 MB. Leftovers Claude never r
 clones, `*.backup` and `*.staging` marketplaces) are always left out; if the rest is still over the limit, git history
 (`.git`) is left out, then `node_modules`. Only when it still does not fit is `plugins` skipped, and the launch says so.
 
+**What you change inside the sandbox stays.** Plugins you install, enable or disable there, their marketplaces and the
+`env` keys of `settings.json` survive every restart. Each boot compares, key by key, what this PC had at the last boot,
+what it has now and what the sandbox has: a key you changed inside wins, every other key follows this PC (so changes and
+removals made here still arrive). At the first boot with this rule, everything the sandbox already has wins and this PC's
+others are added. The sandbox remembers the last boot in `sandbox-plugin-base.json` (names and hashes, never a value).
+A plugin whose files are missing is left off, and one plugin name from two marketplaces is on only once. Nothing is ever
+written to this PC's `.claude`. The other keys of `settings.json` still follow this PC: set those under All projects.
+
 Plugins installed in the sandbox stay when you switch accounts, because all accounts of a data set share one Claude
-folder. They do not reach another data set. Set `claudeProfile.sharePluginsAcrossAccounts: true` to copy them into a
+folder (so do `claude-<name>` sessions). claude.ai plugins (`name@synced`) are kept in one folder per claude.ai account,
+so one account's are not shown to or removed by another; whether each is off is one setting for all of them. They do not reach another data set. Set `claudeProfile.sharePluginsAcrossAccounts: true` to copy them into a
 data set that has none yet (the plugins folder and the plugin entries of `settings.json`; logins are not touched). The
 copy is limited to 1 GB / 20,000 files and a project file cannot turn this on. Plugins are code: with this on, a plugin
 installed in one sandbox runs in your other sandboxes too.

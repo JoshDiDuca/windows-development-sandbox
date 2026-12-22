@@ -14,6 +14,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - A session's PATH keeps folders that do not exist yet, so a tool installed later is found.
 - pnpm's settings (store on the sandbox disk, hoisted layout) are written again; the sandbox looked for them in the wrong folder.
 
+### Claude
+- **Plugins and settings you change inside the sandbox now survive a restart.** Installed, enabled and disabled plugins, their marketplaces and `env` keys of `settings.json` were replaced by your PC's copy at every boot. They are now merged key by key: what you changed inside wins, everything else still follows your PC.
+- One plugin from two marketplaces is no longer on twice, a plugin whose files are missing is left off, and a marketplace of uploaded plugins recorded under another user's home is pointed at its copy.
+
 ## 1.42.1 (2026-12-22)
 
 ### Web UI

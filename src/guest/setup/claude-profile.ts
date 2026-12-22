@@ -1,18 +1,20 @@
-// Claude settings from this PC, plugin path fix-up, and the claude-mem working copy.
+// Claude settings from this PC, plugin path fix-up, and the MCP servers merged into .claude.json.
 import fs from 'node:fs';
 import path from 'node:path';
 import { translatePaths } from '../../shared/paths/claude-paths.js';
-import { readJsonFile, writeJsonAtomic } from '../../shared/io/json.js';
-import { mergeSandboxLayer } from '../../shared/claude/index.js';
+import { writeJsonAtomic } from '../../shared/io/json.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
 import { launchDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
 import { heavy } from '../runtime/pools.js';
 import { robocopyAsync } from '../runtime/process.js';
+import { persistClaudeConfig } from './plugin-persist.js';
 
 /** The sandbox keeps its own login and global state; everything else is refreshed from this PC each boot. */
 const KEEP_SANDBOX_COPY = ['.claude.json', '.credentials.json'];
+/** Merged with the sandbox's own instead of copied over it (plugin-persist.ts). */
+const MERGED = ['settings.json', 'plugins'];
 
 /** Plugin manifests store absolute paths to the plugin cache; point them at the sandbox's Claude folder. */
 const fixPluginPaths = (hostConfigDir: string | null): void => {
@@ -76,34 +78,13 @@ export function mergeMcpServers(
 /** The file the host stages for the sandbox layer (what you set in the sandbox's own Claude settings). */
 export const SANDBOX_LAYER_FILE = 'sandbox-layer.json'; // = SANDBOX_LAYER_NAME on the host
 
-/**
- * Puts the sandbox layer over the sandbox's settings.json (which was just copied from this PC, or is what the sandbox
- * kept). Merging again gives the same file, so a boot that keeps the old copy loses nothing.
- */
-export function applySandboxLayer(layerFile: string, settingsFile: string): boolean {
-  if (!exists(layerFile)) return false;
-  const layer = readJsonFile<unknown>(layerFile);
-  if (layer === null) {
-    warn('Claude settings: the sandbox layer is not valid JSON; it was not applied.');
-    return false;
-  }
-  writeJsonAtomic(settingsFile, mergeSandboxLayer(readJsonFile<unknown>(settingsFile), layer));
-  log('Claude settings: your sandbox settings merged into settings.json');
-  return true;
-}
-
 /** `credentials`: the text of this PC's .credentials.json, handed over in the one-shot secrets file. */
 export async function syncClaudeProfile(credentials?: string): Promise<void> {
   const profile = session.claudeProfile;
   const layerFile = path.join(launchDir, 'claude-profile', SANDBOX_LAYER_FILE);
-  if (profile.items.length === 0) {
-    log('No Claude settings were staged from this PC.');
-    mkdirp(claudeDir);
-    applySandboxLayer(layerFile, path.join(claudeDir, 'settings.json'));
-    return;
-  }
   const source = path.join(launchDir, 'claude-profile');
   mkdirp(claudeDir);
+  if (profile.items.length === 0) log('No Claude settings were staged from this PC.');
   for (const name of profile.items) {
     const from = path.join(source, name);
     const to = path.join(claudeDir, name);
@@ -115,18 +96,30 @@ export async function syncClaudeProfile(credentials?: string): Promise<void> {
       } else log("Claude settings: kept the sandbox's " + name);
       continue;
     }
-    if (!exists(from)) continue;
+    // Merged below, so what you installed, enabled or set inside the sandbox survives.
+    if (MERGED.includes(name) || !exists(from)) continue;
     if ((KEEP_SANDBOX_COPY.includes(name) || !profile.overwrite) && exists(to)) {
       log("Claude settings: kept the sandbox's " + name);
       continue;
     }
-    // Folders (skills, commands, plugins) are mirrored, copying only what changed: what was removed on this PC goes
+    // Folders (skills, commands) are mirrored, copying only what changed: what was removed on this PC goes
     // here too.
     if (fs.statSync(from).isDirectory()) await heavy.run(() => robocopyAsync(from, to, { mirror: true }));
     else fs.copyFileSync(from, to);
     log('Claude settings: copied ' + name + ' from this PC');
   }
-  applySandboxLayer(layerFile, path.join(claudeDir, 'settings.json'));
+  const notes = await persistClaudeConfig({
+    claudeDir,
+    source,
+    hostConfigDir: profile.hostConfigDir,
+    items: profile.items,
+    overwrite: profile.overwrite,
+    layerFile,
+    copyTree: (from, to, mirror) => heavy.run(() => robocopyAsync(from, to, { mirror })),
+  });
+  for (const note of notes) log('Claude settings: ' + note);
+  if (profile.items.length === 0) return;
+  log('Claude settings: settings.json and plugins merged (what you changed inside the sandbox is kept)');
   fixPluginPaths(profile.hostConfigDir);
   const mcp = mergeMcpServers(
     path.join(source, '.claude.json'),

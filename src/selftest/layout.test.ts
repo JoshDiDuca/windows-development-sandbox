@@ -32,6 +32,7 @@ const PURE_GUEST = [
   'guest/setup/git-rules.js',
   'guest/toolchains/stray-wrappers.js',
   'guest/setup/attribution.js',
+  'guest/setup/plugin-persist.js',
   'guest/setup/save-schedule.js',
   'guest/setup/claude-keybindings.js',
   'guest/agents/checked-marker.js',

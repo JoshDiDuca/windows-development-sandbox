@@ -21,6 +21,26 @@ export function agentPaths(toolsDir: string, name: string, harness: Harness): Ag
   };
 }
 
+/**
+ * What an npm launcher (`<bin>.cmd`, written by npm's cmd-shim) starts, so a session can start it without cmd, which
+ * would read the arguments again and answer Ctrl+C with "Terminate batch job". `dir` is the launcher's folder; its own
+ * node.exe wins over `node`, as in the launcher. Null when it is not of that form.
+ */
+export function launcherProgram(
+  text: string,
+  dir: string,
+  node: string,
+  exists: (file: string) => boolean,
+): { file: string; args: string[] } | null {
+  const last = text.trimEnd().split(/\r?\n/).pop() ?? '';
+  const m = /(?:^|& *)("%_prog%" +)?"%(?:~dp0|dp0%)\\?([^"%]+)" +%\*$/.exec(last);
+  if (!m) return null;
+  const target = path.win32.join(dir, m[2]!);
+  if (!m[1]) return /\.exe$/i.test(target) ? { file: target, args: [] } : null;
+  const own = path.win32.join(dir, 'node.exe');
+  return { file: exists(own) ? own : node, args: [target] };
+}
+
 /** The word a user types for this agent (`claude`, `codex` ...). */
 export function agentCommand(name: string, harness: Harness): string {
   return harness.npmBin ?? harness.uvBin ?? (harness.hostExecutable ?? name).replace(/\.exe$/i, '');

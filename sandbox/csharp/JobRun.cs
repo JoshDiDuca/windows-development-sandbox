@@ -148,6 +148,12 @@ static class JobRun
     /// <summary>Kept in a field: the console calls it for as long as the process runs.</summary>
     private static ConsoleHandler ctrlHandler;
 
+    /// <summary>Ctrl+C or Ctrl+Break came: an install or update it stopped is not followed by anything.</summary>
+    private static volatile bool cancelled;
+
+    /// <summary>STATUS_CONTROL_C_EXIT: what a cancelled run returns.</summary>
+    private const int ExitCancelled = unchecked((int)0xC000013A);
+
     private static class NativeMethods
     {
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -725,7 +731,12 @@ static class JobRun
             }
             return false;
         }
-        return ctrlType == CtrlCEvent || ctrlType == CtrlBreakEvent;
+        if (ctrlType != CtrlCEvent && ctrlType != CtrlBreakEvent)
+        {
+            return false;
+        }
+        cancelled = true;
+        return true;
     }
 
     private static int Run(string commandLine, bool session)
@@ -927,7 +938,8 @@ static class JobRun
         {
             if (updateWord.Length > 0 && string.Equals(first, updateWord, StringComparison.OrdinalIgnoreCase))
             {
-                return Run(installer + "update " + name, false);
+                int updated = Run(installer + "update " + name, false);
+                return cancelled ? ExitCancelled : updated;
             }
             if (!File.Exists(target) && File.Exists(target + ".new"))
             {
@@ -943,7 +955,12 @@ static class JobRun
             if (!File.Exists(target))
             {
                 Console.WriteLine(name + " is not installed in this sandbox yet. Installing it now (one time)...");
-                if (Run(installer + "install " + name, false) != 0 || !File.Exists(target))
+                int code = Run(installer + "install " + name, false);
+                if (cancelled || code == ExitCancelled)
+                {
+                    return ExitCancelled;
+                }
+                if (code != 0 || !File.Exists(target))
                 {
                     return ExitFailed;
                 }
@@ -960,7 +977,8 @@ static class JobRun
                 Console.Error.WriteLine("jobrun: cannot find the script behind " + target + ", and cmd.exe would change these arguments, so it was not run.");
                 return ExitFailed;
             }
-            return Run(command, session);
+            // The last look before the agent starts: a press that came during the steps above.
+            return cancelled ? ExitCancelled : Run(command, session);
         }
         catch (Win32Exception e)
         {

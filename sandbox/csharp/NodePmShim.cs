@@ -33,6 +33,14 @@ static class NodePmShim
     const long MaxJsonBytes = 1024 * 1024;
     const int GitMs = 20000;
 
+    // This shim again: the same name in its own folder. Starting it would never end.
+    static bool IsOwn(string real, string self, string name)
+    {
+        string full = Path.GetFullPath(real);
+        return string.Equals(Path.GetDirectoryName(full), self, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileNameWithoutExtension(full), name, StringComparison.OrdinalIgnoreCase);
+    }
+
     static int Main()
     {
         string name = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]).ToLowerInvariant();
@@ -43,7 +51,7 @@ static class NodePmShim
             // A shim left from an earlier boot (the folder is kept) must not take the command away.
             real = NodeLauncher.FindOnPath(name, new string[] { ".exe", ".cmd", ".bat" }, self);
         }
-        if (real == null || string.Equals(Path.GetDirectoryName(Path.GetFullPath(real)), self, StringComparison.OrdinalIgnoreCase))
+        if (real == null || IsOwn(real, self, name))
         {
             Console.Error.WriteLine(name + " shim: the real " + name + " was not found (AGENT_REAL_" + name.ToUpperInvariant() + ").");
             return 1;
@@ -52,7 +60,7 @@ static class NodePmShim
         string raw = ArgumentsOf(Environment.CommandLine);
         string cwd = Environment.CurrentDirectory;
         // Re-entry guard: a shim started by an install this shim began (a lifecycle script, a nested npm) passes straight
-        // through, and the real tool is only ever the absolute path from AGENT_REAL_*: never found on PATH.
+        // through. The real tool is an absolute path, from AGENT_REAL_* or found on PATH outside the shim folders.
         bool inside = Environment.GetEnvironmentVariable("SANDBOX_NODEPM_SHIM") == "1";
         List<string> tokens = inside ? null : Split(raw);
         string folder = cwd;

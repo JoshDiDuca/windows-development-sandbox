@@ -18,7 +18,15 @@ import { exists, mkdirp } from '../runtime/fs.js';
 import { log, warn } from '../runtime/log.js';
 import { session } from '../runtime/session.js';
 import { addMachineEnvironmentAsync } from '../setup/environment.js';
-import { agentPaths as paths, isNewer, npmSpec, pendingPath, versionOf, type AgentPaths } from './agent-files.js';
+import {
+  agentPaths as paths,
+  isNewer,
+  launcherProgram,
+  npmSpec,
+  pendingPath,
+  versionOf,
+  type AgentPaths,
+} from './agent-files.js';
 import { downloadClaude, latestClaudeVersion } from './claude-release.js';
 import { linkHarnessProfileAsync } from './profile-links.js';
 
@@ -149,13 +157,19 @@ export class AgentInstaller {
     return work;
   }
 
-  /** Program + arguments that start the agent (an npm .cmd shim has to go through cmd.exe). */
-  resolveLaunch(name: string, harness: Harness): { file: string; args: string[] } {
+  /**
+   * Program + arguments that start the agent: an npm launcher's node and script. `viaCmd`: a launcher of another form,
+   * which only cmd.exe can run (it reads the arguments again).
+   */
+  resolveLaunch(name: string, harness: Harness): { file: string; args: string[]; viaCmd?: true } {
     const p = agentPaths(name, harness);
     applyPendingUpdate(p.exe);
     if (p.exe && exists(p.exe)) return { file: p.exe, args: [] };
-    if (p.cmd && exists(p.cmd))
-      return isWin ? { file: SYSTEM.cmd(), args: ['/d', '/c', p.cmd] } : { file: p.cmd, args: [] };
+    if (p.cmd && exists(p.cmd)) {
+      if (!isWin) return { file: p.cmd, args: [] };
+      const direct = launcherProgram(fs.readFileSync(p.cmd, 'utf8'), path.dirname(p.cmd), process.execPath, exists);
+      return direct ?? { file: SYSTEM.cmd(), args: ['/d', '/c', p.cmd], viaCmd: true };
+    }
     if (dryRun) return { file: p.exe ?? p.cmd ?? name, args: [] };
     throw new Error('Cannot find an executable for ' + name + ' after provisioning.');
   }

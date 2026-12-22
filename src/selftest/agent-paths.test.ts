@@ -14,6 +14,7 @@ import {
   isCopyableDatabaseFile,
   isDatabaseFile,
   isNewer,
+  launcherProgram,
   localStateEntries,
   npmSpec,
   pendingPath,
@@ -107,6 +108,22 @@ export const agentPathsSuite: Suite = {
       'without the .exe, `update` is left to the .cmd',
     );
     t.check(!noExe.includes('.new'), 'a waiting update never sends the arguments through cmd');
+
+    const npmLauncher = (tail: string): ReturnType<typeof launcherProgram> =>
+      launcherProgram('@ECHO off\r\nSETLOCAL\r\n\r\n' + tail + '\r\n', 'C:\\a', 'C:\\n\\node.exe', () => false);
+    t.equal(
+      npmLauncher(
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\x\\cli.js" %*',
+      ),
+      { file: 'C:\\n\\node.exe', args: ['C:\\a\\node_modules\\x\\cli.js'] },
+      'a session starts an npm agent with node and its script, not through the .cmd',
+    );
+    t.equal(
+      npmLauncher('"%dp0%\\node_modules\\x\\x.exe"   %*'),
+      { file: 'C:\\a\\node_modules\\x\\x.exe', args: [] },
+      'or with its .exe',
+    );
+    t.equal(npmLauncher('"%dp0%\\x.exe" --flag %*'), null, 'a launcher of another form is left to cmd');
 
     t.section('agent updates');
     t.equal(versionOf('2.1.325 (Claude Code)'), '2.1.325', 'the version in `claude --version`');
@@ -385,7 +402,8 @@ export const agentPathsSuite: Suite = {
       'c:\\t\\shims\\cargo\\cargo.exe',
     ]);
     const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
-    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']));
+    // An empty environment: this PC's own linker variable must not count as the user's.
+    const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']), {});
     t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
     t.check(
       wired.vars.AGENT_REAL_CARGO === 'C:\\T\\rust\\cargo\\bin\\cargo.exe' &&

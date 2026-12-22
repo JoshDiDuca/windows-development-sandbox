@@ -1,14 +1,13 @@
-// The lock file (one launch at a time, one settings writer at a time) and the safe settings write. Temp folders only.
+// The lock file (one settings writer at a time) and the safe settings write. Temp folders only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { updateTextFile } from '../core/util/index.js';
-import { acquireLaunchLock } from '../host/launch/index.js';
 import { acquireFileLock } from '../shared/io/file-lock.js';
 import type { Suite } from './support/suite.js';
 
 export const fileLockSuite: Suite = {
   name: 'file-lock',
-  title: 'locks: one launch at a time, safe settings writes',
+  title: 'locks: one settings writer at a time, safe settings writes',
   run: (t) => {
     const dir = t.at('file-lock');
     const lock = path.join(dir, 'x.lock');
@@ -36,29 +35,6 @@ export const fileLockSuite: Suite = {
     const junk = acquireFileLock(lock, { waitMs: 0 });
     t.check(junk !== null, 'an unreadable lock file is replaced');
     junk?.();
-
-    t.section('the launch lock');
-    const storage = t.dir('file-lock-storage');
-    const data = path.join(storage, 'data', 'main');
-    const first = acquireLaunchLock(storage, data, { waitMs: 0 });
-    let message = '';
-    try {
-      acquireLaunchLock(storage, data, { waitMs: 0 });
-    } catch (e) {
-      message = e instanceof Error ? e.message : String(e);
-    }
-    t.check(message.includes('Another launch'), 'a second launch for the same data folder fails with a message');
-    t.check(
-      (() => {
-        const other = acquireLaunchLock(storage, path.join(storage, 'data', 'other'), { waitMs: 0 });
-        other();
-        return true;
-      })(),
-      'another data folder is not blocked',
-    );
-    first();
-    acquireLaunchLock(storage, data, { waitMs: 0 })();
-    t.check(true, 'after the first launch lets go, the next one starts');
 
     t.section('settings writes');
     const file = path.join(dir, 'config.json');

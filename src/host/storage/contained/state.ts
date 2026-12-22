@@ -53,9 +53,11 @@ export function addHolder(state: ContainedState, set: string, holder: Holder): C
   return withSet(state, set, { ...current, holders });
 }
 
-export function removeHolder(state: ContainedState, set: string, id: string): ContainedState {
+/** `pid`: only that process's hold (the next sandbox's watcher may hold it under the same name by then). */
+export function removeHolder(state: ContainedState, set: string, id: string, pid?: number): ContainedState {
   const current = setStateOf(state, set);
-  return withSet(state, set, { ...current, holders: current.holders.filter((h) => h.id !== id) });
+  const others = current.holders.filter((h) => h.id !== id || (pid !== undefined && h.pid !== pid));
+  return withSet(state, set, { ...current, holders: others });
 }
 
 export function markMounted(state: ContainedState, set: string, mounted: boolean): ContainedState {

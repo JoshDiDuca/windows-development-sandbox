@@ -9,7 +9,7 @@ import { hideSandboxWindow, isSandboxRunning, showSandboxWindow } from '../../ho
 import { RunDir, type ProjectStatus } from '../../shared/channel/index.js';
 import { memoryProtectionWarning } from '../../shared/memory/index.js';
 import { isWithin, projectForGuestDir } from '../../shared/paths/index.js';
-import { watcherRunning } from '../../sync/index.js';
+import { readSync, watcherRunning, type SyncHealth } from '../../sync/index.js';
 import type { Context } from '../commands/context.js';
 import { hereDir, locateHere, registryOf } from '../commands/projects/here.js';
 import { AccountsService } from './accounts-service.js';
@@ -50,6 +50,8 @@ export interface SandboxState {
   readonly daemon: string;
   readonly account: string | null;
   readonly syncWatcher: boolean;
+  /** `off` or `silent`: this sandbox runs without a working background sync. */
+  readonly sync: SyncHealth;
 }
 
 export interface OtherSession {
@@ -120,6 +122,7 @@ export class SandboxService {
         daemon,
         account: ctx.borrowed ? null : new AccountsService(ctx).activeName(),
         syncWatcher: ctx.borrowed ? false : watcherRunning(ctx.dataPath),
+        sync: running && !ctx.borrowed ? readSync(ctx.dataPath).state : 'unknown',
       },
       here: { folder: hereDir(ctx), project: here.project?.name ?? null, guest: here.guestDir },
       roots: registry?.roots ?? [],

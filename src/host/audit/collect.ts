@@ -285,11 +285,11 @@ export class AuditCollector {
   }
 
   /** New commits are held a moment; held ones whose time has come are written, linked to a session if one is known. */
-  private takeCommits(now: number, final: boolean): void {
+  private takeCommits(now: number, final: boolean, look = true): void {
     if (!this.settings.commits) return;
     const projects = this.projects();
     // Commits are never folded, so their number is capped here (a reflog full of made-up lines cannot flood the log).
-    const fresh = this.commitWatcher.commits(projects.map((p) => p.host));
+    const fresh = look ? this.commitWatcher.commits(projects.map((p) => p.host)) : [];
     const room = Math.max(0, MAX_HELD_COMMITS - this.held.length);
     for (const commit of fresh.slice(0, room)) this.held.push({ commit, seenAt: now });
     if (fresh.length > room)
@@ -365,6 +365,18 @@ export class AuditCollector {
     this.add({ k: 'note', p: 'sandbox closed' });
     this.flush(true);
     this.log.maintain();
+  }
+
+  /**
+   * Another watcher records this data folder now: what was already seen is written, and nothing more is taken (the
+   * reports in run\audit are the new sandbox's).
+   */
+  release(): void {
+    this.watchers.forEach((w) => w.close());
+    this.takeCommits(Date.now(), true, false);
+    this.linkFiles();
+    this.log.append(fold(this.pending.sort((a, b) => a.t.localeCompare(b.t))));
+    this.pending = [];
   }
 
   maintain(): void {

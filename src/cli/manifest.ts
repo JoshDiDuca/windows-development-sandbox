@@ -829,7 +829,22 @@ const COMMAND_LIST = [
     options: [bool('--browser', 'open it in your browser instead of the menu')],
     interactive: true,
   },
-  { name: '_watch', summary: 'background history sync', group: 'Data', args: [], options: [], hidden: true },
+  {
+    name: '_watch',
+    summary: 'background history sync',
+    group: 'Data',
+    args: [],
+    options: [
+      {
+        flag: '--launch',
+        type: 'string',
+        value: 'id',
+        description: 'the launch to serve (default: the last one)',
+        noMenu: true,
+      },
+    ],
+    hidden: true,
+  },
   {
     name: '_web',
     summary: 'the web UI server (started by sandbox web start)',

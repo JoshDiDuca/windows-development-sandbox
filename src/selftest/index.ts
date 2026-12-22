@@ -36,6 +36,7 @@ import { vpnSuite } from './vpn.test.js';
 import { githubSuite } from './github.test.js';
 import { agentCommandsSuite } from './agent-commands.test.js';
 import { fileLockSuite } from './file-lock.test.js';
+import { ownershipSuite } from './ownership.test.js';
 import { agentAccountsSuite } from './agent-accounts.test.js';
 import { channelSuite } from './channel.test.js';
 import { heavyLoadSuite } from './heavy-load.test.js';
@@ -220,6 +221,7 @@ export const SUITES: Suite[] = [
   agentCommandsSuite,
   agentAccountsSuite,
   fileLockSuite,
+  ownershipSuite,
   // every command as its own process
   hostSimSuite,
   // real processes

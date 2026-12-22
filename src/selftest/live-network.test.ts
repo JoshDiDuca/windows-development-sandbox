@@ -270,6 +270,21 @@ export const liveNetworkSuite: Suite = {
       { encoding: 'utf8' },
     );
     t.check(builtHost.status === 0, 'HostTools compiles (C# 5)', builtHost.stdout + builtHost.stderr);
+    const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    const ofSleeper = ['--pid', String(sleeper.pid)];
+    const born = spawnSync(hostTools, ['process-start', ...ofSleeper], { encoding: 'utf8' }).stdout.trim();
+    const wrong = spawnSync(hostTools, ['process-end', ...ofSleeper, '--start', String(BigInt(born || 0) + 1n)]).status;
+    const stillThere = spawnSync(hostTools, ['process-start', ...ofSleeper], { encoding: 'utf8' }).stdout.trim();
+    const right = spawnSync(hostTools, ['process-end', ...ofSleeper, '--start', born]).status;
+    sleeper.kill();
+    t.equal(
+      [wrong, stillThere === born && born !== '', right],
+      [3, true, 0],
+      'HostTools process-end ends a process only when it started when the record says',
+    );
     const events = spawnSync(hostTools, ['stop-events', '--since', new Date(Date.now() - 86400000).toISOString()], {
       encoding: 'utf8',
       timeout: 60000,

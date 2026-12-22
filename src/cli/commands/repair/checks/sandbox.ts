@@ -7,7 +7,7 @@ import { clipboardLine, resolveClipboard, sharedDirectionNote } from '../../../.
 import type { Config } from '../../../../core/types.js';
 import { SYSTEM } from '../../../../shared/system.js';
 import { diskUsage, humanBytes } from '../../../../core/disk.js';
-import { dirExists, fileExists, isLink } from '../../../../core/util/index.js';
+import { dirExists, fail, fileExists, isLink } from '../../../../core/util/index.js';
 import { SandboxChannel } from '../../../../host/channel/index.js';
 import {
   judgeSandbox,
@@ -17,6 +17,7 @@ import {
   staleLaunchFolders,
   watcherRecords,
 } from '../../../../host/health/index.js';
+import type { ProcessId } from '../../../../host/helpers/index.js';
 import { vgpuSource, vgpuWarning } from '../../../../host/launch/index.js';
 import { hostToolsExe } from '../../../../host/native.js';
 import { isVmwpCrash, LifeRecord } from '../../../../host/life/index.js';
@@ -300,17 +301,19 @@ export const SANDBOX_CHECKS: Check[] = [
         means: 'They use memory and keep files open until stopped.',
         plan: 'stop ' + plural(orphans.length, 'orphaned watcher') + ' (history already synced stays)',
         lines: orphans.map((o) => 'process ' + o.pid + ' (' + rel(env.storageRoot, o.file) + ')'),
-        data: orphans.map((o) => ({ pid: o.pid, file: o.file })),
+        data: orphans.map((o) => ({ pid: o.pid, start: o.start, file: o.file })),
       };
     },
     fix: (env: RepairEnv, finding: Finding): FixOutcome => {
-      const list = Array.isArray(finding.data) ? (finding.data as { pid: number; file: string }[]) : [];
-      for (const w of list) {
-        env.system.stop(w.pid);
+      const list = Array.isArray(finding.data) ? (finding.data as (ProcessId & { file: string })[]) : [];
+      const stopped = list.filter((w) => env.system.stop(w, env.storageRoot));
+      for (const w of stopped) {
         assertTestWritable(w.file);
         fs.rmSync(w.file, { force: true });
       }
-      return { done: 'stopped ' + plural(list.length, 'orphaned watcher') };
+      if (stopped.length < list.length)
+        fail('A watcher could not be stopped: its record no longer matches a running process.', 'Run the check again.');
+      return { done: 'stopped ' + plural(stopped.length, 'orphaned watcher') };
     },
   },
   {

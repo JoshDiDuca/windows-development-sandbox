@@ -6,6 +6,17 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Background programs on your PC
+- Every launch gets its own background sync, also when the one before it is still finishing, hangs or was ended. Before, a launch that found the old one finishing started none, and the sandbox ran without clipboard, history copy, audit and git-hook guard.
+- A background sync ends when its sandbox is gone, also when that was closed and started again within a minute; its last work never touches what a newer launch put in the data folder.
+- When the background sync stops while the sandbox runs, `sandbox status`, the menu and the web UI say so; `sandbox start` starts it again.
+- A second web UI server ends at once instead of staying behind without a port, and one that does not answer stays reachable for `sandbox web stop`.
+- `sandbox repair` no longer removes the record of a background sync that runs, finds the ones left behind, and ends a program only when its start time matches the record.
+- The logs of the background sync and the web UI have a line at the start and at the end: process, version, launch and why it ended.
+- One launch at a time for all data folders: Windows runs one sandbox.
+
 ## 1.42.2 (2026-12-22)
 
 ### Agent accounts

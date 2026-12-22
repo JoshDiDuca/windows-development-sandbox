@@ -6,6 +6,20 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## 1.42.1 (2026-12-22)
+
+### Web UI
+- A flood of requests that leaves the Windows lookup helper unanswered can no longer lock you, the owner, out of your own web server. An unanswered lookup is no longer treated as another account, and is asked again on the next request.
+
+### Headroom
+- Its log stays under 20 MB while the proxy runs, not only when it starts (checked every minute, two older copies kept).
+- The Kompress compressor, which needs a model download and could not work offline, is left out, and subscription usage polling is off. This removes about 200 warning lines per boot.
+
+### Development
+- **Releases:** `npm run release:patch` / `release:minor` / `release:major` also bump the three AssemblyInfo.cs files and date the "## Unreleased" heading.
+- **Tests:** the live-daemon suite no longer fails under load because of short time limits.
+- **Docs:** separate rules for outside contributors and for maintainers and agents; finished December plans marked done; the plan for builds in every language added.
+
 ## 1.42.0 (2026-12-22)
 
 ### Starting a sandbox

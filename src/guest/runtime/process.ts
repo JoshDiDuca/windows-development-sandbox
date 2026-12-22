@@ -3,8 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process';
 import {
+  asProgram,
   lowerPriority,
   moveIntoPlace,
+  programStarter,
   spawnAsync,
   stagingFolder,
   type SpawnAsyncOptions,
@@ -347,16 +349,26 @@ export async function robocopyAsync(
 export function execResultAsync(
   file: string,
   args: readonly string[],
-  options: SpawnOptions & { readonly maxBytes?: number } = {},
+  options: SpawnOptions & { readonly maxBytes?: number; readonly input?: string } = {},
 ): Promise<{ status: number; stdout: string; stderr: string }> {
-  const { maxBytes = 4 * 1024 * 1024, ...spawnOptions } = options;
+  const { maxBytes = 4 * 1024 * 1024, input, ...spawnOptions } = options;
+  // In the daemon the program starts on the starter thread; spawn() here would hold its loop.
+  const starter = programStarter();
+  const request = starter && asProgram(file, args, spawnOptions);
+  if (starter && request) return starter.run({ ...request, maxBytes, ...(input !== undefined ? { input } : {}) });
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     // CreateProcess runs on the calling thread: named, so a block line can say which program it was.
     const child = timedSync('starting ' + label(file, args), () =>
-      spawn(file, [...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...spawnOptions }),
+      spawn(file, [...args], {
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...spawnOptions,
+      }),
     );
+    child.stdin?.on('error', () => undefined); // it ended without reading: its exit code says so
+    child.stdin?.end(input);
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {

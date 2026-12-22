@@ -4,7 +4,6 @@
 // runs, refresh() reads the app's own entries back: a renewed sign-in (or one made here) is kept in memory, and the
 // daemon's watch hands it to the PC as for every other kind. Only the allow-listed entries are ever written or read
 // (CredVault.cs checks the same list). No runtime imports at load: the self-test loads this file.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -37,25 +36,12 @@ const OUTPUT_LIMIT = 256 * 1024;
 function runCredVault(verb: 'write' | 'read', input: string): Promise<string> {
   return import('../../runtime/csc.js')
     .then((csc) => csc.ensureCompiledAsync('credvault'))
-    .then(
-      (exe) =>
-        new Promise<string>((resolve, reject) => {
-          const child = spawn(exe, [verb], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-          let out = '';
-          let err = '';
-          child.stdout.setEncoding('utf8').on('data', (c: string) => {
-            if (out.length < OUTPUT_LIMIT) out += c;
-          });
-          child.stderr.setEncoding('utf8').on('data', (c: string) => {
-            if (err.length < 400) err += c;
-          });
-          child.once('error', reject);
-          child.once('close', (code) =>
-            code === 0 ? resolve(out) : reject(new Error('CredVault ' + verb + ' failed: ' + err.trim())),
-          );
-          child.stdin.end(input);
-        }),
-    );
+    .then(async (exe) => {
+      const { execResultAsync } = await import('../../runtime/process.js');
+      const r = await execResultAsync(exe, [verb], { input, maxBytes: OUTPUT_LIMIT });
+      if (r.status !== 0) throw new Error('CredVault ' + verb + ' failed: ' + r.stderr.trim().slice(0, 400));
+      return r.stdout;
+    });
 }
 
 const realRunner: CredVaultRunner = {

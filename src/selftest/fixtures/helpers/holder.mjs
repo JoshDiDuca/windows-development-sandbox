@@ -1,7 +1,6 @@
-'use strict';
-// Holds a slot's named pipe like a background helper: `node holder.cjs <pipe> [hang]`. Prints "held" or "taken"; with
+// Holds a slot's named pipe like a background helper: `node holder.mjs <pipe> [hang]`. Prints "held" or "taken"; with
 // `hang` it then never answers again. Ends by itself after a minute, so a broken test leaves nothing behind.
-const net = require('node:net');
+import net from 'node:net';
 
 const [pipe, mode] = process.argv.slice(2);
 const LIFE_MS = 60000;

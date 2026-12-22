@@ -1,6 +1,6 @@
-// One web UI server per storage folder: it holds the `web` slot (host/helpers/slot.ts) from before it opens its port until
-// its process ends, so a second one ends at once instead of staying behind without a port, and a server that does not
-// answer is still known to be there.
+// One web UI server per storage folder: it holds the `web` slot (host/helpers/slot.ts) from before it opens its port
+// until its process ends, so a second one ends at once instead of staying behind without a port, and a server that does
+// not answer is still known to be there.
 import path from 'node:path';
 import { packageVersion } from '../../core/package-info.js';
 import { sleep } from '../../core/util/index.js';

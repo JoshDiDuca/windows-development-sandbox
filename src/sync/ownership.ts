@@ -1,9 +1,9 @@
 // Which background sync serves which launch, from its start to its end. A sync owns a launch by holding the launch's
 // slot (host/helpers/slot.ts): Windows gives it to one process and takes it back when that process ends, so an older
 // sync that is still finishing, or hangs, never stands in the way of the next launch's own.
-// Whether its sandbox is still there does not depend on being quick enough to see it stop: Windows runs one sandbox at a
-// time and a launch only goes on record (run\projects.json) when none runs, so another launch on record means this one's
-// sandbox is gone. A new sync knocks on the older ones, which then look at once.
+// Whether its sandbox is still there does not depend on being quick enough to see it stop: Windows runs one sandbox at
+// a time and a launch only goes on record (run\projects.json) when none runs, so another launch on record means this
+// one's sandbox is gone. A new sync knocks on the older ones, which then look at once.
 import fs from 'node:fs';
 import path from 'node:path';
 import { packageVersion } from '../core/package-info.js';

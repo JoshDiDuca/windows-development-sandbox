@@ -84,7 +84,7 @@ const logOf = (p: Place, set: string): string => {
 
 /** Another process that holds (or tries to hold) a slot; resolves with what it said. */
 function holder(t: Harness, slot: string, mode = ''): Promise<{ child: ChildProcess; said: string }> {
-  const script = path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'helpers', 'holder.cjs');
+  const script = path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'helpers', 'holder.mjs');
   const child = spawn(process.execPath, [script, '\\\\.\\pipe\\' + slot, mode], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'ignore'],

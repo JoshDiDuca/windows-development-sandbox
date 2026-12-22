@@ -120,7 +120,8 @@ export function watcherRecords(storageRoot: string, now: number): WatcherInfo[] 
 }
 
 /**
- * Watchers that run with no sandbox to watch: their record can prove which process it is, it is alive and a Node program, no sandbox runs, and neither its record nor its log has changed for a while (a finishing watcher is spared).
+ * Watchers that run with no sandbox to watch: their record can prove which process it is, it is alive and a Node
+ * program, no sandbox runs, and neither its record nor its log has changed for a while (a finishing watcher is spared).
  */
 export function orphanWatchers(
   infos: readonly WatcherInfo[],

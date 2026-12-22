@@ -56,7 +56,7 @@ export function processEndArgs(id: ProcessId): string[] | null {
     : null;
 }
 
-/** Ends exactly the process that was recorded. False: it is another one by now, or nothing here can prove it is ours. */
+/** Ends exactly the process that was recorded. False: it is another one by now, or nothing can prove it is ours. */
 export function endProcess(id: ProcessId, storageRoot: string): boolean {
   refuseInSelfTest('end background programs');
   const args = processEndArgs(id);

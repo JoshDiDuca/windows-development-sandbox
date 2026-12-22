@@ -16,12 +16,11 @@ import { robocopyFailed } from '../../shared/io/robocopy-result.js';
 import { spawnAsync } from '../../shared/download/index.js';
 import { SYSTEM } from '../../shared/system.js';
 import { errMsg } from '../../core/util/errors.js';
-import { dryRun, isWin } from '../runtime/paths.js';
+import { dryRun, gitRoot, isWin } from '../runtime/paths.js';
 import { log, notice, warn } from '../runtime/log.js';
 import { session } from '../runtime/session.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { heavy } from '../runtime/pools.js';
-import { tool } from '../toolchains/tool-env.js';
 import {
   BUILD_DISK,
   buildDiskSettings,
@@ -633,7 +632,7 @@ export class BuildDisk {
   private async prefetchTracked(root: string, rels: readonly string[]): Promise<void> {
     const todo = rels.filter((rel) => !this.trackedCache.has(path.join(root, rel).toLowerCase()));
     if (!todo.length) return;
-    const git = path.join(tool('git'), 'cmd', 'git.exe');
+    const git = path.join(gitRoot(), 'cmd', 'git.exe');
     const failClosed = !(await exists(git));
     const answers = failClosed
       ? new Map<string, boolean>()

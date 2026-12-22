@@ -3,13 +3,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GitAccess } from '../../../core/types.js';
-import { dryRun, localDir } from '../../runtime/paths.js';
+import { dryRun, gitRoot, localDir } from '../../runtime/paths.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
 import { stateDir } from '../../runtime/session.js';
 import { errMsg } from '../../../core/util/errors.js';
 import { projectWorkspace } from '../../runtime/project-context.js';
 import { CLI_TOOLS, decideCli, type CliName, type CliSettings, type CliTool } from '../catalogue.js';
+import { gitPlatformFile } from './git-local.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { setupSingleExe } from '../runtimes.js';
 import { ensureCompiledAsync } from '../../runtime/csc.js';
@@ -64,12 +65,12 @@ const toolVars: Partial<Record<CliName, () => Record<string, string>>> = {
 };
 
 /**
- * tools\shims\openssl.exe (sandbox/csharp/OpenSsl.cs), a launcher for Git's mingw64\bin\openssl.exe. A real .exe so
+ * tools\shims\openssl.exe (sandbox/csharp/OpenSsl.cs), a launcher for Git's ucrt64\bin\openssl.exe (mingw64 in older releases). A real .exe so
  * programs that call CreateProcess directly (Rust's Command::new("openssl")) find it, and only the shim is on PATH:
- * mingw64\bin itself would bring Git's runtime DLLs along and could shadow MinGW's gcc from the C/C++ step.
+ * that folder itself would bring Git's runtime DLLs along and could shadow MinGW's gcc from the C/C++ step.
  */
 const shimOpenssl = async (env: ToolEnv): Promise<void> => {
-  if (!exists(tool('git', 'mingw64', 'bin', 'openssl.exe'))) {
+  if (!gitPlatformFile(gitRoot(), path.join('bin', 'openssl.exe'))) {
     env.summary.push('openssl: not in this Git for Windows (skipped)');
     return;
   }

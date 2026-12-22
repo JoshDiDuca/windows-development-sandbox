@@ -510,7 +510,8 @@ sealed class DiskWatch
     private static readonly TimeSpan CleanEvery = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan KeepCleaned = TimeSpan.FromHours(6);
     // Build outputs (BuildTrim owns them and knows their size): hundreds of thousands of entries, never walked here.
-    private static readonly string[] SkipInNvm = { "cargo-target", "msbuild", "bun-cache", "bun-tmp", "gradle-daemons" };
+    // "tools" is the boot's copy of Git: it does not grow.
+    private static readonly string[] SkipInNvm = { "cargo-target", "msbuild", "bun-cache", "bun-tmp", "gradle-daemons", "tools" };
     private static readonly string[] SkipOnRoot =
     {
         "Windows", "Program Files", "Program Files (x86)", "ProgramData", "Users", "$Recycle.Bin", "System Volume Information",

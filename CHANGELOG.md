@@ -6,6 +6,12 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Fixes
+- Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
+- The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
+
 ## 1.42.3 (2026-12-22)
 
 ### Clipboard
@@ -33,10 +39,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ### Added
 - A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
 - Who connects to a session, leaves and resizes is logged (the kind only, never an address or token).
-
-### Fixes
-- Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
-- The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
 
 ## 1.42.2 (2026-12-22)
 

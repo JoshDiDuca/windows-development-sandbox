@@ -14,6 +14,7 @@ import {
   type AgentEnv,
   type AgentsList,
 } from '../../../app/features/agents/index.js';
+import { claudePage, claudeSettings, type ClaudeSettings } from '../../../app/features/claude/index.js';
 import type { ConfigFile } from '../../../app/features/settings/index.js';
 import { readQuery } from '../../../app/registry.js';
 import type { Context } from '../../commands/context.js';
@@ -54,6 +55,10 @@ export interface AgentsModel {
   readonly removable?: readonly string[];
   /** Claude's environment variables (the Claude environment tab); missing when Claude is not an agent here. */
   readonly claudeEnv?: AgentEnv;
+  /** Claude's settings (the Claude settings tab), at the level the page is on. */
+  readonly claudeSettings?: ClaudeSettings;
+  /** The tab shows the settings that are not curated too. */
+  readonly claudeMore?: boolean;
 }
 
 /** What the agent commands section shows (before the status is read: off, nothing found). Pure. */
@@ -116,7 +121,9 @@ export function agentsHaveStagedChanges(file: ConfigFile, draft: Draft): boolean
 }
 
 /** The categories of the agents section; "On this PC" only when there is something in it. Pure. */
-export function agentCategories(m: Pick<AgentsModel, 'folder' | 'hostAgents' | 'claudeEnv'>): Category[] {
+export function agentCategories(
+  m: Pick<AgentsModel, 'folder' | 'hostAgents' | 'claudeEnv'> & Partial<Pick<AgentsModel, 'claudeSettings'>>,
+): Category[] {
   return [
     {
       id: 'start',
@@ -129,6 +136,16 @@ export function agentCategories(m: Pick<AgentsModel, 'folder' | 'hostAgents' | '
             id: 'env',
             label: 'Claude environment',
             description: 'Models, limits, how many subagents run at once, and other variables of Claude.',
+          },
+        ]
+      : []),
+    ...(m.claudeSettings
+      ? [
+          {
+            id: 'claude',
+            label: 'Claude settings',
+            description:
+              "Claude Code's settings for every project, or one project. Locked rows are set by the sandbox.",
           },
         ]
       : []),
@@ -158,6 +175,37 @@ function envView(m: AgentsModel): MenuView | undefined {
   return m.claudeEnv ? menuView(agentEnvPage(m.claudeEnv), { category: 'env', refresh: false }) : undefined;
 }
 
+/** The Claude settings tab: a Level row, then the settings view's rows and keys, as the menu draws them. Pure. */
+function claudeView(m: AgentsModel): MenuView | undefined {
+  return m.claudeSettings
+    ? menuView(claudePage(m.claudeSettings, m.claudeMore === true), { category: 'claude', refresh: false })
+    : undefined;
+}
+
+/** The two rows above the settings: which level this is, and whether every setting is listed. Pure. */
+function claudeRows(m: AgentsModel): ListItem<string>[] {
+  if (!m.claudeSettings) return [];
+  return [
+    {
+      value: 'claude:level',
+      label: 'Level',
+      category: 'claude',
+      section: 'Level',
+      hint: m.claudeSettings.project ?? 'All projects',
+      description: "All projects (the sandbox's own settings) or one project's .claude/settings.json.",
+    },
+    {
+      value: 'claude:more',
+      label: 'Settings listed',
+      category: 'claude',
+      section: 'Level',
+      hint: m.claudeMore ? 'all' : 'the usual ones',
+      flip: true,
+      description: 'Every setting Claude Code knows, or the ones people use.',
+    },
+  ];
+}
+
 /** What the last start was, in words: the agent and the folder it was for (never the command line). */
 function lastStart(argv: readonly string[]): string {
   const at = argv.indexOf('--harness');
@@ -169,6 +217,7 @@ function lastStart(argv: readonly string[]): string {
 export function agentsOptions(m: AgentsModel, cwd: string = process.cwd()): ListOptions<string> {
   const view = startView(m);
   const env = envView(m);
+  const claude = claudeView(m);
   const commands = commandsView(m);
   return {
     path: [],
@@ -188,6 +237,8 @@ export function agentsOptions(m: AgentsModel, cwd: string = process.cwd()): List
         : []),
       ...view.items.map((item) => startRow(item, m, cwd)),
       ...(env?.items ?? []),
+      ...claudeRows(m),
+      ...(claude?.items ?? []),
       ...commands.items,
       {
         value: 'opt:attach',
@@ -256,9 +307,11 @@ export function agentsOptions(m: AgentsModel, cwd: string = process.cwd()): List
         ? view.actions
         : category === 'env'
           ? (env?.actions ?? [])
-          : category === 'host'
-            ? commands.actions
-            : [],
+          : category === 'claude'
+            ? (claude?.actions ?? [])
+            : category === 'host'
+              ? commands.actions
+              : [],
   };
 }
 
@@ -277,6 +330,9 @@ export class AgentsPage extends ListPage<string> {
   private window: WindowChoice = 'config';
   private folder = process.cwd();
   private model: AgentsModel | undefined;
+  /** The project whose Claude settings the tab shows (none: the sandbox's own). */
+  private claudeProject: string | undefined;
+  private claudeMore = false;
   private readonly operations: MenuOperations;
   /** What load() looked up: the agents view, programs on PATH, the history file. */
   private facts:
@@ -285,6 +341,7 @@ export class AgentsPage extends ListPage<string> {
         readonly commands: AgentCommandsStatus;
         readonly last: string[] | undefined;
         readonly env: AgentEnv | undefined;
+        readonly claude: ClaudeSettings | undefined;
       }
     | undefined;
 
@@ -302,7 +359,7 @@ export class AgentsPage extends ListPage<string> {
 
   private current(): AgentsModel {
     if (!this.facts) throw new Error('The agents tab was not loaded');
-    const { agents, commands, last, env } = this.facts;
+    const { agents, commands, last, env, claude } = this.facts;
     return {
       folder: this.folder,
       defaultAgent: agents.defaultAgent,
@@ -318,6 +375,8 @@ export class AgentsPage extends ListPage<string> {
       },
       removable: agents.agents.filter((a) => a.removable).map((a) => a.name),
       ...(env ? { claudeEnv: env } : {}),
+      ...(claude ? { claudeSettings: claude } : {}),
+      claudeMore: this.claudeMore,
     };
   }
 
@@ -335,6 +394,10 @@ export class AgentsPage extends ListPage<string> {
         'claude' in this.ctx.loaded.config.harnesses
           ? await readQuery(agentEnv, this.ctx, { agent: 'claude' })
           : undefined,
+      claude:
+        'claude' in this.ctx.loaded.config.harnesses
+          ? await readQuery(claudeSettings, this.ctx, this.claudeProject ? { project: this.claudeProject } : {})
+          : undefined,
     };
     this.model = this.current();
   }
@@ -349,6 +412,17 @@ export class AgentsPage extends ListPage<string> {
     const env = this.category === 'env' ? envView(model) : undefined;
     if (env) {
       const picked = env.resolve(result);
+      if (picked?.kind === 'action') return this.operate(picked.action);
+      return {};
+    }
+    const claude = this.category === 'claude' ? claudeView(model) : undefined;
+    if (claude) {
+      if (result.kind === 'pick' && result.value === 'claude:level') return this.chooseLevel(model);
+      if (result.kind === 'pick' && result.value === 'claude:more') {
+        this.claudeMore = !this.claudeMore;
+        return {};
+      }
+      const picked = claude.resolve(result);
       if (picked?.kind === 'action') return this.operate(picked.action);
       return {};
     }
@@ -407,6 +481,27 @@ export class AgentsPage extends ListPage<string> {
       default:
         return {};
     }
+  }
+
+  /** The Level row: the sandbox's own settings, or one of the projects. */
+  private async chooseLevel(model: AgentsModel): Promise<Outcome<string>> {
+    const all = '@all';
+    const picked = await this.app.choose<string>(
+      ['Agents', 'Claude settings', 'Level'],
+      'Whose Claude settings?',
+      [
+        { value: all, label: 'All projects', description: "The sandbox's own settings." },
+        ...(model.claudeSettings?.projects ?? []).map((name) => ({
+          value: name,
+          label: name,
+          description: "That project's .claude/settings.json.",
+        })),
+      ],
+      this.claudeProject ?? all,
+    );
+    if (picked === undefined) return {};
+    this.claudeProject = picked === all ? undefined : picked;
+    return { reload: true, focus: 'claude:level' };
   }
 
   /** Add, make default and remove run through the menu's dialogs, unless Settings has unsaved changes to the agents. */

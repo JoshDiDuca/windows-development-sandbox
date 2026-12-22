@@ -65,6 +65,7 @@ const PURE_GUEST = [
   'guest/daemon/clipboard-bridge.js',
   'guest/toolchains/native/vs-request.js',
   'guest/toolchains/native/vs-persist.js',
+  'guest/toolchains/native/vs-dotnet.js',
   'guest/toolchains/native/cargo-config.js',
   'guest/daemon/build-trim-rules.js',
 ];

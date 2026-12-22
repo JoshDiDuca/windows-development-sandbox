@@ -12,16 +12,19 @@ export const bunShimSuite: Suite = {
   name: 'bun-shim',
   title: 'bun shim: the lockfile is resolved on the sandbox disk and copied back',
   live: true,
-  covers: ['sandbox/csharp/BunShim.cs', 'src/selftest/fixtures/bun-shim/'],
+  covers: ['sandbox/csharp/BunShim.cs', 'sandbox/csharp/WorkspaceMembers.cs', 'src/selftest/fixtures/bun-shim/'],
   run: async (t) => {
     const bin = t.dir('bin');
-    const compile = async (source: string, out: string): Promise<string> => {
-      const r = await runProcess(CSC, ['/nologo', '/optimize', '/out:' + out, source]);
+    const compile = async (source: string | string[], out: string): Promise<string> => {
+      const r = await runProcess(CSC, ['/nologo', '/optimize', '/out:' + out, ...[source].flat()]);
       return r.status === 0 ? '' : r.out + r.err;
     };
     t.section('build');
     const failed = [
-      await compile(path.join(t.packageRoot, 'sandbox', 'csharp', 'BunShim.cs'), path.join(bin, 'bun.exe')),
+      await compile(
+        ['BunShim.cs', 'WorkspaceMembers.cs'].map((file) => path.join(t.packageRoot, 'sandbox', 'csharp', file)),
+        path.join(bin, 'bun.exe'),
+      ),
       await compile(
         path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'bun-shim', 'FakeBun.cs'),
         path.join(bin, 'fake-bun.exe'),

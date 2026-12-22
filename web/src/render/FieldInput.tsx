@@ -21,6 +21,8 @@ import {
 import { IconFolderOpen, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import type { ChoiceValue, Field } from '../../../src/app/kernel/index';
+import { RulesInput } from './fields/RulesInput';
+import { SuggestInput } from './fields/SuggestInput';
 import { pickPath } from './FolderPicker';
 
 interface FieldInputProps {
@@ -337,7 +339,10 @@ export function FieldInput(props: FieldInputProps) {
           <BrowseButton field={field} value={typeof value === 'string' ? value : undefined} onPick={onChange} />
         </Group>
       );
+    case 'rules':
+      return <RulesInput {...props} />;
     case 'text':
+      if (field.suggestions?.length) return <SuggestInput {...props} />;
       return (
         <TextInput
           {...common}

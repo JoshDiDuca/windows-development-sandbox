@@ -4,6 +4,7 @@
 // everywhere as soon as it is in a schema. Fields are plain data (FieldSchema), so they can travel to the browser.
 import { z } from 'zod';
 import { SchemaNode } from './schema-node.js';
+import { parseRule } from './rules.js';
 import { humanize } from './text.js';
 
 export const FIELD_KINDS = [
@@ -17,6 +18,7 @@ export const FIELD_KINDS = [
   'map',
   'object',
   'json',
+  'rules',
 ] as const;
 export type FieldKind = (typeof FIELD_KINDS)[number];
 
@@ -58,6 +60,8 @@ export interface Field {
   /** path: a folder or a file; `literals` are words allowed instead of a path ("auto"). */
   readonly pathKind?: PathKind;
   readonly literals?: readonly string[];
+  /** text: values worth offering (the web autocompletes, the command line's help lists them); any text is fine. */
+  readonly suggestions?: readonly string[];
   /** list / map: one entry. */
   readonly element?: Field;
   /** object: its fields, in schema order. */
@@ -85,6 +89,7 @@ export const FieldSchema: z.ZodType<Field> = z.lazy(() =>
     autoResets: z.boolean().optional(),
     pathKind: z.enum(['dir', 'file']).optional(),
     literals: z.array(z.string()).optional(),
+    suggestions: z.array(z.string()).optional(),
     element: FieldSchema.optional(),
     fields: z.array(FieldSchema).optional(),
   }),
@@ -311,6 +316,48 @@ export function fieldProblem(field: Field, value: unknown): string | undefined {
     if ((field.min !== undefined && n < field.min) || (field.max !== undefined && n > field.max))
       return field.range ? 'Use ' + field.range + '.' : 'Out of range.';
   }
+  if (field.kind === 'rules' && Array.isArray(value)) {
+    for (const entry of value) {
+      const rule = parseRule(String(entry));
+      if (!rule.ok) return String(entry) + ': ' + rule.problem;
+    }
+  }
   if (field.kind === 'enum' && !field.open && !field.choices?.some((c) => c.value === value)) return 'Choose one.';
   return undefined;
+}
+
+/**
+ * A zod schema for the value a Field edits, for editors that start from a schema (the menu's): a page that builds its
+ * Fields by hand (Claude's settings, from a catalogue) still gets the editor that fits each one.
+ */
+export function zodOfField(field: Field): z.ZodType {
+  const describe = <T extends z.ZodType>(t: T): T => (field.help ? (t.describe(field.help) as T) : t);
+  switch (field.kind) {
+    case 'boolean':
+      return describe(z.boolean());
+    case 'enum': {
+      const values = (field.choices ?? []).map((c) => c.value);
+      const text = values.every((v) => typeof v === 'string');
+      const fixed = text && values.length ? z.enum(values as [string, ...string[]]) : z.never();
+      return describe(field.open ? z.union([fixed, z.string()]) : fixed);
+    }
+    case 'number': {
+      let n = z.number();
+      if (field.integer) n = n.int();
+      if (field.min !== undefined) n = n.min(field.min);
+      if (field.max !== undefined) n = n.max(field.max);
+      return describe(n);
+    }
+    case 'text':
+    case 'path':
+    case 'secret':
+      return describe(z.string());
+    case 'list':
+    case 'rules':
+      return describe(z.array(z.string()));
+    case 'map':
+      return describe(z.record(z.string(), field.element?.kind === 'boolean' ? z.boolean() : z.string()));
+    default:
+      return describe(z.unknown());
+  }
 }

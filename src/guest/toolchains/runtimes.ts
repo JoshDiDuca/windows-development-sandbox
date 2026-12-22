@@ -5,6 +5,7 @@ import { dryRun, localDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { log, warn } from '../runtime/log.js';
+import { duringSession } from '../runtime/project-context.js';
 import { errMsg } from '../../core/util/errors.js';
 import { arch, tool, versionOfAsync, type ToolEnv } from './tool-env.js';
 import { installFromGithub } from './install.js';
@@ -83,8 +84,42 @@ async function bunShim(env: ToolEnv): Promise<void> {
     for (const name of ['bun.exe', 'bunx.exe']) fs.copyFileSync(compiled, path.join(dir, name));
     env.prepend.unshift(dir);
     env.vars.AGENT_REAL_BUN = real;
+    // bun.exe in front of the BunShim: an install in a workspace first gets a bound node_modules (NodePmShim), then
+    // the BunShim runs as before. NodePmShim calls BunShim rather than absorbing it: its mirror logic and tests stay.
+    await nodePmShims(env, ['bun'], { AGENT_BUN_SHIM_EXE: path.join(dir, 'bun.exe') });
   } catch (e) {
     warn('bun shim not installed: bun cannot save bun.lock in mapped folders (' + errMsg(e) + ')');
+  }
+}
+
+/**
+ * tools\shims\node-pm\<name>.exe in front of npm, pnpm, yarn or bun (sandbox/csharp/NodePmShim.cs): mapped folders
+ * allow no symlinks, so on an install in a workspace project (or with a `file:` dependency) the root node_modules is
+ * bound to a local folder first (the build disk, else C:\nvm\local-binds). `real` names the real tools
+ * (AGENT_REAL_NPM ...); AGENT_NODE_BIND=0 turns the binding off.
+ */
+export async function nodePmShims(env: ToolEnv, names: readonly string[], real: Record<string, string>): Promise<void> {
+  if (dryRun) return;
+  try {
+    const dir = mkdirp(tool('shims', 'node-pm'));
+    const compiled = await ensureCompiledAsync('nodepmshim');
+    for (const name of names) {
+      const target = path.join(dir, name + '.exe');
+      // A project added later keeps the shims made at boot: a running exe cannot be replaced.
+      if (!(duringSession() && exists(target))) fs.copyFileSync(compiled, target);
+    }
+    if (!env.prepend.includes(dir)) env.prepend.unshift(dir);
+    const git = tool('git', 'cmd', 'git.exe');
+    Object.assign(env.vars, real, {
+      AGENT_BUILD_DISK_EXE: await ensureCompiledAsync('builddisk'),
+      ...(exists(git) ? { AGENT_NODE_BIND_GIT: git } : {}),
+    });
+  } catch (e) {
+    warn(
+      'node package-manager shim not installed: workspaces and file: dependencies fail on mapped folders (' +
+        errMsg(e) +
+        ')',
+    );
   }
 }
 

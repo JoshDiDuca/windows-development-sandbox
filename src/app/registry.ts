@@ -3,6 +3,16 @@
 import { reloadSettings, type AppContext } from './context.js';
 import { fail } from '../core/util/errors.js';
 import {
+  claudeRuleAllowRun,
+  claudeRuleAskRun,
+  claudeRuleDenyRun,
+  claudeSettingsEditRun,
+  claudeSettingsGetRun,
+  claudeSettingsRun,
+  claudeSettingsSetRun,
+  claudeSettingsUnsetRun,
+} from './features/claude/claude.run.js';
+import {
   accessNeeded,
   allows,
   invoke,
@@ -157,6 +167,14 @@ export const IMPLEMENTATIONS: readonly Implementation<AnyDefinition, AppContext>
   listAgentsRun,
   agentEnvRun,
   agentsEnvSetRun,
+  claudeSettingsRun,
+  claudeSettingsGetRun,
+  claudeSettingsSetRun,
+  claudeSettingsUnsetRun,
+  claudeSettingsEditRun,
+  claudeRuleAllowRun,
+  claudeRuleAskRun,
+  claudeRuleDenyRun,
   listSettingsRun,
   getSettingRun,
   setSettingRun,

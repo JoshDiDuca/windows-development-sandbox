@@ -1,6 +1,7 @@
 // The daemon's side of the build disk (builddisk/build-disk.ts): takes over the disk the boot attached, and is what the
 // sessions, joined projects and the shutdown tell. Every hook is a no-op when the build disk is off or not attached.
 import { BuildDisk } from '../builddisk/build-disk.js';
+import { unbindLocalBinds } from '../builddisk/local-binds.js';
 import { primaryProject } from '../boot/project-status.js';
 import { workspace } from '../runtime/session.js';
 import { warn } from '../runtime/log.js';
@@ -48,6 +49,8 @@ export function buildDiskProjectJoined(name: string, workspacePath: string): voi
 }
 
 /** Shutdown: the last copy back, unbind, mark the disk clean, detach. */
-export function releaseBuildDisk(): Promise<void> {
-  return withDisk('release', (d) => d.release());
+export async function releaseBuildDisk(): Promise<void> {
+  // The node_modules binds (also with the disk off) go first: a bound folder on the disk would keep it from detaching.
+  await unbindLocalBinds();
+  await withDisk('release', (d) => d.release());
 }

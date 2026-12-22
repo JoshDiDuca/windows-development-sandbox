@@ -317,6 +317,32 @@ re-grants file permissions over your profile at every start), so the default is 
 Only your own settings change these; a project's `.sandbox-config.json` cannot. Every other line of `config.toml` is
 left as it is.
 
+## Claude settings
+
+Claude Code's own settings (`settings.json`) can be edited at two levels, on the command line (`sandbox claude-settings`),
+in the menu (Agents > Claude settings) and in the web UI (Workspace > Claude settings):
+
+- **All projects**: your sandbox's own Claude settings. They are kept on this PC in `<storage>\claude\sandbox-settings.json`
+  (never in the data folder) and put over the `settings.json` copied from your PC (`claudeProfile.include`) at every
+  start: objects merge, your values win, the permission lists (`permissions.allow`, `ask`, `deny`,
+  `additionalDirectories`) are added together, `env` merges by name. While a sandbox runs, saving also updates its live
+  file, so Claude Code picks it up at once.
+- **One project**: the project's `.claude/settings.json` (committed with it) or `.claude/settings.local.json` (yours alone;
+  added to the project's `.gitignore` when it is a git project).
+
+What wins, highest first: the sandbox's managed settings (Locked: git access, the rtk hook, Headroom, attribution off, the
+auto mode notes), the project's local file, the project file, your sandbox settings, your PC's settings, Claude's default.
+Every row shows where its value comes from. A locked row is changed through the sandbox setting that controls it
+(for example `provisioning.git.attribution`).
+
+The list of settings comes from Claude Code's published schema (pinned in `src/app/features/claude/schema`); the ones people
+use are grouped with short names, the rest are under Other ("Show all settings"). Keys this version does not know stay
+untouched in the file. Values are checked before they are written, and a file changed meanwhile is refused.
+
+Secrets never go into a settings file: an `env` entry that looks like a secret is refused. Set those under Agents > Claude
+environment (they travel in the one-shot secrets file). A project's files are the project's: they are read as data with a
+size limit and never run on this PC (hooks and status lines only run in the sandbox).
+
 ## Audit log
 
 The audit log is **on by default** (`audit.enabled`; menu: Settings > Security & privacy > Audit log). It records what

@@ -32,6 +32,7 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   'self-test': { exempt: 'a developer check that refuses to run outside a throwaway machine' },
   config: { place: 'Settings (every setting) and Maintenance > More commands' },
   'agent-commands': { place: 'Agents > Agent commands' },
+  'claude-settings': { place: 'Agents > Claude settings' },
   vpn: { place: 'Settings > Network > VPN' },
   github: { place: 'Accounts > GitHub (and Settings > Security)' },
   git: {
@@ -90,6 +91,10 @@ export const MENU_EXEMPT: Readonly<Record<string, string>> = {
   'agents.start': 'the menu starts agents with launch, which can boot the sandbox and attach this terminal',
   'engine.check': 'the Engine category shows every engine and its check with the fixes (engine.status)',
   'files.browse': 'the menu asks for a path as text and checks it',
+  'claude.settings.get': 'Claude settings shows every value',
+  'claude.rule.allow': 'the Permissions rows of Claude settings edit the lists',
+  'claude.rule.ask': 'the Permissions rows of Claude settings edit the lists',
+  'claude.rule.deny': 'the Permissions rows of Claude settings edit the lists',
   'settings.get': 'Settings shows every value',
   'settings.recommendations': 'Recommended settings in Settings shows the list before it asks',
 };

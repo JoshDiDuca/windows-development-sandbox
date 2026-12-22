@@ -17,6 +17,7 @@ import { claudeHost, config, doctor, hostCommand, logs, sync, watcher } from './
 import { engine } from './engine.js';
 import { resume } from './resume.js';
 import { vpn } from './vpn.js';
+import { claudeSettingsCommand } from './claude-settings.js';
 import { github } from './github.js';
 import { web, webServer } from './web.js';
 import { remote } from './remote.js';
@@ -78,6 +79,7 @@ export const HANDLERS: Readonly<Partial<Record<string, Handler>>> = {
   // The bare command shows the status; on and off are the operations' hints (src/app/features/agent-commands).
   'agent-commands': definitionHandler(agentCommandsStatus),
   vpn: vpn,
+  'claude-settings': claudeSettingsCommand,
   github: github,
   web: web,
   remote: remote,

@@ -24,6 +24,7 @@ import { tool, type ToolEnv } from '../tool-env.js';
 import { linkShimStep } from './link-shim.js';
 import { removeTelemetry } from './msvc/environment.js';
 import { vsExitText, type VsRequest } from './vs-request.js';
+import { hookDotnet, startVsSdkBand } from './vs-sdk-band.js';
 import {
   MARKER_FILE,
   markerFrom,
@@ -274,6 +275,8 @@ export async function ensureVisualStudio(
     removeTelemetry(vs.path);
     if (marker !== null) removeTelemetry(path.join(PERSIST_DIR, productFolder(marker.product)));
     await linkShimStep(env, vs.path);
+    await hookDotnet(vs.path);
+    void startVsSdkBand(vs.path); // the SDK band (once, in the background) when a dotnet install is there
     env.append.push(INSTALLER_DIR);
     addDebugRuntime(env, vs.path);
     env.summary.push(

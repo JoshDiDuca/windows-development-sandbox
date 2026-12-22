@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
@@ -125,17 +126,24 @@ namespace AgentSandbox
     public static class VmDump
     {
         /// <summary>
-        /// MINIDUMP_TYPE: MiniDumpNormal (thread stacks and modules), WithHandleData, WithUnloadedModules and
-        /// WithThreadInfo. FilterMemory blanks everything on the stacks but the pointers a stack trace needs. None of
-        /// the flags that add memory of the process.
+        /// MINIDUMP_TYPE: MiniDumpNormal (thread stacks, thread names, modules) WithHandleData, WithUnloadedModules,
+        /// WithThreadInfo and WithoutAuxiliaryState (nothing a runtime in the program would add). None of the flags that
+        /// add memory of the program; what the stacks hold besides addresses goes in DumpFilter.
         /// </summary>
-        public const uint DumpType = 0x4 | 0x8 | 0x20 | 0x1000;
-        private const long MaxDumpBytes = 64L * 1024 * 1024;
+        private const uint DumpType = 0x4 | 0x20 | 0x1000 | 0x4000;
+        private const int MaxDumpBytes = 64 * 1024 * 1024;
         private const int DumpMs = 6000;
         /// <summary>A dump that did not even notice it was cancelled: its target is let go this much later.</summary>
         private const int StuckMs = 3000;
         private const int ListMs = 4000;
         private const int CancelCallback = 6;
+        private const int IoStartCallback = 11;
+        private const int IoWriteAllCallback = 12;
+        private const int IoFinishCallback = 13;
+        private const int False = 1;
+        private const int Fail = unchecked((int)0x80004005);
+        /// <summary>A dump still hangs in DbgHelp, which takes one call at a time: no more dumps.</summary>
+        private static bool stuck;
 
         private static class NativeMethods
         {
@@ -153,13 +161,16 @@ namespace AgentSandbox
             [DllImport("dbghelp.dll", SetLastError = true)]
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [return: MarshalAs(UnmanagedType.Bool)]
-            public static extern bool MiniDumpWriteDump(SafeProcessHandle process, int pid, SafeFileHandle file, uint type, IntPtr exception, IntPtr streams, ref CallbackInformation callback);
+            public static extern bool MiniDumpWriteDump(SafeProcessHandle process, int pid, IntPtr file, uint type, IntPtr exception, IntPtr streams, ref CallbackInformation callback);
 
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
 
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern IntPtr OpenThread(uint access, bool inherit, int tid);
+
+            [DllImport("ntdll.dll")]
+            public static extern int NtQueryInformationThread(IntPtr thread, int what, out int value, int length, IntPtr needed);
 
             [DllImport("kernel32.dll")]
             public static extern uint ResumeThread(IntPtr thread);
@@ -193,6 +204,8 @@ namespace AgentSandbox
         private const uint ReadMemory = 0x10;
         private const uint DuplicateHandle = 0x40;
         private const uint SuspendResume = 0x2;
+        private const uint QueryThread = 0x40;
+        private const int ThreadSuspendCount = 35;
 
         /// <summary>
         /// Two dumps, `seconds` apart, of the sandbox's vmwp.exe into `folder`, and vm-dump.json about them. Does
@@ -209,13 +222,13 @@ namespace AgentSandbox
             AllowDebug();
             List<VmWorker> taken = VmChoice.Choose(Workers(), Systems(), out how);
             Stopwatch clock = Stopwatch.StartNew();
-            for (int round = 1; round <= 2 && taken.Count > 0; round++)
+            for (int round = 1; round <= 2 && taken.Count > 0 && !stuck; round++)
             {
                 if (round == 2)
                 {
                     Thread.Sleep((int)Math.Max(0, seconds * 1000L - clock.ElapsedMilliseconds));
                 }
-                foreach (VmWorker worker in taken)
+                foreach (VmWorker worker in taken.TakeWhile(w => !stuck))
                 {
                     dumps.Add(One(worker.Pid, Path.Combine(folder, "vmwp-" + worker.Pid + "-" + round + ".dmp")));
                 }
@@ -242,56 +255,56 @@ namespace AgentSandbox
             string problem;
             try
             {
-                problem = Write(pid, path);
+                byte[] dump = Take(pid, out problem);
+                said["ms"] = clock.ElapsedMilliseconds;
+                if (problem == null)
+                {
+                    using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                    {
+                        file.Write(dump, 0, dump.Length);
+                    }
+                    said["bytes"] = dump.Length;
+                }
             }
             catch (Exception e)
             {
                 problem = e.Message;
             }
-            said["ms"] = clock.ElapsedMilliseconds;
-            FileInfo file = new FileInfo(path);
-            if (problem == null && file.Length > MaxDumpBytes)
-            {
-                problem = "it was larger than 64 MB and was not kept";
-            }
             if (problem != null)
             {
                 said["problem"] = problem;
-                try
-                {
-                    file.Delete();
-                }
-                catch (IOException)
-                {
-                    // Still being written by the call that hangs: the caller only takes files named without a problem.
-                }
-            }
-            else
-            {
-                said["bytes"] = file.Length;
             }
             return said;
         }
 
-        /// <summary>Null when the dump was written, else why not. The target's threads run again when this returns.</summary>
-        private static string Write(int pid, string path)
+        /// <summary>The filtered dump, or null and why not. The target's threads run again when this returns.</summary>
+        private static byte[] Take(int pid, out string problem)
         {
-            HashSet<int> before = Suspended(pid);
-            string problem = "it did not finish";
+            Dictionary<int, int> before = Suspensions(pid);
+            byte[] dump = null;
+            string said = "it did not finish";
             // A thread of its own: a call that hangs is given up, and its target let go.
-            Thread writer = new Thread(() => problem = Call(pid, path));
+            Thread writer = new Thread(() => said = Call(pid, out dump));
             writer.IsBackground = true;
             writer.Start();
             if (!writer.Join(DumpMs + StuckMs))
             {
+                stuck = true;
                 Release(pid, before);
-                return "Windows did not finish it in time; the VM's threads were let go";
+                problem = "Windows did not finish it in time; the VM's threads were let go";
+                return null;
             }
-            return problem;
+            problem = said;
+            return dump;
         }
 
-        private static string Call(int pid, string path)
+        /// <summary>
+        /// Collects the dump in this program's memory: the target's threads stand still meanwhile and must not wait for
+        /// a disk, and nothing unfiltered ever reaches one.
+        /// </summary>
+        private static string Call(int pid, out byte[] dump)
         {
+            dump = null;
             try
             {
                 using (SafeProcessHandle process = NativeMethods.OpenProcess(QueryInformation | ReadMemory | DuplicateHandle, false, pid))
@@ -300,26 +313,20 @@ namespace AgentSandbox
                     {
                         return "the program could not be opened: " + new Win32Exception().Message;
                     }
-                    using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                    MemoryStream collected = new MemoryStream();
+                    Stopwatch clock = Stopwatch.StartNew();
+                    NativeMethods.CallbackInformation callback = new NativeMethods.CallbackInformation();
+                    callback.Routine = (param, input, output) => Answer(input, output, collected, clock);
+                    bool written = NativeMethods.MiniDumpWriteDump(process, pid, IntPtr.Zero, DumpType, IntPtr.Zero, IntPtr.Zero, ref callback);
+                    int error = Marshal.GetLastWin32Error();
+                    GC.KeepAlive(callback.Routine);
+                    if (!written)
                     {
-                        Stopwatch clock = Stopwatch.StartNew();
-                        NativeMethods.CallbackInformation callback = new NativeMethods.CallbackInformation();
-                        // Asked again and again while the dump is written: past the time, Windows stops and lets the threads go.
-                        callback.Routine = (param, input, output) =>
-                        {
-                            // MINIDUMP_CALLBACK_INPUT is packed: process id, process handle, then the type.
-                            if (Marshal.ReadInt32(input, 4 + IntPtr.Size) == CancelCallback)
-                            {
-                                Marshal.WriteInt32(output, 0, 1);
-                                Marshal.WriteInt32(output, 4, clock.ElapsedMilliseconds > DumpMs ? 1 : 0);
-                            }
-                            return true;
-                        };
-                        bool written = NativeMethods.MiniDumpWriteDump(process, pid, file.SafeFileHandle, DumpType, IntPtr.Zero, IntPtr.Zero, ref callback);
-                        int error = Marshal.GetLastWin32Error();
-                        GC.KeepAlive(callback.Routine);
-                        return written ? null : "Windows could not write it (0x" + error.ToString("x8", CultureInfo.InvariantCulture) + ")";
+                        return "Windows could not make it (0x" + error.ToString("x8", CultureInfo.InvariantCulture) + ")";
                     }
+                    DumpFilter.Apply(collected.GetBuffer(), (int)collected.Length);
+                    dump = collected.ToArray();
+                    return null;
                 }
             }
             catch (Exception e)
@@ -328,34 +335,92 @@ namespace AgentSandbox
             }
         }
 
-        /// <summary>The threads that stand still already, for a reason of their own.</summary>
-        public static HashSet<int> Suspended(int pid)
+        /// <summary>
+        /// DbgHelp's questions while it works. MINIDUMP_CALLBACK_INPUT is packed to 4: process id, process handle, the
+        /// type at 12, and that type's part at 16 (for a write: file handle, offset, buffer, size).
+        /// </summary>
+        private static bool Answer(IntPtr input, IntPtr output, MemoryStream collected, Stopwatch clock)
         {
-            HashSet<int> found = new HashSet<int>();
+            switch (Marshal.ReadInt32(input, 12))
+            {
+                case CancelCallback:
+                    // Asked again and again: past the time DbgHelp stops and lets the threads go.
+                    Marshal.WriteInt32(output, 0, 1);
+                    Marshal.WriteInt32(output, 4, clock.ElapsedMilliseconds > DumpMs ? 1 : 0);
+                    break;
+                case IoStartCallback:
+                    // S_FALSE: the writes come here instead of going to a file.
+                    Marshal.WriteInt32(output, 0, False);
+                    break;
+                case IoWriteAllCallback:
+                    long offset = Marshal.ReadInt64(input, 24);
+                    int size = Marshal.ReadInt32(input, 40);
+                    if (offset < 0 || size < 0 || offset + size > MaxDumpBytes)
+                    {
+                        Marshal.WriteInt32(output, 0, Fail);
+                        break;
+                    }
+                    byte[] part = new byte[size];
+                    Marshal.Copy(Marshal.ReadIntPtr(input, 32), part, 0, size);
+                    collected.Position = offset;
+                    collected.Write(part, 0, size);
+                    Marshal.WriteInt32(output, 0, 0);
+                    break;
+                case IoFinishCallback:
+                    Marshal.WriteInt32(output, 0, 0);
+                    break;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// How often each thread is suspended now. The count, not the wait reason: a thread that is suspended inside a
+        /// blocking read shows the read as its reason, and would stand still for good once the read ends.
+        /// </summary>
+        public static Dictionary<int, int> Suspensions(int pid)
+        {
+            Dictionary<int, int> counts = new Dictionary<int, int>();
             using (Process process = Process.GetProcessById(pid))
             {
                 foreach (ProcessThread thread in process.Threads)
                 {
-                    if (thread.ThreadState == System.Diagnostics.ThreadState.Wait && thread.WaitReason == ThreadWaitReason.Suspended)
+                    IntPtr handle = NativeMethods.OpenThread(QueryThread, false, thread.Id);
+                    if (handle == IntPtr.Zero)
                     {
-                        found.Add(thread.Id);
+                        continue;
                     }
+                    int count;
+                    if (NativeMethods.NtQueryInformationThread(handle, ThreadSuspendCount, out count, 4, IntPtr.Zero) == 0)
+                    {
+                        counts[thread.Id] = count;
+                    }
+                    NativeMethods.CloseHandle(handle);
                 }
             }
-            return found;
+            return counts;
         }
 
-        /// <summary>Lets every thread go that stands still now and did not `before`.</summary>
-        public static void Release(int pid, HashSet<int> before)
+        /// <summary>Gives every thread back the suspend count it had `before` (none for a newer thread).</summary>
+        public static void Release(int pid, Dictionary<int, int> before)
         {
-            foreach (int id in Suspended(pid))
+            foreach (KeyValuePair<int, int> now in Suspensions(pid))
             {
-                IntPtr thread = before.Contains(id) ? IntPtr.Zero : NativeMethods.OpenThread(SuspendResume, false, id);
-                if (thread != IntPtr.Zero)
+                int had;
+                before.TryGetValue(now.Key, out had);
+                if (now.Value <= had)
+                {
+                    continue;
+                }
+                IntPtr thread = NativeMethods.OpenThread(SuspendResume, false, now.Key);
+                if (thread == IntPtr.Zero)
+                {
+                    continue;
+                }
+                for (int extra = now.Value - had; extra > 0; extra--)
                 {
                     NativeMethods.ResumeThread(thread);
-                    NativeMethods.CloseHandle(thread);
                 }
+                NativeMethods.CloseHandle(thread);
             }
         }
 

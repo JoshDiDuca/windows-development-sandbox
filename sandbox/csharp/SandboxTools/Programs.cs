@@ -181,7 +181,7 @@ sealed class Programs
         }
     }
 
-    private static void Count(Process process, Dictionary<string, int> waits)
+    private static void AddWaits(Process process, Dictionary<string, int> waits)
     {
         foreach (ProcessThread thread in process.Threads)
         {
@@ -201,7 +201,7 @@ sealed class Programs
             {
                 try
                 {
-                    Count(process, waits);
+                    AddWaits(process, waits);
                 }
                 catch (InvalidOperationException)
                 {
@@ -218,7 +218,7 @@ sealed class Programs
     private static string Waits(Process process)
     {
         Dictionary<string, int> waits = new Dictionary<string, int>();
-        Count(process, waits);
+        AddWaits(process, waits);
         return string.Join(" ", waits.OrderByDescending(w => w.Value).Select(w => w.Key + "=" + w.Value));
     }
 

@@ -319,7 +319,7 @@ export class SandboxChannel {
       removeLink(p.root);
       return;
     }
-    for (const target of [p.sandboxFile, p.requestsDir, p.responsesDir, p.sessionsDir, p.projectsDir, p.treesDir]) {
+    for (const target of [p.sandboxFile, p.requestsDir, p.responsesDir, p.sessionsDir, p.projectsDir, p.treesDir, p.recorderFile]) {
       safeRemove(target, this.dataPath);
     }
   }

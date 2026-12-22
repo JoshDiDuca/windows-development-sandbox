@@ -13,6 +13,22 @@ export const AttachEndpointSchema = z.strictObject({
   token: Text(256),
 });
 
+/**
+ * run\recorder.json: how the PC asks the sandbox's flight recorder for its record (SandboxTools, Outside.cs), or why
+ * it cannot. launchId names a launch folder on the PC, so its shape is exact.
+ */
+export const RecorderEndpointSchema = z.object({
+  launchId: z.string().regex(/^\d{1,20}-[0-9a-f]{1,16}$/),
+  port: z.number().int().min(1024).max(65535).optional(),
+  token: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{16,64}$/)
+    .optional(),
+  addresses: z.array(Text(64)).max(8).optional(),
+  off: Text(200).optional(),
+});
+export type RecorderEndpoint = z.output<typeof RecorderEndpointSchema>;
+
 /** The boot's progress in a shape the host can show: step n of m, what is being set up now, how many are done. */
 export const BootProgressSchema = z.strictObject({
   step: z.number().int().min(1).max(32),

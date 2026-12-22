@@ -10,7 +10,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ### Fixes
 - The .NET SDK 9.0.3xx for Visual Studio's MSBuild now installs; it never did (PowerShell refused the script's name).
-- A starting sandbox is only closed and retried smaller when Windows refused memory and no sandbox VM is left, so another VM's error (WSL, Docker) no longer closes a healthy one. The refusal is also recognised on non-English Windows.
+- A starting sandbox is only closed and retried smaller when the memory Windows refused was a sandbox's (the same VM also lost its shared folders, or no sandbox VM is left), so another VM's error (WSL, Docker) no longer closes a healthy one. The refusal is also recognised on non-English Windows.
 - A session's PATH keeps folders that do not exist yet, so a tool installed later is found.
 - pnpm's settings (store on the sandbox disk, hoisted layout) are written again; the sandbox looked for them in the wrong folder.
 

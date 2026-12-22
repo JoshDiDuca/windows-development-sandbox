@@ -187,8 +187,9 @@ npm, pnpm, yarn and bun workspaces and `file:`, `link:` and `portal:` dependenci
 (`install`, `ci`, `add`, `remove`, `update`, `dedupe`, `link`, a bare `pnpm` or `yarn`, `bun pm migrate`) in a mapped
 project. When the project's root is a workspace (`workspaces` in package.json, or `pnpm-workspace.yaml`) or has a
 dependency that starts with `file:`, `link:`, `portal:`, `./` or `../`, its `node_modules` is shown from a local
-folder through the bind filter before the real tool runs: on the build disk (`C:\BuildDisk\p\nm-<hash>`) when it is
-on, otherwise `C:\nvm\local-binds\<hash>` (lost at the wipe; the next install refills it from the kept caches). The
+folder through the bind filter before the real tool runs: `C:\nvm\local-binds\<hash>` (lost at the wipe; the next
+install refills it from the kept caches; in a new sandbox, run the install before building). With the build disk on the
+code uses the disk instead (`p\nm-<hash>`); that path has not been measured. The
 root is the nearest folder up from where you run it (at most 6 levels, never above the mapped folder, never past the
 repository's root), so each git worktree gets its own. For pnpm and bun each workspace member's own `node_modules` is bound too (members from `pnpm-workspace.yaml` and `workspaces`, at most 500, 3 levels deep). Nothing is written to the share, the share's own
 `node_modules` is hidden from the sandbox, not changed, and the PC's `node_modules` stays as it is. A `node_modules`

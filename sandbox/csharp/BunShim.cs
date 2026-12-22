@@ -329,12 +329,11 @@ static class BunShim
             {
                 continue;
             }
-            string[] segments = pattern.Replace('\\', '/').Trim('/').Split('/');
-            if (segments.Length > 0 && segments[0] == ".")
+            string[] segments = WorkspaceMembers.Segments(pattern);
+            if (segments != null)
             {
-                continue;
+                WorkspaceMembers.Expand(root, "", segments, 0, 0, members);
             }
-            WorkspaceMembers.Expand(root, "", segments, 0, 0, members);
         }
         return members;
     }

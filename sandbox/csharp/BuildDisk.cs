@@ -330,6 +330,8 @@ static class BuildDisk
     /// build disk's p\nm-hash when the disk is mounted, else C:\nvm\local-binds\hash\node_modules. The caller never
     /// names the target. Records the root in local-binds\binds.txt so the daemon unbinds it at shutdown.
     /// </summary>
+    private const int MaxLocalBinds = 500;
+
     private static int BindLocal(string virtualRoot)
     {
         virtualRoot = FullPath(virtualRoot);
@@ -343,6 +345,14 @@ static class BuildDisk
         {
             throw new RefusedException("this folder cannot be redirected: " + virtualRoot);
         }
+        // The record is read by the daemon at shutdown (parseLocalBinds keeps 500 roots): refuse a 501st rather than lose it.
+        string record = Path.Combine(local, "binds.txt");
+        string[] recorded = File.Exists(record) ? File.ReadAllLines(record) : new string[0];
+        bool known = Array.Exists(recorded, delegate(string line) { return string.Equals(line.Trim(), virtualRoot, StringComparison.OrdinalIgnoreCase); });
+        if (!known && recorded.Length >= MaxLocalBinds)
+        {
+            throw new RefusedException("too many redirected node_modules folders (" + MaxLocalBinds + ")");
+        }
         string hash = Fnv1a(virtualRoot);
         string target = Directory.Exists(Path.Combine(disk, ".builddisk"))
             ? Path.Combine(Path.Combine(Path.Combine(disk, "p"), "nm-" + hash), "node_modules")
@@ -355,8 +365,6 @@ static class BuildDisk
             return ExitFailed;
         }
         Directory.CreateDirectory(local);
-        string record = Path.Combine(local, "binds.txt");
-        bool known = File.Exists(record) && Array.Exists(File.ReadAllLines(record), delegate(string line) { return string.Equals(line.Trim(), virtualRoot, StringComparison.OrdinalIgnoreCase); });
         if (!known)
         {
             File.AppendAllText(record, virtualRoot + "\r\n");

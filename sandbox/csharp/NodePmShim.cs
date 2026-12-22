@@ -251,6 +251,10 @@ static class NodePmShim
             foreach (string member in Members(root))
             {
                 string memberModules = Path.Combine(root, member, "node_modules");
+                if (!WorkspaceMembers.Under(root, memberModules))
+                {
+                    continue;
+                }
                 if (!Directory.Exists(memberModules) || !IsTracked(Path.Combine(root, member)))
                 {
                     BindOne(exe, memberModules);
@@ -339,8 +343,8 @@ static class NodePmShim
             {
                 continue;
             }
-            string[] segments = pattern.Replace('\\', '/').Trim('/').Split('/');
-            if (segments.Length > 0 && segments[0] != ".")
+            string[] segments = WorkspaceMembers.Segments(pattern);
+            if (segments != null)
             {
                 WorkspaceMembers.Expand(root, "", segments, 0, 0, found);
             }

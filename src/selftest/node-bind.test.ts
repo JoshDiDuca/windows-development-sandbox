@@ -30,6 +30,7 @@ export const nodeBindSuite: Suite = {
     const fake = path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'node-bind', 'FakePm.cs');
     const failed = [
       await compile([csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs')], path.join(bin, 'npm.exe')),
+      await compile([csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs')], path.join(bin, 'pnpm.exe')),
       await compile(csharp('BuildDisk.cs'), path.join(bin, 'BuildDisk.exe')),
       await compile(fake, path.join(bin, 'fake-npm.exe')),
       await compile(fake, path.join(bin, 'fake-bd.exe')),
@@ -47,13 +48,14 @@ export const nodeBindSuite: Suite = {
       }
       return dir;
     };
-    const run = async (cwd: string, args: string[], env: Record<string, string> = {}) => {
+    const run = async (cwd: string, args: string[], env: Record<string, string> = {}, exe = 'npm.exe') => {
       fs.rmSync(log, { force: true });
-      const r = await runProcess(path.join(bin, 'npm.exe'), args, {
+      const r = await runProcess(path.join(bin, exe), args, {
         cwd,
         env: {
           ...process.env,
           AGENT_REAL_NPM: path.join(bin, 'fake-npm.exe'),
+          AGENT_REAL_PNPM: path.join(bin, 'fake-npm.exe'),
           AGENT_BUILD_DISK_EXE: path.join(bin, 'fake-bd.exe'),
           AGENT_MAPPED_ROOTS: mappedRoot,
           FAKE_PM_LOG: log,
@@ -125,6 +127,40 @@ export const nodeBindSuite: Suite = {
       ['fake-npm.exe|' + outside + '|install'],
       'outside a mapped folder nothing is bound',
     );
+
+    t.section('workspace patterns cannot leave the workspace');
+    // A decoy package one, two and zero levels outside each project: no pattern may bind its node_modules.
+    const base = path.dirname(mappedRoot);
+    for (const decoy of [path.join(mappedRoot, 'other'), path.join(base, 'x', 'y'), path.join(mappedRoot, 'x')]) {
+      fs.mkdirSync(decoy, { recursive: true });
+      fs.writeFileSync(path.join(decoy, 'package.json'), '{"name":"decoy"}');
+    }
+    const patterns = [
+      '../other',
+      '../../x/*',
+      'packages/../../x',
+      'C:/Windows',
+      '/abs',
+      './packages/*',
+      'packages/*/..',
+    ];
+    for (const [i, pattern] of patterns.entries()) {
+      const dir = project('escape-' + i, {
+        'package.json': JSON.stringify({ name: 'e', workspaces: [pattern, 'good/*'] }),
+        'good/a/package.json': '{"name":"a"}',
+        'packages/b/package.json': '{"name":"b"}',
+      });
+      const r = await run(dir, ['install'], {}, 'pnpm.exe');
+      t.equal(
+        r.calls,
+        [
+          bound(dir),
+          'fake-bd.exe|' + dir + '|bind-local "' + dir + '\\good\\a\\node_modules"',
+          'fake-npm.exe|' + dir + '|install',
+        ],
+        'workspaces "' + pattern + '": only the member inside the workspace is bound',
+      );
+    }
 
     t.section('pass-through');
     for (const [label, args, env] of [

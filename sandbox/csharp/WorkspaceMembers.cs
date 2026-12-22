@@ -12,6 +12,40 @@ static class WorkspaceMembers
     const int MaxMembers = 500;
     const int MaxDepth = 3;
 
+    /// <summary>
+    /// The segments of a workspace pattern, or null when the pattern could leave the workspace: one that starts with / or \,
+    /// holds a drive colon, or has an empty, "." or ".." segment.
+    /// </summary>
+    public static string[] Segments(string pattern)
+    {
+        if (pattern == null)
+        {
+            return null;
+        }
+        string p = pattern.Replace('\\', '/');
+        if (p.Length == 0 || p.StartsWith("/") || p.IndexOf(':') >= 0)
+        {
+            return null;
+        }
+        string[] segments = p.TrimEnd('/').Split('/');
+        foreach (string s in segments)
+        {
+            if (s.Length == 0 || s == "." || s == "..")
+            {
+                return null;
+            }
+        }
+        return segments;
+    }
+
+    /// <summary>Whether `path` is inside `root` (full paths, case-insensitive; the root itself is not inside).</summary>
+    public static bool Under(string root, string path)
+    {
+        string full = Path.GetFullPath(path);
+        string prefix = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+        return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void Expand(string root, string rel, string[] segments, int index, int depth, List<string> found)
     {
         if (found.Count >= MaxMembers || depth > MaxDepth)
@@ -20,7 +54,7 @@ static class WorkspaceMembers
         }
         if (index == segments.Length)
         {
-            if (rel.Length > 0 && !found.Contains(rel) && File.Exists(Path.Combine(root, rel, "package.json")))
+            if (rel.Length > 0 && !found.Contains(rel) && Under(root, Path.Combine(root, rel)) && File.Exists(Path.Combine(root, rel, "package.json")))
             {
                 found.Add(rel);
             }

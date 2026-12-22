@@ -1,5 +1,5 @@
-// Claude's plugins and settings across restarts: the three-way merge of the boot (what you changed inside wins, the PC's
-// changes still arrive), env keys, missing files, duplicates, directory marketplaces and the sandbox layer.
+// Claude's plugins and settings across restarts: the three-way merge of the boot (what you changed inside wins, the
+// PC's changes still arrive), env keys, missing files, duplicates, directory marketplaces and the sandbox layer.
 import fs from 'node:fs';
 import path from 'node:path';
 import { mergeKeys, persistClaudeConfig, type PersistOptions } from '../guest/setup/plugin-persist.js';

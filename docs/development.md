@@ -244,7 +244,7 @@ project's path there (for example to skip installers or GPU checks).
 When a launch includes this source repo (the folder's `package.json` has the package name and the same repository url
 as the installed copy; git worktrees count), the PC's recent crash reports and logs are copied into the launch folder,
 so they show up read-only at `C:\AgentLaunch\pc-logs`: the newest 10 `crash-*.txt` reports and the last 256 KB of the
-PC memory log, the host watcher log and the live-folders log, with a `README.txt`. They live only in that launch's
+PC memory log, the host watcher log, the flight log and the live-folders log, with a `README.txt`. They live only in that launch's
 folder (gone when the sandbox closes), are never copied into a workspace, and so never enter git. Launches of other
 projects get nothing, and the sandbox guide mentions the folder only when it exists.
 

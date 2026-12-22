@@ -118,6 +118,11 @@ sealed class Recorder
                     Say("waiting: " + Beating(), true);
                 }
                 Viewers();
+                // As soon as it listens, not at the next calm sample: a freeze early on needs the port on the PC.
+                if (published == null && outside != null)
+                {
+                    Publish(outside.Published());
+                }
                 lock (gate)
                 {
                     sampled = clock;

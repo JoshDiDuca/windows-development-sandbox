@@ -212,7 +212,11 @@ export class Watcher {
     this.life = new LifeRecord(this.storageRoot, dataPath);
     this.ledger = new SessionLedger(this.storageRoot, dataPath);
     this.hostLog = new HostLog(watcherLog(dataPath));
-    this.flight = new FlightWatch({ dataPath, storageRoot: this.storageRoot, vm: () => this.memoryStream?.latest()?.vm });
+    this.flight = new FlightWatch({
+      dataPath,
+      storageRoot: this.storageRoot,
+      vm: () => this.memoryStream?.latest()?.vm,
+    });
   }
 
   /** Runs until the sandbox has closed and the final sync is done (or the end deadline passed). */

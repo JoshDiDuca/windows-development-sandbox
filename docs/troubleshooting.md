@@ -253,6 +253,16 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
 - **Memory.** Inside the sandbox, `C:\AgentData\logs\memory-*.log` samples memory every 30 seconds (every 5 when it is
   high), and `memory-pressure.txt` says ok, high or critical. Fewer builds at once (cargo `build.jobs`) helps. See
   [heavy load](#the-sandbox-closes-under-heavy-load).
+- **It stopped answering.** A recorder in the sandbox (`SandboxTools memory-log`) times a tiny file operation on its
+  own disk, the data folder and the project folders, a process start and a read of a Windows file, and writes to
+  `C:\AgentData\logs\memory-*.log`. So that your PC still hears from it when no folder answers, it listens on one TCP
+  port (chosen by Windows at each start): it takes a token and answers with its status text, nothing else. With
+  `attach.enabled` and `sandbox.networking` on, the inbound firewall rule `AgentSandbox-Recorder` allows that program
+  from the sandbox's own subnet; with either off there is no port and no rule, and the log says so. The port and token
+  are in the data folder's `run\recorder.json`. Your PC asks every 10 seconds (every second for a minute after a
+  missed answer) and notes it in `<storage>\logs\host-flight-<data>.log`; the crash report quotes its last lines.
+  "Connection opened, no reply" means the VM's network is alive but the recorder did not answer. "No connection after
+  earlier replies" means the VM or its network stopped. "Never reached" says nothing about the sandbox.
 - **It just vanished.** When Windows logged nothing, but the sandbox was working and left no word of leaving, it counts
   as a crash ("ended suddenly while it was working"; the guest cannot tell a closed window from a crash). The report
   says what it was doing in its last seconds, and also reads graphics driver resets (Display 4101, GPU live kernel

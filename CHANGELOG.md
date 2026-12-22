@@ -8,6 +8,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+### Added
+- A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
+- Who connects to a session, leaves and resizes is logged (the kind only, never an address or token).
+
 ### Fixes
 - The .NET SDK 9.0.3xx for Visual Studio's MSBuild now installs; it never did (PowerShell refused the script's name).
 - A starting sandbox is only closed and retried smaller when the memory Windows refused was a sandbox's (the same VM also lost its shared folders, or no sandbox VM is left), so another VM's error (WSL, Docker) no longer closes a healthy one. The refusal is also recognised on non-English Windows.

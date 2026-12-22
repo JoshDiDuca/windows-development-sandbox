@@ -1,4 +1,4 @@
-// The PC's side of the sandbox's flight recorder: asks it over TCP what it sees (no mapped folder involved), and notes
+// The PC's side of the sandbox's flight recorder: asks it over TCP what it sees (no mapped folder), and notes
 // beside that what this PC sees by itself (its own read of each mapped folder, the VM's CPU time, its helper's slow
 // rounds) in <storage>\logs\host-flight-<data>.log. Everything the sandbox answers is hostile: size cap, zod, plainText.
 import fs from 'node:fs';
@@ -33,9 +33,7 @@ export const RecorderAnswerSchema = z.object({
   upSeconds: Ms,
   samplerAgeMs: Ms,
   programsAgeMs: Ms,
-  beats: z
-    .array(z.object({ name: z.string().max(100), lastMs: Ms, pendingMs: Ms, step: z.string().max(40) }))
-    .max(8),
+  beats: z.array(z.object({ name: z.string().max(100), lastMs: Ms, pendingMs: Ms, step: z.string().max(40) })).max(8),
   lines: z.array(z.object({ n: z.number().int().nonnegative(), text: z.string().max(400) })).max(300),
   snapshot: z.object({ n: z.number().int().nonnegative(), lines: z.array(z.string().max(600)).max(700) }).optional(),
 });
@@ -302,9 +300,7 @@ export class FlightWatch {
     const vm = (this.o.vm?.() ?? []).map((p) => {
       const before = this.vmSeen.get(p.pid);
       this.vmSeen.set(p.pid, p.cpuMs);
-      return (
-        p.name + ' ' + p.pid + (before === undefined ? '' : ' +' + Math.round(p.cpuMs - before) + ' ms') + ' CPU'
-      );
+      return p.name + ' ' + p.pid + (before === undefined ? '' : ' +' + Math.round(p.cpuMs - before) + ' ms') + ' CPU';
     });
     const busy = [...this.rounds].map(([name, since]) => name + ' for ' + seconds(now - since));
     return [

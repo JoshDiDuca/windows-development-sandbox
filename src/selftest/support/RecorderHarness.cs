@@ -10,6 +10,12 @@ static class RecorderHarness
 {
     static int Main(string[] args)
     {
+        // "redact <in> <out>": each line of <in> with its credentials blanked, for comparing with the audit's rule.
+        if (args.Length == 3 && args[0] == "redact")
+        {
+            File.WriteAllLines(args[2], Array.ConvertAll(File.ReadAllLines(args[1]), Redact.CommandLine));
+            return 0;
+        }
         string root = args[0];
         string stall = Path.Combine(root, "stall");
         Action hang = () =>

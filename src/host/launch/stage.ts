@@ -33,6 +33,8 @@ export function stageScripts(target: string, scripts: readonly string[]): void {
   });
 }
 
+/** Every guest entry scripts/bundle.mjs builds (the `agent-accounts` suite compares the two): what is not copied here
+ *  does not exist in the sandbox. */
 export const RUNTIME_FILES = [
   'main.js',
   'daemon.js',
@@ -41,6 +43,7 @@ export const RUNTIME_FILES = [
   'db.js',
   'netproxy.js',
   'agent.js',
+  'agent-account.js',
   'tool.js',
 ];
 

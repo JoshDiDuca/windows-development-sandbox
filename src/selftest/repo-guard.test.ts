@@ -2,7 +2,14 @@
 // and commands planted in the repository are quarantined before anything on this PC can run them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isMarked, markFromSandbox, RepoGuard, watchAndMark } from '../host/guard/index.js';
+import {
+  isMarked,
+  markFromSandbox,
+  RepoGuard,
+  watchAndMark,
+  watchedProjects,
+  watchProject,
+} from '../host/guard/index.js';
 import type { Suite } from './support/suite.js';
 
 const repoGuard = new RepoGuard();
@@ -261,7 +268,36 @@ export const repoGuardSuite: Suite = {
     t.check(Boolean(live), 'while it watches, a program that appears is marked within a second or two');
     // Writing the mark fires a change event for the same file: it must not be marked (and reported) again and again.
     await new Promise((resolve) => setTimeout(resolve, 3500));
-    stop();
+    await stop();
     t.check(notes.length === 1, 'a marked program is marked once, not again every second', String(notes.length));
+
+    // Written in one go while this process cannot listen, so Windows' list of changed names overflows.
+    const flood = t.dir('flood');
+    t.write(path.join(flood, 'before.exe'), 'MZ');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    let missed = 0;
+    const stopFlood = watchAndMark([flood]);
+    const stopSecond = watchProject(flood, { changed: () => undefined, missed: () => missed++ });
+    t.equal(watchedProjects(), 1, 'two features that follow one project share one watch');
+    const flooded = Array.from({ length: 400 }, (_, i) =>
+      path.join(flood, 'a-folder-with-a-long-name-' + (i % 5), 'a-program-with-a-long-name-' + i + '.exe'),
+    );
+    flooded.forEach((file) => t.write(file, 'MZ'));
+    const all = await t.waitFor(() => flooded.every(isMarked), 20000);
+    t.check(missed > 0, 'the test did overflow the watch', String(missed));
+    t.check(
+      Boolean(all),
+      'programs whose names Windows dropped are found and marked',
+      flooded.filter((file) => !isMarked(file)).length + ' of ' + flooded.length + ' not marked',
+    );
+    t.check(!isMarked(path.join(flood, 'before.exe')), 'a program from before the watch is left alone');
+    // A second flood during the rest after a search: stopping searches for it at once.
+    const last = flooded.map((file) => file.replace(/\.exe$/, '-2.exe'));
+    last.forEach((file) => t.write(file, 'MZ'));
+    await t.waitFor(() => missed > 1, 5000);
+    stopSecond();
+    await stopFlood();
+    t.check(last.every(isMarked), 'what a last flood hid is marked before the watch ends');
+    t.equal(watchedProjects(), 0, 'the watch closes with its last listener');
   },
 };

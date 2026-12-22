@@ -187,7 +187,7 @@ export class Watcher {
   private auditTimer: NodeJS.Timeout | null = null;
   private awake: KeepAwake | null = null;
   private views: ViewOptions[] = [];
-  private stops: (() => void)[] = [];
+  private stops: (() => void | Promise<void>)[] = [];
   private watchdogTimer: NodeJS.Timeout | null = null;
   /** This PC's memory, read by one long-running HostTools instead of a program per sample. */
   private memoryStream: HostMemoryStream | null = null;
@@ -529,13 +529,15 @@ export class Watcher {
     this.awake?.stop();
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.memoryStream?.stop();
-    this.stops.forEach((stop) => stop());
+    const stopping = this.stops.map((stop) => stop());
     if (this.auditTimer) clearInterval(this.auditTimer);
     try {
       this.audit?.stop();
     } catch (e) {
       this.note('audit: ' + errMsg(e));
     }
+    // Programs a full watch missed are still being marked.
+    await Promise.all(stopping).catch((e: unknown) => this.note('marking files: ' + errMsg(e)));
     for (const v of this.views) {
       try {
         const s = new WorkspaceView(v).syncAll();

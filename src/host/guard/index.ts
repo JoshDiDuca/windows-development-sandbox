@@ -2,4 +2,5 @@ export type { GitState, RepoFinding, RepoSnapshot } from './types.js';
 export { RepoGuard } from './repo-guard.js';
 export { RepoGuardStore, type RecordedFinding } from './store.js';
 export { RISKY, isMarked, markFromSandbox, watchAndMark } from './mark-of-the-web.js';
+export { watchedProjects, watchProject } from './project-watch.js';
 export { readDataSize, readMarkedProjects, saveDataSize, saveMarkedProjects } from './watch-state.js';

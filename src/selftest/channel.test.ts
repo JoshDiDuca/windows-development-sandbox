@@ -299,7 +299,11 @@ export const channelSuite: Suite = {
         'C# ' + bytes(limit) + ', TS ' + MAX_FRAME_BYTES,
       );
       t.check(
-        bytes(chunk) === 64 * 1024 && /for \(int at = 0; at < all\.Length; at \+= Frame\.ReplayChunk\)/.test(cs),
+        // Each part (from any start offset) goes out in steps of ReplayChunk, each frame capped at ReplayChunk.
+        bytes(chunk) === 64 * 1024 &&
+          /for \(int at = \w+; at < \w+; at \+= Frame\.ReplayChunk\)\s*\{\s*int length = Math\.Min\(Frame\.ReplayChunk, \w+ - at\);/.test(
+            cs,
+          ),
         'a late viewer gets the replay in 64 KiB frames, never one frame over the limit',
       );
     }

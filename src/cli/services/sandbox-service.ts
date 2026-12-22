@@ -15,6 +15,10 @@ import { hereDir, locateHere, registryOf } from '../commands/projects/here.js';
 import { AccountsService } from './accounts-service.js';
 import { DatabasesService } from './databases-service.js';
 import { SessionsService, viewerText, type ListedSession } from './sessions-service.js';
+/** The tidy request: its budget, how long its reply is awaited, and when the hint appears. */
+const TIDY_BUDGET_MS = 30000;
+const TIDY_WAIT_MS = 40000;
+const TIDY_SLOW_MS = 1500;
 
 type Finding = ReturnType<RepoGuardStore['findings']>[number];
 
@@ -155,6 +159,22 @@ export class SandboxService {
     const running = new SandboxChannel(this.ctx.dataPath).currentSessions();
     const others = running.filter((s) => !(here.guestDir && isWithin(here.project?.guest ?? here.guestDir, s.cwd)));
     return { sandbox, running, others };
+  }
+
+  /**
+   * Before the shutdown: the sandbox tidies the projects' repos (git gc, up to 30 s). `onSlow` is called when the
+   * answer takes over 1.5 s. A missing answer (an older sandbox, a stopped daemon) is not an error.
+   */
+  async tidyRepos(onSlow: () => void): Promise<void> {
+    if (!this.ctx.loaded.config.sandbox.gitGcWhenQuiet) return;
+    const slow = setTimeout(onSlow, TIDY_SLOW_MS);
+    try {
+      await new SandboxChannel(this.ctx.dataPath).tidy(TIDY_BUDGET_MS, TIDY_WAIT_MS);
+    } catch {
+      /* no answer in time: the repos are tidied at the next quiet moment instead */
+    } finally {
+      clearTimeout(slow);
+    }
   }
 
   /** Asks the sandbox to shut down (history and claude-mem sync back when it closes). */

@@ -17,6 +17,7 @@ export const DEFAULTS: Config = {
     reserveHostMb: 8192,
     agentMemoryHeadroomMb: 'auto',
     pressureResponse: true,
+    gitGcWhenQuiet: true,
     endSessionProcesses: true,
     strayProcessMinutes: 60,
     idleProcessNoticeMinutes: 120,

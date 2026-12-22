@@ -44,6 +44,7 @@ import { errMsg } from '../../core/util/errors.js';
 import type { SessionRoot } from '../audit/parse.js';
 import { provisioner } from './project-provisioner.js';
 import { runningExecs } from './exec.js';
+import { closeTidy, projectFolderFor } from './close-tidy.js';
 import { IdleShutdown } from './idle-shutdown.js';
 import { agentOutsideDaemon } from '../hygiene/service.js';
 import { insidePrimary, insideWorkspace, respond, safely, saveStatus } from './state.js';
@@ -284,6 +285,12 @@ export class SessionManager {
   /** Each session's ptyhost (process id and when it ran), for linking the programs it starts to it (audit). */
   private readonly ptyHosts = new Map<string, SessionRoot>();
 
+  /** A session runs or starts in this project folder, or a command runs (any: execs are not told apart). */
+  private busyIn(folder: string | null): boolean {
+    if (this.starting > 0 || runningExecs() > 0) return true;
+    return folder !== null && [...this.live.values()].some((s) => isWithin(folder, s.status.cwd));
+  }
+
   /** How many sessions are running. */
   get count(): number {
     return this.live.size;
@@ -360,6 +367,7 @@ export class SessionManager {
       saveStatus(status);
     };
     this.starting++;
+    closeTidy.noteCwd(req.cwd);
     buildDiskSessionStarted();
     // Sessions after the first get their own tab right away (it shows the setup progress until the agent starts).
     if (req.id !== session.launchId && process.env.AGENT_NO_TABS !== '1')
@@ -415,6 +423,7 @@ export class SessionManager {
    */
   async prepare(req: Extract<GuestRequest, { kind: 'project' }>): Promise<void> {
     this.starting++;
+    closeTidy.note(req.project.workspace);
     try {
       const ready = await provisioner.provision(req.project, () => undefined);
       respond(req.id, {
@@ -531,6 +540,8 @@ export class SessionManager {
     });
     log('Session ' + running.id + ' ended (exit ' + code + ')');
     buildDiskSessionEnded();
+    const folder = projectFolderFor(running.cwd);
+    closeTidy.projectQuiet(folder, () => this.busyIn(folder));
     // A shell ran no agent: no post-agent hooks, nothing of an agent's to save.
     if (running.kind === 'shell') {
       this.idle.check();

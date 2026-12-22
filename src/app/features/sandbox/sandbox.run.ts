@@ -215,6 +215,7 @@ export const stopSandboxRun = implement(stopSandbox, async (asked, _input, io) =
     },
   });
   if (!yes) cancelled();
+  await service.tidyRepos(() => io.progress('Tidying the project repos (up to 30 s) ...'));
   io.progress('Asking the sandbox to shut down');
   await service.shutdown(sandbox);
   return { stopped: true, message: 'Sandbox is shutting down; history and claude-mem sync back when it closes.' };

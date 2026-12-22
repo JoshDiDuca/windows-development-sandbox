@@ -265,6 +265,13 @@ export class SandboxChannel {
     });
   }
 
+  /** `sandbox stop`: asks for git gc in the projects' repos (the sandbox answers when done or `budgetMs` is used). */
+  async tidy(budgetMs: number, waitMs: number): Promise<GuestResponse> {
+    const requestId = newId();
+    this.send({ kind: 'tidy', id: requestId, budgetMs, createdAt: now() });
+    return this.waitForResponse(requestId, waitMs);
+  }
+
   async ping(): Promise<GuestResponse> {
     const requestId = newId();
     this.send({ kind: 'ping', id: requestId, createdAt: now() });

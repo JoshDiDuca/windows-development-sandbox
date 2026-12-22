@@ -1,6 +1,4 @@
 // Permission rules (Field kind 'rules'): tags with the tool names offered while typing, each entry checked as a rule.
-// Not wired into FieldInput yet: FieldInput belongs to W2, so after W2 merges add one line there:
-//   case 'rules': return <RulesInput field={field} value={value} onChange={onChange} error={error} />;
 import { TagsInput } from '@mantine/core';
 import { fieldProblem, RULE_TOOLS, type Field } from '../../../../src/app/kernel/index';
 

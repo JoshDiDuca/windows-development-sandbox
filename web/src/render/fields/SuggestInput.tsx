@@ -1,5 +1,4 @@
-// Text with suggestions (Field.suggestions): any text is fine. Not wired into FieldInput yet (W2's file): after W2
-// merges, in its `case 'text':` add: if (field.suggestions?.length) return <SuggestInput {...props} />;
+// Text with suggestions (Field.suggestions): any text is fine.
 import { Autocomplete } from '@mantine/core';
 import type { Field } from '../../../../src/app/kernel/index';
 

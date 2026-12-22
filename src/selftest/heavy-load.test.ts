@@ -25,8 +25,9 @@ import {
   memoryProtectionWarning,
   MEMORY_PROTECTION_OFF,
 } from '../shared/memory/index.js';
-import { HeartbeatSchema } from '../shared/channel/index.js';
-import { heartbeatLine, lastEndOf, vanishedCause, stopWarning, type Life } from '../host/life/index.js';
+import { HeartbeatSchema, RunDir } from '../shared/channel/index.js';
+import { helperAnswer } from '../cli/services/index.js';
+import { heartbeatLine, lastBeatAge, lastEndOf, vanishedCause, stopWarning, type Life } from '../host/life/index.js';
 import {
   cappedMemoryMb,
   decideMemory,
@@ -658,6 +659,30 @@ export const heavyLoadSuite: Suite = {
         lastEndOf(null, beat, false) === null &&
         lastEndOf({ ...life, ended: { at: life.lastSeen, cause: null } }, beat, false)?.crashed === false,
       'last end: an unexpected end names the disks; running or no record say nothing; a normal close is "not a crash"',
+    );
+
+    const beating = t.at('beating');
+    const beatFile = new RunDir(beating).heartbeatFile;
+    const beatAt = Date.parse('2026-11-02T21:00:00.000Z');
+    const noBeat = lastBeatAge(beating, null, beatAt);
+    t.writeJson(beatFile, beat);
+    fs.utimesSync(beatFile, beatAt / 1000, beatAt / 1000);
+    const minutes = (n: number): number => n * 60000;
+    t.equal(
+      [
+        noBeat,
+        lastBeatAge(beating, beatAt - minutes(5), beatAt + 9000),
+        lastBeatAge(beating, beatAt - minutes(5), beatAt + minutes(4)),
+        lastBeatAge(beating, beatAt + minutes(1), beatAt + minutes(2)),
+        lastBeatAge(beating, null, beatAt - minutes(5)),
+      ],
+      [null, 9000, minutes(4), null, null],
+      "the helper's last beat: its age, and none from an earlier sandbox or from the future",
+    );
+    t.equal(
+      [helperAnswer(9000, 2), helperAnswer(minutes(4), 2), helperAnswer(null, 0)],
+      ['pong (2 session(s) running)', 'no answer (last heartbeat 4 min ago)', 'no answer (no heartbeat yet)'],
+      'an old heartbeat never counts as an answer: its age is shown',
     );
 
     t.section('Windows Sandbox programs left behind by a dead sandbox');

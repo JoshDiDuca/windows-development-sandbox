@@ -254,6 +254,7 @@ function robocopyArgs(
   pass: string[],
   mirror: boolean,
   exclude: readonly string[] = [],
+  excludeDirs: readonly string[] = [],
 ): string[] {
   const what = files.length ? files : [mirror ? '/MIR' : '/E'];
   return [
@@ -264,6 +265,7 @@ function robocopyArgs(
     pass[1],
     pass[2],
     ...(exclude.length ? ['/XF', ...exclude] : []),
+    ...(excludeDirs.length ? ['/XD', ...excludeDirs] : []),
     '/NFL',
     '/NDL',
     '/NJH',
@@ -301,7 +303,7 @@ function globToRegExp(pattern: string): RegExp {
 /**
  * robocopy without blocking: same two passes, flags and error text as robocopy(); `mirror` uses /MIR instead of /E,
  * `exclude` are file name patterns left alone on both sides (/XF: not copied, not purged), `threads` replaces /MT:16 in
- * the first pass.
+ * the first pass, `excludeDirs` are full paths of folders in `from` that are not copied.
  */
 export async function robocopyAsync(
   from: string,
@@ -310,18 +312,20 @@ export async function robocopyAsync(
     readonly files?: readonly string[];
     readonly mirror?: boolean;
     readonly exclude?: readonly string[];
+    readonly excludeDirs?: readonly string[];
     readonly threads?: number;
   } = {},
 ): Promise<void> {
   const files = o.files ?? [];
   const exclude = o.exclude ?? [];
+  const excludeDirs = o.excludeDirs ?? [];
   if (!isWin) {
     if (o.mirror) await fs.promises.rm(to, { recursive: true, force: true });
     if (!files.length) {
       const skip = exclude.map(globToRegExp);
       await fs.promises.cp(from, to, {
         recursive: true,
-        filter: (source) => !skip.some((re) => re.test(path.basename(source))),
+        filter: (source) => !excludeDirs.includes(source) && !skip.some((re) => re.test(path.basename(source))),
       });
       return;
     }
@@ -336,13 +340,27 @@ export async function robocopyAsync(
     const pass = index === 0 && o.threads !== undefined ? ['/MT:' + o.threads, base[1], base[2]] : base;
     const result = await execResultAsync(
       SYSTEM.robocopy(),
-      robocopyArgs(from, to, files, pass, o.mirror === true, exclude),
+      robocopyArgs(from, to, files, pass, o.mirror === true, exclude, excludeDirs),
     );
     code = robocopyExitCode(result.status);
     output = result.stdout + result.stderr;
     if (!robocopyFailed(code)) return;
   }
   throw robocopyError(from, to, code, output);
+}
+
+/**
+ * Whether `to` holds exactly the files of `from` (without the `excludeDirs` folders), each with the same size and time:
+ * robocopy's list-only run, which reads the folders and opens no file, exits 0 only then.
+ */
+export async function robocopyIsSame(
+  from: string,
+  to: string,
+  o: { readonly excludeDirs?: readonly string[]; readonly threads?: number } = {},
+): Promise<boolean> {
+  const pass = ['/MT:' + (o.threads ?? 1), '/R:1', '/W:1'];
+  const args = [...robocopyArgs(from, to, [], pass, false, [], o.excludeDirs), '/L'];
+  return (await execResultAsync(SYSTEM.robocopy(), args)).status === 0;
 }
 
 /** A program's exit code and output, without blocking the event loop (output capped at `maxBytes`, default 4 MB). */

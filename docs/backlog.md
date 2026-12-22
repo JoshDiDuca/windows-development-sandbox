@@ -32,6 +32,7 @@ From the review of 2026-12-22. That day a sandbox froze for 18 minutes before it
 | R7 | S | A failure that repeats 3 times becomes one open problem in `sandbox status`, the web UI and `doctor`, cleared on success | "claude-mem save failed" was logged every 2 minutes for a day | One visible problem instead of hundreds of lines |
 | R8 | M | Reproduce the freeze: one worktree, `npm test` with recursive greps, R1 and R2 on | The trigger is unknown; load is not proven to be the cause | It is reproduced, or an hour of it runs clean |
 | R9 | S | Fallback console: put its conhost in a kill-on-close job (`PtyHost.cs`) | A ptyhost killed in mid-output leaves a conhost running (only without conpty) | No conhost left after 50 kills |
+| R10 | S | **Priority P1, the owner decides:** the "from the internet" mark for programs in every mapped project, not only the launch folder | `saveMarkedProjects` gets the launch folder only, so a program planted in another mapped project can run on the PC without a warning | The owner said yes or no; on yes, projects mapped at launch and joined later are marked too |
 
 ## 2. Waiting on tests
 

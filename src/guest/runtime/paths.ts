@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { RunDir } from '../../shared/channel/run-dir.js';
 
@@ -11,5 +12,15 @@ export const hostToolsDir = process.env.AGENT_HOST_TOOLS_DIR ?? 'C:\\HostTools';
 /** Folders that must stay on the sandbox's own disk (symlinks, SQLite) rather than in a mapped folder. */
 export const localDir = process.env.AGENT_LOCAL_DIR ?? 'C:\\nvm';
 export const toolsDir = path.join(dataDir, 'tools');
+/** The Git that is kept between sandboxes. Nothing runs from it while this sandbox has its own copy: see gitRoot. */
+export const gitStore = path.join(toolsDir, 'git');
+/** This boot's copy of it on the sandbox's own disk. */
+export const gitLocal = path.join(localDir, 'tools', 'git');
+/** Written into the copy last, when it is whole and works (toolchains/tools/git-local.ts). */
+export const GIT_COPY_STAMP = '.sandbox-copy.json';
+/** The Git for Windows folder programs run from: the local copy once it is whole, else the store. */
+export function gitRoot(store: string = gitStore, local: string = gitLocal): string {
+  return fs.existsSync(path.join(local, GIT_COPY_STAMP)) ? local : store;
+}
 export const logsDir = path.join(dataDir, 'logs');
 export const run = new RunDir(dataDir);

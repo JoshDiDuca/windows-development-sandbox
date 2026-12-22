@@ -62,3 +62,12 @@ export function humanize(key: string): string {
     })
     .join(' ');
 }
+
+/**
+ * A typed confirmation matches the exact word (case included: a branch `Main` is not `main`), unless the question
+ * says case does not matter (a Windows user name).
+ */
+export function typedWordMatches(given: string, expected: string, ignoreCase = false): boolean {
+  const g = given.trim();
+  return ignoreCase ? g.toLowerCase() === expected.toLowerCase() : g === expected;
+}

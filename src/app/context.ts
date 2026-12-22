@@ -28,6 +28,7 @@ export function typedConfirm(io: OperationIO): TypedConfirm {
     io.confirm({
       title: prompt,
       typed: expected,
+      typedIgnoreCase: true,
       danger: true,
       noTerminal: { message: prompt + ' It was not stopped.', fix: 'In a script, add --yes to do it anyway.' },
     });

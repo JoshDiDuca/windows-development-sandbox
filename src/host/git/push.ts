@@ -15,12 +15,16 @@ export const PUSH_ENV: Readonly<Record<string, string>> = {
   GIT_ASKPASS: '',
   SSH_ASKPASS: '',
   GCM_INTERACTIVE: 'never',
+  // The runner drops the owner's GIT_TRACE* variables; a trace added later stays free of secrets.
+  GIT_TRACE_REDACT: '1',
 };
 
 /** Always on for a push: https only, no helpers named by anyone but the owner's own config. */
-const PUSH_CONFIG: readonly string[] = [
+export const PUSH_CONFIG: readonly string[] = [
   'protocol.allow=never',
   'protocol.https.allow=always',
+  // A redirect must never make the owner's credential helper answer for another host.
+  'http.followRedirects=false',
   'push.recurseSubmodules=no',
   'push.autoSetupRemote=false',
   'push.default=nothing',
@@ -50,6 +54,18 @@ export interface PushPlan {
   trusted: boolean;
   /** What the remote-tracking branch says the remote has: the lease for a force push. */
   leaseOid: string | null;
+}
+
+/** Text for the screen: a login (`user:token@`) in any address is hidden. */
+export function redactSecrets(text: string): string {
+  return text.replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]*@/g, '$1***@');
+}
+
+/** An address from the project's config goes to git only when it cannot be read as an option or hide a line break. */
+export function assertSafeRemoteUrl(url: string): string {
+  if (url.startsWith('-') || /[\x00-\x20\x7f]/.test(url) || url.length > 2048)
+    fail("This project's remote address is not allowed.", 'Change the remote address in the sandbox.');
+  return url;
 }
 
 /** `host` or `host:port` of an https address; null for any other scheme, an address with a login in it, or junk. */
@@ -82,7 +98,7 @@ export function remoteOf(paths: RepoPaths, branch: string): PushRemote {
     ini.values.get('branch.' + branch + '.pushremote') ?? ini.values.get('branch.' + branch + '.remote') ?? 'origin';
   const url = ini.values.get('remote.' + name + '.pushurl') ?? ini.values.get('remote.' + name + '.url');
   if (!url) fail('This branch has no remote to push to.', 'Add one in the sandbox: git remote add origin <address>.');
-  return { name: plainText(name).slice(0, 100), url };
+  return { name: plainText(name).slice(0, 100), url: assertSafeRemoteUrl(url) };
 }
 
 /** What would be pushed and where, with the address judged. Nothing leaves the PC. */
@@ -99,14 +115,14 @@ export async function planPush(
   const remote = remoteOf(paths, branch);
   // The owner's own `url.<base>.insteadOf` rules apply; the project's never do (git runs without its config).
   const resolved = (
-    await runner.ok(['ls-remote', '--get-url', remote.url], { env: 'pc', extraEnv: PUSH_ENV, timeoutMs: 5000 })
+    await runner.ok(['ls-remote', '--get-url', '--', remote.url], { env: 'pc', extraEnv: PUSH_ENV, timeoutMs: 5000 })
   ).stdout
     .toString('utf8')
     .trim();
   const host = hostOf(resolved);
   if (!host)
     fail(
-      'Only https remotes can be pushed to from here: ' + plainText(resolved).slice(0, 120),
+      'Only https remotes can be pushed to from here: ' + redactSecrets(plainText(resolved)).slice(0, 120),
       'Change the remote address to https://…, or push from inside the sandbox.',
     );
   return {
@@ -155,7 +171,7 @@ export async function pushPlanned(
       );
     if (/non-fast-forward|\[rejected\]|fetch first/.test(text))
       fail('The remote has commits you do not have.', 'Fetch and merge in the sandbox, or force push on purpose.');
-    fail('Git could not push: ' + (r.stderr.trim().split('\n')[0] || 'exit code ' + r.code).slice(0, 300));
+    fail('Git could not push: ' + redactSecrets(r.stderr.trim().split('\n')[0] || 'exit code ' + r.code).slice(0, 300));
   }
   return { branch: plan.branch, oid: plan.oid, url: plan.url, forced: force };
 }

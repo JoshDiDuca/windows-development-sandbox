@@ -7,7 +7,11 @@ import { spawnSync } from 'node:child_process';
 import { findOnPath } from '../core/util/index.js';
 import {
   GitRunner,
+  assertSafeRemoteUrl,
   hostOf,
+  PUSH_CONFIG,
+  PUSH_ENV,
+  redactSecrets,
   isTrustedHost,
   pushArgs,
   type PushPlan,
@@ -22,8 +26,7 @@ import {
   validRefName,
   updateBranchRef,
 } from '../host/git/index.js';
-import { typedWordMatches } from '../core/prompt.js';
-import { cleanMessage, layoutGraph, patchForHunk } from '../app/kernel/index.js';
+import { cleanMessage, layoutGraph, patchForHunk, typedWordMatches } from '../app/kernel/index.js';
 import type { Suite } from './support/suite.js';
 
 export const gitSuite: Suite = {
@@ -503,6 +506,60 @@ export const gitSuite: Suite = {
           [true, false, true, false],
           'github.com and listed hosts are trusted, lookalikes and other ports are not',
         );
+        t.equal(
+          [
+            redactSecrets('https://user:ghp_SECRET@github.com/a/b'),
+            redactSecrets('fatal: unable to access ssh://git:tok@host:22/x and https://t@h/y'),
+          ],
+          ['https://***@github.com/a/b', 'fatal: unable to access ssh://***@host:22/x and https://***@h/y'],
+          'a login in an address never reaches the screen',
+        );
+        for (const bad of [
+          '--upload-pack=calc',
+          '-oProxyCommand=x',
+          'https://github.com/a\nb',
+          'https://h/a b',
+          'https://h/\u0000',
+        ])
+          await t.throws(
+            () => assertSafeRemoteUrl(bad),
+            'not allowed',
+            'the address ' + JSON.stringify(bad).slice(0, 24) + ' never reaches git',
+          );
+        process.env.GIT_TRACE_CURL = 'C:/trace.txt';
+        process.env.GIT_CURL_VERBOSE = '1';
+        try {
+          const traced = runner.environment('pc', PUSH_ENV);
+          t.check(
+            traced.GIT_TRACE_REDACT === '1' && !('GIT_TRACE_CURL' in traced) && !('GIT_CURL_VERBOSE' in traced),
+            "the owner's trace variables are dropped and any trace is redacted",
+          );
+        } finally {
+          delete process.env.GIT_TRACE_CURL;
+          delete process.env.GIT_CURL_VERBOSE;
+        }
+        t.check(PUSH_CONFIG.includes('http.followRedirects=false'), "a redirect never gets the owner's credentials");
+        const leaky = t.dir('git-suite', 'leaky-proj');
+        git(leaky, ['init', '-q', '-b', 'main']);
+        fs.writeFileSync(path.join(leaky, 'f'), 'f');
+        git(leaky, ['add', 'f']);
+        git(leaky, ['-c', 'user.name=o', '-c', 'user.email=o@example.com', 'commit', '-q', '-m', 'f']);
+        fs.appendFileSync(
+          path.join(leaky, '.git', 'config'),
+          '[remote "origin"]\n\turl = https://user:ghp_SECRET99@example.org/a/b\n',
+        );
+        const leakySvc = new GitService(runner, leaky);
+        try {
+          let said = '';
+          try {
+            await leakySvc.pushPlan([]);
+          } catch (e) {
+            said = String((e as Error).message);
+          }
+          t.check(said !== '' && !said.includes('SECRET99'), 'a refused address with a token does not show the token');
+        } finally {
+          leakySvc.close();
+        }
         const pp = t.dir('git-suite', 'push-proj');
         const remoteDir = t.dir('git-suite', 'push-remote.git');
         git(pp, ['init', '-q', '-b', 'main']);

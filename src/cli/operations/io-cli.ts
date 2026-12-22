@@ -2,16 +2,8 @@
 // @inquirer/prompts (core/prompt.ts). --yes answers confirmations; without a terminal a question the operation needs
 // fails and says what to type instead (the askRequired rule).
 import type { Answer, Asker, OperationIO, Question, Tone } from '../../app/kernel/index.js';
-import { ioFromAsker } from '../../app/kernel/index.js';
-import {
-  typedWordMatches,
-  askChoice,
-  askChoices,
-  askName,
-  askRequired,
-  askSecret,
-  askTyped,
-} from '../../core/prompt.js';
+import { ioFromAsker, typedWordMatches } from '../../app/kernel/index.js';
+import { askChoice, askChoices, askName, askRequired, askSecret, askTyped } from '../../core/prompt.js';
 import { fail } from '../../core/util/index.js';
 import type { CliOptions } from '../args.js';
 import { c, ProgressLine } from '../output/index.js';
@@ -48,12 +40,12 @@ async function ask(q: Question, options: CliOptions): Promise<Answer> {
       // A typed confirmation is answered only by typing the word (or --confirm <word>), never by --yes.
       if (q.typed) {
         if (options.confirm !== undefined) {
-          if (typedWordMatches(options.confirm, q.typed)) return true;
+          if (typedWordMatches(options.confirm, q.typed, q.typedIgnoreCase)) return true;
           fail('--confirm ' + options.confirm + ' is not the word asked for.', 'Type ' + q.typed + ' to confirm.');
         }
         if (!interactive())
           fail('Type ' + q.typed + ' to confirm, or pass --confirm ' + q.typed + '.', 'Nothing was changed.');
-        return askTyped(promptText(q), q.typed);
+        return askTyped(promptText(q), q.typed, (given) => typedWordMatches(given, q.typed ?? '', q.typedIgnoreCase));
       }
       if (q.implied || options.yes) return true;
       if (!interactive())
@@ -61,7 +53,8 @@ async function ask(q: Question, options: CliOptions): Promise<Answer> {
           q.noTerminal?.message ?? 'Cannot ask here (no terminal).',
           q.noTerminal?.fix ?? 'Add --yes to answer yes.',
         );
-      if (q.typed) return askTyped(promptText(q), q.typed);
+      if (q.typed)
+        return askTyped(promptText(q), q.typed, (given) => typedWordMatches(given, q.typed ?? '', q.typedIgnoreCase));
       return askRequired(promptText(q), q.noTerminal?.fix);
     }
     case 'choose':

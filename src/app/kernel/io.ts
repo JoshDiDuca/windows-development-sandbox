@@ -24,6 +24,8 @@ export const ConfirmQuestionSchema = z.strictObject({
    * itself; the answer is only yes or no.
    */
   typed: z.string().optional(),
+  /** The typed word may differ in case (a Windows user name). Branch names and `all` stay exact. */
+  typedIgnoreCase: z.boolean().optional(),
   /** One sentence of what happens when you say yes ("Running programs end."). */
   consequence: z.string().optional(),
   /**

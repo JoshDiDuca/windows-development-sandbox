@@ -14,6 +14,7 @@ import {
   gitBlame,
   gitCommit,
   gitCommitChanges,
+  gitPush,
   gitDiff,
   gitFile,
   gitIdentities,
@@ -230,4 +231,52 @@ export const gitIdentityUseRun = implement(gitIdentityUse, (ctx, input) => {
   if (typeof outcome === 'object') fail("Couldn't save that.", outcome.problems.join(' '));
   reloadSettings(ctx);
   return { message: folder + ' commits as ' + input.id + '.' };
+});
+
+export const gitPushRun = implement(gitPush, async (ctx, input, io) => {
+  const service = gitServiceFor(ctx, input.project);
+  const trusted = ctx.loaded.config.git.trustedPushHosts;
+  io.progress('Looking at the remote address');
+  const plan = await service.pushPlan(trusted);
+  if (!plan.trusted) {
+    const answer = await io.choose({
+      title: 'Push to ' + plan.host + '?',
+      lines: [
+        'This project sends ' + plan.branch + ' to ' + plan.url + ', which is not github.com or a host you trust.',
+      ],
+      choices: [
+        { value: 'once', label: 'Push this once' },
+        { value: 'always', label: 'Push, and trust ' + plan.host + ' from now on' },
+      ],
+      noTerminal: {
+        message: plan.host + " isn't a host you trust yet.",
+        fix: 'Add it to git.trustedPushHosts in Settings, or push from a terminal and choose to trust it.',
+      },
+    });
+    if (answer === undefined) cancelled();
+    if (answer === 'always' && /^[a-z0-9.-]{1,253}(:\d{1,5})?$/.test(plan.host)) {
+      const outcome = ConfigFile.user(ctx.loaded.configPath).set(['git', 'trustedPushHosts'], [...trusted, plan.host]);
+      if (typeof outcome === 'object') fail("Couldn't save the trusted host.", outcome.problems.join(' '));
+      reloadSettings(ctx);
+    }
+  }
+  if (input.force) {
+    if (!plan.leaseOid) fail('There is nothing to compare with yet.', 'Fetch in the sandbox first, then force push.');
+    const yes = await io.confirm({
+      title: 'Overwrite ' + plan.branch + ' on ' + plan.host + '?',
+      lines: ['Commits that are only on the remote branch are lost, unless it changed since you last fetched.'],
+      yes: 'Force push',
+      danger: true,
+      typed: plan.branch,
+    });
+    if (!yes) cancelled();
+  }
+  io.progress('Pushing ' + plan.branch);
+  const done = await service.push(plan, input.force);
+  audit(
+    ctx,
+    'pushed ' + done.oid.slice(0, 8) + ' on ' + done.branch + ' to ' + plan.host + (done.forced ? ' (forced)' : ''),
+    service.projectDir,
+  );
+  return { branch: done.branch, oid: done.oid, host: plan.host, forced: done.forced };
 });

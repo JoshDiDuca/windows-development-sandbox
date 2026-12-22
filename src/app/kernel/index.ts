@@ -5,6 +5,7 @@ export * from './code.js';
 export * from './define.js';
 export * from './errors.js';
 export * from './fields.js';
+export * from './graph.js';
 export * from './io.js';
 export * from './message.js';
 export * from './patch.js';

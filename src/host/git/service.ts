@@ -35,6 +35,7 @@ import {
 } from './runner.js';
 import { ShadowRepo, type MirroredRefs } from './shadow.js';
 import { applyHunk, commitStaged, stageFiles, treeArgs, unstageFiles, type WriteContext } from './write.js';
+import { planPush, pushPlanned, type PushPlan, type PushResult } from './push.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const NUMSTAT_LIMIT = 300;
@@ -635,6 +636,20 @@ export class GitService {
   /** Whether the commit would be signed (the PC's own setup), for the commit box. */
   async signing(): Promise<SigningSetup> {
     return this.pc.signing();
+  }
+
+  /** What a push would send and where, with the address judged (nothing leaves the PC). */
+  async pushPlan(trustedHosts: readonly string[]): Promise<PushPlan> {
+    const { paths, refs } = await this.open();
+    return planPush(this.runner, paths, refs.head, refs.refs, trustedHosts);
+  }
+
+  /** Pushes the plan from the PC (its own credential helper, no hooks). A force push is a lease, never bare. */
+  async push(plan: PushPlan, force: boolean, testConfig: readonly string[] = []): Promise<PushResult> {
+    await this.open();
+    const done = await pushPlanned(this.runner, this.shadow.dir, plan, force, testConfig);
+    this.invalidate();
+    return done;
   }
 
   /** Commits what is staged as `identity` (null = the PC's own). Returns what was made. */

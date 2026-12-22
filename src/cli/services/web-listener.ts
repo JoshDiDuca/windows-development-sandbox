@@ -4,7 +4,7 @@
 // Windows' own table says which account the other end of a connection belongs to (HostTools web-helper, the same check
 // the web server makes of its callers), so we connect, then ask about the end that is not ours.
 import net from 'node:net';
-import { HostToolsHelper, type WindowsAccount } from '../../host/remote/index.js';
+import { accountOf, HostToolsHelper, type WindowsAccount } from '../../host/remote/index.js';
 import type { SandboxOwner } from '../../host/sharing/owner.js';
 
 const CONNECT_TIMEOUT_MS = 5000;
@@ -44,12 +44,14 @@ export async function listenerAccount(storageRoot: string, port: number): Promis
       socket.connect(port, '127.0.0.1', resolve);
     });
     // The helper answers about the process at the end that is not `serverPid` (this one): the listener's.
-    return await helper.peer({
-      localAddress: '127.0.0.1',
-      localPort: socket.localPort ?? 0,
-      remoteAddress: '127.0.0.1',
-      remotePort: port,
-    });
+    return accountOf(
+      await helper.peer({
+        localAddress: '127.0.0.1',
+        localPort: socket.localPort ?? 0,
+        remoteAddress: '127.0.0.1',
+        remotePort: port,
+      }),
+    );
   } catch {
     return null;
   } finally {

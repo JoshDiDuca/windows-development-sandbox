@@ -334,7 +334,9 @@ rtk, Headroom, ccusage and the two MCP servers can be turned on only in your own
   Claude Code's API path**, so it sees your prompts and Claude Code's login or API key. The sandbox keeps it tight:
   - It runs only inside the sandbox on `127.0.0.1:8787`, and forwards only to `https://api.anthropic.com`.
   - It runs offline (`HEADROOM_OFFLINE=1`, telemetry off): no telemetry, update checks or model downloads. Its
-    environment has none of the agents' keys, and its log (`C:\AgentData\logs\headroom.log`) hides keys and tokens.
+    environment has none of the agents' keys, and its log (`C:\AgentData\logs\headroom.log`) hides keys and tokens. The
+    log stays under 20 MB (checked every minute; the two older copies are `headroom.log.1` and `.2`). Kompress, the
+    compressor that needs a model download, is left out, so it no longer warns about it on every boot.
   - Claude Code is pointed at it (`ANTHROPIC_BASE_URL` in the managed settings) only once the proxy answers at boot. If
     your agent environment sets `ANTHROPIC_BASE_URL` itself, Headroom is left out. If the proxy stops during a session,
     Claude Code cannot reach the API until the next sandbox or until you turn Headroom off.

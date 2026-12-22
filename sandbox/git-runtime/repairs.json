@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/git-for-windows/msys2-runtime",
-  "patch": "",
+  "patch": "b1d9251b9ffe888eebb0f59df00cf64709861566bda63f50b19d35a42ebdc4f6",
   "repairs": [
     {
       "git": "2.56.1.windows.1",
@@ -8,7 +8,10 @@
       "commit": "5a1665c8a0fb24930e55f1621441dfd98a798c15",
       "shipped": "2a89b7c31b323c42e2fb37900af087aeb27417694e630a210bc75b0369410bc7",
       "file": "msys-2.0-3.6.10.dll",
-      "repaired": []
+      "repaired": [
+        "36d74a6992aa0a84425f96714ac81523e85bf627c0469727091a61b396c137bb",
+        "b041579c7b169c56d517ca81ccfb531c6c1e4760e92bf4c0ed5fc7e897a4dc64"
+      ]
     },
     {
       "git": "2.56.1.windows.2",
@@ -16,7 +19,10 @@
       "commit": "d25c02bd8bbfef7da4b42eab6f0834bcb9d9343e",
       "shipped": "a0cd88f95779f6729dbc01414d8aefdb56f7ebcbdcd045986909f9b968efcfe1",
       "file": "msys-2.0-3.6.12.dll",
-      "repaired": []
+      "repaired": [
+        "0aafae7138e3b44c078f01b13070c1d7849549068e3af5da6f8eb1f4391a51a7",
+        "1dcfb3246d08d398c96110fc269e718f463b7a5c4e3a553bf8a6605a8af471cf"
+      ]
     }
   ]
 }

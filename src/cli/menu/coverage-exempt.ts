@@ -85,6 +85,7 @@ export const MENU_EXEMPT: Readonly<Record<string, string>> = {
   'git.unstage': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
   'git.stageHunk': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
   'git.commitChanges': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
+  'git.push': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
   'git.identity.use': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
   'git.identity.add': 'package G2 (cli/git) adds the git menu pages and removes this exemption',
   'git.identity.remove': 'package G2 (cli/git) adds the git menu pages and removes this exemption',

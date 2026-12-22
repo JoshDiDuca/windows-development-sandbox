@@ -82,7 +82,7 @@ export type TypedConfirm = (prompt: string, expected: string) => Promise<boolean
 const terminalTypedConfirm: TypedConfirm = async (prompt, expected) => {
   if (!(process.stdin.isTTY && process.stdout.isTTY))
     fail(prompt + ' It was not stopped.', 'In a script, add --yes to do it anyway.');
-  return askTyped(prompt, expected);
+  return askTyped(prompt, expected, (given) => given.trim().toLowerCase() === expected.toLowerCase());
 };
 
 /**

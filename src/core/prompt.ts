@@ -33,10 +33,14 @@ export async function askRequired(
 }
 
 /** Asks the user to type `expected` (a stronger confirmation than yes/no). */
-export async function askTyped(question: string, expected: string): Promise<boolean> {
+export async function askTyped(
+  question: string,
+  expected: string,
+  matches: (given: string) => boolean = (given) => given.trim() === expected,
+): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
   const answer = await input({ message: question + ' Type "' + expected + '" to confirm:' });
-  return answer.trim().toLowerCase() === expected;
+  return matches(answer);
 }
 
 /** Pick one entry from a list (for an argument that was left out); `fix` says what to type instead. */

@@ -88,6 +88,7 @@ const STRIPPED = [
   'GIT_COMMITTER_NAME',
   'GIT_COMMITTER_EMAIL',
   'GIT_COMMITTER_DATE',
+  'GIT_CURL_VERBOSE',
 ];
 
 export interface RunnerOptions {
@@ -177,7 +178,8 @@ export class GitRunner {
   environment(kind: EnvKind, extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const key of Object.keys(env))
-      if (STRIPPED.includes(key.toUpperCase()) || /^GIT_CONFIG_(KEY|VALUE)_\d+$/i.test(key)) delete env[key];
+      if (STRIPPED.includes(key.toUpperCase()) || /^GIT_TRACE/i.test(key) || /^GIT_CONFIG_(KEY|VALUE)_\d+$/i.test(key))
+        delete env[key];
     Object.assign(env, {
       GIT_TERMINAL_PROMPT: '0',
       GIT_OPTIONAL_LOCKS: '0',

@@ -6,6 +6,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+- `sandbox git push [--force]`: pushes the current branch from the PC with your own sign-in and no repo hooks (https only; github.com or a host you trust; force is force-with-lease and needs the branch typed exactly). A typed confirmation (`--confirm`) now matches case-sensitively, so a branch `Main` can be confirmed. The log page's unpushed marks come from the ahead count when the commits form a plain chain (one git process instead of two).
+
 ## 1.41.0 (2026-12-22)
 
 ### Starting a sandbox

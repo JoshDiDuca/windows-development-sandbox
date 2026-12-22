@@ -18,6 +18,7 @@ import { modals } from '@mantine/modals';
 import { useState, type FormEvent } from 'react';
 import { IconAlertTriangle, IconFolderOpen } from '@tabler/icons-react';
 import type { Answer, Question } from '../../../src/app/kernel/index';
+import { typedWordMatches } from '../../../src/app/kernel/index';
 import { pickPath } from './FolderPicker';
 
 interface QuestionFormProps {
@@ -39,7 +40,7 @@ function QuestionForm({ question: q, said, done }: QuestionFormProps) {
   const lines = [...said, ...(q.lines ?? [])];
   const consequence = q.kind === 'confirm' ? q.consequence : undefined;
   const problem = 'problem' in q ? q.problem : undefined;
-  const typedOk = q.kind !== 'confirm' || !q.typed || text.trim().toLowerCase() === q.typed;
+  const typedOk = q.kind !== 'confirm' || !q.typed || typedWordMatches(text, q.typed, q.typedIgnoreCase);
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();

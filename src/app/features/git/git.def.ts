@@ -580,3 +580,29 @@ export const gitIdentityUse = defineOperation({
   text: (o) => o.message,
   cli: { name: 'git', action: 'identity use', positional: ['id'] },
 });
+
+export const gitPush = defineOperation({
+  id: 'git.push',
+  title: 'Push',
+  summary:
+    'send the current branch to its remote from this PC (your own sign-in, no repo hooks; github.com, or a host you trust)',
+  input: z.object({
+    project: Project,
+    force: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Overwrite the remote branch, but only if it is still what you last fetched (asks you to type the branch)',
+      ),
+  }),
+  output: z.object({
+    branch: Short(256),
+    oid: Oid,
+    host: Short(253),
+    forced: z.boolean(),
+  }),
+  surfaces: OTHER_SURFACES,
+  text: (o) =>
+    'Pushed ' + o.branch + ' (' + o.oid.slice(0, 8) + ') to ' + o.host + (o.forced ? ', overwriting it' : ''),
+  cli: { name: 'git', action: 'push', flags: { force: { flag: '--force' } } },
+});

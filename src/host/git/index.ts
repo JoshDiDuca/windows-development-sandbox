@@ -9,3 +9,4 @@ export * from './shadow.js';
 export * from './write.js';
 export * from './cache.js';
 export * from './catfile.js';
+export * from './push.js';

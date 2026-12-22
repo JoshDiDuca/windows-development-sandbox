@@ -207,13 +207,15 @@ export const liveWorktreeTidySuite: Suite = {
     t.write(path.join(repo, '.worktrees', 'f', 'node_modules', 'x', 'i.js'), 'x');
     fs.mkdirSync(t.at('local-binds'), { recursive: true });
     const bindsFile = path.join(t.at('local-binds'), 'binds.txt');
-    fs.writeFileSync(bindsFile, path.join(repo, '.worktrees', 'f', 'node_modules') + '\r\n');
+    // The folder names git prints (a temp path may be in its short form here).
+    const real = fs.realpathSync.native(repo);
+    fs.writeFileSync(bindsFile, path.join(real, '.worktrees', 'f', 'node_modules') + '\r\n');
     for (const name of ['b', 'c', 'd', 'e', 'f']) stamp(name);
     const lines: string[] = [];
     const deps: TidyDeps = {
       git,
       inUse: () => false,
-      processes: () => Promise.resolve(['node ' + path.join(repo, '.worktrees', 'e', 'server.js')]),
+      processes: () => Promise.resolve(['node ' + path.join(real, '.worktrees', 'e', 'server.js')]),
       binds: async (folder) => {
         const local = await readLocalBindRoots(bindsFile);
         return { known: local.known, bound: bindInside(folder, local.roots) };

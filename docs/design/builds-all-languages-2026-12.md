@@ -1,10 +1,10 @@
 # Builds in every language: audit and fix plan (2026-12)
 
-Status: done in 1.39.0 (packages A to G). The text below is the plan as written on master 1.38.1. The owner's top
-priority: "get builds for all languages working perfectly", together with speed, optimisations and crashes. It was
-measured on 2026-12-21 inside a sandbox this tool made: a 1.38.x guest, 32 logical cores, 43 GB of RAM, guest `C:` 40
-GB. The project was `windows-sandbox`, so its toolchain config is the one under test. msvc, cpp, dotnet, bun, uv, unreal
-and unity were on. **rust and python were off**, and both came from the persisted tools folder through
+Status: done (packages A to G: 1.39.0, except C in 1.40.0). The text below is the plan as written on master 1.38.1. The
+owner's top priority: "get builds for all languages working perfectly", together with speed, optimisations and crashes.
+It was measured on 2026-12-21 inside a sandbox this tool made: a 1.38.x guest, 32 logical cores, 43 GB of RAM, guest
+`C:` 40 GB. The project was `windows-sandbox`, so its toolchain config is the one under test. msvc, cpp, dotnet, bun,
+uv, unreal and unity were on. **rust and python were off**, and both came from the persisted tools folder through
 `installedToolPaths`.
 
 ## 1. Method

@@ -123,6 +123,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/VtInput.cs',
   'sandbox/csharp/WorkspaceMembers.cs',
   'sandbox/githooks/hook.sh',
+  'sandbox/githooks/strip-attribution.sh',
   'sandbox/msbuild/Sandbox.Directory.Build.props',
   'sandbox/scripts/add-firewall-port.ps1',
   'sandbox/scripts/enable-vt-input.ps1',

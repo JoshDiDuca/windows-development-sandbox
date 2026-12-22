@@ -243,6 +243,7 @@ export const heavyLoadSuite: Suite = {
         refusalVerdict('none', false, 60_000) === null &&
         refusalVerdict('sandbox', true, 3_000) === 'memory-failed' &&
         vmAliveIn(tasks('vmmemWindowsSandbox')) === true &&
+        vmAliveIn(tasks('vmmemSandbox')) === true &&
         vmAliveIn(tasks('vmmemWSL')) === false &&
         vmAliveIn('') === null,
       'a refusal of some VM counts only when no sandbox VM is left; one that names a sandbox start always counts',

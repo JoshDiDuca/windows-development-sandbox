@@ -6,6 +6,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Git
+- Git commands in the sandbox start fewer programs. The hook that removes AI attribution is started for the commit message only. Before, Git started two programs for every kind of hook, several times per commit, just to look for a hook of the repo. The hook also works in repos with husky now. This is less load, not a fix for the freezes.
+
+### Launch
+- A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
+
 ## 1.42.4 (2026-12-22)
 
 ### Freezes

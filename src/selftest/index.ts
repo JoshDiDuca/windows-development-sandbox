@@ -43,11 +43,13 @@ import { cliSuite } from './cli.test.js';
 import { agentPathsSuite } from './agent-paths.test.js';
 import { agentSettingsSuite } from './agent-settings.test.js';
 import { claudeSettingsSuite } from './claude-settings.test.js';
+import { claudePluginsSuite } from './claude-plugins.test.js';
 import { cmdlineSuite } from './cmdline.test.js';
 import { pnpmRcSuite } from './pnpm-rc.test.js';
 import { bunShimSuite } from './bun-shim.test.js';
 import { sdkResolverSuite } from './sdk-resolver.test.js';
 import { nodeBindSuite } from './node-bind.test.js';
+import { shimArgsSuite } from './shim-args.test.js';
 import { configSuite } from './config.test.js';
 import { recommendSuite } from './recommend.test.js';
 import { clipboardSuite } from './clipboard.test.js';
@@ -115,6 +117,7 @@ import { menuSuite } from './menu.test.js';
 import { menuPerfSuite } from './menu-perf.test.js';
 import { resumeSuite } from './resume.test.js';
 import { testRunnerSuite } from './test-runner.test.js';
+import { laneJobSuite } from './lane-job.test.js';
 
 /** Every suite, in the order they run. The live ones come last: they are the slowest and need Windows. */
 export const SUITES: Suite[] = [
@@ -172,6 +175,7 @@ export const SUITES: Suite[] = [
   // pure helpers and the command line
   layoutSuite,
   testRunnerSuite,
+  laneJobSuite,
   bootRunnerSuite,
   buildDiskGuestSuite,
   liveBuildDiskSuite,
@@ -198,9 +202,11 @@ export const SUITES: Suite[] = [
   bunShimSuite,
   sdkResolverSuite,
   nodeBindSuite,
+  shimArgsSuite,
   agentPathsSuite,
   agentSettingsSuite,
   claudeSettingsSuite,
+  claudePluginsSuite,
   setupSuite,
   dataSuite,
   repairSuite,

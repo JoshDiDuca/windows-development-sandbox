@@ -16,8 +16,22 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - A token pasted over several lines is joined, or refused with a message; it is never saved cut off.
 - `claude-<name>` says before it starts that `/login` and `/logout` there act on the main login.
 
-### Fixed
+### Fixes
+- The .NET SDK 9.0.3xx for Visual Studio's MSBuild now installs; it never did (PowerShell refused the script's name).
+- A starting sandbox is only closed and retried smaller when the memory Windows refused was a sandbox's (the same VM also lost its shared folders, or no sandbox VM is left), so another VM's error (WSL, Docker) no longer closes a healthy one. The refusal is also recognised on non-English Windows.
+- A session's PATH keeps folders that do not exist yet, so a tool installed later is found.
+- pnpm's settings (store on the sandbox disk, hoisted layout) are written again; the sandbox looked for them in the wrong folder.
 - claude-mem: one damaged side database (the vector store) no longer stops the memory database from being saved. The stored copy is kept, the damaged one is renamed to `.corrupt-<number>`, and the warning comes once.
+
+### Claude
+- **Plugins and settings you change inside the sandbox now survive a restart.** Installed, enabled and disabled plugins, their marketplaces and `env` keys of `settings.json` were replaced by your PC's copy at every boot. They are now merged key by key: what you changed inside wins, everything else still follows your PC.
+- One plugin from two marketplaces is no longer on twice, a plugin whose files are missing is left off, and a marketplace of uploaded plugins recorded under another user's home is pointed at its copy.
+
+### npm, pnpm, yarn and the agents
+- **Arguments reach the tool as written.** The npm shim passed them through cmd.exe: `react@^18` lost its `^`, `a&b` ran `b` as a command and `a>=2` wrote a file. npm, pnpm and yarn now start node with their script directly. The agent commands (now a `.exe` for npm agents too, and used by Git Bash) do the same, also for the install on first use and `update`.
+- **The pnpm and yarn shims are used.** `tools\bin` came before them on PATH, so pnpm and yarn workspaces got no local `node_modules` and their installs took no heavy-I/O slot.
+- A downloaded Claude update that waits for the next session start no longer sends arguments through a batch file.
+- **Ctrl+C during an agent's first install or `update` ends it.** cmd could ask "Terminate batch job (Y/N)?", carry on and start the agent you had just cancelled. No batch file is on that path now, and nothing starts after a cancel.
 
 ## 1.42.1 (2026-12-22)
 

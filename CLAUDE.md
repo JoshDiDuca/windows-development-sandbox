@@ -1,89 +1,94 @@
 # windows-development-sandbox: notes for agents
 
-A CLI (`sandbox`) that starts a disposable Windows Sandbox for a project, with or without an AI agent. You usually work
-on it inside a sandbox it made: only this repo and `C:\AgentData` survive the wipe, so put behaviour in code, never in
-this machine. User docs: README.md, docs/. Tests, build, code layout, coding standard, recipes, releases:
-docs/development.md. Designs: docs/design/.
+A CLI (`sandbox`) that starts a disposable Windows Sandbox for a project, with or without an AI agent.
+Look things up when needed: tests, code layout, coding standard, recipes, releases, traps in docs/development.md;
+designs in docs/design/; user docs in docs/README.md. What to improve next: docs/backlog.md.
+
+## Your environment
+- You usually work inside a sandbox this tool made. Only this repo and `C:\AgentData` survive closing it: put
+  behaviour in code, never in this machine.
+- The repo is on a mapped share: slow, no symlinks or junctions, no rename-over, no SQLite WAL. Never bulk delete or
+  copy in one burst, and never run two `npm ci` / `npm install` at once.
+- Commands that control a sandbox from outside (`launch`, `attach`, `exec`, `stop` ...) fail here on purpose
+  (`requireOnPc`). Test with unit tests, `--help`, `config`, `data`, `doctor`, `db`. Docker and LocalDB cannot run here.
+- `'tsc' is not recognized` means PATH is over 8191 characters: drop duplicate and missing folders in your shell only.
+- Crash reports and logs from the PC: `C:\AgentLaunch\pc-logs` (read-only, never commit them).
 
 ## Workflow
-- Work in a worktree under this repo only: `git worktree add .worktrees/<name> -b <branch> master` (ignored by git).
-  Never create folders elsewhere in `C:\Projects\AgentProjects`. Once merged, remove it; delete its `node_modules`
-  throttled, not in one burst.
-- The repo is on a mapped share: no bulk deletes or copies, no parallel `npm ci`/`npm install`. Builds and tests take a
-  heavy-I/O slot first: `mkdir "%TEMP%\wsbx-heavy-1.lock"` (or `-2.lock`; if both exist, wait), `rmdir` it when done.
-  A lock older than 60 minutes is stale: take it over. The test runner and the npm, pnpm, yarn and bun install verbs take
-  their own slot, so never take one by hand for them; after taking a slot by hand, `export WSBX_HEAVY_SLOT=<folder>`.
-- Commit every finished change and bump the version (patch for fixes, minor for features) in `package.json`,
-  `package-lock.json`, the three `native/csharp/*/AssemblyInfo.cs` and `CHANGELOG.md`. No bump for doc-only changes.
-  CI releases when the version on master changes.
-- No AI attribution in commits or PRs: no `Co-Authored-By`, no "Generated with".
+1. `git worktree add .worktrees/<name> -b <branch> master`. Only there, never elsewhere in `C:\Projects\AgentProjects`.
+   No `npm install` needed unless dependencies change: it uses the main checkout's `node_modules`.
+2. Take a heavy-I/O slot for builds: `mkdir "%TEMP%\wsbx-heavy-1.lock"` (or `-2.lock`; both taken: wait), then set
+   `WSBX_HEAVY_SLOT` to that folder. `rmdir` it after. Tests take their own with `SANDBOX_TEST_SLOT=1`. Never remove
+   another's lock unless it is over 60 minutes old.
+3. Check, all must pass:
+   - `npm run build` (commit changed `schemas/*.json`), `npm run lint`, `npm run format:check`
+   - `npm test -- --affected` (`--base origin/master` for an integration); the full `npm test` once per integration or
+     release. Gate on the text `ALL TESTS PASSED`, not the exit code. Live suites can flake: re-run alone once.
+4. Commit each finished change with a `CHANGELOG.md` entry and a version bump (patch: fix, minor: feature, none: docs
+   only). `npm version patch --no-git-tag-version` sets every version file and dates `## Unreleased`.
+5. Merge, then remove the worktree; delete its `node_modules` in small batches with pauses.
 
-## Before you say it is done
-- `npm run build` (tsc + esbuild bundle + schemas). Commit changed `schemas/*.json`.
-- Run the affected suites: `npm test -- --affected` (it always adds `layout` and the guard suites; on master it
-  compares with origin/master, and for an integration use `--base origin/master`). The full `npm test` runs once per
-  integration or release. Gate on the text `ALL TESTS PASSED`, not the exit code. Live suites (ConPTY, daemon, git
-  shim) can flake under load: run once more before calling a failure real. A suite that runs a bundle (`runBin`,
-  `runGuest`, `dist/runtime/*.js`) must list it in `runsEntries`; the `test-runner` suite fails when it does not.
-- `npm run lint` (ESLint, including the layer boundaries) and `npm run format:check` pass.
-- New setting or command: docs updated, and `config.example.json` equals `DEFAULTS` (the `config` suite checks).
-- Add tests only for critical, security-relevant or tricky logic, never for wording or trivial wiring. No `spawnSync`
-  loops or fixed sleeps in tests: poll with a deadline (`t.waitFor`).
+- **Push only when the owner says so.** A new version on master releases itself. `npm run release:*` also pushes.
+- **No AI attribution** in commits or PRs: no `Co-Authored-By`, no "Generated with".
+- **Save tokens:** search first, then read only the lines you need. `docs/design/` and files like `PtyHost.cs` are huge:
+  never read them whole.
+- **Never wait blind:** give every wait a deadline, and check the process is still alive.
+- Stop only processes you started. Never delete work that is not in master without asking.
 
 ## Hard rules
-- **Features are written once in `src/app`; surfaces only render.** Define each operation, query or view in
-  `src/app/features/<area>`; the CLI, menu and web UI draw its Page through the registry with no logic of their own,
-  and the web draws every Page with one renderer (docs/design/shared-core.md, web-ui-standard.md). The kernel and
-  `*.def.ts` stay pure (the web bundle imports them). The `app` suite fails when an operation is not reachable on every
-  surface and declares no exemption.
-- **Never on a real PC.** The self-test refuses to run outside a Windows Sandbox or GitHub Actions. Tests use only temp
-  folders they create: never the real `~/.agent-sandbox`, registry, PATH, profile or global git config. Never read, set
-  or override HOME / USERPROFILE (`$home` in PowerShell): pass explicit paths.
+**Security**
+- **No cheap fixes: fix the root cause, cleanly.** First prove the cause (a log, a measurement, a reproduction), then
+  change the rule or design that is wrong. A longer timeout, a retry, a faster poll, a lower limit, a swallowed error or
+  a revert is not a fix. If the root cause is out of reach (a Windows bug), design it out of the way. Telling agents
+  to avoid something is a mitigation, not a fix: the owner does not want those. Not proven yet? Say "likely", never
+  "fixed".
+- **Crashes, freezes, lost work and broken basics are P0**: top of docs/backlog.md at once, and the next thing picked
+  up. They stay P0 until the root cause is fixed.
 - **The guest is hostile.** Host code never executes guest data, never follows links under the data folder
-  (`assertNoLinks`), keeps its own state outside it, validates everything read from `run/` with zod, prints guest text
-  through `safeText`, and reads workspace files with bounded effort (no unbounded regexes).
-- **No secrets in files the guest keeps.** `session.json`, the launch folder and `<data>\run` never hold an API key, an
-  agent `environment` value, a login or the VPN login: those go in `<data>\secrets\<id>.json` (`writeSecrets`), which
-  the guest reads and deletes. Saved logins are sealed with `SecretStore`. Schema fields holding secrets use `secret()`.
-- **A repo's `.sandbox-config.json` is untrusted.** It needs a hash approval and may only tighten protections
-  (`NEVER_LOOSER` in `core/local-config/overrides.ts`). Never add storage, executables, secrets or host folders to
-  `LocalOverrides`. Machine-wide protections (`core/local-config/policy.ts`) are never loosened.
-- **Import boundaries** are checked on the build output by the `layout` suite (`src/selftest/layout.test.ts`): host,
-  cli, core, sync and shared import no guest file; guest code imports no host, cli, sync or app file, and from core only
-`PORTABLE_CORE`; no test
-  loads `guest/runtime/session.ts` or `log.ts` (side effects on import). A guest file that tests rely on goes in
-  `PURE_GUEST` there, not in this file.
-- **Boot tasks and the daemon never block.** ESLint refuses spawnSync, execSync, execFileSync, cpSync and the sync
-  wrappers in `src/guest`; `BLOCKING_DEBT` in `eslint.config.mjs` only shrinks.
-- **Never spawn programs by bare name**: `SYSTEM.*` (`shared/system.ts`) or absolute paths (the cwd is often the
-  workspace).
-- **No PowerShell or C# inside TypeScript strings.** Scripts are `.ps1` files run by path with parameters (JSON via a
-  temp file, `scriptArgs`); C# lives in `.cs` files.
-- **C# 5 only**: csc helpers build with `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`; Add-Type files must
-  load in powershell.exe 5.1.
-- **Host Node may be 22.0.0** (CI tests it): no APIs or dependencies that need newer (hence commander 14,
-  @inquirer/prompts 7).
-- Inside a sandbox, commands that control one from outside (`launch`, `attach`, `exec`, `stop` ...) fail on purpose
-  (`requireOnPc`). Test CLI behaviour with unit tests, `--help`, `config`, `data`, `doctor` and `db`.
+  (`assertNoLinks`), keeps its own state outside it, checks everything from `run/` with zod, prints guest text through
+  `safeText`, and reads workspace files with bounded effort (no unbounded regexes).
+- **No secrets in files the guest keeps** (`session.json`, the launch folder, `<data>\run`): no API key, agent
+  `environment` value, login or VPN login. They go in `<data>\secrets\<id>.json` (`writeSecrets`), which the guest reads
+  and deletes. Saved logins use `SecretStore`; secret schema fields use `secret()`.
+- **A repo's `.sandbox-config.json` is untrusted.** It needs a hash approval and may only tighten (`NEVER_LOOSER`).
+  Never add storage, executables, secrets or host folders to `LocalOverrides`. Never loosen machine-wide protections
+  (`core/local-config/policy.ts`).
+- **Never spawn by bare name**: use `SYSTEM.*` (`shared/system.ts`) or absolute paths.
+- **Tests never touch a real PC.** They use only temp folders they create: never the real `~/.agent-sandbox`, registry,
+  PATH, profile or global git config. Never read or set HOME / USERPROFILE (`$home`): pass explicit paths.
 
-## Layout and code (full map: docs/development.md#code-layout)
-- `src/app` shared core (no printing), `src/cli` the only code that prints, `src/core` schemas, config, detection,
-  `src/shared` host and guest, `src/host` the PC, `src/guest` the sandbox (bundled into `dist/runtime`), `sandbox/`
-  copied into each launch folder, `native/` PC helpers, `web/` the web UI, `src/selftest` one suite per area.
-- Folders have an `index.ts` barrel: import other folders' barrels, your own siblings directly. Guest code imports
-  files directly, except the `guest/toolchains`, `guest/databases` and `guest/apps` barrels.
+**Architecture**
+- **Features are written once in `src/app/features/<area>`.** The CLI, menu and web UI only render its Pages, with no
+  logic of their own (docs/design/shared-core.md, web-ui-standard.md). The kernel and `*.def.ts` stay pure. The `app`
+  suite fails when an operation is missing from a surface without an exemption.
+- **Host and guest never import each other.** Guest code imports no host, cli, sync or app file, and from core only
+  `PORTABLE_CORE`. No test loads `guest/runtime/session.ts` or `log.ts`. Guest files that tests use go in `PURE_GUEST`.
+  The `layout` suite checks this.
+- **Boot tasks and the daemon never block**: no sync process or copy calls in `src/guest`. `BLOCKING_DEBT` in
+  `eslint.config.mjs` only shrinks.
+
+**Languages**
+- No PowerShell or C# inside TypeScript strings: `.ps1` files run by path (`scriptArgs`), C# in `.cs` files.
+- C# 5 only (csc v4.0.30319); Add-Type files must load in PowerShell 5.1.
+- Host code must run on Node 22.0.0: no newer APIs or dependencies (hence commander 14, @inquirer/prompts 7).
+
+## Code
+- Where things go: `src/app` shared core (never prints), `src/cli` the only code that prints, `src/core` schemas, config
+  and detection, `src/shared` host and guest, `src/host` the PC, `src/guest` the sandbox (bundled to `dist/runtime`),
+  `sandbox/` copied into each launch, `native/` PC helpers, `web/` the web UI, `src/selftest` one suite per area.
+- Import other folders through their `index.ts`, siblings directly. Guest code imports files directly, except the
+  `guest/toolchains`, `guest/databases` and `guest/apps` barrels.
+- Classes for stateful things, `function` declarations with return types, `readonly`; no `enum`, `namespace` or
+  `public`. Zod for every shape read from disk (`JsonFile`, `readValid`). `fail(message, fix)` for errors the user can
+  act on. An empty `catch` says why.
 - "The project this folder is in" comes only from `locateHere` / `joinHere` (`cli/commands/projects/here.ts`).
-- Coding standard: docs/development.md#coding-standard. In short: classes for stateful things, `function` declarations
-  with return types, `interface`/`type`/`readonly`, no `enum`/`namespace`/`public`, zod for every shape read from disk
-  (`JsonFile`, `readValid`), `fail(message, fix)` for errors the user can act on, an empty `catch` says why.
-- Recipes (boot tasks and pools, settings, toolchains, several projects, databases): docs/development.md#recipes.
+- New setting or command: update the docs, and keep `config.example.json` equal to `DEFAULTS`.
+- Tests: only critical, security or tricky logic, never wording or plain wiring. No fixed sleeps or `spawnSync` loops:
+  poll with `t.waitFor`. A suite that runs a bundle (`runBin`, `runGuest`, `dist/runtime/*.js`) lists it in
+  `runsEntries`.
 
 ## Gotchas
-- Mapped folders refuse rename-over, and SQLite WAL cannot map its shared memory there: keep databases on local disk.
-- Git Bash's rm, mv, rmdir and sed -i work on mapped folders with MSYS runtime 3.6+ (`uname -r`; the boot replaces an
-  older Git). With an older one, use the Edit tool and PowerShell's Remove-Item/Move-Item. Moving a folder from local
-  disk onto the share works with Git Bash `mv` but PowerShell's Move-Item fails there (Access denied): use `mv`/robocopy.
-- Backslash escapes get eaten in shell heredocs, `node -e` and template literals: write TypeScript with Edit/Write.
-- SQL Server LocalDB and Docker cannot run in Windows Sandbox.
-- More traps already handled in code (postgres, Volta, ACLs, CI steps): docs/development.md#traps-handled-in-code.
-  Read it before touching those areas.
+- Shells eat backslash escapes in heredocs, `node -e` and template literals: write TypeScript with Edit/Write.
+- Git Bash `rm`, `mv` and `sed -i` need MSYS runtime 3.6+ on the share (`uname -r`); otherwise use Edit and PowerShell.
+  To move a folder from local disk onto the share, use `mv` or robocopy: `Move-Item` fails.
+- Read "Traps handled in code" in docs/development.md before touching postgres, Volta, ACLs or CI steps.

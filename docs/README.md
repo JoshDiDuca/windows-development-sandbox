@@ -30,6 +30,7 @@ Start with the [README](../README.md). Version history is in the [changelog](../
 | Doc                                                      | What it covers                                                                    |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | [development.md](development.md)                         | Building, testing, releasing, signing                                             |
+| [backlog.md](backlog.md)                                 | What to improve next: test speed, dead processes, tokens, known weak spots        |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md)                 | How to send a change                                                              |
 | [../CLAUDE.md](../CLAUDE.md)                             | Code layout, coding standard, hard rules                                          |
 | [design/shared-core.md](design/shared-core.md)           | One core for the CLI, the menu and the web UI: how a feature is written and drawn |

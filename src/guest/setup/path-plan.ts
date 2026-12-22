@@ -31,10 +31,14 @@ export function expandVars(value: string, env: Readonly<Record<string, string | 
 /** cmd.exe cannot start external programs once PATH passes 8191 characters; warn well before. */
 export const PATH_WARN_CHARS = 8000;
 
+/** Temp folders of self-test runs: once gone they never come back, and they have filled a PATH before. */
+const TEST_LEFTOVER = /[\\/]agent-sandbox-test-/i;
+
 /**
  * The PATH folders a child process should get: %VAR% expanded (from `env`), empty parts and quotes dropped, duplicates
- * (case, trailing `\`) dropped, folders `exists` says are missing dropped. The order is kept. Pure: the caller does
- * the stats (see environment.ts, one async batch with a cache).
+ * (case, trailing `\`) dropped. A folder `exists` says is missing stays (an install may create it later), except a
+ * self-test leftover, or when the PATH would pass PATH_WARN_CHARS: then every missing folder goes. The order is kept.
+ * Pure: the caller does the stats (see environment.ts, one async batch with a cache).
  */
 export function compactPath(
   value: string,
@@ -45,11 +49,11 @@ export function compactPath(
   const result: string[] = [];
   for (const folder of splitPath(expandVars(value, env))) {
     const key = pathKey(folder);
-    if (seen.has(key) || !exists(folder)) continue;
+    if (seen.has(key) || (TEST_LEFTOVER.test(folder) && !exists(folder))) continue;
     seen.add(key);
     result.push(folder);
   }
-  return result;
+  return result.join(';').length <= PATH_WARN_CHARS ? result : result.filter(exists);
 }
 
 /** The `count` folders that take the most characters of a PATH (for the warning when it is too long). */
@@ -78,7 +82,7 @@ export function planPath(input: PathPlanInput): string[] {
     seen.add(key);
     result.push(entry);
   }
-  return msvcBeforeGitUsr(result);
+  return inOrder(result);
 }
 
 /**
@@ -101,7 +105,7 @@ export function sessionPath(o: {
     seen.add(key);
     result.push(folder);
   }
-  return msvcBeforeGitUsr(result);
+  return inOrder(result);
 }
 
 /** `base` with the folders of `extra` it lacks added at the end (a process keeps its own order and entries). */
@@ -113,7 +117,7 @@ export function appendMissing(base: string, extra: string, skip: (folder: string
     seen.add(key);
     return true;
   });
-  return msvcBeforeGitUsr([...splitPath(base), ...added]).join(';');
+  return inOrder([...splitPath(base), ...added]).join(';');
 }
 
 /**
@@ -155,6 +159,25 @@ export function isMsvcToolsDir(folder: string): boolean {
 export function isGitUsrBin(folder: string): boolean {
   const key = pathKey(folder);
   return key.endsWith('\\usr\\bin') && /\\git(\\|$)/.test(key);
+}
+
+/** The two rules that hold wherever a PATH is put together. */
+function inOrder(folders: readonly string[]): string[] {
+  return nodeShimsBeforeBin(msvcBeforeGitUsr(folders));
+}
+
+/**
+ * The same folders with the npm / pnpm / yarn shims (`<tools>\shims\node-pm`) before their `<tools>\bin`, where
+ * corepack writes pnpm.cmd and yarn.cmd: found first, those would leave the shims unused. Nothing else moves.
+ */
+export function nodeShimsBeforeBin(folders: readonly string[]): string[] {
+  const keys = folders.map(pathKey);
+  const shims = keys.findIndex((key) => key.endsWith('\\shims\\node-pm'));
+  if (shims < 0) return [...folders];
+  const bin = keys.indexOf(keys[shims]!.slice(0, -'shims\\node-pm'.length) + 'bin');
+  if (bin < 0 || bin > shims) return [...folders];
+  const rest = folders.filter((_, i) => i !== shims);
+  return [...rest.slice(0, bin), folders[shims]!, ...rest.slice(bin)];
 }
 
 /**

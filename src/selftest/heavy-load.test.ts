@@ -31,6 +31,9 @@ import {
   cappedMemoryMb,
   decideMemory,
   isStartMemoryFailure,
+  refusalIn,
+  refusalVerdict,
+  vmAliveIn,
   learn,
   learnRefusal,
   measuredFreeMb,
@@ -226,9 +229,38 @@ export const heavyLoadSuite: Suite = {
           startEv(12080, 'Virtual SMB Device failed to restore'),
           startEv(12050, 'failed to restore'),
         ]) &&
-        !isStartMemoryFailure([startEv(3275, 'something else')]) &&
+        isStartMemoryFailure([startEv(3275, 'Zuordnung nicht möglich')]) &&
+        !isStartMemoryFailure([startEv(3275, 'x', 'Microsoft-Windows-Hyper-V-VmSwitch')]) &&
         !isStartMemoryFailure([startEv(3122, 'Not enough memory in the system', 'Microsoft-Windows-Kernel-Power')]),
       'a refusal is 3275 (direct map) or 3122; 12050 and 12080 alone are other faults and never retry the memory',
+    );
+    const tasks = (image: string): string => '"' + image + '","4","Services","0","1,024 K"\r\n';
+    t.check(
+      refusalVerdict('some-vm', false, 12_000) === 'memory-failed' &&
+        refusalVerdict('some-vm', true, 60_000) === null &&
+        refusalVerdict('some-vm', null, 60_000) === null &&
+        refusalVerdict('some-vm', false, 3_000) === null &&
+        refusalVerdict('none', false, 60_000) === null &&
+        refusalVerdict('sandbox', true, 3_000) === 'memory-failed' &&
+        vmAliveIn(tasks('vmmemWindowsSandbox')) === true &&
+        vmAliveIn(tasks('vmmemWSL')) === false &&
+        vmAliveIn('') === null,
+      'a refusal of some VM counts only when no sandbox VM is left; one that names a sandbox start always counts',
+    );
+    // The events of the owner's refused start of 2026-12-21, and other VMs that must not end a healthy sandbox.
+    const ours = '49978a59-b683-47c6-a85c-094252264e39';
+    const other = '3316fde6-fa85-49f3-b33c-10c26ff1e5e1';
+    t.check(
+      refusalIn([
+        startEv(12050, "'" + ours + "' failed to restore."),
+        startEv(3122, 'Not enough memory in the system to start the virtual machine ' + ours),
+        startEv(12080, "'" + ours + "' Virtual SMB Device: Failed to restore (0x8007000E)."),
+        startEv(3275, "'" + ours + "' is unable to restore direct map allocation"),
+      ]) === 'sandbox' &&
+        refusalIn([startEv(3122, 'VM ' + other), startEv(12080, 'VM ' + ours)]) === 'some-vm' &&
+        refusalIn([startEv(3122, 'no id'), startEv(12080, 'no id')]) === 'some-vm' &&
+        refusalIn([startEv(12080, 'VM ' + ours)]) === 'none',
+      'a sandbox start was refused when the same VM lost its memory and its shared folders',
     );
     // Retries shrink by about 8 % (1 GB at least), always converge to the 4 GB floor, and stop with the time budget.
     const walk = [45056];

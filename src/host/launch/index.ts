@@ -43,4 +43,11 @@ export {
   SETTLE_SECONDS,
   type LaunchMemory,
 } from './launch-memory.js';
-export { closeFailedStart, watchStart, type StartOutcome } from './start-guard.js';
+export {
+  closeFailedStart,
+  refusalIn,
+  refusalVerdict,
+  vmAliveIn,
+  watchStart,
+  type StartOutcome,
+} from './start-guard.js';

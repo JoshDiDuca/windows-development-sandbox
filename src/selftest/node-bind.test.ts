@@ -16,6 +16,7 @@ export const nodeBindSuite: Suite = {
   live: true,
   covers: [
     'sandbox/csharp/NodePmShim.cs',
+    'sandbox/csharp/NodeLauncher.cs',
     'sandbox/csharp/WorkspaceMembers.cs',
     'sandbox/csharp/HeavySlot.cs',
     'sandbox/csharp/BuildDisk.cs',
@@ -32,11 +33,11 @@ export const nodeBindSuite: Suite = {
     const fake = path.join(t.packageRoot, 'src', 'selftest', 'fixtures', 'node-bind', 'FakePm.cs');
     const failed = [
       await compile(
-        [csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs'), csharp('HeavySlot.cs')],
+        ['NodePmShim.cs', 'NodeLauncher.cs', 'WorkspaceMembers.cs', 'HeavySlot.cs'].map(csharp),
         path.join(bin, 'npm.exe'),
       ),
       await compile(
-        [csharp('NodePmShim.cs'), csharp('WorkspaceMembers.cs'), csharp('HeavySlot.cs')],
+        ['NodePmShim.cs', 'NodeLauncher.cs', 'WorkspaceMembers.cs', 'HeavySlot.cs'].map(csharp),
         path.join(bin, 'pnpm.exe'),
       ),
       await compile(csharp('BuildDisk.cs'), path.join(bin, 'BuildDisk.exe')),

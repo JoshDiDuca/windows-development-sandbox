@@ -50,6 +50,11 @@ Agents that cannot have accounts:
 
 Codex rebuilds its thread list from the saved session files at the first start after each boot.
 
+A `claude-<name>` session uses the main Claude folder: one `settings.json` and one plugins folder, so what is installed,
+enabled or turned off counts for every account, at once, and survives restarts (see docs/configuration.md). Claude itself
+writes those files; the sandbox merges them only at boot, before any session. A token account may not get its own
+claude.ai plugins (the token only makes model requests).
+
 ## Names
 
 1 to 32 lowercase letters and digits, in groups joined by single hyphens: `personal`, `work-2`. Capitals, underscores,

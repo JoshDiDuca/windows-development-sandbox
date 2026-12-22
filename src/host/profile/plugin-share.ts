@@ -5,6 +5,7 @@
 // (.credentials.json, .claude.json) never travel with it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { duplicatePlugins } from '../../shared/claude/index.js';
 import { isSafeFileName } from '../../shared/paths/index.js';
 import { safeRemove } from '../../shared/io/index.js';
 import { assertNoLinks, ensureDir, errMsg, fail, fileExists, isLink, removeLink } from '../../core/util/index.js';
@@ -128,6 +129,12 @@ export class PluginShare {
     const merged: Record<string, unknown> = { ...(own ?? {}) };
     for (const key of PLUGIN_SETTING_KEYS)
       if (isObject(shared[key])) merged[key] = { ...shared[key], ...(isObject(merged[key]) ? merged[key] : {}) };
+    // The same plugin from two marketplaces stays on once: this data set's own choice over the shared one.
+    const enabled = merged.enabledPlugins;
+    if (isObject(enabled)) {
+      const mine = isObject(own?.enabledPlugins) ? own.enabledPlugins : {};
+      for (const key of duplicatePlugins(enabled, (k) => (mine[k] === true ? 1 : 0))) enabled[key] = false;
+    }
     writeSandboxJson(file, merged);
   }
 

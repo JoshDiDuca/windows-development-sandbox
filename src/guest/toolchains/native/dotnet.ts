@@ -8,7 +8,7 @@ import { downloader, fetchJson } from '../../../shared/download/index.js';
 import { readJsonFile, writeJsonAtomic } from '../../../shared/io/json.js';
 import { safeRemove } from '../../../shared/io/safe-remove.js';
 import { SYSTEM } from '../../../shared/system.js';
-import { sandboxScriptsDir } from '../../../shared/scripts.js';
+import { psFile, sandboxScriptsDir } from '../../../shared/scripts.js';
 import { dataDir, dryRun, localDir } from '../../runtime/paths.js';
 import { heavy } from '../../runtime/pools.js';
 import { execAsync, execOutputAsync, robocopyAsync } from '../../runtime/process.js';
@@ -65,7 +65,7 @@ export async function setupDotnet(env: ToolEnv, config: Toolchains['dotnet'], re
       '-ExecutionPolicy',
       'Bypass',
       '-File',
-      script,
+      psFile(script),
       ...args,
       '-InstallDir',
       root,

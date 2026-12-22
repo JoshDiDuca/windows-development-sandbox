@@ -14,6 +14,7 @@ import {
   isCopyableDatabaseFile,
   isDatabaseFile,
   isNewer,
+  launcherProgram,
   localStateEntries,
   npmSpec,
   pendingPath,
@@ -31,6 +32,7 @@ import {
   pathContributors,
   isPinnedNodeDir,
   msvcBeforeGitUsr,
+  nodeShimsBeforeBin,
   parseRegPath,
   pathKey,
   planPath,
@@ -94,18 +96,34 @@ export const agentPathsSuite: Suite = {
       claudeShim,
       'a shim without jobrun is the text it always was',
     );
-    const sh = shellShimText({ ...claudeEntry, jobrun: 'C:\\t\\jobrun.exe' }, 'C:\\nvm\\bin\\claude.cmd');
+    const sh = shellShimText(claudeEntry, 'C:\\nvm\\bin\\claude.cmd', 'C:\\nvm\\bin\\claude.exe');
     t.check(
-      sh.startsWith('#!/bin/sh\n') &&
-        !sh.includes('\r') &&
-        sh.includes("--session 'C:\\AgentData\\tools\\agents\\claude\\claude.exe'"),
-      'Git Bash gets an extensionless shim (LF) that starts the agent through jobrun',
+      sh.startsWith('#!/bin/sh\n') && !sh.includes('\r') && sh.endsWith('exec \'/c/nvm/bin/claude.exe\' "$@"\n'),
+      'Git Bash gets an extensionless shim (LF) that hands everything to the .exe beside it',
     );
+    const noExe = shellShimText(claudeEntry, 'C:\\nvm\\bin\\claude.cmd', null);
     t.includes(
-      sh,
+      noExe,
       '[ "$1" = \'update\' ] && exec cmd //c \'C:\\nvm\\bin\\claude.cmd\' "$@"',
-      'and leaves `update` to the .cmd',
+      'without the .exe, `update` is left to the .cmd',
     );
+    t.check(!noExe.includes('.new'), 'a waiting update never sends the arguments through cmd');
+
+    const npmLauncher = (tail: string): ReturnType<typeof launcherProgram> =>
+      launcherProgram('@ECHO off\r\nSETLOCAL\r\n\r\n' + tail + '\r\n', 'C:\\a', 'C:\\n\\node.exe', () => false);
+    t.equal(
+      npmLauncher(
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\x\\cli.js" %*',
+      ),
+      { file: 'C:\\n\\node.exe', args: ['C:\\a\\node_modules\\x\\cli.js'] },
+      'a session starts an npm agent with node and its script, not through the .cmd',
+    );
+    t.equal(
+      npmLauncher('"%dp0%\\node_modules\\x\\x.exe"   %*'),
+      { file: 'C:\\a\\node_modules\\x\\x.exe', args: [] },
+      'or with its .exe',
+    );
+    t.equal(npmLauncher('"%dp0%\\x.exe" --flag %*'), null, 'a launcher of another form is left to cmd');
 
     t.section('agent updates');
     t.equal(versionOf('2.1.325 (Claude Code)'), '2.1.325', 'the version in `claude --version`');
@@ -309,6 +327,11 @@ export const agentPathsSuite: Suite = {
     t.equal(msvcBeforeGitUsr([msvcBin, 'C:\\a', gitUsr]), [msvcBin, 'C:\\a', gitUsr], 'already in order: unchanged');
     t.equal(msvcBeforeGitUsr(['C:\\a', gitUsr]), ['C:\\a', gitUsr], 'no MSVC: unchanged');
     t.equal(
+      nodeShimsBeforeBin(['C:\\x', 'C:\\T\\bin', 'C:\\y', 'C:\\T\\shims\\node-pm']),
+      ['C:\\x', 'C:\\T\\shims\\node-pm', 'C:\\T\\bin', 'C:\\y'],
+      'the npm / pnpm / yarn shims come before tools\\bin, where corepack writes pnpm.cmd',
+    );
+    t.equal(
       planPath({ entries: [gitUsr, msvcBin], exists: () => true }),
       [msvcBin, gitUsr],
       'the machine PATH plan puts MSVC first',
@@ -379,6 +402,7 @@ export const agentPathsSuite: Suite = {
       'c:\\t\\shims\\cargo\\cargo.exe',
     ]);
     const rustFs = { exists: (f: string): boolean => rustTree.has(f.toLowerCase()), list: () => [] };
+    // {}: this sandbox itself sets the linker variable, which would count as the user's own.
     const wired = installedToolPaths('C:\\T', rustFs, new Set(['python']), {});
     t.equal(wired.prepend, ['C:\\T\\shims\\cargo'], 'the cargo shim goes first so targets are local');
     t.check(
@@ -437,12 +461,19 @@ export const agentPathsSuite: Suite = {
     );
 
     t.section('compactPath');
-    const kept = compactPath('C:\\A;%ROOT%\\b;;c:\\a\\;"C:\\Q";C:\\gone;C:\\B', { ROOT: 'C:' }, (d) => !/gone/.test(d));
+    const there = (d: string): boolean => !/later|gone|agent-sandbox-test-/.test(d);
+    const kept = compactPath(
+      'C:\\A;%ROOT%\\b;;c:\\a\\;"C:\\Q";C:\\later;C:\\T\\agent-sandbox-test-x1\\bin;C:\\B',
+      { ROOT: 'C:' },
+      there,
+    );
     t.equal(
       kept,
-      ['C:\\A', 'C:\\b', 'C:\\Q'],
-      'expands %VAR%, drops empties, case and trailing-slash duplicates and missing folders, keeps the order',
+      ['C:\\A', 'C:\\b', 'C:\\Q', 'C:\\later'],
+      'expands %VAR%, drops empties, duplicates and test leftovers, keeps a folder not made yet, keeps the order',
     );
+    const long = Array.from({ length: 900 }, (_, i) => 'C:\\gone\\' + i).join(';');
+    t.equal(compactPath('C:\\A;' + long, {}, there), ['C:\\A'], 'near the limit every missing folder goes');
     t.equal(
       pathContributors(['C:\\a', 'C:\\longer\\one', 'C:\\bb'], 2),
       ['13 C:\\longer\\one', '5 C:\\bb'],

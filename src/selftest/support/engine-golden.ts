@@ -95,6 +95,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/LinkGate.cs',
   'sandbox/csharp/LinkShim.cs',
   'sandbox/csharp/MemGov.cs',
+  'sandbox/csharp/NodeLauncher.cs',
   'sandbox/csharp/NodePmShim.cs',
   'sandbox/csharp/OpenSsl.cs',
   'sandbox/csharp/PathSync.cs',

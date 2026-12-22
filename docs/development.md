@@ -73,7 +73,13 @@ process (`self-test --serial a,b,c`) of this CLI:
   `ALL TESTS PASSED`. `--verbose` also prints every passing suite's output. The whole output is in
   `%TEMP%\agent-sandbox-test-logs\<time>.log` (last 5 kept).
 - A live or timing suite that fails is re-run once, alone. If it passes, the summary says `ok (passed on re-run)` and
-  prints `FLAKY: <suite> failed once and passed alone`: that is a pass, but report it.
+  prints `FLAKY: <suite> failed once and passed alone`: that is a pass, but report it. The log keeps what the first
+  attempt printed.
+- Each lane runs inside `scripts/LaneJob.cs` (compiled once per run, cached in the test cache folder), which holds a
+  kill-on-close job object: whatever a lane's tests leave running ends with the lane, and nothing else is touched. The
+  run ends with a line naming what had to be ended; that is information, not a failure, but the test that left it has
+  a leak. Without the helper (no .NET Framework compiler) lanes run as plain processes and the run says so. The job does
+  not allow breakaway, so a test cannot start a process that outlives its lane.
 - `--serial` runs everything in one process, as before. A run of one suite (`npm test -- config`) is in-process too.
 
 `npm test -- --affected` (also `npm run test:affected`) runs only the suites a change can reach: the changes since the
@@ -96,7 +102,7 @@ release catches that.
 
 With `SANDBOX_TEST_SLOT=1`, `npm test` first takes a heavy slot (`%TEMP%\wsbx-heavy-1.lock` / `-2.lock`, the same
 folders agents use by hand) and releases it at the end; a slot whose owner process is gone, or that is older than 45
-minutes (20 without an owner record), is taken over. It is off by default. After taking a slot by hand, `export
+minutes (60 without an owner record), is taken over. It is off by default. After taking a slot by hand, `export
 WSBX_HEAVY_SLOT=<that folder>`: the npm, pnpm, yarn and bun shims then never wait for another slot.
 
 ## Build

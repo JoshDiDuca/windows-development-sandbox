@@ -208,7 +208,7 @@ async function compactEnvPath(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv
     todo.map(async (d) => {
       const there = await fs.promises.stat(d).then(
         () => true,
-        () => false, // not there (a stale entry): left out of the PATH
+        () => false, // not there: see compactPath for when such an entry is left out
       );
       if (there) foundDirs.add(pathKey(d));
       else missingDirs.set(pathKey(d), now);

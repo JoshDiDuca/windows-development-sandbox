@@ -7,7 +7,7 @@ import { downloader, moveIntoPlace, stagingFolder } from '../../../shared/downlo
 import { JsonFile } from '../../../shared/io/index.js';
 import { safeRemoveAsync } from '../../../shared/io/safe-remove.js';
 import { z } from 'zod';
-import { dataDir, dryRun, hostToolsDir, launchDir, toolsDir } from '../../runtime/paths.js';
+import { dataDir, dryRun, hostToolsDir, launchDir, localDir, toolsDir } from '../../runtime/paths.js';
 import { execAsync, execOutputAsync, robocopyAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
@@ -15,6 +15,7 @@ import { errMsg } from '../../../core/util/errors.js';
 import { heavy } from '../../runtime/pools.js';
 import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
+import { installBashLauncher } from './bash-launcher.js';
 import { duringSession } from '../../runtime/project-context.js';
 import { msysRuntimeOk, msysRuntimeOld, portableGitAsset, swapGit } from '../../../shared/git/index.js';
 
@@ -225,10 +226,16 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
       warn("Git's MSYS runtime could not be read (uname failed), so Git was kept as it is.");
   }
   pointAtOwnCertificates(root);
-  env.vars.CLAUDE_CODE_GIT_BASH_PATH = bash;
+  // Git Bash must never get a long command line: it hangs, and takes the mapped folders with it.
+  const launcher = await installBashLauncher({
+    shipped: path.join(launchDir, 'sandbox', 'bash-launcher', 'bash.exe'),
+    gitRoot: root,
+    base: path.join(localDir, 'git-bash'),
+  });
+  env.vars.CLAUDE_CODE_GIT_BASH_PATH = launcher.bash;
   // usr\bin is on PATH for Git's tools in cmd and PowerShell, last (path-plan.ts keeps MSVC before it).
   hideCoreutilsLink(path.join(root, 'usr', 'bin'));
-  env.append.push(path.join(root, 'usr', 'bin'));
+  env.append.push(launcher.pathFolder, path.join(root, 'usr', 'bin'));
   const version = (await execOutputAsync(gitExe, ['--version'])).replace(/^git version /, '');
   if (access === 'full') {
     env.prepend.push(path.join(root, 'cmd'));

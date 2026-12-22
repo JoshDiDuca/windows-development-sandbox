@@ -96,6 +96,7 @@ import { syncSuite } from './sync.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
 import { linkShimSuite } from './link-shim.test.js';
+import { bashLauncherSuite } from './bash-launcher.test.js';
 import { flightRecorderSuite } from './flight-recorder.test.js';
 import { webSuite } from './web.test.js';
 import { remoteSuite } from './remote.test.js';
@@ -184,6 +185,7 @@ export const SUITES: Suite[] = [
   bootConsoleSuite,
   toolchainsSuite,
   linkShimSuite,
+  bashLauncherSuite,
   flightRecorderSuite,
   persistedInstallsSuite,
   steamSuite,

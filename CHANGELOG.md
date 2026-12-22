@@ -8,6 +8,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+- PATH for programs the daemon starts (`sandbox exec`, agent sessions) is compacted: `%VAR%` expanded, duplicates and missing folders dropped, order kept, and a warning in the log (naming the longest folders) when it passes 8000 characters, because cmd.exe stops finding programs past 8191. The self-test daemon no longer writes the machine PATH (each run left a temp folder in it).
+
 - Going back to an older version from an elevated window of another account than the one signed in (an admin's over-the-shoulder prompt) no longer copies or checks the admin's settings: that step is skipped with a warning and `Each user: run sandbox-rescue -Settings once.`, as the installer does.
 - Build disk: a process list that cannot be read counts as "a build may be running" (folders wait instead of moving), a folder written in the last 60 s is not moved to the disk and Binaries are copied back only when quiet for 60 s, and a `dotnet` process counts as a build when its command line (one CIM query, only when a dotnet runs) holds UnrealBuildTool (UE 5.x runs `dotnet UnrealBuildTool.dll`), MSBuild or `build`/`test`/`publish`; an idle MSBuild node or a language server does not.
 - Link shim: when the parent is `dotnet.exe`, its command line is read (only then) and links pass straight through when it runs `UnrealBuildTool.dll`.

@@ -25,8 +25,10 @@ import {
   appendMissing,
   expandVars,
   installedToolPaths,
+  compactPath,
   isGitUsrBin,
   isMsvcToolsDir,
+  pathContributors,
   isPinnedNodeDir,
   msvcBeforeGitUsr,
   parseRegPath,
@@ -37,6 +39,7 @@ import {
   sessionPath,
   splitPath,
 } from '../guest/setup/path-plan.js';
+import { addedPathFolders } from './support/machine-path.js';
 import { disableStrayWrappers, findStrayWrappers } from '../guest/toolchains/stray-wrappers.js';
 import { ensureClaudeKeybindings, withUnboundChords } from '../guest/setup/claude-keybindings.js';
 import { withClipboardKeys, withCopyOnSelect, withReloadEnvironment } from '../host/tools/index.js';
@@ -431,6 +434,26 @@ export const agentPathsSuite: Suite = {
         CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: 'D:\\mine\\link.exe',
       }).vars.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER === undefined,
       'a linker the user already set wins',
+    );
+
+    t.section('compactPath');
+    const kept = compactPath('C:\\A;%ROOT%\\b;;c:\\a\\;"C:\\Q";C:\\gone;C:\\B', { ROOT: 'C:' }, (d) => !/gone/.test(d));
+    t.equal(
+      kept,
+      ['C:\\A', 'C:\\b', 'C:\\Q'],
+      'expands %VAR%, drops empties, case and trailing-slash duplicates and missing folders, keeps the order',
+    );
+    t.equal(
+      pathContributors(['C:\\a', 'C:\\longer\\one', 'C:\\bb'], 2),
+      ['13 C:\\longer\\one', '5 C:\\bb'],
+      'the longest folders are named first',
+    );
+
+    const regOut = (value: string): string => '    Path    REG_EXPAND_SZ    ' + value + '\r\n';
+    t.equal(
+      addedPathFolders(regOut('C:\\A;C:\\B'), regOut('c:\\a;C:\\B;C:\\new')),
+      ['C:\\new'],
+      'the machine PATH guard names only the folders a run added',
     );
 
     t.section('Windows Terminal reloads the environment');

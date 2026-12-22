@@ -157,6 +157,33 @@ export const liveDaemonSuite: Suite = {
         'an exec past its timeout is answered (stopped after 2 s) and its tree is ended',
         JSON.stringify(slow),
       );
+      daemon.request({
+        kind: 'exec',
+        id: 'exec-chcp',
+        command: ['cmd', '/c', 'chcp'],
+        cwd: workspace,
+        timeoutSeconds: 30,
+      });
+      const chcp = await daemon.response('exec-chcp');
+      t.check(
+        Boolean(chcp?.ok && chcp.stdout?.includes('65001')),
+        'exec finds programs on PATH (cmd /c chcp runs: PATH is short enough for cmd.exe)',
+        JSON.stringify(chcp),
+      );
+      daemon.request({
+        kind: 'exec',
+        id: 'exec-path',
+        command: ['cmd', '/c', 'echo %PATH%'],
+        cwd: workspace,
+        timeoutSeconds: 30,
+      });
+      const pathEcho = await daemon.response('exec-path');
+      const pathLength = pathEcho?.ok ? (pathEcho.stdout ?? '').trim().length : -1;
+      t.check(
+        pathLength > 0 && pathLength < 8191,
+        `the exec PATH stays under cmd.exe's 8,191 limit (measured ${pathLength} chars)`,
+        JSON.stringify(pathEcho),
+      );
       daemon.request({ kind: 'exec', id: 'exec2', command: ['dir'], cwd: 'C:\\Windows', timeoutSeconds: 30 });
       const outside = await daemon.response('exec2');
       t.check(

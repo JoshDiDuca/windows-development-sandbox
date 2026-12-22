@@ -1,4 +1,5 @@
 // The environment every agent session, hook and terminal tab in the sandbox gets.
+import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolEnv } from '../toolchains/index.js';
 import { claudeDir, session, stateDir, workspace } from '../runtime/session.js';
@@ -12,12 +13,16 @@ import { machineLocalStateVars } from '../agents/local-state.js';
 import { agentPaths } from '../agents/agent-files.js';
 import {
   appendMissing,
+  compactPath,
   expandVars,
   isPinnedNodeDir,
   parseRegPath,
+  pathContributors,
+  PATH_WARN_CHARS,
   pathKey,
   planPath,
   remainingDirs,
+  splitPath,
   sessionPath,
 } from './path-plan.js';
 
@@ -181,6 +186,48 @@ const USER_ENVIRONMENT_KEY = 'HKCU\\Environment';
 const registryPathAsync = async (key: string): Promise<string> =>
   parseRegPath(await execOutputAsync(SYSTEM.reg(), ['query', key, '/v', 'Path']));
 
+/** Folders found to exist stay known; a missing one is looked at again after this long (an install may add it). */
+const MISSING_RECHECK_MS = 10_000;
+const foundDirs = new Set<string>();
+const missingDirs = new Map<string, number>();
+let warnedLong = false;
+
+/**
+ * `env` with a compact PATH (compactPath): one async batch of stats for the folders not known yet. Tool folders are
+ * never cut for length: over PATH_WARN_CHARS it only warns once, naming the longest folders.
+ */
+async function compactEnvPath(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const pathName = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
+  const value = env[pathName] ?? '';
+  const now = Date.now();
+  const todo = [...new Set(splitPath(expandVars(value, env)))].filter((d) => {
+    const key = pathKey(d);
+    return !foundDirs.has(key) && now - (missingDirs.get(key) ?? 0) >= MISSING_RECHECK_MS;
+  });
+  await Promise.all(
+    todo.map(async (d) => {
+      const there = await fs.promises.stat(d).then(
+        () => true,
+        () => false, // not there (a stale entry): left out of the PATH
+      );
+      if (there) foundDirs.add(pathKey(d));
+      else missingDirs.set(pathKey(d), now);
+    }),
+  );
+  const folders = compactPath(value, env, (d) => foundDirs.has(pathKey(d)));
+  const joined = folders.join(path.delimiter);
+  if (joined.length > PATH_WARN_CHARS && !warnedLong) {
+    warnedLong = true;
+    warn(
+      'PATH is ' +
+        joined.length +
+        ' characters (cmd.exe stops finding programs past 8191). Longest folders: ' +
+        pathContributors(folders).join('; '),
+    );
+  }
+  return { ...env, [pathName]: joined };
+}
+
 /** `env` with every PATH folder of `registry` that it lacks added at the end (never changes `env`). */
 function mergeRegistryPath(env: NodeJS.ProcessEnv, registry: string): NodeJS.ProcessEnv {
   const runner = pathKey(path.join(toolsDir, 'node'));
@@ -207,7 +254,7 @@ export async function withRegistryPathAsync(env: NodeJS.ProcessEnv): Promise<Nod
       registryPathAsync(MACHINE_ENVIRONMENT_KEY),
       registryPathAsync(USER_ENVIRONMENT_KEY),
     ]);
-    return mergeRegistryPath(env, expandVars(machine + ';' + user, env));
+    return await compactEnvPath(mergeRegistryPath(env, expandVars(machine + ';' + user, env)));
   } catch (e) {
     warn('Could not read the machine PATH (the session keeps the one it has): ' + errMsg(e));
     return env;

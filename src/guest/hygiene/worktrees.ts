@@ -32,9 +32,12 @@ export interface WorktreeFacts {
   readonly detached: boolean;
   /** The checked-out branch (short name), null when none. */
   readonly branch: string | null;
-  /** `git status --porcelain=v1 --untracked-files=all`: empty when the tree is clean. */
+  /** `git status --porcelain=v1 -z --untracked-files=all` (see parseStatusZ): empty when the tree is clean. */
   readonly statusLines: readonly string[];
-  /** `git status --porcelain=v1 --ignored=matching --untracked-files=all`, only its `!! <path>` lines. */
+  /**
+   * The `!! <path>` entries of `git status --porcelain=v1 -z --ignored=matching --untracked-files=all`. A folder
+   * git ignored as a whole ends in `/` (the runner checks on disk that it is one); any other entry is a file.
+   */
   readonly ignoredLines: readonly string[];
   /** The tip is an ancestor of the local default branch; null when it could not be told. */
   readonly merged: boolean | null;
@@ -42,6 +45,10 @@ export interface WorktreeFacts {
   readonly stashed: boolean;
   /** A session or an exec in flight has its working folder inside the worktree. */
   readonly inUse: boolean;
+  /** The running programs could be listed; false keeps the worktree. */
+  readonly processesKnown: boolean;
+  /** A running program's command line or executable lies inside the worktree (a dev server, a shell that cd'ed). */
+  readonly programRunning: boolean;
   /** Milliseconds since the worktree's own index was written; null when it cannot be read. */
   readonly indexAgeMs: number | null;
   /** The build disk and the local binds could be read; false keeps the worktree. */
@@ -66,19 +73,47 @@ export function insideWorktreesFolder(repo: string, candidate: string): boolean 
   return path.startsWith(prefix) && path.length > prefix.length;
 }
 
-/** The path of a `!! <path>` status line, without git's quotes; null for any other line. */
-function ignoredPath(line: string): string | null {
-  if (!line.startsWith('!! ')) return null;
-  const raw = line.slice(3).trim();
-  return raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+/**
+ * The entries of `git status --porcelain=v1 -z`, each as `XY <path>`: NUL-separated, paths never quoted. A rename or
+ * copy entry carries its origin as one more token, which is skipped.
+ */
+export function parseStatusZ(text: string): string[] {
+  const tokens = text.split('\0');
+  const entries: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.length < 4 || token[2] !== ' ') continue;
+    entries.push(token);
+    if (/[RC]/.test(token.slice(0, 2))) i++;
+  }
+  return entries;
 }
 
-/** An ignored path is regenerable when one of its folders (in any folder of the tree) is on the list. */
+/** The path of a `!! <path>` entry; null for any other entry. */
+function ignoredPath(line: string): string | null {
+  return line.startsWith('!! ') ? line.slice(3) : null;
+}
+
+/**
+ * An ignored entry is regenerable only when it is a whole folder (git prints it with a trailing slash) whose own
+ * name is on the list (case-sensitive). A file, or a folder inside one, never is: `src/build/x.env` and a file named
+ * `bin` are kept.
+ */
 export function isRegenerable(ignored: string): boolean {
-  return ignored
-    .split(/[\\/]/)
-    .filter((s) => s.length > 0)
-    .some((s) => REGENERABLE_FOLDERS.includes(s));
+  if (!ignored.endsWith('/')) return false;
+  const last = ignored.slice(0, -1).split('/').pop() ?? '';
+  return REGENERABLE_FOLDERS.includes(last);
+}
+
+/** Whether a command line or executable path (any case, either slash) names the folder or something inside it. */
+export function mentionsFolder(text: string, folder: string): boolean {
+  const hay = text.replace(/\//g, '\\').toLowerCase();
+  const needle = folder.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) {
+    // A longer name (`wt2`, `wt-old`) is another folder.
+    if (!/[a-z0-9._-]/.test(hay[at + needle.length] ?? ' ')) return true;
+  }
+  return false;
 }
 
 /** Remove or keep, with the first reason that decided it. A fact that is unknown always means keep. */
@@ -95,6 +130,8 @@ export function decideWorktree(facts: WorktreeFacts): WorktreeDecision {
   if (blocking !== undefined) return keep('has an ignored file that a build would not recreate: ' + (blocking ?? '?'));
   if (facts.stashed) return keep('a stash entry names branch ' + facts.branch);
   if (facts.inUse) return keep('a session or exec is working inside it');
+  if (!facts.processesKnown) return keep('could not list the running programs');
+  if (facts.programRunning) return keep('a running program uses a path inside it');
   if (!facts.bindsKnown) return keep('could not read the build disk and bind status');
   if (facts.bound) return keep('a build disk or bind is active under it');
   if (facts.indexAgeMs === null) return keep('could not read when it was last used');

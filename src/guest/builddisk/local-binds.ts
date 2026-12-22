@@ -8,20 +8,10 @@ import { localDir } from '../runtime/paths.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
+import { parseLocalBinds } from './local-bind-roots.js';
 
 const UNBIND_MS = 15_000;
-const MAX_ROOTS = 500;
-
-/** The roots in a binds.txt: plain absolute `...\node_modules` paths, no repeats, at most 500. */
-export function parseLocalBinds(text: string): string[] {
-  const roots = new Map<string, string>();
-  for (const line of text.split(/\r?\n/)) {
-    const root = line.trim();
-    if (/^[A-Za-z]:\\/.test(root) && !root.includes('..') && /\\node_modules$/i.test(root) && roots.size < MAX_ROOTS)
-      roots.set(root.toLowerCase(), root);
-  }
-  return [...roots.values()];
-}
+export { parseLocalBinds };
 
 function unbindOne(exe: string, root: string): Promise<void> {
   return new Promise((resolve) => {

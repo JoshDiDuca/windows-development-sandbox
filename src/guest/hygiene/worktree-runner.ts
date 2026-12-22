@@ -5,7 +5,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { decideWorktree, insideWorktreesFolder, isRegenerable, type WorktreeFacts } from './worktrees.js';
+import {
+  decideWorktree,
+  insideWorktreesFolder,
+  isRegenerable,
+  mentionsFolder,
+  parseStatusZ,
+  type WorktreeFacts,
+} from './worktrees.js';
 
 /** The whole removal pass of one repo on the quiet trigger. */
 export const WORKTREE_BUDGET_MS = 5 * 60 * 1000;
@@ -19,7 +26,9 @@ export interface TidyDeps {
   /** A session or an exec in flight works inside this folder. */
   inUse(folder: string): boolean;
   /** Whether a build disk or bind is active under this folder: known=false when that cannot be told. */
-  binds(folder: string): { readonly known: boolean; readonly bound: boolean };
+  binds(folder: string): Promise<{ readonly known: boolean; readonly bound: boolean }>;
+  /** The command line and executable path of every running program, one per entry; null when they cannot be listed. */
+  processes(): Promise<string[] | null>;
   /** The heavy slot (null: none came free, the pass is skipped). */
   slot(): Promise<{ release(): Promise<void> } | null>;
   now(): number;
@@ -114,8 +123,22 @@ async function defaultBranch(git: Git): Promise<string | null> {
   return null;
 }
 
-/** Ignored paths from `git status --ignored`: only the `!! ` lines. */
+/** Ignored entries from `git status --ignored`: only the `!! ` lines. */
 const ignoredOnly = (lines: readonly string[]): string[] => lines.filter((l) => l.startsWith('!! '));
+
+/** A folder entry (trailing slash) that is not a real folder on disk (a link, a file, gone) loses its slash: kept. */
+async function confirmFolders(wt: string, entries: readonly string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (!entry.endsWith('/')) {
+      out.push(entry);
+      continue;
+    }
+    const stat = await fs.promises.lstat(path.join(wt, ...entry.slice(3, -1).split('/'))).catch(() => null);
+    out.push(stat?.isDirectory() && !stat.isSymbolicLink() ? entry : entry.slice(0, -1));
+  }
+  return out;
+}
 
 async function gatherFacts(
   git: Git,
@@ -123,10 +146,14 @@ async function gatherFacts(
   entry: Listed,
   base: string,
   stashes: string,
+  running: readonly string[] | null,
   deps: TidyDeps,
 ): Promise<WorktreeFacts> {
-  const plain = await git.run(['status', '--porcelain=v1', '--untracked-files=all'], entry.path);
-  const all = await git.run(['status', '--porcelain=v1', '--ignored=matching', '--untracked-files=all'], entry.path);
+  const plain = await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], entry.path);
+  const all = await git.run(
+    ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
+    entry.path,
+  );
   let merged: boolean | null = null;
   if (entry.branch) {
     const m = await git.run(['merge-base', '--is-ancestor', 'refs/heads/' + entry.branch, 'refs/heads/' + base]);
@@ -136,7 +163,7 @@ async function gatherFacts(
   const stashed =
     entry.branch !== null &&
     lines(stashes).some((l) => l.includes('On ' + entry.branch + ':') || l.includes('WIP on ' + entry.branch + ':'));
-  const binds = deps.binds(entry.path);
+  const binds = await deps.binds(entry.path);
   return {
     repo,
     path: entry.path,
@@ -146,11 +173,13 @@ async function gatherFacts(
     detached: entry.detached,
     branch: entry.branch,
     // A status that failed is not "clean": a made-up line keeps the worktree.
-    statusLines: plain.status === 0 ? lines(plain.stdout) : ['? status failed'],
-    ignoredLines: all.status === 0 ? ignoredOnly(lines(all.stdout)) : ['!! ?'],
+    statusLines: plain.status === 0 ? parseStatusZ(plain.stdout) : ['? status failed'],
+    ignoredLines: all.status === 0 ? await confirmFolders(entry.path, ignoredOnly(parseStatusZ(all.stdout))) : ['!! ?'],
     merged,
     stashed,
     inUse: deps.inUse(entry.path),
+    processesKnown: running !== null,
+    programRunning: running !== null && running.some((text) => mentionsFolder(text, entry.path)),
     indexAgeMs: await indexAge(repo, entry.path, deps.now()),
     bindsKnown: binds.known,
     bound: binds.bound,
@@ -185,8 +214,8 @@ async function clearIgnored(
   deps: TidyDeps,
 ): Promise<boolean> {
   for (const line of ignoredOnly(ignoredLines)) {
-    const rel = line.slice(3).trim().replace(/^"|"$/g, '').replace(/\/+$/, '');
-    if (!isRegenerable(rel)) return false;
+    if (!isRegenerable(line.slice(3))) return false;
+    const rel = line.slice(3, -1);
     const target = path.join(wt, ...rel.split('/'));
     if (!(await noLinkPath(wt, target))) return false;
     const stat = await fs.promises.lstat(target).catch(() => null);
@@ -243,10 +272,12 @@ export async function tidyWorktrees(
   const base = await defaultBranch(git);
   if (!base) return 0;
   const stashes = (await git.run(['stash', 'list', '--format=%gd%x09%gs'])).stdout;
+  // One list of the running programs for the whole pass, taken before the git commands of this pass start.
+  const running = await deps.processes();
   let removed = 0;
   for (const entry of candidates) {
     if (deps.now() > deadline) break;
-    const facts = await gatherFacts(git, root, entry, base, stashes, deps);
+    const facts = await gatherFacts(git, root, entry, base, stashes, running, deps);
     const decision = decideWorktree(facts);
     if (!decision.remove) {
       keptOnce(entry.path, decision.reason, deps);

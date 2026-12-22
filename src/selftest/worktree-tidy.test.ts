@@ -7,7 +7,14 @@ import { spawnSync } from 'node:child_process';
 import { findOnPath } from '../core/util/index.js';
 import { tidyWorktrees, type TidyDeps } from '../guest/hygiene/worktree-runner.js';
 import { RepoGuard } from '../host/guard/index.js';
-import { decideWorktree, MIN_QUIET_MS, type WorktreeFacts } from '../guest/hygiene/worktrees.js';
+import { bindInside, readLocalBindRoots } from '../guest/builddisk/local-bind-roots.js';
+import {
+  decideWorktree,
+  mentionsFolder,
+  MIN_QUIET_MS,
+  parseStatusZ,
+  type WorktreeFacts,
+} from '../guest/hygiene/worktrees.js';
 import type { Suite } from './support/suite.js';
 
 const REPO = 'C:\\Projects\\AgentProjects\\app';
@@ -27,6 +34,8 @@ const GOOD: WorktreeFacts = {
   merged: true,
   stashed: false,
   inUse: false,
+  processesKnown: true,
+  programRunning: false,
   indexAgeMs: 3 * HOUR,
   bindsKnown: true,
   bound: false,
@@ -35,7 +44,7 @@ const GOOD: WorktreeFacts = {
 export const worktreeTidySuite: Suite = {
   name: 'worktree-tidy',
   title: 'worktree tidy: which merged worktrees may be removed',
-  run: (t) => {
+  run: async (t) => {
     t.section('the decision');
     const decide = (over: Partial<WorktreeFacts>): { remove: boolean; reason: string } =>
       decideWorktree({ ...GOOD, ...over });
@@ -47,15 +56,29 @@ export const worktreeTidySuite: Suite = {
     t.equal(decide({ ignoredLines: ['!! .env'] }).remove, false, 'an ignored .env is kept');
     t.equal(decide({ ignoredLines: ['!! data.sqlite'] }).remove, false, 'an ignored database is kept');
     t.equal(
-      decide({ ignoredLines: ['!! node_modules/', '!! target/', '!! packages/a/dist/', '!! "my app/obj/"'] }).remove,
+      decide({ ignoredLines: ['!! node_modules/', '!! target/', '!! packages/a/dist/', '!! my app/obj/'] }).remove,
       true,
-      'only regenerable folders ignored (node_modules, target, a nested dist, a quoted obj): removed',
+      'only regenerable folders ignored (node_modules, target, a nested dist, one with a space): removed',
     );
     t.equal(
       decide({ ignoredLines: ['!! src/notes/', '!! node_modules/'] }).remove,
       false,
       'one other ignored path keeps it',
     );
+    t.equal(
+      decide({ ignoredLines: ['!! src/build/x.env'] }).remove,
+      false,
+      'an ignored file inside a folder named build is kept',
+    );
+    t.equal(
+      decide({ ignoredLines: ['!! tools/bin/key.pem', '!! out/notes.md'] }).remove,
+      false,
+      'files in bin/out kept',
+    );
+    t.equal(decide({ ignoredLines: ['!! build/'] }).remove, true, 'an ignored build/ folder: removed');
+    t.equal(decide({ ignoredLines: ['!! bin'] }).remove, false, 'an ignored FILE named bin is kept');
+    t.equal(decide({ ignoredLines: ['!! build/cache/'] }).remove, false, 'only the folder name itself counts: kept');
+    t.equal(decide({ ignoredLines: ['!! Build/'] }).remove, false, 'the folder names are case-sensitive');
     t.equal(decide({ locked: true }).remove, false, 'a locked worktree is kept');
     t.equal(decide({ prunable: true }).remove, false, 'a prunable entry is left to git');
     t.equal(decide({ detached: true, branch: null }).remove, false, 'a detached head is kept');
@@ -74,12 +97,37 @@ export const worktreeTidySuite: Suite = {
     );
     t.equal(decide({ stashed: true }).remove, false, 'a stash entry on the branch keeps it');
     t.equal(decide({ inUse: true }).remove, false, 'a session or exec inside keeps it');
+    t.equal(decide({ programRunning: true }).remove, false, 'a running program inside keeps it');
+    t.equal(decide({ processesKnown: false }).remove, false, 'a program list that cannot be read keeps it');
     t.equal(decide({ indexAgeMs: 30 * 60 * 1000 }).remove, false, 'an index 30 minutes old is kept');
     t.equal(decide({ indexAgeMs: MIN_QUIET_MS - 1 }).remove, false, 'just under 2 hours is kept');
     t.equal(decide({ indexAgeMs: null }).remove, false, 'an index age that could not be read is kept');
     t.equal(decide({ bindsKnown: false }).remove, false, 'a bind status that cannot be read is kept');
     t.equal(decide({ bound: true }).remove, false, 'a build disk or bind under it keeps it');
     t.check(decide({ merged: false }).reason.includes('feature'), 'the reason names the branch');
+
+    t.section('status entries, running programs and binds');
+    t.equal(
+      parseStatusZ(' M a b.ts\0R  new.ts\0old.ts\0!! \u00e9/\0?? x\0').join('|'),
+      ' M a b.ts|R  new.ts|!! \u00e9/|?? x',
+      'the -z status keeps spaces and non-ASCII names and skips a rename origin',
+    );
+    const wt = 'C:\\p\\.worktrees\\wt';
+    t.check(mentionsFolder('node ' + wt + '\\node_modules\\.bin\\vite', wt), 'a path inside is named');
+    t.check(mentionsFolder('"C:/P/.WORKTREES/WT/x.exe" --serve', wt), 'case and slashes do not matter');
+    t.check(mentionsFolder('npm --prefix ' + wt, wt), 'the folder at the end of a line is named');
+    t.check(
+      !mentionsFolder('node ' + wt + '2\\a.js', wt) && !mentionsFolder('node ' + wt + '-old', wt),
+      'wt2, wt-old differ',
+    );
+    t.check(bindInside(wt, [wt + '\\node_modules']), 'a bound node_modules inside the worktree');
+    t.check(!bindInside(wt, [wt + '2\\node_modules', 'C:\\p\\node_modules']), 'a sibling or parent bind is not inside');
+    const bindsFile = path.join(t.at('binds'), 'binds.txt');
+    t.equal((await readLocalBindRoots(bindsFile)).known, true, 'no binds.txt: known, nothing bound');
+    fs.writeFileSync(bindsFile, wt + '\\node_modules\r\n');
+    const read = await readLocalBindRoots(bindsFile);
+    t.check(read.known && bindInside(wt, read.roots), 'a recorded bind inside the worktree is found');
+    t.equal((await readLocalBindRoots(t.at('binds'))).known, false, 'an unreadable record is unknown');
 
     t.section('the PC guard does not flag a removed worktree');
     const repo = t.at('guard-repo');
@@ -137,7 +185,7 @@ export const liveWorktreeTidySuite: Suite = {
       fs.utimesSync(path.join(repo, '.git', 'worktrees', name, 'index'), old, old);
     };
     run(repo, 'init', '-q', '-b', 'main');
-    t.write(path.join(repo, '.gitignore'), 'node_modules/\n.worktrees/\n');
+    t.write(path.join(repo, '.gitignore'), 'node_modules/\n.worktrees/\n*.env\n');
     t.write(path.join(repo, 'a.txt'), 'a');
     run(repo, 'add', '.');
     run(repo, 'commit', '-q', '-m', 'one');
@@ -151,13 +199,23 @@ export const liveWorktreeTidySuite: Suite = {
     run(repo, 'worktree', 'add', '-q', '-b', 'c', path.join(repo, '.worktrees', 'c'));
     t.write(path.join(repo, '.worktrees', 'c', 'notes.txt'), 'mine');
     fs.mkdirSync(path.join(repo, '.worktrees', 'notes'), { recursive: true });
-    stamp('b');
-    stamp('c');
+    // d: an ignored file inside a folder named build. e: a program runs from it. f: a node_modules bound to a local folder.
+    for (const name of ['d', 'e', 'f'])
+      run(repo, 'worktree', 'add', '-q', '-b', name, path.join(repo, '.worktrees', name));
+    t.write(path.join(repo, '.worktrees', 'd', 'src', 'build', 'x.env'), 'SECRET=1');
+    t.write(path.join(repo, '.worktrees', 'f', 'node_modules', 'x', 'i.js'), 'x');
+    const bindsFile = path.join(t.at('local-binds'), 'binds.txt');
+    fs.writeFileSync(bindsFile, path.join(repo, '.worktrees', 'f', 'node_modules') + '\r\n');
+    for (const name of ['b', 'c', 'd', 'e', 'f']) stamp(name);
     const lines: string[] = [];
     const deps: TidyDeps = {
       git,
       inUse: () => false,
-      binds: () => ({ known: true, bound: false }),
+      processes: () => Promise.resolve(['node ' + path.join(repo, '.worktrees', 'e', 'server.js')]),
+      binds: async (folder) => {
+        const local = await readLocalBindRoots(bindsFile);
+        return { known: local.known, bound: bindInside(folder, local.roots) };
+      },
       slot: () => Promise.resolve({ release: () => Promise.resolve() }),
       now: () => Date.now(),
       report: (m) => lines.push(m),
@@ -173,6 +231,12 @@ export const liveWorktreeTidySuite: Suite = {
       fs.existsSync(path.join(repo, '.worktrees', 'c', 'notes.txt')),
       'the worktree with an untracked file stays',
     );
+    t.check(
+      fs.existsSync(path.join(repo, '.worktrees', 'd', 'src', 'build', 'x.env')),
+      'an ignored file inside a build folder keeps its worktree',
+    );
+    t.check(fs.existsSync(path.join(repo, '.worktrees', 'e')), 'a worktree a running program uses stays');
+    t.check(fs.existsSync(path.join(repo, '.worktrees', 'f', 'node_modules')), 'a worktree with a local bind stays');
     t.check(fs.existsSync(path.join(repo, '.worktrees', 'notes')), 'a folder that is not a worktree is never touched');
     const branches = spawnSync(git, ['branch', '--list', 'b', 'c'], { cwd: repo, env, encoding: 'utf8' }).stdout;
     t.check(/\bb\b/.test(branches) && /\bc\b/.test(branches), 'the branch of the removed worktree is kept', branches);

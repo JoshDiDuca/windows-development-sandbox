@@ -27,6 +27,7 @@ const PORTABLE_CORE = [
 const PURE_GUEST = [
   'guest/git/decision.js',
   'guest/hygiene/worktrees.js',
+  'guest/builddisk/local-bind-roots.js',
   'guest/hygiene/worktree-runner.js',
   'guest/setup/git-rules.js',
   'guest/toolchains/stray-wrappers.js',

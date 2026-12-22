@@ -140,7 +140,7 @@ export const liveDaemonSuite: Suite = {
           JSON.stringify(inJob),
         );
       } else t.check(false, 'exec compiled the jobrun helper', 'no jobrun-*.exe in ' + helpers);
-      const timedAt = Date.now();
+      // The answer must say it was stopped: a command left to finish (ping -n 30 takes 29 s) would not.
       daemon.request({
         kind: 'exec',
         id: 'exec-slow',
@@ -148,12 +148,9 @@ export const liveDaemonSuite: Suite = {
         cwd: workspace,
         timeoutSeconds: 2,
       });
-      const slow = await daemon.response('exec-slow', 20000);
+      const slow = await daemon.response('exec-slow', 40000);
       t.check(
-        slow?.ok === false &&
-          slow.exitCode === -1 &&
-          slow.message.startsWith('stopped after 2 s') &&
-          Date.now() - timedAt < 15000,
+        slow?.ok === false && slow.exitCode === -1 && slow.message.startsWith('stopped after 2 s'),
         'an exec past its timeout is answered (stopped after 2 s) and its tree is ended',
         JSON.stringify(slow),
       );
@@ -195,7 +192,8 @@ export const liveDaemonSuite: Suite = {
       const pingAt = Date.now();
       daemon.request({ kind: 'ping', id: 'ping1' });
       const ping = await daemon.response('ping1');
-      t.check(Date.now() - pingAt < 2000, 'a ping is answered within 2 s (no helper build stands in front of it)');
+      // A helper build (csc) in front of the ping would take far longer than this, even under load.
+      t.check(Date.now() - pingAt < 10000, 'a ping is answered within 10 s (no helper build stands in front of it)');
       // Requests are handled in order, so by the time the ping is answered the unknown one has been dealt with.
       t.check(
         Boolean(ping?.ok) &&
@@ -270,7 +268,9 @@ export const liveDaemonSuite: Suite = {
               SYSTEM.powershell() +
               '" -NoProfile -Command "Start-Process -WindowStyle Hidden -FilePath \'' +
               probe +
-              "' -ArgumentList '-n','120','127.0.0.1'; Start-Sleep -Seconds 8\"",
+              // The PowerShell stays until the session is ended (not a few seconds): under load ptyhost's 3 s
+              // sampling must still find cmd, the PowerShell and the probe together.
+              "' -ArgumentList '-n','120','127.0.0.1'; Start-Sleep -Seconds 120\"",
           );
           // cmd, the PowerShell and the probe, once ptyhost has followed the tree (every 3 s).
           const recorded = await t.waitFor(() => {

@@ -1,5 +1,7 @@
 # Agent accounts: `claude-personal`, `codex-work` ... (plan, 2026-12-20)
 
+Status: done in 1.37.0.
+
 Owner's request: "being able to start claude and other agents with different credentials in the same sandbox via
 commands like claude-personal or claude-alt, whatever the name is, kebab cased".
 

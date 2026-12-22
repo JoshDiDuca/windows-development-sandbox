@@ -42,6 +42,7 @@
     "test:affected": "node scripts/test.mjs --affected",
     "prepare": "npm run build",
     "prepack": "npm run rebuild",
+    "version": "node scripts/sync-version.mjs && git add -u native sandbox CHANGELOG.md",
     "release:patch": "npm version patch && git push --follow-tags",
     "release:minor": "npm version minor && git push --follow-tags",
     "release:major": "npm version major && git push --follow-tags",

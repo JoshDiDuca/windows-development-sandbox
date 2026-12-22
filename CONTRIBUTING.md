@@ -11,7 +11,7 @@ git clone https://github.com/JoshDiDuca/windows-development-sandbox
 cd windows-development-sandbox
 npm ci            # installs and builds
 npm test          # must end with ALL TESTS PASSED
-npm test -- --affected   # only what your change can reach
+npm test -- --affected   # only what your change can reach (a quick check; pull requests need the full npm test)
 ```
 
 `npm run build` works anywhere, but `npm test` runs only inside a Windows Sandbox or on GitHub Actions: start one with
@@ -42,8 +42,14 @@ recipes are in [docs/development.md](docs/development.md#code-layout). Read both
 ## Pull requests
 
 1. Keep each pull request to one change.
-2. `npm test -- --affected` passes (the full `npm test` before a release), and so do `npm run lint` and `npm run format:check`.
+2. The full `npm test` prints `ALL TESTS PASSED`, and `npm run lint` and `npm run format:check` pass.
 3. The docs and `config.example.json` match the code.
 4. Describe what changed and why. Do not bump the version: maintainers do that when releasing.
+
+`npm test -- --affected` is a quick check while you work. It is not enough for a pull request.
+
+Maintainers and the agents that work on this repo follow a shorter loop instead (see [CLAUDE.md](CLAUDE.md)): run
+`npm test -- --affected` for each change, run the full `npm test` once per integration or release, and bump the version
+(and the changelog) when a finished change is committed.
 
 Security problems: do not open a public issue. See [SECURITY.md](SECURITY.md).

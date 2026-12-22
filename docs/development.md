@@ -8,7 +8,10 @@ npm run lint              # ESLint (typescript-eslint): the coding standard and 
 npm run format            # Prettier (120 columns); npm run format:check only checks
 ```
 
-Before a pull request, `npm test` must print `ALL TESTS PASSED`, and `npm run lint` and `npm run format:check` must
+**Outside contributors:** before a pull request, the full `npm test` must print `ALL TESTS PASSED`, and
+you do not bump the version. **Maintainers and agents:** `npm test -- --affected` per change, the full run once per
+integration, and a version bump (with the changelog) when a finished change is committed ([CLAUDE.md](../CLAUDE.md)).
+For both, `npm run lint` and `npm run format:check` must
 pass. ESLint also enforces the layers: guest code never imports host, CLI or sync code; core and shared import
 neither; only the CLI, `api.ts` and `bin/` sit on top. C# (`sandbox/csharp`, `native/csharp`) is C# 5 and must compile
 with `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`. `.ps1` and `.cmd` files use CRLF.
@@ -249,7 +252,9 @@ a GitHub Release with:
 - `install.ps1`
 
 CI also publishes to GitHub Packages and to [npm](https://www.npmjs.com/package/windows-development-sandbox).
-`npm run release:patch` bumps, tags and pushes in one go.
+`npm run release:patch` bumps, tags and pushes in one go. Besides `package.json` and `package-lock.json` it also sets
+the three `AssemblyInfo.cs` files and turns the `## Unreleased` heading in `CHANGELOG.md` into `## <version> (<date>)`
+(`scripts/sync-version.mjs`, run by npm's `version` step).
 
 ### npm
 

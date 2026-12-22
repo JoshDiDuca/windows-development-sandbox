@@ -91,7 +91,12 @@ const conptyDll = (): string | null => {
 export const liveTerminalSuite: Suite = {
   name: 'live-terminal',
   runsEntries: ['src/guest/entries/daemon.ts', 'src/guest/entries/view.ts'],
-  covers: ['sandbox/csharp/PtyHost.cs', 'sandbox/csharp/VtInput.cs', 'sandbox/csharp/JobRun.cs'],
+  covers: [
+    'sandbox/csharp/PtyHost.cs',
+    'sandbox/csharp/VtInput.cs',
+    'sandbox/csharp/JobRun.cs',
+    'src/selftest/support/WindowProbe.cs',
+  ],
   title: 'live: the viewer/attach client in a terminal (mouse clicks and wheel, keys, scrolling lines, late viewers)',
   live: true,
   timeoutMs: 300000,
@@ -428,21 +433,21 @@ export const liveTerminalSuite: Suite = {
 
         // A program with a visible window (an editor the agent opened) is spared with its whole process tree (VS Code's
         // renderer and extension host hold the unsaved work); the rest ends at once and nothing waits for the window.
+        // The stand-in's window counts as visible to Windows, but is never seen on this desktop (WindowProbe.cs).
         {
           const form = t.at('window-probe.exe');
           const child = t.at('window-child.exe');
           fs.copyFileSync(path.join(system32, 'PING.EXE'), child);
-          fs.writeFileSync(
-            t.at('window-probe.cs'),
-            'using System.Diagnostics;\nusing System.Windows.Forms;\nstatic class P { static void Main() {\n' +
-              '  Process.Start(new ProcessStartInfo(' +
-              JSON.stringify(child) +
-              ', "-n 600 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false });\n' +
-              '  Form f = new Form(); f.Text = "window-probe"; Application.Run(f); } }\n',
-          );
+          const probeSource = path.join(t.packageRoot, 'src', 'selftest', 'support', 'WindowProbe.cs');
           const built = spawnSync(
             CSC,
-            ['/nologo', '/target:winexe', '/r:System.Windows.Forms.dll', '/out:' + form, t.at('window-probe.cs')],
+            [
+              '/nologo',
+              '/target:winexe',
+              '/r:System.Windows.Forms.dll,System.Drawing.dll',
+              '/out:' + form,
+              probeSource,
+            ],
             { encoding: 'utf8', windowsHide: true },
           );
           t.check(built.status === 0, 'the window stand-in compiles', (built.stdout ?? '') + (built.stderr ?? ''));
@@ -452,7 +457,9 @@ export const liveTerminalSuite: Suite = {
             'const cp = require("child_process");\n' +
               'cp.spawn(' +
               JSON.stringify(form) +
-              ', [], { stdio: "ignore", detached: true }).unref();\n' +
+              ', [' +
+              JSON.stringify(child) +
+              '], { stdio: "ignore", detached: true }).unref();\n' +
               'cp.spawn(process.env.ComSpec, ["/c", ' +
               JSON.stringify(t.at('jr-win.cmd')) +
               '], { stdio: "ignore", windowsHide: true }).unref();\n' +
@@ -464,7 +471,7 @@ export const liveTerminalSuite: Suite = {
             const wrapper = spawn(jobrun, ['--session', '"' + process.execPath + '" "' + t.at('jr-win-run.js') + '"'], {
               env: sessionEnv('jr-3'),
               stdio: ['ignore', 'ignore', 'pipe'],
-              windowsHide: false,
+              windowsHide: true,
               windowsVerbatimArguments: true,
             });
             wrapper.stderr?.on('data', (d: Buffer) => (notice += d.toString()));
@@ -723,6 +730,10 @@ export const liveTerminalSuite: Suite = {
           'screen: ' + tail(reader.output()),
         );
       } finally {
+        // Ended with CLOSE, not killed: a ptyhost killed while output still flows leaves Windows' pseudo console host
+        // (conhost.exe --headless) running until the sandbox closes.
+        viewers.at(-1)?.socket.write(encodeFrame(FrameType.Close, Buffer.alloc(0)));
+        await t.waitFor(() => host.exitCode !== null, WAIT.exit);
         for (const v of viewers) v.close();
         try {
           if (host.exitCode === null) host.kill();

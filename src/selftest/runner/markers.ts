@@ -37,3 +37,21 @@ export function parseMarkers(line: string): Marker | null {
     note: done[5] === '-' ? null : done[5],
   };
 }
+
+/**
+ * What the lane helper (scripts/LaneJob.cs) writes to stderr. It shares that pipe with the lane, so its line can follow
+ * a line the lane never finished: `before` is that text, still the lane's output.
+ */
+export type LaneJobLine = { readonly before: string } & (
+  | { readonly kind: 'left'; readonly pid: number; readonly image: string }
+  | { readonly kind: 'failed'; readonly reason: string }
+);
+
+export function parseLaneJobLine(line: string): LaneJobLine | null {
+  const found = /@@lane-job (?:left (\d+) (.+)|failed (.*))$/.exec(line.replace(/\r$/, ''));
+  if (!found) return null;
+  const before = found.input.slice(0, found.index);
+  return found[1]
+    ? { before, kind: 'left', pid: Number(found[1]), image: found[2] }
+    : { before, kind: 'failed', reason: found[3] };
+}

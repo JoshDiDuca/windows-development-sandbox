@@ -10,11 +10,13 @@ import {
   suiteSources,
   type SuiteReach,
 } from './runner/affected.js';
-import { runChild } from './runner/lanes-run.js';
+import { LaneJobs } from './runner/lane-job.js';
+import { logLines, runChild } from './runner/lanes-run.js';
 import { planLanes, workerCount } from './runner/lanes.js';
-import { doneMarker, parseMarkers, suiteMarker } from './runner/markers.js';
+import { doneMarker, parseLaneJobLine, parseMarkers, suiteMarker } from './runner/markers.js';
 import { inParallel, runProcess } from './support/spawn.js';
 import { findOnPath } from '../core/util/index.js';
+import { SYSTEM } from '../shared/system.js';
 import type { Suite } from './support/suite.js';
 
 const fake = (name: string, extra: Partial<Suite> = {}): Suite => ({
@@ -192,6 +194,116 @@ export const testRunnerSuite: Suite = {
     );
     const clean = await crashLane(0);
     t.check(clean.length === 1 && clean[0].failed === 0, 'a lane that exits cleanly adds nothing');
+
+    t.section('the lane helper');
+    // A fake helper (a script in place of the exe): it runs what follows `--`, or says it cannot.
+    const helper = t.write(
+      t.at('fake-lane-job.cjs'),
+      `const [mode, ...rest] = process.argv.slice(2);
+if (mode === 'failed') { process.stderr.write('@@lane-job failed no job here\\n'); process.exitCode = 125; }
+else {
+  const [file, ...args] = rest.slice(rest.indexOf('--') + 1);
+  require('node:child_process').spawn(file, args, { stdio: 'inherit' }).on('close', (code) => {
+    if (mode === 'left') process.stderr.write('@@lane-job left 42 conhost.exe\\n');
+    process.exitCode = code;
+  });
+}`,
+    );
+    const said: string[] = [];
+    const throughHelper = async (mode: string, code: number): Promise<{ jobs: LaneJobs; text: string }> => {
+      const jobs = new LaneJobs({ file: process.execPath, args: [helper, mode] }, (l) => said.push(l));
+      const lane = [suiteMarker('alpha'), 'from the suite', doneMarker('alpha', 3, 0, 0.5)];
+      const script = 'console.log(process.argv.slice(1).join("\\n"));process.exitCode=' + code;
+      const outs = await runChild(
+        'live',
+        ['alpha'],
+        new Map([['alpha', fake('alpha')]]),
+        () => undefined,
+        { file: process.execPath, args: ['-e', script, ...lane] },
+        jobs,
+      );
+      return { jobs, text: outs.map((o) => o.name + ' ' + o.failed + ' ' + o.output.join('|')).join(';') };
+    };
+    const left = await throughHelper('left', 0);
+    t.check(
+      left.text === 'alpha 0 from the suite' && left.jobs.summary()?.includes('conhost.exe (live)') === true,
+      'a leftover is counted for the summary and kept out of the suite output',
+      left.text + ' / ' + left.jobs.summary(),
+    );
+    const refused = await throughHelper('failed', 0);
+    t.check(
+      refused.text === 'alpha 0 from the suite' && said.length === 1 && said[0].includes('no job here'),
+      'a helper that could not start the lane: the lane runs directly and the run says so',
+      refused.text + ' / ' + said.join('; '),
+    );
+    const own = await throughHelper('run', 125);
+    t.check(
+      own.text.includes('live 1') && own.text.includes('code 125') && said.length === 1,
+      "exit code 125 without the marker is the lane's own exit code",
+      own.text,
+    );
+    const lines = parseLaneJobLine('@@lane-job left 7 Some Tool.exe\r');
+    const glued = parseLaneJobLine('half a line@@lane-job left 8 node.exe');
+    t.check(
+      lines?.kind === 'left' && lines.pid === 7 && lines.image === 'Some Tool.exe' && glued?.before === 'half a line',
+      'an image name with spaces is read whole, and an unfinished lane line before the marker is kept',
+    );
+    const warnings: string[] = [];
+    const without = await LaneJobs.build((l) => warnings.push(l), { root: t.dir('no-helper-source') });
+    without.unavailable('again');
+    const command = { file: 'x', args: [] };
+    t.check(
+      without.wrap(command) === command && warnings.length === 1,
+      'no helper source: lanes run directly and it is said once',
+      warnings.join('; '),
+    );
+    const flaky = { name: 'live-x', checks: 1, failed: 0, seconds: 1, note: null, output: ['second'] };
+    const log = logLines([{ ...flaky, flaky: true, firstAttempt: ['first'] }]);
+    t.check(
+      log.indexOf('first') >= 0 && log.indexOf('first') < log.indexOf('second') && log[0].includes('FIRST ATTEMPT'),
+      'the log keeps what a flaky suite printed when it failed',
+      log.join('\n'),
+    );
+
+    // The real helper, end to end: a detached process holds the lane's stdout pipe and outlives the lane.
+    if (process.platform !== 'win32' || !fs.existsSync(SYSTEM.csc())) t.skip('needs the .NET Framework compiler');
+    else {
+      const real = await LaneJobs.build((l) => said.push(l), { cacheDir: t.dir('lane-job-cache') });
+      const leaves = `const c = require('node:child_process').spawn(process.execPath,
+  ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'inherit' });
+c.unref();
+const [suite, done] = process.argv.slice(1);
+console.log(suite); console.log(c.pid); console.log(done);`;
+      const before = said.length;
+      const started = Date.now();
+      const outs = await runChild(
+        'live',
+        ['alpha'],
+        new Map([['alpha', fake('alpha')]]),
+        () => undefined,
+        { file: process.execPath, args: ['-e', leaves, suiteMarker('alpha'), doneMarker('alpha', 1, 0, 0.1)] },
+        real,
+      );
+      const pid = Number(outs[0].output[0]);
+      const gone = await t.waitFor(() => {
+        try {
+          process.kill(pid, 0);
+          return null;
+        } catch {
+          return true; // no such process: the job ended it
+        }
+      }, 10000);
+      t.check(
+        said.length === before && outs.length === 1 && outs[0].failed === 0 && Date.now() - started < 45000,
+        'a lane ends although a process it left still holds its output pipe',
+        said.join('; ') + ' / ' + outs.map((o) => o.output.join('|')).join(';'),
+      );
+      t.check(
+        pid > 0 && gone === true && real.summary()?.includes('node.exe (live)') === true,
+        'the helper ends what the lane left and names it',
+        pid + ' / ' + real.summary(),
+      );
+    }
 
     t.section('--affected on master');
     const git = findOnPath(['git.exe']);

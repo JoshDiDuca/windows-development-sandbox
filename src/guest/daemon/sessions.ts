@@ -504,7 +504,8 @@ export class SessionManager {
    */
   private trackConversation(id: string, given: string | undefined): void {
     let checks = 0;
-    const timer = setInterval(() => {
+    let looking = false;
+    const look = async (): Promise<void> => {
       const entry = this.live.get(id);
       if (!entry || ++checks > CONVERSATION_CHECKS) {
         clearInterval(timer);
@@ -516,14 +517,22 @@ export class SessionManager {
       if (given) claimed.add(given);
       let found: string | null = null;
       try {
-        found = findConversation(claudeDir, entry.status.cwd, Date.parse(entry.status.startedAt), claimed);
+        found = await findConversation(claudeDir, entry.status.cwd, Date.parse(entry.status.startedAt), claimed);
       } catch (e) {
         warn('Looking for the conversation of session ' + id + ' failed: ' + errMsg(e));
       }
-      if (!found) return;
+      // The session may have ended while the folder was read.
+      if (!found || this.live.get(id) !== entry) return;
       clearInterval(timer);
       entry.status = { ...entry.status, conversation: found, updatedAt: now() };
       saveStatus(entry.status);
+    };
+    const timer = setInterval(() => {
+      if (looking) return;
+      looking = true;
+      void look().finally(() => {
+        looking = false;
+      });
     }, CONVERSATION_CHECK_MS);
     timer.unref();
   }

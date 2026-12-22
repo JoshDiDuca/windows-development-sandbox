@@ -209,6 +209,9 @@ export class RunDir {
   listProjectStatus(): ProjectStatus[] {
     return scan(ProjectStatusSchema, this.projectsDir).valid.slice(0, 64);
   }
+  async listProjectStatusAsync(): Promise<ProjectStatus[]> {
+    return (await scanAsync(ProjectStatusSchema, this.projectsDir)).valid.slice(0, 64);
+  }
   scanRequests(): { valid: GuestRequest[]; invalid: string[] } {
     return scan(GuestRequestSchema, this.requestsDir);
   }

@@ -419,7 +419,7 @@ export const serviceAccountsSuite: Suite = {
     const guestHandoff = path.join(guestData, 'state', 'accounts', 'epic.json');
     t.check(watch.watched().join() === 'epic', 'only kinds that come back are watched');
     t.check(
-      !watch.check('epic') && !fs.existsSync(guestHandoff),
+      !(await watch.check('epic')) && !fs.existsSync(guestHandoff),
       'the first look writes nothing (it is what was delivered)',
     );
     fake.held = { data: RENEWED };
@@ -430,7 +430,7 @@ export const serviceAccountsSuite: Suite = {
       'a renewed one is left for the PC at the next flush, with its launch',
     );
     fs.rmSync(guestHandoff);
-    t.check(!watch.check('epic'), 'and only once');
+    t.check(!(await watch.check('epic')), 'and only once');
     await watch.flush(true);
     t.equal(fake.released, 1, 'the last flush lets go of what is held');
     const oldLocal = process.env.LOCALAPPDATA;

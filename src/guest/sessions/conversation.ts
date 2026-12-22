@@ -9,36 +9,40 @@ import { sandboxFolder } from '../../shared/paths/guest-paths.js';
 /** Never stat more files than this in one look (a folder of years of conversations). */
 const MAX_FILES = 2000;
 
-/** The conversation files Claude keeps for sessions started in `cwd` (a mirrored drive has its real path too). */
-export function conversationFiles(claudeDir: string, cwd: string): ConversationFile[] {
+/**
+ * The conversation files Claude keeps for sessions started in `cwd` (a mirrored drive has its real path too).
+ * Asynchronous: the folder is on the mapped data share, and the daemon looks on a timer.
+ */
+export async function conversationFiles(claudeDir: string, cwd: string): Promise<ConversationFile[]> {
   const names = new Set([projectFolderName(cwd), projectFolderName(sandboxFolder(cwd))]);
-  return [...names].flatMap((name) => {
+  const files: ConversationFile[] = [];
+  for (const name of names) {
     const dir = path.join(claudeDir, 'projects', name);
     let entries: string[];
     try {
-      entries = fs.readdirSync(dir);
+      entries = await fs.promises.readdir(dir);
     } catch {
-      return []; // Claude has not written anything for this folder yet
+      continue; // Claude has not written anything for this folder yet
     }
-    return entries
-      .filter((e) => e.endsWith('.jsonl') && isConversationId(e.slice(0, -'.jsonl'.length)))
-      .slice(0, MAX_FILES)
-      .flatMap((e) => {
-        try {
-          return [{ id: e.slice(0, -'.jsonl'.length), createdMs: fs.statSync(path.join(dir, e)).birthtimeMs }];
-        } catch {
-          return []; // gone since the listing
-        }
-      });
-  });
+    const mine = entries.filter((e) => e.endsWith('.jsonl') && isConversationId(e.slice(0, -'.jsonl'.length)));
+    for (const e of mine.slice(0, MAX_FILES)) {
+      try {
+        const stat = await fs.promises.stat(path.join(dir, e));
+        files.push({ id: e.slice(0, -'.jsonl'.length), createdMs: stat.birthtimeMs });
+      } catch {
+        // gone since the listing
+      }
+    }
+  }
+  return files;
 }
 
 /** This session's conversation, or null while Claude has not written one. */
-export function findConversation(
+export async function findConversation(
   claudeDir: string,
   cwd: string,
   sessionStartMs: number,
   claimed: ReadonlySet<string>,
-): string | null {
-  return pickConversation(conversationFiles(claudeDir, cwd), sessionStartMs, claimed);
+): Promise<string | null> {
+  return pickConversation(await conversationFiles(claudeDir, cwd), sessionStartMs, claimed);
 }

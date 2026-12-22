@@ -34,7 +34,7 @@ const two = (n: number): string => String(n).padStart(2, '0');
  * Starts the tail for the daemon's life: Unreal crash folders are counted each minute, and the event logs' new records
  * come through the subscriptions returned. `projects` gives the folders of the active projects.
  */
-export function startEventTail(projects: () => readonly string[] = activeProjects): Subscription[] {
+export function startEventTail(projects: () => Promise<readonly string[]> = activeProjects): Subscription[] {
   if (!isWin || dryRun) return [];
   const d = new Date();
   const boot =
@@ -70,7 +70,7 @@ export function startEventTail(projects: () => readonly string[] = activeProject
     if (counting) return;
     counting = true;
     try {
-      await append(await unrealCrashLines(projects(), crashCounts));
+      await append(await unrealCrashLines(await projects(), crashCounts));
     } catch (e) {
       warn('events: ' + errMsg(e));
     } finally {
@@ -116,10 +116,10 @@ export function startEventTail(projects: () => readonly string[] = activeProject
 }
 
 /** The project folders the sandbox works in: the launch folder and the projects registered since. */
-function activeProjects(): readonly string[] {
+async function activeProjects(): Promise<readonly string[]> {
   const found = new Set<string>([workspace]);
   try {
-    for (const p of run.listProjectStatus()) found.add(p.workspace);
+    for (const p of await run.listProjectStatusAsync()) found.add(p.workspace);
   } catch {
     // No project status files yet: only the launch folder.
   }

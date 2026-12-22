@@ -16,10 +16,14 @@ and keeps Git's own beside it as `msys-2.0.dll.shipped`.
 
 ## What is changed
 
-A command line of about 26,600 characters makes Git Bash hang, and in a Windows Sandbox its shared folders then stop.
+A very long command line can make Git Bash hang, and in a Windows Sandbox its shared folders then stop. The first change
+is the one meant for that. The other two are faults of their own, not known to have a part in it.
 
 - `fork.cc`: a forked child gets at most 8,190 characters of its parent's command line. It got all of it, and never
   reads it: its arguments come with the parent's memory.
 - `dcrt0.cc`: a quoted word with nothing to expand is taken as it is. It was looked up as a file name first, even when
   it was a whole script.
 - `dcrt0.cc`, `glob.cc`: a word too long for `glob()` stays whole. It was cut at about 8,186 characters.
+
+The build also names a commit of its own (the eight characters at the end of `uname -r`). Two runtimes that name the
+same one share memory, which only works between identical files.

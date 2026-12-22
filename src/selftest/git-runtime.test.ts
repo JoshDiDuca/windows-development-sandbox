@@ -28,8 +28,9 @@ export const gitRuntimeSuite: Suite = {
       const content = fs.readFileSync(path.join(real, repair.file));
       t.equal(sha256(content), repair.repaired[0], repair.file + ' is the build repairs.json names');
       t.check(
-        content.includes('BEGIN_CYGWIN_VERSION_INFO') && content.includes(repair.commit.slice(0, 8)),
-        repair.file + ' carries the commit it was built from: programs refuse a runtime with another one',
+        content.includes(sha256(repair.commit + ' ' + manifest.patch).slice(0, 8)) &&
+          !content.includes(repair.commit.slice(0, 8)),
+        repair.file + " has a mark of its own: with Git's, a bash of another Git copy cannot start its programs",
       );
     }
 

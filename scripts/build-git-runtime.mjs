@@ -52,6 +52,18 @@ const COMPILERS = {
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const posix = (file) => '/' + file[0].toLowerCase() + file.slice(2).replaceAll('\\', '/');
 
+/**
+ * What our build says its commit is (uname -r shows the first eight characters). A runtime hands its memory to a child
+ * with the same mark, and that works only between identical DLLs: with Git's own commit in it, a bash of another Git
+ * copy could not start the programs of the repaired one. Its own mark makes them strangers, as two Git versions are.
+ */
+const markOf = (commit, patchHash) =>
+  crypto
+    .createHash('sha256')
+    .update(commit + ' ' + patchHash)
+    .digest('hex')
+    .slice(0, 40);
+
 async function download(url, expected) {
   const file = path.join(work, 'downloads', path.basename(new URL(url).pathname));
   if (!fs.existsSync(file) || sha256(file) !== expected) {
@@ -123,7 +135,7 @@ for (const repair of content.repairs.filter((r) => !only || r.runtime === only))
         MSYS2_PATH_TYPE: 'minimal',
         CHERE_INVOKING: '1',
         RELEASE: repair.runtime,
-        COMMIT: repair.commit,
+        MARK: markOf(repair.commit, sha256(patch)),
         SOURCE: posix(source),
         BUILD: posix(build),
         PATCH: posix(patch),

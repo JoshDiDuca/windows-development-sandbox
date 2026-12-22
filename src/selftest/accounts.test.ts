@@ -1,7 +1,7 @@
 // Claude accounts: saving logins from the sandbox or this PC, switching, and the names that are refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import { AccountStore } from '../host/profile/index.js';
+import { AccountStore, AgentAccountStore } from '../host/profile/index.js';
 import { SecretStore } from '../host/secrets/secret-store.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ConfigSchema, LocalOverridesSchema } from '../core/schema/index.js';
@@ -95,6 +95,8 @@ export const accountsSuite: Suite = {
       'make default from the menu sets the default and switches the sandbox to it',
       String(error instanceof Error ? error.stack : (error ?? said)),
     );
+
+    switchRules(t, f);
 
     t.section('sharing plugins between data sets');
     const plugA = path.join(storage, 'data', 'p1', 'state', 'claude');
@@ -190,6 +192,154 @@ export const accountsSuite: Suite = {
 const CONSOLE_KEY = 'sk-ant-api03-' + 'c'.repeat(80) + '-Cons';
 const TYPED_KEY = 'sk-ant-api03-' + 't'.repeat(80) + '_Type';
 const ENV_KEY = 'sk-ant-api03-' + 'e'.repeat(80) + '-Envy';
+
+/** What a switch may never do: lose a login, store one under another's name, or put older tokens back. */
+function switchRules(t: Harness, f: Fixtures): void {
+  t.section('switching never loses a login');
+  const storage = t.at('switch-storage');
+  const data = path.join(storage, 'data', 'x');
+  const claude = path.join(data, 'state', 'claude');
+  const credentials = path.join(claude, '.credentials.json');
+  const globalState = path.join(claude, '.claude.json');
+  /** The sandbox after `/login` as `who`, with the n-th tokens (a later n is a later expiry). */
+  const login = (who: string, n: number, extra: object = {}): void => {
+    t.writeJson(credentials, { claudeAiOauth: { refreshToken: who + '-' + n, expiresAt: n }, ...extra });
+    t.writeJson(globalState, { oauthAccount: { accountUuid: who, emailAddress: who + '@x.test' }, other: 1 });
+  };
+  const store = (): AccountStore => new AccountStore(storage);
+  const live = (): string => f.readJson(credentials).claudeAiOauth.refreshToken;
+  const saved = (name: string): string => {
+    const c = store().read(name)?.credentials as { claudeAiOauth: { refreshToken: string } };
+    return c.claudeAiOauth.refreshToken;
+  };
+  const use = (name: string): string => {
+    const s = store();
+    s.activate(data, name);
+    return s.loginNotes.join(' ');
+  };
+  login('alt', 1);
+  store().save(data, 'alt', null);
+  login('main', 1);
+  store().save(data, 'main', null);
+
+  login('main', 2);
+  use('main');
+  t.equal([live(), saved('main')], ['main-2', 'main-2'], 'using the active account keeps its rotated tokens');
+
+  login('main', 3, { mcpOAuth: { linear: 'fake' } });
+  use('alt');
+  t.equal([live(), saved('main'), saved('alt')], ['alt-1', 'main-3', 'alt-1'], 'main to alt saves main back');
+  t.check(f.readJson(credentials).mcpOAuth?.linear === 'fake', 'MCP server sign-ins stay through a switch');
+
+  use('main');
+  login('alt', 4);
+  const said = use('alt');
+  t.equal(
+    [live(), saved('main'), saved('alt')],
+    ['alt-4', 'main-3', 'alt-4'],
+    "/login as the other account inside the sandbox goes to that account, never over main's",
+  );
+  t.includes(said, '"alt"', 'and the switch says so');
+
+  login('third', 1);
+  const kept = use('main');
+  t.equal([live(), saved('main'), saved('kept-1')], ['main-3', 'main-3', 'third-1'], 'an unknown login is kept aside');
+  t.includes(kept, 'kept-1', 'and named');
+
+  login('main', 1);
+  use('main');
+  t.equal([live(), saved('main')], ['main-3', 'main-3'], 'an older copy never replaces a newer saved one');
+
+  t.writeJson(credentials, { claudeAiOauth: { refreshToken: 'who-9', expiresAt: 9 } });
+  t.writeJson(globalState, { other: 1 });
+  const unread = use('main');
+  t.equal(
+    [live(), saved('main'), saved('kept-2')],
+    ['who-9', 'main-3', 'who-9'],
+    'unreadable identity, active account: nothing is overwritten and the live login stays',
+  );
+  t.includes(unread, '/logout', 'and you are told what to do');
+  use('alt');
+  t.equal([live(), saved('main'), saved('alt')], ['alt-4', 'main-3', 'alt-4'], 'switching away overwrites nothing');
+
+  // A switch cut off after the new tokens arrived and before their account block did.
+  login('alt', 5);
+  t.writeJson(globalState, { other: 1 });
+  t.writeJson(credentials, { claudeAiOauth: { refreshToken: 'main-7', expiresAt: 7 } });
+  use('main');
+  t.equal(saved('alt'), 'alt-4', "a cut-off switch never files one account's tokens under the other");
+
+  login('main', 8);
+  const failing = new AccountStore(storage, false, {
+    ...SecretStore.standard(storage),
+    openJson: (s: string) => SecretStore.standard(storage).openJson(s),
+    sealJson: () => {
+      throw new Error('cannot seal');
+    },
+  } as unknown as SecretStore);
+  let threw = false;
+  try {
+    failing.activate(data, 'alt');
+  } catch {
+    threw = true;
+  }
+  t.equal(
+    [threw, live(), saved('main'), saved('alt')],
+    [true, 'main-8', 'main-3', 'alt-4'],
+    'a save-back that fails stops the switch: both saved copies and the sandbox login stay',
+  );
+
+  t.section("switching never loses a login: other agents' login files");
+  const codexData = path.join(storage, 'data', 'c');
+  const state = path.join(codexData, 'state', 'codex');
+  const auth = path.join(state, 'auth.json');
+  const mcp = path.join(state, '.credentials.json');
+  const codex = (): AgentAccountStore => new AgentAccountStore(storage, 'codex', ['auth.json', '.credentials.json']);
+  const signIn = (who: string, n: number): void => {
+    t.writeJson(auth, { tokens: { account_id: who, refresh_token: who + '-refresh-' + n }, last_refresh: n * 1000 });
+  };
+  const token = (file: string): string => f.readJson(file).tokens.refresh_token;
+  const savedCodex = (name: string): string => {
+    const dir = t.at('switch-read', name);
+    fs.rmSync(dir, { recursive: true, force: true });
+    codex().activate(path.join(storage, 'data', 'r-' + name), name, dir);
+    return token(path.join(dir, 'auth.json'));
+  };
+  signIn('bob', 1);
+  codex().save(codexData, 'bob', state, true);
+  signIn('amy', 1);
+  codex().save(codexData, 'amy', state, true);
+
+  signIn('amy', 2);
+  t.writeJson(mcp, { server: 'fake' });
+  codex().activate(codexData, 'amy', state);
+  t.equal([token(auth), savedCodex('amy')], ['amy-refresh-2', 'amy-refresh-2'], 'codex: the active one stays fresh');
+  signIn('bob', 3);
+  codex().activate(codexData, 'bob', state);
+  t.equal(
+    [token(auth), savedCodex('amy'), savedCodex('bob')],
+    ['bob-refresh-3', 'amy-refresh-2', 'bob-refresh-3'],
+    "codex: a sign-in as the other account goes to that account, never over the active one's",
+  );
+  t.check(f.readJson(mcp).server === 'fake', "codex: the MCP server logins stay the sandbox's");
+  t.writeJson(auth, { OPENAI_API_KEY: 'key-nobody-saved' });
+  codex().activate(codexData, 'amy', state);
+  t.equal(
+    [token(auth), savedCodex('amy'), savedCodex('bob')],
+    ['amy-refresh-2', 'amy-refresh-2', 'bob-refresh-3'],
+    'codex: an unknown login overwrites nothing',
+  );
+  t.check(
+    codex()
+      .list(codexData)
+      .some((a) => a.name === 'kept-1'),
+    'codex: it is kept aside',
+  );
+  // Cut off between the two renames of a save: only the previous copy is there.
+  const folder = path.join(storage, 'accounts', 'codex', 'bob');
+  fs.renameSync(folder, folder + '.old');
+  t.equal(savedCodex('bob'), 'bob-refresh-3', 'codex: a save cut off between its renames loses nothing');
+}
 
 /** Every file below `root` whose text holds `needle` (relative paths). */
 function filesHolding(root: string, needle: string): string[] {

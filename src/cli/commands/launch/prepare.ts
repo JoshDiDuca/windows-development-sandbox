@@ -11,7 +11,7 @@ import { saveAuditSettings } from '../../../host/audit/index.js';
 import { humanBytes } from '../../../core/disk.js';
 import { syncBeforeLaunch, watcherRunning } from '../../../sync/index.js';
 import type { Config, ResolvedRun } from '../../../core/types.js';
-import { errMsg } from '../../../core/util/index.js';
+import { errMsg, safeText } from '../../../core/util/index.js';
 import { c, working } from '../../output/index.js';
 import { type Context } from '../context.js';
 import { firstStartNotice, pendingDownloads } from './first-start.js';
@@ -114,6 +114,7 @@ function launchAccounts(ctx: Context, launched: string, wanted: string | null): 
       console.warn(c.yellow('Could not switch ' + agent.name + ' to its default account: ' + errMsg(e)));
     }
   }
+  for (const note of accounts.notes) console.warn(c.yellow(safeText(note)));
   return account;
 }
 

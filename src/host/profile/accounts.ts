@@ -16,6 +16,7 @@ import { storageOf } from '../storage/index.js';
 import { errMsg, fail, fileExists, isLink } from '../../core/util/index.js';
 import { SecretStore } from '../secrets/index.js';
 import { PluginShare } from './plugin-share.js';
+import { claudeMarks, compareClaude, isOlder, KEPT_PREFIX, keptName, preferred } from './login-identity.js';
 import {
   apiKeyProblem,
   clearAccountCaches,
@@ -31,6 +32,8 @@ import {
   sandboxLogin,
   subscriptionState,
   writeSandboxJson,
+  hasSubscription,
+  MAX_LOGIN_BYTES,
   type CaptureOptions,
   type Login,
   type LoginFiles,
@@ -131,10 +134,37 @@ function assertName(name: string): void {
   if (!validName(name))
     fail('Invalid account name "' + name + '".', 'Use letters, numbers, - and _ only (max 40), e.g. work or personal.');
 }
+/** What of `.credentials.json` belongs to the account; the rest (MCP server logins) stays with the sandbox. */
+const LOGIN_KEYS = ['claudeAiOauth', 'organizationUuid'] as const;
+
+const record = (v: unknown): Record<string, unknown> | null =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** The account's login keys put into the sandbox's `.credentials.json`; without a readable one, the saved file. */
+function withLogin(current: unknown, saved: unknown): unknown {
+  const kept = record(current);
+  if (!kept) return saved;
+  const next = { ...kept };
+  for (const key of LOGIN_KEYS) {
+    delete next[key];
+    const value = record(saved)?.[key];
+    if (value !== undefined) next[key] = value;
+  }
+  return next;
+}
+
+/** What became of the login the sandbox held before a switch. */
+interface Kept {
+  /** The saved account it belongs to, or null when it was nobody's and is now kept as a new one. */
+  readonly owner: string | null;
+}
+
 /** The saved Claude logins under <storage>\accounts, and which one each sandbox data folder uses. */
 export class AccountStore {
   /** What the last activate() did with the shared plugins (a problem there never stops the switch). */
   pluginNote: string | null = null;
+  /** What the last activate() has to say about the login it replaced. */
+  loginNotes: string[] = [];
 
   /** @param sharePlugins claudeProfile.sharePluginsAcrossAccounts: carry Claude plugins to the account switched to */
   constructor(
@@ -306,13 +336,130 @@ export class AccountStore {
     return account;
   }
 
+  /** Every saved account that can be opened (one that cannot is left alone). */
+  private saved(): Account[] {
+    const dir = accountsDir(this.storageRoot);
+    if (!fs.existsSync(dir)) return [];
+    const accounts: Account[] = [];
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.json') || f === 'index.json') continue;
+      try {
+        const account = this.read(f.slice(0, -5));
+        if (account) accounts.push(account);
+      } catch {
+        // Sealed for another Windows user or damaged: it matches nothing and is not touched.
+      }
+    }
+    return accounts;
+  }
+
+  /** Saves a login nobody had saved under a new name: a switch never destroys it. */
+  private aside(login: Login): string {
+    const name = keptName((n) => fs.existsSync(this.file(n).file));
+    this.store(name, login);
+    return name;
+  }
+
   /**
-   * Makes `name` the sandbox's login. Claude refreshes (rotates) subscription tokens while it runs, so the outgoing
-   * subscription's current tokens are saved back first; otherwise its stored refresh token could already be invalid.
+   * Saves the sandbox's subscription back where it belongs, before it is replaced: to the account with the same
+   * tokens or the same identity (never over a newer copy), else as a new account. Claude rotates the tokens while it
+   * runs, so the saved copy may no longer work.
+   */
+  private keepSubscription(live: Login, active: string | null): Kept {
+    const marks = claudeMarks(live.credentials, live.oauthAccount);
+    const saved = this.saved().filter((a) => a.kind === 'subscription');
+    const marksOf = (a: Account): ReturnType<typeof claudeMarks> => claudeMarks(a.credentials, a.oauthAccount);
+    let owners = saved.filter((a) => [...marksOf(a).secrets].some((s) => marks.secrets.has(s)));
+    if (!owners.length) owners = saved.filter((a) => compareClaude(marks, marksOf(a)) === 'same');
+    const owner = preferred(owners, active);
+    if (!owner) return { owner: null };
+    const oauthAccount = marks.ids.size ? live.oauthAccount : owner.oauthAccount;
+    const changed =
+      JSON.stringify([live.credentials, oauthAccount]) !== JSON.stringify([owner.credentials, owner.oauthAccount]);
+    if (changed && !isOlder(marks, marksOf(owner)))
+      this.store(owner.name, { kind: 'subscription', credentials: live.credentials, oauthAccount });
+    return { owner: owner.name };
+  }
+
+  /** An API key made or approved inside the sandbox that no account holds is kept too. */
+  private keepKey(state: Record<string, unknown>): void {
+    const key = typeof state.primaryApiKey === 'string' ? state.primaryApiKey.trim() : null;
+    if (key === null || apiKeyProblem(key) !== null || this.saved().some((a) => a.apiKey === key)) return;
+    const oauthAccount = state.oauthAccount ?? null;
+    const name = this.aside({
+      kind: oauthAccount ? 'console' : 'api-key',
+      credentials: null,
+      oauthAccount,
+      apiKey: key,
+    });
+    this.loginNotes.push('The API key the sandbox used was not saved yet. It is kept as "' + name + '".');
+  }
+
+  /**
+   * Keeps the sandbox's login before `target` replaces it. True: leave the sandbox's login as it is, because
+   * `target` is already the active account and nothing says whether the live login is it (the saved copy may be
+   * older).
+   */
+  private keepLive(
+    credentials: unknown,
+    state: Record<string, unknown>,
+    target: Account,
+    active: string | null,
+  ): boolean {
+    this.keepKey(state);
+    if (!hasSubscription(credentials)) return false;
+    const live: Login = { kind: 'subscription', credentials, oauthAccount: state.oauthAccount ?? null };
+    const marks = claudeMarks(live.credentials, live.oauthAccount);
+    const { owner } = this.keepSubscription(live, active);
+    const unclear =
+      target.name === active &&
+      target.kind === 'subscription' &&
+      (owner === null || owner.startsWith(KEPT_PREFIX)) &&
+      owner !== target.name &&
+      compareClaude(marks, claudeMarks(target.credentials, target.oauthAccount)) === 'unknown';
+    if (owner !== null) {
+      if (active !== null && owner !== active)
+        this.loginNotes.push('The sandbox was signed in as "' + owner + '": its login is saved there.');
+      return unclear;
+    }
+    const name = this.aside(live);
+    const email = emailOf(live.oauthAccount);
+    if (unclear)
+      this.loginNotes.push(
+        'The sandbox\'s login could not be identified, so it was left as it is (a copy is kept as "' +
+          name +
+          '"). To put the saved "' +
+          target.name +
+          '" login back, type /logout in the sandbox, then switch again.',
+      );
+    else if (marks.ids.size)
+      this.loginNotes.push(
+        'The sandbox was signed in to an account that is not saved' +
+          (email ? ' (' + email + ')' : '') +
+          '. It is kept as "' +
+          name +
+          '"; rename it with: sandbox account rename ' +
+          name +
+          ' <name>',
+      );
+    else
+      this.loginNotes.push(
+        'The sandbox\'s login could not be matched to a saved account, so none was overwritten. It is kept as "' +
+          name +
+          '". If it is one of yours: sandbox account remove <name>, then sandbox account rename ' +
+          name +
+          ' <name>',
+      );
+    return unclear;
+  }
+
+  /**
+   * Makes `name` the sandbox's login. Whatever login the sandbox holds is saved first (see keepLive), so no switch
+   * loses one. Only the login keys are replaced; MCP server logins and the rest of the state stay.
    */
   activate(dataPath: string, name: string): Account {
-    const account =
-      this.read(name) ??
+    this.loginNotes = [];
+    const unknown = (): never =>
       fail(
         'Unknown account "' + name + '".',
         'Saved accounts: ' +
@@ -320,32 +467,34 @@ export class AccountStore {
             .map((a) => a.name)
             .join(', ') || 'none yet; save one with sandbox account save <name>'),
       );
+    const target = this.read(name) ?? unknown();
     const { claudeDir, globalStateFile } = sandboxLogin(dataPath);
-    const outgoing = this.activeFor(dataPath);
-    if (outgoing && outgoing !== name && this.meta(outgoing)?.kind === 'subscription') {
-      try {
-        const current = readLogin(claudeDir, globalStateFile);
-        // Only a subscription is saved back over a subscription (a key login made inside would not be one).
-        if (current.kind === 'subscription') this.store(outgoing, current);
-      } catch {
-        /* nothing usable to save back */
-      }
-    }
-    fs.mkdirSync(claudeDir, { recursive: true });
-    clearAccountCaches(claudeDir);
-    const state = readUntrusted(globalStateFile, MAX_STATE_BYTES) as Record<string, unknown> | null;
+    const credentialsFile = path.join(claudeDir, '.credentials.json');
+    const state = record(readUntrusted(globalStateFile, MAX_STATE_BYTES));
     // A state file that is there but cannot be read (too big, not JSON) is not replaced: it holds the projects' state.
     const writable = state !== null || !fileExists(globalStateFile) || isLink(globalStateFile);
+    if (target.kind !== 'subscription' && !writable)
+      fail(
+        "The sandbox's Claude state (" + globalStateFile + ') cannot be read, so the API key cannot be put in.',
+        'Delete that file (Claude makes a new one), then switch again.',
+      );
+    const current = readUntrusted(credentialsFile, MAX_LOGIN_BYTES);
+    const leave = this.keepLive(current, state ?? {}, target, this.activeFor(dataPath));
+    // Read again: the save-back above may have just renewed this account.
+    const account = this.read(name) ?? unknown();
+    fs.mkdirSync(claudeDir, { recursive: true });
+    clearAccountCaches(claudeDir);
     if (account.kind === 'subscription') {
-      writeSandboxJson(path.join(claudeDir, '.credentials.json'), account.credentials);
-      if (writable && (account.oauthAccount || typeof state?.primaryApiKey === 'string'))
-        writeSandboxJson(globalStateFile, subscriptionState(state ?? {}, account.oauthAccount));
+      if (!leave) {
+        const { oauthAccount, ...anonymous } = state ?? {};
+        // The old account block goes before the new tokens arrive: a switch cut off in between then leaves a login
+        // that is nobody's, never one that looks like the old account's.
+        if (writable && oauthAccount !== undefined) writeSandboxJson(globalStateFile, anonymous);
+        writeSandboxJson(credentialsFile, withLogin(current, account.credentials));
+        if (writable && (state !== null || account.oauthAccount))
+          writeSandboxJson(globalStateFile, subscriptionState(anonymous, account.oauthAccount));
+      }
     } else {
-      if (!writable)
-        fail(
-          "The sandbox's Claude state (" + globalStateFile + ') cannot be read, so the API key cannot be put in.',
-          'Delete that file (Claude makes a new one), then switch again.',
-        );
       dropSubscription(claudeDir);
       writeSandboxJson(globalStateFile, keyState(state ?? {}, account.apiKey ?? '', account.oauthAccount));
     }

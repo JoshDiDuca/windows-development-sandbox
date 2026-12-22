@@ -2,13 +2,22 @@
 
 Work that keeps the sandbox standing and makes this repo quicker, cheaper and calmer to work on. Product features are in [roadmap.md](roadmap.md).
 
+- **P0 comes before everything.** A crash, a freeze, lost work or a broken basic (terminal, clipboard, builds) goes to
+  the top the moment it is seen and is the next thing picked up, ahead of features and releases in progress. It stays
+  P0 until the root cause is proven and fixed. A mitigation does not close it or lower it.
 - **Pick from the top.** One item per branch. Only open work is listed, with no status notes: the branch that ships an
   item deletes it here (the changelog keeps the history).
 - **Measure before and after**, and put both numbers in the commit.
 - Numbers below: 2026-12-22, a sandbox with 32 cores and 42 GB. *Est.* means not measured yet.
 - Size: S under an hour, M a few hours, L a day or more (agent time).
 
-## 1. Crashes and stalls (first)
+## 0. P0: now
+
+| # | Size | Do | Why | Done when |
+|---|---|---|---|---|
+| P0-1 | L | **The sandbox freezes: its mapped folders stop answering.** Prove what hangs (evidence: `.worktrees/notes/freeze-2026-12-22.md`), then fix that cause, or design the hot work off the shares if it is a Windows bug | Twice on 2026-12-22 (12:33:55 on 1.38, 13:32:31 on 1.42.1): every agent and session lost, with healthy memory, disk and share latency seconds before | The cause is proven, and the work that froze it (parallel git, greps, builds, Unreal, 10 or more agents) runs for days with no limit on agents and no freeze |
+
+## 1. Crashes and stalls
 
 From the review of 2026-12-22. That day a sandbox froze for 18 minutes before it ended, and nobody was told.
 

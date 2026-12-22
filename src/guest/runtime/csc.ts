@@ -24,7 +24,7 @@ const SOURCES = {
   openssl: ['OpenSsl.cs'],
   cargoshim: ['CargoShim.cs'],
   bunshim: ['BunShim.cs', 'WorkspaceMembers.cs'],
-  nodepmshim: ['NodePmShim.cs', 'WorkspaceMembers.cs', 'HeavySlot.cs'],
+  nodepmshim: ['NodePmShim.cs', 'NodeLauncher.cs', 'WorkspaceMembers.cs', 'HeavySlot.cs'],
   linkgate: ['LinkGate.cs'],
   // The working folder of every process, for the worktree tidy.
   proccwd: ['ProcCwd.cs'],
@@ -33,7 +33,7 @@ const SOURCES = {
   memgov: ['MemGov.cs'],
   bindmount: ['BindMount.cs'],
   builddisk: ['BuildDisk.cs'],
-  jobrun: ['JobRun.cs'],
+  jobrun: ['JobRun.cs', 'NodeLauncher.cs'],
   // The SDK choice of the Visual Studio MSBuild resolver, as an exe the self-test runs on a fake dotnet root.
   sdkchoice: ['SdkChoice.cs', 'SdkChoiceTool.cs'],
   // Compiled as a library into tools\shims\msbuild-sdk-resolver by compileLibrary (never as an exe).

@@ -50,7 +50,7 @@ function approvalOf(key: string): string {
 }
 
 /** A subscription login: .credentials.json with a `claudeAiOauth` block. */
-function hasSubscription(credentials: unknown): boolean {
+export function hasSubscription(credentials: unknown): boolean {
   const oauth = (credentials as { claudeAiOauth?: unknown } | null)?.claudeAiOauth;
   return typeof oauth === 'object' && oauth !== null;
 }
@@ -59,7 +59,7 @@ export interface LoginFiles {
   readonly globalStateFile: string;
 }
 
-const MAX_LOGIN_BYTES = 1024 * 1024;
+export const MAX_LOGIN_BYTES = 1024 * 1024;
 /** .claude.json holds per-project state and can be large; still capped so a hostile file cannot exhaust memory. */
 export const MAX_STATE_BYTES = 256 * 1024 * 1024;
 /** Caches tied to an account (Claude deletes these on /logout). */

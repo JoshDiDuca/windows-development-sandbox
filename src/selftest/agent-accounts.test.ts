@@ -13,6 +13,7 @@ import {
   accountKind,
   accountShimText,
   accountTable,
+  joinPasted,
   agentsTable,
   cleanToken,
   commandProblem,
@@ -73,6 +74,11 @@ export const agentAccountsSuite: Suite = {
     t.check(accountKind('toString') === null && accountKind('constructor') === null, 'only own entries count');
 
     t.section('tokens');
+    t.equal(
+      joinPasted('\u001b[200~sk-ant-oat01-aaaa\r\n   bbbb\r\ncccc\u001b[201~\r\n'),
+      'sk-ant-oat01-aaaabbbbcccc',
+      'a token pasted over several lines is put back together',
+    );
     const claude = accountKind('claude') as TokenKind;
     const amp = accountKind('amp') as TokenKind;
     t.check(cleanToken(claude, ' ' + CLAUDE_TOKEN + '\n') === CLAUDE_TOKEN, 'a Claude token is accepted and trimmed');
@@ -212,7 +218,14 @@ export const agentAccountsSuite: Suite = {
     const plan = planShims(accounts, agents, new Set(), runner);
     t.equal(
       plan.shims.map((s) => s.file).sort(),
-      ['claude-personal.cmd', 'claude-user-personal.cmd', 'codex-work.cmd'],
+      [
+        'claude-personal',
+        'claude-personal.cmd',
+        'claude-user-personal',
+        'claude-user-personal.cmd',
+        'codex-work',
+        'codex-work.cmd',
+      ],
       'only configured agents get commands; Claude keeps its old command too',
     );
     t.equal(
@@ -235,7 +248,14 @@ export const agentAccountsSuite: Suite = {
     );
     t.equal(
       clash.shims.map((s) => s.file).sort(),
-      ['claude-user-user-x.cmd', 'claude-user-x.cmd', 'claude-x.cmd'],
+      [
+        'claude-user-user-x',
+        'claude-user-user-x.cmd',
+        'claude-user-x',
+        'claude-user-x.cmd',
+        'claude-x',
+        'claude-x.cmd',
+      ],
       'an old alias never replaces an account command',
     );
     const bin = t.dir('bin');
@@ -243,10 +263,20 @@ export const agentAccountsSuite: Suite = {
     t.write(path.join(bin, 'claude-mem.cmd'), '@echo mem\r\n');
     t.write(path.join(bin, 'old-gone.cmd'), '@rem agent-account claude old\r\n@echo x\r\n');
     t.write(path.join(bin, 'claude-user-old.cmd'), '@claude-user old %*\r\n');
+    t.write(path.join(bin, 'claude-old'), '#!/bin/sh\n# agent-account\nexec x "$@"\n');
     const kept = await syncShims(bin, [...plan.shims, { file: 'codex.cmd', text: 'overwrite' }]);
     t.equal(
       fs.readdirSync(bin).sort(),
-      ['claude-mem.cmd', 'claude-personal.cmd', 'claude-user-personal.cmd', 'codex-work.cmd', 'codex.cmd'],
+      [
+        'claude-mem.cmd',
+        'claude-personal',
+        'claude-personal.cmd',
+        'claude-user-personal',
+        'claude-user-personal.cmd',
+        'codex-work',
+        'codex-work.cmd',
+        'codex.cmd',
+      ],
       'old shims go; files the sandbox did not write stay',
     );
     t.check(

@@ -7,6 +7,7 @@ import { SYSTEM } from '../../shared/system.js';
 import { localDir } from '../runtime/paths.js';
 import { session, stateDir } from '../runtime/session.js';
 import { warn } from '../runtime/log.js';
+import { exists } from '../runtime/fs.js';
 import { agentCommand, codexConfigOwned, MAX_CODEX_CONFIG_BYTES } from './agent-files.js';
 import {
   ACCOUNT_KINDS,
@@ -21,10 +22,12 @@ import {
   cleanToken,
   commandProblem,
   foreignCommands,
+  joinPasted,
   legacyArguments,
   managerShimText,
   nameProblem,
   planShims,
+  shellShim,
   syncShims,
   type Account,
   type ShimPlan,
@@ -102,8 +105,15 @@ export async function refreshShims(): Promise<void> {
       warn('Account ' + s.account.agent + ' "' + s.account.name + '" has no command: ' + s.reason);
     const all: ShimPlan[] = [];
     if (Object.keys(agents).some((a) => accountKind(a) !== null))
-      all.push({ file: 'agent-account.cmd', text: managerShimText(runner, false) });
-    if (agents.claude) all.push({ file: 'claude-user.cmd', text: managerShimText(runner, true) });
+      all.push(
+        { file: 'agent-account.cmd', text: managerShimText(runner, false) },
+        shellShim('agent-account', runner, []),
+      );
+    if (agents.claude)
+      all.push(
+        { file: 'claude-user.cmd', text: managerShimText(runner, true) },
+        shellShim('claude-user', runner, ['--claude-user']),
+      );
     for (const file of await syncShims(binDir, [...all, ...shims]))
       warn('Account command ' + file + ' was not written: a file of that name is already there.');
   } catch (e) {
@@ -120,37 +130,46 @@ async function readStdin(): Promise<string> {
   return text;
 }
 
-/** Reads a line without echoing it. */
+/** How long after a line end more of the same paste may still arrive. */
+const PASTE_GAP_MS = 250;
+
+/**
+ * Reads a token without echoing it. A token pasted over several lines comes back whole: the line that ends the answer
+ * is the one nothing follows. What is pasted is never printed.
+ */
 function askHidden(prompt: string): Promise<string> {
   return new Promise((resolve) => {
     process.stdout.write(prompt);
     const stdin = process.stdin;
     if (!stdin.isTTY) {
-      void readStdin().then((t) => resolve(t.split(/\r?\n/)[0] ?? ''));
+      void readStdin().then((t) => resolve(joinPasted(t)));
       return;
     }
     let text = '';
+    let end: NodeJS.Timeout | undefined;
     stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding('utf8');
+    const done = (): void => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.off('data', onData);
+      process.stdout.write('\n');
+      resolve(joinPasted(text));
+    };
     const onData = (chunk: string): void => {
+      clearTimeout(end);
       for (const ch of chunk) {
-        if (ch === '\r' || ch === '\n' || ch === '\u0004') {
-          stdin.setRawMode(false);
-          stdin.pause();
-          stdin.off('data', onData);
-          process.stdout.write('\n');
-          resolve(text);
-          return;
-        }
         if (ch === '\u0003') {
           stdin.setRawMode(false);
           process.stdout.write('\n');
           process.exit(130);
         }
         if (ch === '\b' || ch === '\u007f') text = text.slice(0, -1);
-        else text += ch;
+        else text += ch === '\u0004' ? '\n' : ch;
       }
+      if (/[\r\n\u0004]$/.test(chunk) && text.trim() !== '') end = setTimeout(done, PASTE_GAP_MS);
+      else if (/^[\r\n\u0004]+$/.test(chunk)) done();
     };
     stdin.on('data', onData);
   });
@@ -189,7 +208,11 @@ function runShim(
       }
       resolve(code);
     };
-    const child = spawn(SYSTEM.cmd(), ['/d', '/c', shim, ...args], { stdio: 'inherit', env });
+    // The .exe beside the .cmd where the boot wrote one: no batch file reads the arguments or answers Ctrl+C.
+    const exe = shim.replace(/\.cmd$/i, '.exe');
+    const child = exists(exe)
+      ? spawn(exe, [...args], { stdio: 'inherit', env })
+      : spawn(SYSTEM.cmd(), ['/d', '/c', shim, ...args], { stdio: 'inherit', env });
     child.on('error', (e) => {
       console.error('Could not start ' + path.parse(shim).name + ': ' + e.message);
       done(1);
@@ -224,7 +247,7 @@ async function add(agent: string | undefined, name: string | undefined, fromStdi
   const command = accountCommand(agent, harness, name);
   let token: string | null = null;
   if (kind.kind === 'token') {
-    if (fromStdin) token = cleanToken(kind, await readStdin());
+    if (fromStdin) token = cleanToken(kind, joinPasted(await readStdin()));
     else {
       if (kind.howTo === null) {
         console.log('A browser sign-in opens next. Sign in with the Claude account for "' + name + '".');
@@ -241,7 +264,10 @@ async function add(agent: string | undefined, name: string | undefined, fromStdi
     }
     if (!token) {
       console.error(
-        'That is not a token for ' + agent + (kind.prefix ? ' (it starts with ' + kind.prefix + ').' : '.'),
+        'That is not a whole token for ' +
+          agent +
+          (kind.prefix ? ' (it starts with ' + kind.prefix + ')' : '') +
+          ': nothing was saved. Copy all of it, without other text, and run the command again.',
       );
       return 1;
     }
@@ -346,8 +372,14 @@ async function runAccount(
   const local = path.join(localRoot, agent, name);
   await prepareHome(account, home, local);
   const env = accountEnv(process.env, account, { home, local });
-  if (process.stdout.isTTY)
+  if (process.stdout.isTTY) {
     process.stdout.write('\u001b]0;' + agent.charAt(0).toUpperCase() + agent.slice(1) + ' (' + name + ')\u0007');
+    // Both share one .credentials.json: /login and /logout act on the main login there, never on this token.
+    if (agent === 'claude')
+      console.log(
+        'Account "' + name + '". Do not use /login or /logout here: they change your MAIN Claude login, not this one.',
+      );
+  }
   return runShim(path.join(binDir, agentCommand(agent, harness) + '.cmd'), args, env, true);
 }
 

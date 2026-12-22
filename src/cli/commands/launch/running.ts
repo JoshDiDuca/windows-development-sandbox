@@ -7,7 +7,7 @@ import { RunDir } from '../../../shared/channel/index.js';
 import type { SandboxStatus, SessionStatus } from '../../../core/types.js';
 import { readClipboardSettings } from '../../../host/clipboard/index.js';
 import { resolveClipboard } from '../../../core/clipboard.js';
-import { errMsg, fail, sleep } from '../../../core/util/index.js';
+import { errMsg, fail, safeText, sleep } from '../../../core/util/index.js';
 import { c, follow, working, table, type Progressing } from '../../output/index.js';
 import { AccountsService } from '../../services/index.js';
 import { bootLine, readyIn, stillWorking } from './boot-progress.js';
@@ -121,7 +121,11 @@ function requestSession(
 ): string {
   const harnessSpec = ctx.loaded.config.harnesses[harness];
   // --account into a running sandbox switches its login first (sessions already running switch on their restart).
-  if (ctx.options.account && !ctx.borrowed) new AccountsService(ctx).ensure(harness, ctx.options.account);
+  if (ctx.options.account && !ctx.borrowed) {
+    const accounts = new AccountsService(ctx);
+    accounts.ensure(harness, ctx.options.account);
+    for (const note of accounts.notes) console.warn(c.yellow(safeText(note)));
+  }
   return channel.requestSession(harness, args, joined.guestDir, {
     ...(joined.spec ? { project: joined.spec } : {}),
     ...(harnessSpec ? { harnessSpec } : {}),

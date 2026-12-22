@@ -156,6 +156,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'sandbox.pressureResponse': 'Slow builds down when memory runs low',
   'sandbox.nativeImages': 'Speed up the sandbox helpers after boot',
   'sandbox.gitGcWhenQuiet': 'Tidy project repos (git gc) when sessions end',
+  'sandbox.removeMergedWorktrees': 'Remove merged, clean worktrees when sessions end',
   'network.dns': 'DNS servers',
   'projects.wsbShare': 'Add folders while the sandbox runs',
   'projects.liveFolders': 'Add folders through HCS (alpha, untested)',

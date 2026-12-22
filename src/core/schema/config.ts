@@ -189,6 +189,7 @@ export const LocalOverridesSchema = z
       diskCleanGb: true,
       keepAgentsInProjects: true,
       gitGcWhenQuiet: true,
+      removeMergedWorktrees: true,
     }).partial(),
     // A project may block more (the LAN, hosts); it never opens hosts, ports, DNS or a proxy.
     network: NetworkSchema.pick({ blockPrivateRanges: true, blockHosts: true }).partial(),

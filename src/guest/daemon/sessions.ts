@@ -286,7 +286,7 @@ export class SessionManager {
   private readonly ptyHosts = new Map<string, SessionRoot>();
 
   /** A session runs or starts in this project folder, or a command runs (any: execs are not told apart). */
-  private busyIn(folder: string | null): boolean {
+  busyIn(folder: string | null): boolean {
     if (this.starting > 0 || runningExecs() > 0) return true;
     return folder !== null && [...this.live.values()].some((s) => isWithin(folder, s.status.cwd));
   }

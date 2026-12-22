@@ -222,6 +222,10 @@
           "type": "boolean",
           "description": "Run `git gc --auto` (low priority, at most 60 s) in the repos of this sandbox's projects on the PC share when their sessions end and before an orderly close. Yours only."
         },
+        "removeMergedWorktrees": {
+          "type": "boolean",
+          "description": "Remove git worktrees in <repo>\\.worktrees of this sandbox's projects when their sessions have been quiet: only ones whose branch is merged, with a clean tree, unused for 2 hours; the branch is kept. A project file can turn it off, never on."
+        },
         "endSessionProcesses": {
           "type": "boolean",
           "description": "When a session ends or its terminal is closed, everything it started ends too (background programs, servers, orphaned shells): each session's programs live in a Windows job that the kernel closes with it. Databases started with sbx-db keep running. Yours only: a project file cannot change it."

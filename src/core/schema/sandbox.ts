@@ -93,6 +93,11 @@ export const SandboxSchema = z.strictObject({
     .describe(
       "Run `git gc --auto` (low priority, at most 60 s) in the repos of this sandbox's projects on the PC share when their sessions end and before an orderly close. Yours only.",
     ),
+  removeMergedWorktrees: z
+    .boolean()
+    .describe(
+      "Remove git worktrees in <repo>\\.worktrees of this sandbox's projects when their sessions have been quiet: only ones whose branch is merged, with a clean tree, unused for 2 hours; the branch is kept. A project file can turn it off, never on.",
+    ),
   endSessionProcesses: z
     .boolean()
     .describe(

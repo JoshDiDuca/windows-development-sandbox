@@ -86,6 +86,7 @@ import { repairSuite } from './repair.test.js';
 import { healthSuite } from './health.test.js';
 import { vmCrashSuite } from './vm-crash.test.js';
 import { repoGuardSuite } from './repo-guard.test.js';
+import { liveWorktreeTidySuite, worktreeTidySuite } from './worktree-tidy.test.js';
 import { secretsSuite } from './secrets.test.js';
 import { setupSuite } from './setup.test.js';
 import { syncSuite } from './sync.test.js';
@@ -161,6 +162,8 @@ export const SUITES: Suite[] = [
   gitAccessSuite,
   gitSuite,
   repoGuardSuite,
+  worktreeTidySuite,
+  liveWorktreeTidySuite,
   secretsSuite,
   hostileInputSuite,
   webSuite,

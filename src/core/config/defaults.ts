@@ -19,6 +19,7 @@ export const DEFAULTS: Config = {
     pressureResponse: true,
     nativeImages: true,
     gitGcWhenQuiet: true,
+    removeMergedWorktrees: true,
     endSessionProcesses: true,
     strayProcessMinutes: 60,
     idleProcessNoticeMinutes: 120,

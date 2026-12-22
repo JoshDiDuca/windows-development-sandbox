@@ -134,6 +134,7 @@ export function guestSession(o: GenerateOptions, parts: SessionParts): GuestSess
     pressureResponse: config.sandbox.pressureResponse,
     nativeImages: config.sandbox.nativeImages,
     gitGcWhenQuiet: config.sandbox.gitGcWhenQuiet,
+    removeMergedWorktrees: config.sandbox.removeMergedWorktrees,
     apps: config.apps,
     auditProcesses: config.audit.enabled && config.audit.processes,
     agentHomes: Object.assign({}, ...Object.values(config.harnesses).map((h) => h.home?.env ?? {})),

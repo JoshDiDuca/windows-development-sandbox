@@ -483,6 +483,11 @@ sandbox claude --account work          # this launch only
 The same works for every agent that keeps a login (`--agent codex` and so on). `use` lasts until the next launch;
 `default` stays. When sessions are running, both offer to restart them under the new login (`--no-restart` skips that).
 
+No switch loses a login. Before it replaces the sandbox's login, that login is saved to the account it belongs to (told
+by its account ID or e-mail, or by unchanged tokens), never over a newer copy. A login that belongs to no saved account
+is kept as a new one, `kept-1`, and the switch says so: rename or remove it like any account. Only the login is
+replaced; MCP server sign-ins stay.
+
 Service sign-ins (Epic, Steam, Unity, a FiveM server key, Perplexity) are in Accounts too:
 `sandbox account status | import | login | logout <service>`, and `accounts.<service>.share` (default off) lets
 sandboxes have one (`accounts.perplexityapp.fromPc`, default off, also copies this PC's Perplexity app sign-in). A project file can only turn them off. See [accounts](accounts.md).

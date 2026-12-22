@@ -12,6 +12,7 @@ export type { WebBackend } from './backend.js';
 export { openBrowser, openIssuePage } from './browser.js';
 export { TerminalBridge } from './bridge.js';
 export { WebControl, type WebStatus } from './control.js';
+export { becomeWebServer, stopWebServer, webServerHeld, type WebInstance } from './instance.js';
 export { WebRunner } from './runner.js';
 export { LiveHub, type LiveListener } from './live.js';
 export { RpcSession } from './rpc.js';

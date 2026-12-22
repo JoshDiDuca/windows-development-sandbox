@@ -9,7 +9,7 @@ import { createRpcHost } from '../../app/registry.js';
 import { loadConfig } from '../../core/config/index.js';
 import { packageVersion } from '../../core/package-info.js';
 import type { WebRemote } from '../../core/schema/web.js';
-import { sleep, fail } from '../../core/util/index.js';
+import { errMsg, sleep, fail } from '../../core/util/index.js';
 import { AuditLog } from '../../host/audit/index.js';
 import {
   HostToolsHelper,
@@ -20,7 +20,7 @@ import {
 } from '../../host/remote/index.js';
 import { SecretStore } from '../../host/secrets/index.js';
 import { currentUserSid } from '../../host/sharing/index.js';
-import { IDLE_EXIT_MS, openBrowser, WebControl, WebRunner, WebStore } from '../../host/web/index.js';
+import { becomeWebServer, IDLE_EXIT_MS, openBrowser, WebControl, WebRunner, WebStore } from '../../host/web/index.js';
 import { spawnDetached } from '../../host/sandbox/index.js';
 import { WebService } from '../services/index.js';
 import { definitionHandler } from '../operations/index.js';
@@ -39,7 +39,7 @@ export async function startWebOnLaunch(ctx: Context): Promise<void> {
   if (!settings.enabled) return;
   try {
     const control = controlOf(ctx);
-    let state = await currentServer(control);
+    let state = await currentServer(ctx.storageRoot, control);
     if (!state) {
       const configFile = ctx.options.config;
       spawnDetached(ctx.entry, ['_web', ...(configFile ? ['--config', path.resolve(configFile)] : [])]);
@@ -126,8 +126,20 @@ function remoteGate(ctx: Context): RemoteGate {
   });
 }
 
-/** Body of the background process (`sandbox _web`): runs until stopped. */
+/** Body of the background process (`sandbox _web`): runs until stopped; ends at once when another one runs. */
 export async function webServer(ctx: Context): Promise<void> {
+  const instance = await becomeWebServer(ctx.storageRoot);
+  if (!instance) return;
+  try {
+    await serve(ctx);
+    instance.reason = 'stopped, or not used for a while';
+  } catch (e) {
+    instance.reason = errMsg(e);
+    throw e;
+  }
+}
+
+async function serve(ctx: Context): Promise<void> {
   const staticRoot = path.join(ctx.packageRoot, 'dist', 'web');
   if (!fs.existsSync(path.join(staticRoot, 'index.html')))
     fail('The web app is not built (' + staticRoot + ').', 'Run npm run build in the install folder.');
@@ -141,5 +153,4 @@ export async function webServer(ctx: Context): Promise<void> {
     idleExitMs: IDLE_EXIT_MS,
     gate: remoteGate(ctx),
   }).run();
-  process.exit(0);
 }

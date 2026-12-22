@@ -5,6 +5,7 @@
 // environment, its login): that is inherent. Every part is optional.
 import { z } from 'zod';
 import { ServiceAccountsSchema } from '../accounts/payloads.js';
+import { ClipboardLinkSchema } from '../clipboard/index.js';
 import { GithubTokenSchema } from '../github/index.js';
 
 const Environment = z.record(z.string().max(256), z.string().max(65536));
@@ -33,6 +34,8 @@ export const SecretsFileSchema = z.strictObject({
   githubToken: GithubTokenSchema.optional(),
   /** Your saved service sign-ins (accounts.<kind>.share): each goes to its tool's own files at boot. */
   serviceAccounts: ServiceAccountsSchema.optional(),
+  /** sandbox.clipboard "text": where the sandbox's clipboard helper listens, and the token it asks for. */
+  clipboard: ClipboardLinkSchema.optional(),
   /** projects.liveFolders "hcs": this launch's key for signed live-folder requests (live.ts). */
   liveFoldersKey: z
     .string()

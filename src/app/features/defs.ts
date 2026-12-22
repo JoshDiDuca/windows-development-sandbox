@@ -60,6 +60,7 @@ import {
   showWindow,
   stopSandbox,
 } from './sandbox/sandbox.def.js';
+export { syncProblem } from './sandbox/sandbox.def.js';
 import {
   addProject,
   allProjects,

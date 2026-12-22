@@ -211,6 +211,92 @@ sealed class SessionHost
 }
 
 /// <summary>Accepts TCP clients and turns their frames into actions.</summary>
+/// <summary>
+/// Who connects to the session, leaves and resizes: the kind only, never a token or an address. Written by a thread of
+/// its own, first to PTYHOST_VIEWER_LOG on the sandbox's own disk (the flight recorder reads it), then to the session's
+/// log, so a folder that stops answering never holds up a viewer.
+/// </summary>
+sealed class ViewerNotes
+{
+    private const long MaxFileBytes = 64 * 1024;
+    // Dragging a window's edge sends a size for every step.
+    private const int ResizeEveryMs = 2000;
+
+    private readonly BlockingCollection<string> queue = new BlockingCollection<string>(200);
+    private readonly Dictionary<Client, int> resized = new Dictionary<Client, int>();
+    private readonly string file = Environment.GetEnvironmentVariable("PTYHOST_VIEWER_LOG");
+    private readonly string session = Environment.GetEnvironmentVariable("PTYHOST_SESSION_ID");
+
+    public ViewerNotes(Log log)
+    {
+        Thread thread = new Thread(() => Write(log));
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    public void Joined(Client client)
+    {
+        Note(client, "connected" + (client.ControlOnly ? "" : " at " + client.Cols + "x" + client.Rows));
+    }
+
+    public void Left(Client client)
+    {
+        lock (resized)
+        {
+            resized.Remove(client);
+        }
+        Note(client, "left");
+    }
+
+    public void Resized(Client client, short cols, short rows)
+    {
+        if (client.ControlOnly || client.Watch || (client.Cols == cols && client.Rows == rows))
+        {
+            return;
+        }
+        lock (resized)
+        {
+            int last;
+            if (resized.TryGetValue(client, out last) && Environment.TickCount - last < ResizeEveryMs)
+            {
+                return;
+            }
+            resized[client] = Environment.TickCount;
+        }
+        Note(client, "resized to " + cols + "x" + rows);
+    }
+
+    private void Note(Client client, string what)
+    {
+        string kind = client.ControlOnly ? "control connection" : client.Watch ? "watching viewer" : "terminal";
+        queue.TryAdd("viewer: " + (client.Remote ? "PC " : "sandbox ") + kind + " of session " + session + " " + what);
+    }
+
+    private void Write(Log log)
+    {
+        foreach (string line in queue.GetConsumingEnumerable())
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(file))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file));
+                    if (File.Exists(file) && new FileInfo(file).Length > MaxFileBytes)
+                    {
+                        File.Delete(file);
+                    }
+                    File.AppendAllText(file, line + "\n");
+                }
+            }
+            catch (Exception)
+            {
+                // Another session's ptyhost holds it for a moment: the session log below still has the line.
+            }
+            log.Write(line);
+        }
+    }
+}
+
 sealed class Listener
 {
     private const int MaxConnections = 32;
@@ -223,6 +309,7 @@ sealed class Listener
     private readonly ClientHub hub;
     private readonly SessionHost host;
     private readonly Log log;
+    private readonly ViewerNotes viewers;
     private int connections;
 
     public Listener(int port, ClientHub hub, SessionHost host, Log log)
@@ -231,6 +318,7 @@ sealed class Listener
         this.hub = hub;
         this.host = host;
         this.log = log;
+        viewers = new ViewerNotes(log);
     }
 
     public void Start()
@@ -283,6 +371,7 @@ sealed class Listener
     private void Serve(TcpClient tcp)
     {
         Client client = new Client(tcp);
+        bool joined = false;
         try
         {
             byte type;
@@ -303,6 +392,8 @@ sealed class Listener
                 return;
             }
             tcp.ReceiveTimeout = 0;
+            viewers.Joined(client);
+            joined = true;
             while (Frame.Read(client.Stream, out type, out payload))
             {
                 client.Seen();
@@ -312,7 +403,10 @@ sealed class Listener
                 }
                 else if (type == Frame.Resize && payload.Length >= 4)
                 {
-                    hub.Resize(client, BitConverter.ToInt16(payload, 0), BitConverter.ToInt16(payload, 2));
+                    short cols = BitConverter.ToInt16(payload, 0);
+                    short rows = BitConverter.ToInt16(payload, 2);
+                    viewers.Resized(client, cols, rows);
+                    hub.Resize(client, cols, rows);
                 }
                 else if (type == Frame.Restart)
                 {
@@ -339,6 +433,10 @@ sealed class Listener
         finally
         {
             hub.Kill(client);
+            if (joined)
+            {
+                viewers.Left(client);
+            }
         }
     }
 

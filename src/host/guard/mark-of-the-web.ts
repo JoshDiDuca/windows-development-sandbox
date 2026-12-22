@@ -94,7 +94,12 @@ export interface Marking {
  * much changed at once, the project is searched for them (missed-changes.ts says when). A file that has the mark is
  * never written again: written over in place it keeps the mark, and one put in its place comes without and is marked.
  */
-export function watchAndMark(projects: readonly string[], note: (message: string) => void = () => undefined): Marking {
+export function watchAndMark(
+  projects: readonly string[],
+  note: (message: string) => void = () => undefined,
+  /** Runs a marking round (the watcher times it). */
+  round: (work: () => void) => void = (work) => work(),
+): Marking {
   const pending = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
   const mark = (files: readonly string[]): void => {
@@ -113,11 +118,11 @@ export function watchAndMark(projects: readonly string[], note: (message: string
     timer = undefined;
     const files = [...pending];
     pending.clear();
-    mark(files);
+    round(() => mark(files));
   };
   const missed = new MissedChanges(async (project, since) => {
     const { files, complete } = await programsChangedSince(project, since);
-    mark(files);
+    round(() => mark(files));
     const unmarked = files.filter((f) => !isMarked(f) && fs.existsSync(f)).length;
     if (unmarked) note(unmarked + ' programs from the sandbox could not be marked in ' + project);
     return complete && !unmarked;

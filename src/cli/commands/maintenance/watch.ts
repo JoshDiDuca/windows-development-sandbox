@@ -1,12 +1,12 @@
 import { watch } from '../../../sync/index.js';
 import { type Context } from '../context.js';
 
-/** The watcher process exits as soon as its work is done: nothing it opened may keep it running after the sandbox. */
+/** The watcher's process; it exits with its work (cli/index.ts endsWithItsWork). */
 export async function watcher(ctx: Context): Promise<void> {
   await watch(ctx.dataPath, {
     restartAfterCrash: ctx.loaded.config.resume.restartAfterCrash,
     entry: ctx.entry,
     config: ctx.options.config,
+    ...(typeof ctx.options.raw.launch === 'string' ? { launchId: ctx.options.raw.launch } : {}),
   });
-  process.exit(0);
 }

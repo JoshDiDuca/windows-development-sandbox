@@ -132,6 +132,7 @@ const STATUS: SandboxStatus = {
     daemon: 'pong (2 session(s) running)',
     account: 'work',
     syncWatcher: true,
+    sync: 'serving',
   },
   here: { folder: 'C:\\Projects\\api', project: 'api', guest: 'C:\\Projects\\api' },
   roots: [{ host: 'C:\\Projects', guest: 'C:\\Projects' }],

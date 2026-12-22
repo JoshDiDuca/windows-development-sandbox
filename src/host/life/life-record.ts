@@ -70,18 +70,30 @@ export class LifeRecord {
     });
   }
 
-  /** Every minute while the sandbox runs. */
-  beat(now = new Date()): void {
+  /** The record while it is still this launch's (any launch when none is given) and has no end. */
+  private open(launchId: string | undefined): Life | null {
     const life = this.read();
-    if (life && !life.ended) this.file.write({ ...life, lastSeen: now.toISOString() });
+    return life && !life.ended && (launchId === undefined || (life.launchId ?? '') === launchId) ? life : null;
+  }
+
+  /** Every minute while the sandbox runs. */
+  beat(now = new Date(), launchId?: string): void {
+    const life = this.open(launchId);
+    if (life) this.file.write({ ...life, lastSeen: now.toISOString() });
   }
 
   /**
    * The watcher saw the sandbox close while this PC kept running: closed by you (no cause), or by sleep / low memory.
    */
-  end(cause: StopCause | null, now = new Date(), report: string | null = null, extra: EndExtra = {}): void {
-    const life = this.read();
-    if (life && !life.ended)
+  end(
+    cause: StopCause | null,
+    now = new Date(),
+    report: string | null = null,
+    extra: EndExtra = {},
+    launchId?: string,
+  ): void {
+    const life = this.open(launchId);
+    if (life)
       this.file.write({
         ...life,
         ended: {

@@ -9,6 +9,8 @@ import { SandboxChannel } from '../../host/channel/index.js';
 import { RunDir } from '../../shared/channel/index.js';
 import { isSandboxRunning } from '../../host/sandbox/index.js';
 import { reloadSettings } from '../../app/context.js';
+import { syncProblem } from '../../app/features/sandbox/index.js';
+import { readSync } from '../../sync/index.js';
 import type { Context } from '../commands/context.js';
 import { lookAtSandbox } from '../commands/shared-use.js';
 import { commandLine } from '../history.js';
@@ -99,9 +101,11 @@ export class Menu {
         )
       );
     const n = new SandboxChannel(this.ctx.dataPath).runningSessions().length;
+    const problem = syncProblem({ running: true, sync: readSync(this.ctx.dataPath).state });
     return (
       Theme.ok(Theme.glyph.on + ' Sandbox running') +
       Theme.muted(' · ' + n + ' session' + (n === 1 ? '' : 's')) +
+      (problem ? Theme.warn(' · ' + problem.short) : '') +
       '   ' +
       folder
     );

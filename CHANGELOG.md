@@ -8,6 +8,32 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+### Clipboard
+- A paste in the sandbox gives your PC's newest text or nothing, not an older copy (only a second paste within a few hundredths of a second can repeat the last one). The sandbox no longer keeps your PC's text: each paste asks for it, while the sandbox window is in front. Before, the text went in after you switched to the window, so a quick first paste gave nothing or the copy from before.
+- Copied text no longer goes through files in a shared folder, which both sides checked all the time. The two sides have a connection of their own, with a new token for every launch, that only your PC can reach.
+- When your PC does not answer within a second, or its helper does not run, a paste of its text gives nothing and the log says why. Copy and paste inside the sandbox goes on.
+- A sandbox that is still running from before this update copies nothing until you close it and start it again; the watcher's log says so.
+- The text clipboard now needs `sandbox.networking`. With networking off nothing is copied, and the launch says so.
+
+### Background programs on your PC
+- Every launch gets its own background sync, also when the one before it is still finishing, hangs or was ended. Before, a launch that found the old one finishing started none, and the sandbox ran without clipboard, history copy, audit and git-hook guard.
+- A background sync ends when its sandbox is gone, also when that was closed and started again within a minute; its last work never touches what a newer launch put in the data folder.
+- When the background sync stops while the sandbox runs, `sandbox status`, the menu and the web UI say so; `sandbox start` starts it again.
+- A second web UI server ends at once instead of staying behind without a port, and one that does not answer stays reachable for `sandbox web stop`.
+- `sandbox repair` no longer removes the record of a background sync that runs, finds the ones left behind, and ends a program only when its start time matches the record.
+- The logs of the background sync and the web UI have a line at the start and at the end: process, version, launch and why it ended.
+- One launch at a time for all data folders: Windows runs one sandbox.
+
+### Unreal and MSVC builds
+- Unreal builds in the workspace no longer get `.lib` and `.dll` files full of zeros (CVT1107, LNK1107, LNK1123). The sandbox's stand-in for `link.exe` crashed under Unreal Build Accelerator (error 9666), and UnrealBuildTool's second try then linked straight into the shared folder. It now runs under the accelerator, and links locally and copies back for every other caller, UnrealBuildTool included.
+- A link whose result cannot be copied back whole now fails with a message instead of passing with a damaged file.
+- Files the linker adds by itself (`.exp` beside an import library, `.alt.*`) are copied back too.
+- Every boot checks the stand-in in each MSVC version folder and repairs it, without building it again when it is right. If it cannot be built, the boot summary says so.
+
+### Added
+- A flight recorder for freezes. The sandbox times its folders, process starts and Windows files each on a thread of its own, and your PC asks it over TCP what it sees, so the answer does not depend on a mapped folder (`host-flight-<data>.log`, quoted in the crash report). It adds one inbound rule, `AgentSandbox-Recorder`, only with attach and networking on.
+- Who connects to a session, leaves and resizes is logged (the kind only, never an address or token).
+
 ### Fixes
 - Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
 - The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.

@@ -13,7 +13,7 @@ import { PACKAGE_ROOT, packageVersion } from '../core/package-info.js';
 import { takeHiddenInstallNotice } from '../host/install/index.js';
 import { c } from './output/index.js';
 import { dropInheritedModulePath } from '../shared/system.js';
-import { withConfig, hoistConfig, withoutConfig } from './argv.js';
+import { endsWithItsWork, withConfig, hoistConfig, withoutConfig } from './argv.js';
 import { recordUnexpected, report, sawUnexpected } from './report.js';
 import { versionText } from './version.js';
 import { HANDLERS } from './commands/index.js';
@@ -192,7 +192,7 @@ export function run(argv: string[], preset?: Preset): void {
   // Background work that throws must not end the menu or the web server: the error is kept with its stack instead.
   process.on('unhandledRejection', (e) => recordUnexpected(e, 'unhandled rejection'));
   process.on('uncaughtException', (e) => recordUnexpected(e, 'uncaught exception'));
-  main(argv, preset).then(
+  const settled = main(argv, preset).then(
     (code) => {
       // A background error does not stop a command, but it must not end as a success either (an agent session and
       // the long-running commands keep their own code).
@@ -209,4 +209,5 @@ export function run(argv: string[], preset?: Preset): void {
       process.exitCode = report(e);
     },
   );
+  if (endsWithItsWork(argv)) void settled.then(() => process.exit());
 }

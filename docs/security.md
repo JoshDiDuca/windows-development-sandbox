@@ -78,10 +78,17 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
   clipboard: in the sandbox's own terminal, and in `sandbox attach` while `sandbox.clipboard` is `"text"` or `"shared"`
   and `sandbox.clipboardDirection` is not `"toSandbox"`. The web UI drops it.
 - The text bridge (`sandbox.clipboard` `"text"`) copies a sandbox copy to your PC only while the sandbox window is in
-  front (or within 2 seconds after you leave it). Its files are in `<data>\clipboard\`, next to `run\`, so other Windows
-  users cannot read or plant them. The reader deletes each file after reading it. Only text up to 1 MB is copied, and
-  nothing logs the text: refusals are counted. Text the bridge puts on your clipboard carries a marker, so the Ctrl+C
-  guard does not take it for a copy.
+  front (or within 2 seconds after you leave it). Your PC's text leaves only as the answer to a paste in the sandbox, and
+  only while the sandbox window is in front at that moment. Away from it, the sandbox can hear once that something new
+  was copied, but not what, or how often. While the window is in front, any program in the sandbox can read the text, as
+  with every clipboard. Only text up to 1 MB is copied, and nothing logs the text: refusals are counted. Text the bridge
+  puts on your clipboard carries a marker, so the Ctrl+C guard does not take it for a copy.
+- Windows keeps a pasted text on the sandbox's clipboard for a few hundredths of a second, until the helper takes it
+  back; a second paste within that time gives the same text.
+- No file is used for it. Your PC connects to a helper in the sandbox, never the other way round, with a random port and
+  token per launch. The sandbox gets the token in the secrets file that it reads and deletes, and its firewall lets only
+  its own subnet (your PC's Hyper-V adapter) reach that helper. The connection is not encrypted: it stays on this PC's
+  virtual network. Your PC checks every line, limits sizes and rates, and closes the connection on too many.
 - Programs and scripts (`.exe`, `.ps1`, `.bat`, `.cmd`, `.msi`, `.lnk` ...) that appear or change in your project while
   a sandbox runs get Windows' "downloaded from the internet" mark (`storage.markSandboxFiles`, on by default). SmartScreen
   then asks before one runs, and PowerShell's RemoteSigned policy refuses an unsigned marked script. Programs you build

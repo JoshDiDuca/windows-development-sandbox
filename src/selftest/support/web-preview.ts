@@ -135,6 +135,7 @@ export function sampleStatus(running: boolean): unknown {
       daemon: running ? 'pong (2 session(s) running)' : 'not running',
       account: running ? 'personal' : null,
       syncWatcher: running,
+      sync: running ? 'serving' : 'unknown',
     },
     here: {
       folder: 'F:\\AgentProjects\\windows-sandbox',

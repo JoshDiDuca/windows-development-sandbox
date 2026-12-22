@@ -72,6 +72,7 @@ export const repairSuite: Suite = {
     const run = t.at('repair', 'run');
     t.write(path.join(run, 'watcher-default.pid'), '4242');
     t.write(path.join(run, 'watcher-other.pid'), String(process.pid));
+    t.write(path.join(run, 'watcher-json.pid'), JSON.stringify({ pid: process.pid, start: '123' }));
     t.write(path.join(run, 'watcher-junk.pid'), 'not a pid');
     t.write(path.join(run, 'hidden-windows.json'), '[]');
     const dead = deadPidFiles(run, (pid) => pid === process.pid)

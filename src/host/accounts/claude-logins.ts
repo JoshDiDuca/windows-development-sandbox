@@ -601,7 +601,7 @@ export class ClaudeLoginShare {
       if (isActive && !held.folders.has(folder)) active = folder;
       if (subscription && !held.folders.has(folder))
         try {
-          const put = this.fill(dataPath, folder, isActive ? null : first.account);
+          const put = this.fill(dataPath, folder, first.account, isActive);
           if (put) remember(next, put);
         } catch {
           notes.push(`The Claude login "${members.join('", "')}" could not be put into the sandbox.`);
@@ -642,22 +642,24 @@ export class ClaudeLoginShare {
    * Makes the login's folder; writes the saved copy when the folder holds no usable login or an older one, and says
    * whose it is. Returns the saved token when the folder holds it.
    */
-  private fill(dataPath: string, folder: string, account: Account | null): string | null {
+  private fill(dataPath: string, folder: string, account: Account | null, active: boolean): string | null {
     const file = this.file(dataPath, folder, LIVE_FILE);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const saved = usableLogin(account?.credentials);
     if (!account || !saved) return null;
     const current = readLive(file, () => this.running());
     const live = usableLogin(current);
-    if (!live || (live.expiresAt ?? 0) < (saved.expiresAt ?? 0))
+    // The active login's file is the main one: its folder gets no copy, only the note of whose the saved token is,
+    // which is how the sandbox learns it after you saved the login again.
+    if (!active && (!live || (live.expiresAt ?? 0) < (saved.expiresAt ?? 0)))
       writeSandboxJson(file, withLogin(current, account.credentials));
-    else if (live.refreshToken !== saved.refreshToken) return null;
+    else if (live && live.refreshToken !== saved.refreshToken) return null;
     const token = saved.refreshToken;
     if (token === null) return null;
     const owner = ClaudeLoginOwnerSchema.safeParse({ refresh: tokenHash(token), oauthAccount: account.oauthAccount });
     if (owner.success && this.ownerOf(dataPath, folder, token) === null)
       writeSandboxJson(this.file(dataPath, folder, OWNER_FILE), owner.data);
-    return token;
+    return active ? null : token;
   }
 }
 

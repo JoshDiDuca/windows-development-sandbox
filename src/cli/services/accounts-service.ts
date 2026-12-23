@@ -241,6 +241,11 @@ export class AccountsService {
     if (!this.agents().some((a) => a.name === agent && a.kept)) return null;
     // This PC's own login, when you asked for it and did not name another: it replaces the saved login.
     if (wanted === null && this.copyPcLogin(agent)) return null;
+    // A login you signed in to in the sandbox stays until you choose another one or another default.
+    if (wanted === null && agent === CLAUDE && this.claude.followsLogin(this.ctx.dataPath)) {
+      this.claude.syncPlugins(this.ctx.dataPath);
+      return this.activeName(agent);
+    }
     const name = wanted ?? this.defaultName(agent);
     if (!name) return this.activeName(agent);
     if (name !== this.activeName(agent)) this.activate(name, agent);

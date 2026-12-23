@@ -83,6 +83,8 @@ const AccountSchema = z.object({
 const IndexSchema = z.object({
   default: z.string().regex(NAME).optional(),
   active: z.record(z.string().max(200), z.string().regex(NAME)).optional(),
+  /** Data sets whose active login is one you signed in to there: a launch does not switch away from it. */
+  followed: z.record(z.string(), z.string()).optional(),
 });
 type Index = z.output<typeof IndexSchema>;
 /** On disk: the readable details and the sealed login ({ credentials, oauthAccount, apiKey }). */
@@ -129,8 +131,12 @@ function updateIndex(storageRoot: string, change: (index: Index) => Index): void
   indexFile(storageRoot).write(change(readIndex(storageRoot)));
 }
 
-function setActive(dataPath: string, name: string): void {
-  updateIndex(storageOf(dataPath), (i) => ({ ...i, active: { ...i.active, [dataName(dataPath)]: name } }));
+function setActive(dataPath: string, name: string, followed = false): void {
+  updateIndex(storageOf(dataPath), (i) => {
+    const data = dataName(dataPath);
+    const { [data]: _before, ...others } = i.followed ?? {};
+    return { ...i, active: { ...i.active, [data]: name }, followed: followed ? { ...others, [data]: name } : others };
+  });
 }
 
 /** A file name of its own: not "index" (the index file), not a Windows device name such as con or nul. */
@@ -462,7 +468,10 @@ export class AccountStore {
     else if (active !== null && this.meta(active) === null) return true;
     else if (marks.ids.size) owner = this.aside({ kind: 'subscription', credentials, oauthAccount });
     else return stale(token);
-    if (owner !== active) setActive(dataPath, owner);
+    // A /login made there stays at the next launch when the one before it would have: it was the default's, or
+    // itself such a /login. A launch after another login was switched to goes back to the default as before.
+    if (owner !== active)
+      setActive(dataPath, owner, active !== null && (active === this.defaultName() || this.followsLogin(dataPath)));
     return true;
   }
 
@@ -658,10 +667,20 @@ export class AccountStore {
       writeSandboxJson(globalStateFile, subscriptionState(anonymous, account.oauthAccount));
   }
 
+  /** Whether the active login is one signed in to in the sandbox, which a launch leaves in place. */
+  followsLogin(dataPath: string): boolean {
+    const followed = readIndex(storageOf(dataPath)).followed?.[dataName(dataPath)];
+    return followed !== undefined && followed === this.activeFor(dataPath);
+  }
+
   setDefault(name: string | null): void {
     if (name !== null && !this.meta(name))
       fail('Unknown account "' + name + '".', 'See your accounts with: sandbox account list');
-    updateIndex(this.storageRoot, (i) => ({ ...i, default: name ?? undefined }));
+    updateIndex(this.storageRoot, (i) => ({
+      ...i,
+      default: name ?? undefined,
+      followed: i.default === (name ?? undefined) ? i.followed : {},
+    }));
   }
 
   rename(name: string, to: string): void {
@@ -674,6 +693,7 @@ export class AccountStore {
     updateIndex(this.storageRoot, (i) => ({
       ...i,
       default: i.default === name ? to : i.default,
+      followed: Object.fromEntries(Object.entries(i.followed ?? {}).map(([k, n]) => [k, n === name ? to : n])),
       active: Object.fromEntries(Object.entries(i.active ?? {}).map(([k, n]) => [k, n === name ? to : n])),
     }));
   }

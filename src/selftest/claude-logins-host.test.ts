@@ -674,6 +674,60 @@ export const claudeLoginsHostSuite: Suite = {
     calm.share().refresh(calm.data());
     t.equal(fs.statSync(kept2).mtime.getFullYear(), 2000, 'the record is left alone');
 
+    t.section('the note that names the active login');
+    const act = new Pc(t, 'cl-active').two();
+    act.prepare();
+    const noted = (): unknown => {
+      const file = path.join(act.folder('main'), 'account.json');
+      return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { refresh: string }).refresh : null;
+    };
+    const hash = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
+    t.equal([noted(), act.live('main')], [hash('main-1'), null], 'its folder gets the note, not a copy of the token');
+    act.login('main', 3); // signed in again; nothing in the sandbox names it
+    const actService = (): AccountsService =>
+      new AccountsService({
+        storageRoot: act.storage,
+        dataPath: act.data(),
+        loaded: { config: structuredClone(DEFAULTS), configPath: null, base: t.temp },
+      });
+    actService().save('main', false);
+    t.equal(noted(), hash('main-3'), 'saving it again tells the sandbox whose it is');
+
+    t.section('a /login in the main session stays at the next launch');
+    const own = new Pc(t, 'cl-follow').two();
+    own.store().setDefault('main');
+    own.prepare();
+    own.login('xeno', 9);
+    own.name('main', 'xeno', 9);
+    own.share().takeBack(own.data());
+    const launch = (pc2: Pc): string | null =>
+      new AccountsService({
+        storageRoot: pc2.storage,
+        dataPath: pc2.data(),
+        loaded: { config: structuredClone(DEFAULTS), configPath: null, base: t.temp },
+      }).ensure('claude', null);
+    t.equal(
+      [launch(own), own.main(), own.saved('main'), own.saved('kept-1')],
+      ['kept-1', 'xeno-9', 'main-1', 'xeno-9'],
+      'it is the active login, kept under a name, and the one before stays saved',
+    );
+    own.store().setDefault('alt');
+    t.equal([launch(own), own.main()], ['alt', 'alt-1'], 'a new default is what the next launch uses');
+
+    t.section('an unproven main login at the next launches');
+    const open2 = new Pc(t, 'cl-unproven').two();
+    open2.store().setDefault('main');
+    open2.prepare();
+    t.writeJson(path.join(open2.claude(), '.credentials.json'), credentials('xeno', 9));
+    open2.prepare();
+    t.equal([launch(open2), open2.main()], ['main', 'xeno-9'], 'it is left in place while nothing else is chosen');
+    open2.store().setDefault('alt');
+    t.equal(
+      [launch(open2), open2.main(), open2.saved('kept-1'), open2.saved('main')],
+      ['alt', 'alt-1', 'xeno-9', 'main-1'],
+      'a switch keeps it under a name of its own',
+    );
+
     t.section('telling a running sandbox');
     const run = new Pc(t, 'cl-run').two();
     run.store().saveApiKey(run.data(), 'key', 'sk-ant-api03-' + 'k'.repeat(40));

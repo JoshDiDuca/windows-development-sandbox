@@ -41,7 +41,7 @@ export function attributionSedArguments(): string {
   return ATTRIBUTION_LINES.map((p) => "-e '\\#" + p + "#Id'").join(' ');
 }
 
-/** The placeholder in sandbox/githooks/strip-attribution.sh that attributionSedArguments replaces. */
+/** The placeholder in sandbox/githooks/hook.sh that attributionSedArguments replaces. */
 export const SED_PLACEHOLDER = '@ATTRIBUTION_SED@';
 
 /** The text of a hook file: the template with the sed arguments, and LF line endings (sh refuses CRLF). */
@@ -49,11 +49,7 @@ export function hookScript(template: string): string {
   return template.replace(/\r\n/g, '\n').replace(SED_PLACEHOLDER, attributionSedArguments());
 }
 
-/** The name of the attribution hook in the git configuration (hook.<name>.event and .command). */
-export const CONFIG_HOOK = 'sandbox-attribution';
-const STRIP_FILE = 'strip-attribution';
-
-/** Every client-side hook git runs: each one is a copy of hook.sh, which chains to the repo's own hook. */
+/** Every client-side hook git runs: each one is a copy of the same script, which chains to the repo's own hook. */
 export const GIT_HOOK_NAMES: readonly string[] = [
   'applypatch-msg',
   'pre-applypatch',
@@ -89,28 +85,9 @@ export function attributionEnvironment(agent: string, allow: boolean): Readonly<
   };
 }
 
-/**
- * Writes the hooks that strip attribution into `dir` (made if needed) from the templates in `templates`
- * (sandbox/githooks), and returns the git settings that turn them on. Two ways in, because a sandbox can hold several
- * Gits with one global config (an app or Visual Studio brings its own, often older):
- *  - core.hooksPath, which every Git follows. It hides the repo's hooks, so every hook name gets a script that runs
- *    the repo's.
- *  - a hook in the configuration, which Git 2.54 and later also runs in a repo with its own core.hooksPath (husky).
- */
-export async function writeGitHooks(
-  dir: string,
-  templates: string,
-): Promise<readonly (readonly [key: string, value: string])[]> {
-  const posix = dir.replace(/\\/g, '/');
-  const script = async (file: string): Promise<string> =>
-    hookScript(await fs.readFile(path.join(templates, file), 'utf8'));
+/** Writes a copy of the hook script under every hook name into `dir` (made if needed), LF line endings. */
+export async function writeGitHooks(dir: string, template: string): Promise<void> {
+  const text = hookScript(template);
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(path.join(dir, STRIP_FILE), await script(STRIP_FILE + '.sh'), { mode: 0o755 });
-  const text = await script('hook.sh');
   await Promise.all(GIT_HOOK_NAMES.map((name) => fs.writeFile(path.join(dir, name), text, { mode: 0o755 })));
-  return [
-    ['core.hooksPath', posix],
-    ['hook.' + CONFIG_HOOK + '.event', 'commit-msg'],
-    ['hook.' + CONFIG_HOOK + '.command', '"' + posix + '/' + STRIP_FILE + '"'],
-  ];
 }

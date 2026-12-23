@@ -6,6 +6,16 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Web UI
+- It opens on an **Overview**: what needs you first (a crash or a freeze, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a full build disk or full memory, health problems, a newer version), each with its next step; then the sandbox's state with memory and processor use, its sessions with **Open**, and its projects. It was System > Overview, and `sandbox status` shows the same.
+- The sidebar counts what needs you beside Overview.
+
+### Sandbox
+- Background work that fails 3 times in a row (saving claude-mem, saving an agent's databases, keeping a sign-in) is one open problem in `sandbox status`, the web UI and `sandbox doctor` until it works again, instead of a log line every time.
+- A failed snapshot of a running agent's databases is no longer counted as done.
+
 ## 1.43.0 (2026-12-23)
 
 ### Freezes

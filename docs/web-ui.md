@@ -23,6 +23,17 @@ come back later. None of these can be set by a project.
 A server that was running during an update can still serve the old page (one from 1.38 or earlier always does): run
 `sandbox web stop`, then `sandbox web open`.
 
+## Overview
+
+The page it opens on. **Needs attention** lists what is wrong, with the next step for each: a crash or a freeze of the
+last day, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a build disk or memory
+that is full, problems the last health check left, and a newer version. It is not there when all is well. Below it:
+the sandbox's state with memory and processor use (from the helper's last sign of life), its sessions, and its
+projects. `sandbox status` prints the same.
+
+**Open problems:** background work in the sandbox that fails 3 times in a row (saving claude-mem, saving an agent's
+databases, keeping a sign-in) is listed until it works once. `sandbox doctor` shows it too.
+
 ## Shells and closing sessions
 
 **New shell** on the Sessions page opens PowerShell in a project of the running sandbox and shows its terminal. On the

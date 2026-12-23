@@ -208,7 +208,10 @@ async function loadedDrivers(memory: DumpMemory, list: bigint): Promise<Driver[]
     const entry = await memory.read(next, 0xa0);
     if (!entry) break;
     const size = entry.readUInt32LE(0x40);
-    const name = await memory.read(entry.readBigUInt64LE(0x60), Math.min(entry.readUInt16LE(0x58), MAX_NAME_BYTES) & ~1);
+    const name = await memory.read(
+      entry.readBigUInt64LE(0x60),
+      Math.min(entry.readUInt16LE(0x58), MAX_NAME_BYTES) & ~1,
+    );
     const base = entry.readBigUInt64LE(0x30);
     if (base >= KERNEL_SPACE && size > 0 && size <= MAX_IMAGE_BYTES)
       drivers.push({ name: name?.toString('utf16le') || '?', base, size, stamp: entry.readUInt32LE(0x9c) });

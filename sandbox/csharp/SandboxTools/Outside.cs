@@ -1,5 +1,5 @@
 // The record's way out of the sandbox when no mapped folder answers: the PC's watcher connects, sends one line
-// "<version> <type> <token>" and gets that type's fixed text (only "status" so far), all from memory. An unknown
+// "<version> <type> <token>" and gets that type's fixed text ("status" or "drivers"), all from memory. An unknown
 // version or type gets nothing. One connection at a time, no commands. Only when attach is on, and
 // only from the sandbox's own subnet (firewall rule AgentSandbox-Recorder). C# 5.
 using System;
@@ -29,14 +29,15 @@ sealed class Outside
 
     private readonly string token;
     private readonly string launchId;
-    private readonly Func<string> status;
+    private readonly Func<string, string> answerTo;
     private readonly Pace failedPace = new Pace();
     private volatile int port;
 
-    public Outside(IPAddress bind, bool addRule, string launchId, Func<string> status, Action<string> say)
+    /// <param name="answerTo">The text for a type of question, or null for one it does not know.</param>
+    public Outside(IPAddress bind, bool addRule, string launchId, Func<string, string> answerTo, Action<string> say)
     {
         this.launchId = launchId;
-        this.status = status;
+        this.answerTo = answerTo;
         byte[] random = new byte[24];
         using (RandomNumberGenerator generator = RandomNumberGenerator.Create())
         {
@@ -211,12 +212,17 @@ sealed class Outside
         }
         int end = Array.IndexOf(request, (byte)'\n', 0, length);
         string[] parts = end < 0 ? new string[0] : Encoding.ASCII.GetString(request, 0, end).Split(' ');
-        // Another message type gets its own case here and in flight-watch.ts.
-        if (parts.Length != 3 || !Matches(parts[2]) || parts[0] != Version || parts[1] != "status")
+        if (parts.Length != 3 || !Matches(parts[2]) || parts[0] != Version)
         {
             return;
         }
-        byte[] answer = Encoding.UTF8.GetBytes(status());
+        // Another message type gets its own case in Recorder.AnswerTo and in flight-watch.ts.
+        string text = answerTo(parts[1]);
+        if (text == null)
+        {
+            return;
+        }
+        byte[] answer = Encoding.UTF8.GetBytes(text);
         stream.Write(answer, 0, answer.Length);
     }
 

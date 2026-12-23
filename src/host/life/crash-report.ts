@@ -6,7 +6,17 @@ import { assertNoLinks, safeText } from '../../core/util/index.js';
 import { writeFileAtomic } from '../../shared/io/index.js';
 import { vgpuWarning } from '../launch/risk-notes.js';
 import { isStartMemoryFailure } from '../launch/start-retry.js';
-import { flightLogFile, flightVerdict } from './flight-watch.js';
+import { beforeCrashLines, linesUntil } from './before-crash.js';
+import { flightLogFile, flightVerdict, programLogFile } from './flight-watch.js';
+import {
+  driverListLines,
+  guestCrashLines,
+  guestStop,
+  loadedDriversOf,
+  type GuestCrashEvidence,
+} from './guest-crash.js';
+import { readGuestDrivers } from './guest-drivers.js';
+import type { GuestDump } from './guest-dump.js';
 import { logTail } from './host-log.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { LastStartRecord, type LastStart } from './last-start.js';
@@ -34,6 +44,10 @@ const KEEP_REPORTS = 20;
 const KEEP_DATA_COPIES = 10;
 const MEMORY_TAIL_BYTES = 16 * 1024;
 const FLIGHT_TAIL_BYTES = 512 * 1024;
+/** A minute of a busy build's programs. */
+const PROGRAM_TAIL_BYTES = 256 * 1024;
+/** A heartbeat older than this at the end says nothing about it. */
+const HEARTBEAT_TELLS_MS = 2 * 60 * 1000;
 
 /** A gap longer than this between "last seen running" and the restart means the PC stopped responding first. */
 const FREEZE_GAP_MS = 5 * 60 * 1000;
@@ -57,6 +71,10 @@ export interface CrashExtra {
   readonly hostMemoryNow?: string;
   /** The frozen sandbox's launch had vGPU on (read from its .wsb). */
   readonly vgpu?: boolean;
+  /** What the logs show right before the stop (beforeCrashLines). */
+  readonly before?: readonly string[];
+  /** A blue screen inside the sandbox: its stop code, dump and drivers. */
+  readonly guest?: GuestCrashEvidence;
   /** The sandbox's last heartbeat as a line (see heartbeatLine): what it was doing inside. */
   readonly lastInside?: string;
   /** This PC's Windows (build, edition) as the OS reports it: the release decides whether a VM crash can be fixed. */
@@ -133,6 +151,9 @@ export function didNotStartText(start: CrashExtra['start'], at: string): string 
   );
 }
 
+/** The ends that a graphics driver causes: it was reset, or this PC froze. No other end gets advice about vGPU. */
+const GRAPHICS_SUSPECT: readonly StopCause['kind'][] = ['gpu', 'crash'];
+
 /** The ends that get a crash report (not updates, restarts and sleep: those are plain). */
 const REPORTED: readonly StopCause['kind'][] = ['sandboxCrash', 'crash', 'memory', 'gpu', 'hyperv', 'vanished', 'hung'];
 
@@ -184,7 +205,12 @@ export function findingLines(events: readonly StopEvent[]): string[] {
     lines.push(
       'WHEA-Logger: Windows reported a hardware error (CPU, memory, a bus or a disk): heat or failing hardware.',
     );
-  if (has((e) => lower(e).startsWith('hyper-v')))
+  const guestStopped = has((e) => e.id === 18590 && lower(e).includes('hyper-v-worker'));
+  if (guestStopped)
+    lines.push(
+      'Hyper-V 18590: Windows inside the sandbox stopped with a blue screen of its own. This PC did not crash.',
+    );
+  if (has((e) => lower(e).includes('hyper-v') && e.id !== 18590 && e.id !== 40001))
     lines.push("Hyper-V events: the sandbox's virtual machine (or the service that runs it) reported a problem.");
   if (
     has(
@@ -200,7 +226,7 @@ export function findingLines(events: readonly StopEvent[]): string[] {
   const isAppCrash = (e: StopEvent): boolean => /^(application error|windows error reporting)$/i.test(e.provider);
   if (has((e) => isAppCrash(e) && /vmwp\.exe/i.test(e.process)))
     lines.push(
-      "vmwp.exe, the Windows program that runs the sandbox's VM, crashed. That is a fault in Windows' Hyper-V code or a driver it uses (with vGPU on, usually the graphics driver), not a program inside the sandbox running out of memory.",
+      "vmwp.exe, the Windows program that runs the sandbox's VM, crashed. That is a fault in Windows' Hyper-V code or a driver it uses, not a program inside the sandbox running out of memory.",
     );
   else if (has(isAppCrash))
     lines.push("A crash report names vmwp.exe or vmmem, the programs that hold the sandbox's VM.");
@@ -248,11 +274,11 @@ export function launchHadVgpu(storageRoot: string, lastSeen: string): boolean {
 }
 
 /**
- * "This PC still had ..." from the last line of its memory log, when RAM and commit were both 4 GB or more free (pure).
+ * "This PC still had ..." from the last line of its memory log up to `at`, when RAM and commit were both 4 GB or more
+ * free (pure). Later lines do not count: the sandbox's own memory is free again by then.
  */
-export function memoryWasFineLine(hostMemoryLog: string): string | null {
-  const last = hostMemoryLog
-    .split(/\r?\n/)
+export function memoryWasFineLine(hostMemoryLog: string, at: string): string | null {
+  const last = linesUntil(hostMemoryLog, at)
     .filter((l) => l.includes('RAM free/total MB'))
     .pop();
   if (!last) return null;
@@ -318,15 +344,18 @@ export function crashReportText(
   const meaning = findingLines(unique);
   // A sandbox that never started did not run out of memory while running: no such line then.
   const refused = extra.didNotStart === true;
-  const fine = refused ? null : memoryWasFineLine(extra.hostMemoryLog ?? '');
+  const fine = refused ? null : memoryWasFineLine(extra.hostMemoryLog ?? '', cause.at);
   const dumps = extra.dumps ?? [];
   const vgpu = extra.vgpu
     ? [
-        'vGPU was on for this sandbox. ' + vgpuWarning('its launch settings'),
+        'vGPU was on for this sandbox.' +
+          (GRAPHICS_SUSPECT.includes(cause.kind) ? ' ' + vgpuWarning('its launch settings') : ''),
         ...(extra.graphics ?? []).map((g) => 'Graphics adapter: ' + g),
         '',
       ]
     : [];
+  const guest = extra.guest;
+  const guestDrivers = guest ? loadedDriversOf(guest) : [];
   const servicing =
     extra.windows && isVmwpCrash(cause) ? windowsServicing(extra.windows.build, extra.windows.edition) : null;
   return [
@@ -344,6 +373,8 @@ export function crashReportText(
     ...(extra.windows ? ['This PC runs ' + windowsVersionText(extra.windows) + '.'] : []),
     ...(servicing?.line ? [servicing.line] : []),
     '',
+    ...(guest ? ['The blue screen inside the sandbox:', ...guestCrashLines(guest).map((l) => '  ' + l), ''] : []),
+    ...(extra.before?.length ? ['Right before it:', ...extra.before.map((l) => '  ' + l), ''] : []),
     'Windows events around then:',
     ...eventLines,
     '',
@@ -352,7 +383,7 @@ export function crashReportText(
     ...(meaning.length ? meaning.map((l) => '  ' + l) : ['  (no memory, blue screen or hardware event was logged)']),
     ...(fine ? ['  ' + fine] : []),
     '',
-    'Crash dumps Windows left (C:\\Windows\\Minidump, MEMORY.DMP):',
+    'Crash dumps of this PC and its programs (C:\\Windows\\Minidump, MEMORY.DMP):',
     ...(dumps.length ? dumps.map((d) => '  ' + d.name + '  ' + d.at) : ['  (none from that time)']),
     ...(extra.dumpShows ?? []).map((l) => '  ' + l),
     ...(isVmwpCrash(cause) && !extra.dumpShows?.length
@@ -363,7 +394,7 @@ export function crashReportText(
     '',
     "This PC's memory while the sandbox ran (host-memory log):",
     ...(hostLines.length ? hostLines : ['  (none: the background sync was not running)']),
-    ...(extra.hostMemoryNow ? ['  after the restart: ' + extra.hostMemoryNow] : []),
+    ...(extra.hostMemoryNow ? ['  when this report was written: ' + extra.hostMemoryNow] : []),
     '',
     ...(extra.flightVerdict?.length
       ? ['Did the sandbox still answer this PC?', ...extra.flightVerdict.map((l) => '  ' + safeText(l)), '']
@@ -383,6 +414,13 @@ export function crashReportText(
     "The sandbox's memory log, last lines (C:\\AgentData\\logs\\memory-*.log inside it):",
     ...memoryLines,
     '',
+    ...(guestDrivers.length
+      ? [
+          'Drivers loaded in the sandbox (name, address, size, link time stamp when known, version):',
+          ...driverListLines(guestDrivers).map((l) => '  ' + l),
+          '',
+        ]
+      : []),
   ].join('\n');
 }
 
@@ -484,13 +522,14 @@ export function saveCrashReport(
   return saveCrashReportFull(storageRoot, dataPath, lastSeen, known, launchId)?.file ?? null;
 }
 
-/** saveCrashReport, also naming the VM dump. The report is copied to the data folder as well (copyReportToData). */
+/** saveCrashReport, also naming the VM dump. `guestDumps`: what the helper read while it watched (GuestDumpWatch). The report is copied to the data folder as well (copyReportToData). */
 export function saveCrashReportFull(
   storageRoot: string,
   dataPath: string,
   lastSeenStamp: string,
   known: StopCause | null = null,
   launchId?: string,
+  guestDumps: readonly GuestDump[] = [],
 ): SavedReport | null {
   const launch = new LastStartRecord(storageRoot).read();
   const lastSeen = trustedLastSeen(lastSeenStamp, launch?.at ?? null);
@@ -504,6 +543,10 @@ export function saveCrashReportFull(
   const windir = process.env.SystemRoot ?? 'C:\\Windows';
   const memoryNow = readHostMemory(storageRoot);
   const heartbeat = readHeartbeat(dataPath);
+  const heartbeatTells = heartbeat && Math.abs(Date.parse(cause.at) - Date.parse(heartbeat.at)) <= HEARTBEAT_TELLS_MS;
+  const stop = guestStop(events);
+  const guestDump = guestDumps.find((d) => d.vmId === stop?.vmId);
+  const flightLog = logTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES);
   const vgpu = launchHadVgpu(storageRoot, lastSeen);
   const dumps = findDumps([path.join(windir, 'Minidump'), windir, vmDumpFolder()], since);
   const windows = readWindowsVersion();
@@ -519,9 +562,19 @@ export function saveCrashReportFull(
     ),
     flightLog: logTail(flightLogFile(storageRoot, dataPath), MEMORY_TAIL_BYTES),
     // A snapshot can follow the verdict by hundreds of lines.
-    flightVerdict: flightVerdict(logTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES)),
+    flightVerdict: flightVerdict(flightLog),
+    before: beforeCrashLines(flightLog, logTail(programLogFile(storageRoot, dataPath), PROGRAM_TAIL_BYTES), cause.at),
+    ...(stop
+      ? {
+          guest: {
+            stop,
+            ...(guestDump ? { dump: guestDump } : {}),
+            drivers: readGuestDrivers(storageRoot, dataPath, launchId),
+          },
+        }
+      : {}),
     vgpu,
-    ...(heartbeat ? { lastInside: heartbeatLine(heartbeat) } : {}),
+    ...(heartbeat && heartbeatTells ? { lastInside: heartbeatLine(heartbeat) } : {}),
     dumps,
     ...(windows ? { windows } : {}),
     ...(graphics.length ? { graphics } : {}),

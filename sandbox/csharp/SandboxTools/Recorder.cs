@@ -50,6 +50,7 @@ sealed class Recorder
     private readonly Mirror local;
     private readonly Mirror data;
     private readonly Programs programs;
+    private readonly Drivers drivers;
     private readonly Outside outside;
     private string name;
     private long bytes;
@@ -80,7 +81,8 @@ sealed class Recorder
         programs = new Programs(line => Say(line, false), setup.ReadCommand);
         if (setup.OffReason == null)
         {
-            outside = new Outside(setup.Bind, setup.AddFirewallRule, setup.LaunchId, Status, line => Say(line, true));
+            drivers = new Drivers(setup.LaunchId, line => Say(line, false));
+            outside = new Outside(setup.Bind, setup.AddFirewallRule, setup.LaunchId, AnswerTo, line => Say(line, true));
         }
         else
         {
@@ -318,6 +320,11 @@ sealed class Recorder
         }
     }
 
+    private string AnswerTo(string type)
+    {
+        return type == "status" ? Status() : type == "drivers" ? drivers.Json : null;
+    }
+
     /// <summary>The PC's answer, from memory only.</summary>
     private string Status()
     {
@@ -330,6 +337,7 @@ sealed class Recorder
         status["clockMs"] = clock;
         status["programsAgeMs"] = programs.Age;
         status["programs"] = programs.Count;
+        status["drivers"] = drivers.Number;
         status["threads"] = programs.Threads;
         status["beats"] = beats.Select(b =>
         {

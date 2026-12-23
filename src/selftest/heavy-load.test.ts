@@ -1301,10 +1301,13 @@ export const heavyLoadSuite: Suite = {
     t.check(
       memoryWasFineLine(
         'x\n2026-11-08T15:30:05.411Z | RAM free/total MB 42325/63170 | commit free/limit MB 52051/75458 | page file auto\n',
+        '2026-11-08T15:31:00Z',
       )?.includes('still had 41 GB of RAM and 50 GB') === true &&
-        memoryWasFineLine('2026-10-15T19:40:50Z | RAM free/total MB 900/32768 | commit free/limit MB 9000/40000') ===
-          null &&
-        memoryWasFineLine('') === null,
+        memoryWasFineLine(
+          '2026-10-15T19:40:50Z | RAM free/total MB 900/32768 | commit free/limit MB 9000/40000',
+          '',
+        ) === null &&
+        memoryWasFineLine('', '') === null,
       'the report says when this PC still had plenty of memory, and says nothing when it was low',
     );
     // A "last seen" older than this sandbox's own launch is not trusted; events long after it are not its end.

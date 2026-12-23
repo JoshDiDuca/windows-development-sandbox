@@ -192,7 +192,7 @@ static class RecorderHarness
     private static string[] AfterBadAnswer()
     {
         bool bad = true;
-        Outside outside = new Outside(IPAddress.Loopback, false, "1-abc", () =>
+        Outside outside = new Outside(IPAddress.Loopback, false, "1-abc", type =>
         {
             if (bad)
             {

@@ -111,6 +111,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/SandboxTools/CommandForm.cs',
   'sandbox/csharp/SandboxTools/CommandReader.cs',
   'sandbox/csharp/SandboxTools/CpuCap.cs',
+  'sandbox/csharp/SandboxTools/Drivers.cs',
   'sandbox/csharp/SandboxTools/MemoryLog.cs',
   'sandbox/csharp/SandboxTools/Mirror.cs',
   'sandbox/csharp/SandboxTools/Outside.cs',

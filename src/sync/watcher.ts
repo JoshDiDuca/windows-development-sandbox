@@ -23,6 +23,7 @@ import {
   KeepAwake,
   LifeRecord,
   FlightWatch,
+  GuestDumpWatch,
   HostLog,
   appendHostLine,
   HostMemoryStream,
@@ -32,8 +33,10 @@ import {
   WATCHDOG_START,
   watchdogStep,
   type WatchdogState,
+  readGuestDrivers,
   saveCrashReportFull,
   SessionLedger,
+  type GuestDump,
   type StopCause,
 } from '../host/life/index.js';
 import { launchMemoryLine, readLaunchMemoryAsync } from '../host/launch/index.js';
@@ -111,6 +114,8 @@ export class Watcher {
   private readonly hostLog: HostLog;
   /** The sandbox's flight recorder as seen from here, and this helper's slow rounds (host/life/flight-watch.ts). */
   private readonly flight: FlightWatch;
+  /** Reads the dump of a blue screen in the sandbox before Windows deletes it. */
+  private readonly guestDumps: GuestDumpWatch;
 
   constructor(
     private readonly dataPath: string,
@@ -124,6 +129,10 @@ export class Watcher {
       dataPath,
       storageRoot: this.storageRoot,
       vm: () => this.memoryStream?.latest()?.vm,
+    });
+    this.guestDumps = new GuestDumpWatch({
+      drivers: () => readGuestDrivers(this.storageRoot, dataPath, this.life.read()?.launchId),
+      note: (m) => this.note(m),
     });
   }
 
@@ -174,7 +183,8 @@ export class Watcher {
   private async finish(tenure: Tenure, gone: Gone | null): Promise<void> {
     try {
       this.stop(tenure.replaced());
-      let ours = await tenure.whileOurs(() => this.recordEnd(tenure.launchId || undefined));
+      const dumps = await this.guestDumps.finish();
+      let ours = await tenure.whileOurs(() => this.recordEnd(tenure.launchId || undefined, dumps));
       if (ours) {
         if (gone?.kind === 'closed') await sleep(SETTLE_MS);
         await this.syncAsync(true, tenure);
@@ -239,6 +249,7 @@ export class Watcher {
     this.audit = audit;
     audit?.start();
     this.flight.start();
+    this.guestDumps.start();
     // Off now, but kept before: its old days still go.
     if (auditSettings && !audit)
       try {
@@ -415,7 +426,7 @@ export class Watcher {
   }
 
   /** How the sandbox ended (and a crash report when it crashed), for the next launch. */
-  private recordEnd(launchId: string | undefined): void {
+  private recordEnd(launchId: string | undefined, dumps: readonly GuestDump[]): void {
     try {
       const last = this.life.read();
       const endedAt = new Date();
@@ -450,7 +461,7 @@ export class Watcher {
       this.flight.ended({ cause, orderly, beatAgeMs });
       const saved =
         last && cause
-          ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId)
+          ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId, dumps)
           : null;
       const closed =
         explained?.kind === 'closed'

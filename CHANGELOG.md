@@ -13,9 +13,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   `sandbox freeze-report` and the Logs page show them when you open them.
 
 ### Claude accounts
-- **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: several accounts side by side, with
-  no second sign-in. Accounts > claude, the web UI and `sandbox account list` show each command. The sandbox's agent can
-  read all saved logins; `claudeProfile.loginCommands: false` turns it off.
+- **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: type it in a new tab to use that
+  account. Several run at once, side by side, with no second sign-in. To save a second login, sign in with it
+  (`/login`) in a sandbox and run `sandbox account save <name>`. Accounts > claude, the web UI and
+  `sandbox account list` show each command. While this is on, the sandbox's agent can read every saved Claude login;
+  `claudeProfile.loginCommands: false` turns it off.
 - In the menu, a saved login's line reads its state, command and kind, with no icon, and uses more than half the row
   when the name leaves the room, so the command is not cut.
 - A Claude login that the server ended (its tokens are blank) is no longer saved over your good saved copy

@@ -214,6 +214,11 @@ same on its Activity page.
 
 ## Accounts and settings
 
+To save a second Claude login, sign in with it (`/login`) in a sandbox and run `sandbox account save <name>`. Every
+saved Claude login then has its own command in the sandbox, `claude-<name>`, and several run at once in their own
+tabs. The agent in every sandbox can read all saved Claude logins while this is on;
+`sandbox config set claudeProfile.loginCommands false` turns it off ([agent accounts](agent-accounts.md#your-saved-logins)).
+
 |                                                                      |                                                                                                                                     |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox account list`                                               | saved logins, with their kind and, for Claude, the `claude-<name>` command                                                                          |

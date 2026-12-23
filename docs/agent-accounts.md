@@ -6,6 +6,11 @@ Claude logins you saved on your PC get their commands by themselves. Other login
 
 ## Your saved logins
 
+**Save a second login.** First save the one you have: `sandbox account save work`. Then, in a sandbox, type `/login`
+in Claude, sign in with the other account, and on your PC run `sandbox account save home`. (If the other account is
+the one Claude uses on this PC, `sandbox account save home --from-host` takes it from there; read **This PC's own
+Claude** below.) The menu does the same: **Accounts > claude**, then **Save a login**.
+
 Every Claude login saved on your PC (menu **Accounts > claude**, or `sandbox account save <name>`) has a command in
 every sandbox terminal: `claude-` and the login's name. A login saved as `alt-new` starts with:
 

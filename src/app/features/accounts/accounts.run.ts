@@ -160,7 +160,7 @@ async function switchTo(
   agent: string,
   noRestart: boolean,
 ): Promise<string[]> {
-  const used = service.activate(name, agent);
+  const used = await service.activate(name, agent);
   const kind = used.kind && used.kind !== 'subscription' ? kindText(used) : null;
   const lines = ['Sandbox now uses ' + label(used) + (kind ? ' (' + kind + ')' : '') + '.'];
   if (used.note) lines.push(safeText(used.note));

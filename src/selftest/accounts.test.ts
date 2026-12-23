@@ -783,10 +783,10 @@ async function opencodeAccounts(t: Harness, f: Fixtures): Promise<void> {
 
   t.section('opencode: copy at every launch');
   const stateAuth = path.join(ctx.dataPath, 'state', 'opencode', 'profile', '.local', 'share', 'opencode', 'auth.json');
-  t.equal(service.ensure('opencode', null), 'pc', 'off by default: the launch uses the saved default login');
+  t.equal(await service.ensure('opencode', null), 'pc', 'off by default: the launch uses the saved default login');
   ctx.loaded.config.harnesses.opencode.home!.copyPcLogin = true;
   const copying = new AccountsService(ctx);
-  t.equal(copying.ensure('opencode', null), null, 'with copyPcLogin on the launch uses no saved login');
+  t.equal(await copying.ensure('opencode', null), null, 'with copyPcLogin on the launch uses no saved login');
   t.equal(
     fs.existsSync(stateAuth) ? fs.readFileSync(stateAuth, 'utf8') : '',
     fs.readFileSync(pcAuth, 'utf8'),
@@ -794,7 +794,7 @@ async function opencodeAccounts(t: Harness, f: Fixtures): Promise<void> {
   );
   t.equal(filesHolding(ctx.packageRoot, SECRET), [], 'nothing of it lands in the launch (package) folder');
   service.save('pc', true, 'opencode');
-  copying.ensure('opencode', 'pc');
+  await copying.ensure('opencode', 'pc');
   t.equal(copying.activeName('opencode'), 'pc', 'naming --account uses that saved login, not the PC copy');
   const fromProject = LocalOverridesSchema.safeParse({ harnesses: { opencode: { home: { copyPcLogin: true } } } });
   t.check(!fromProject.success, 'a project file cannot turn the copy on (agents are not in what it may change)');

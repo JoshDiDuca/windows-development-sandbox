@@ -1015,7 +1015,7 @@ export const menuSuite: Suite = {
     service.save('q', false, 'qwen');
     t.write(qwenCreds, login('r', 'R'));
     service.save('r', false, 'qwen');
-    service.activate('q', 'qwen');
+    await service.activate('q', 'qwen');
     t.equal(fs.readFileSync(qwenCreds, 'utf8'), login('q', 'Q'), 'login files below profile/ are saved and restored');
     t.equal(
       profileLinkPairs('qwen', ['.qwen', '.config/x', '.QWEN'], 'C:\\Users\\u', 'C:\\AgentData\\state'),
@@ -1047,9 +1047,9 @@ export const menuSuite: Suite = {
     t.write(codexAuth, login('b', 'B'));
     service.save('other', false, 'codex');
     t.write(codexAuth, login('b', 'B2'));
-    service.activate('main', 'codex');
+    await service.activate('main', 'codex');
     const swapped = fs.readFileSync(codexAuth, 'utf8');
-    service.activate('other', 'codex');
+    await service.activate('other', 'codex');
     t.equal(
       [swapped, fs.readFileSync(codexAuth, 'utf8')],
       [login('a', 'A'), login('b', 'B2')],
@@ -1065,15 +1065,19 @@ export const menuSuite: Suite = {
       ],
       'rename keeps the default and active marks',
     );
-    const ensured = [service.ensure('codex', 'main'), service.activeName('codex'), fs.readFileSync(codexAuth, 'utf8')];
+    const ensured = [
+      await service.ensure('codex', 'main'),
+      service.activeName('codex'),
+      fs.readFileSync(codexAuth, 'utf8'),
+    ];
     t.equal(ensured, ['main', 'main', login('a', 'A')], 'a launch with --account switches the sandbox to that login');
     t.equal(
-      [service.ensure('codex', null), service.activeName('codex'), fs.readFileSync(codexAuth, 'utf8')],
+      [await service.ensure('codex', null), service.activeName('codex'), fs.readFileSync(codexAuth, 'utf8')],
       ['second', 'second', login('b', 'B2')],
       'a launch without --account switches the sandbox back to the default login',
     );
     t.equal(
-      [service.ensure('claude', null), service.ensure('nobody', 'x')],
+      [await service.ensure('claude', null), await service.ensure('nobody', 'x')],
       [null, null],
       'an agent with no saved login, or one that keeps no login: nothing to switch',
     );

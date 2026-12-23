@@ -22,7 +22,7 @@ export {
   AccountStore,
   accountsDir,
   MAX_KEPT,
-  type TokenOwner,
+  savedOwner,
   type Account,
   type AccountMeta,
   type AccountRow,
@@ -34,10 +34,11 @@ export {
   maskApiKey,
   sandboxClaudeDir,
   writeSandboxJson,
-  proveToken,
-  provePcLogin,
-  MAIN_OWNER_FILE,
+  pairAt,
+  ownPcLogin,
   readLive,
+  sandboxLogin,
+  type Pair,
   type LoginKind,
 } from './claude-login.js';
 export { claudeMarks, compareClaude } from './login-identity.js';

@@ -13,7 +13,7 @@ import { engineFor, realLiveFolders, type EnginePlan, type SandboxEngine } from 
 import {
   capturePersonalization,
   hostGlobalStateFile,
-  provePcLogin,
+  ownPcLogin,
   stageClaudeProfile,
   stageSandboxLayer,
 } from '../profile/index.js';
@@ -183,13 +183,14 @@ export function generateSandbox(
       : NO_PROFILE;
   if (harnessName === 'claude') stageSandboxLayer(storageRoot, launchPath);
   // This PC's Claude login leaves the launch folder for the one-shot file (with the agent environment and VPN login).
-  const claudeCredentials = takeStagedCredentials(launchPath);
-  if (claudeCredentials)
-    try {
-      provePcLogin(dataPath, claudeCredentials, hostGlobalStateFile(config.claudeProfile));
-    } catch {
-      // Never stops a launch: the sandbox holds the copied login until it can be named.
-    }
+  let claudeCredentials = takeStagedCredentials(launchPath);
+  let loginNote: string | null = null;
+  if (claudeCredentials && !ownPcLogin(dataPath, hostGlobalStateFile(config.claudeProfile))) {
+    // Under another account's name its renewals would be saved to that account.
+    claudeCredentials = undefined;
+    loginNote =
+      "This PC's Claude login was not copied: the sandbox's Claude state could not be updated. Sign in with /login there.";
+  }
   stageGitIdentity(launchPath);
   const personalization = config.personalization.enabled ? capturePersonalization(launchPath) : 'disabled';
   const databases = o.databases ?? planDatabases(config.databases, workspaceHost);
@@ -268,6 +269,7 @@ export function generateSandbox(
     sessionPath,
     memoryMb,
     freeMbAtStart: freeMb,
+    loginNote,
     memoryNote:
       residentNote(askedMb, residentMb) ??
       (memoryMb < residentMb

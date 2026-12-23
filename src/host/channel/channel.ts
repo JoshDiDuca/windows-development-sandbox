@@ -68,6 +68,13 @@ export class SandboxChannel {
   }
 
   /** Deletes an answer once read; a planted link means the answer is read and nothing is deleted. */
+  /** The answer to a request, once: it is dropped when read. Null when there is none. */
+  takeResponse(requestId: string): GuestResponse | null {
+    const response = this.run.readResponse(requestId);
+    if (response) this.dropResponse(requestId);
+    return response;
+  }
+
   private dropResponse(requestId: string): void {
     try {
       assertNoLinks(this.dataPath, this.run.responsesDir);
@@ -133,22 +140,19 @@ export class SandboxChannel {
     writeJsonAtomic(this.run.requestFile(request.id), plain);
   }
 
-  /** The saved Claude logins changed: they travel in the request's one-shot secrets file. No answer is awaited. */
-  sendClaudeLogins(payload: ClaudeLogins): void {
+  /** The saved Claude logins changed: they travel in the request's one-shot secrets file. Returns its id. */
+  sendClaudeLogins(payload: ClaudeLogins): string {
     assertTestWritable(this.dataPath);
     const id = newId();
     writeSecrets(this.dataPath, id, { claudeLogins: payload });
     this.send({ kind: 'claude-logins', id, createdAt: now() });
+    return id;
   }
 
   waitForResponse(requestId: string, timeoutMs: number): Promise<GuestResponse> {
     return this.until(
       timeoutMs,
-      () => {
-        const response = this.run.readResponse(requestId);
-        if (response) this.dropResponse(requestId);
-        return response;
-      },
+      () => this.takeResponse(requestId),
       'The sandbox did not answer (its session daemon may have stopped).',
     );
   }

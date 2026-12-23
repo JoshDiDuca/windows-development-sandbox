@@ -108,16 +108,16 @@ async function prepareWorkspaceView(ctx: Context, run: ResolvedRun): Promise<str
  * Every agent that keeps a login starts the new sandbox on its default (the launched agent on --account when given),
  * so a session of any agent opened later uses the login you chose. Returns the launched agent's login.
  */
-function launchAccounts(ctx: Context, launched: string, wanted: string | null): string | null {
+async function launchAccounts(ctx: Context, launched: string, wanted: string | null): Promise<string | null> {
   const accounts = new AccountsService(ctx);
   let account: string | null = null;
   for (const agent of accounts.agents().filter((a) => a.kept)) {
     if (agent.name === launched) {
-      account = accounts.ensure(launched, wanted);
+      account = await accounts.ensure(launched, wanted);
       continue;
     }
     try {
-      accounts.ensure(agent.name, null);
+      await accounts.ensure(agent.name, null);
     } catch (e) {
       // Another agent's saved login could not be put in place: the launch goes on, and that agent says so.
       console.warn(c.yellow('Could not switch ' + agent.name + ' to its default account: ' + errMsg(e)));
@@ -140,7 +140,7 @@ export interface Prepared {
 export async function prepare(ctx: Context, run: ResolvedRun): Promise<Prepared> {
   const { options, dataPath, storageRoot } = ctx;
   const { config } = run;
-  const account = launchAccounts(ctx, run.harnessName, options.account ?? null);
+  const account = await launchAccounts(ctx, run.harnessName, options.account ?? null);
   const terminal = config.provisioning.terminal.enabled
     ? await ensureTerminal(dataPath, config.provisioning.refresh, { pwsh: config.toolchains.pwsh.enabled !== false })
     : { exe: null, message: 'disabled' };

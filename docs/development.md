@@ -33,7 +33,8 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
 
 - One file per area in `src/selftest/`, named `<area>.test.ts`, exporting a `Suite` (`support/suite.ts`). `index.ts`
   lists the suites in run order. A suite that throws or hangs (default 2 minutes, `timeoutMs`) fails alone; the rest
-  still run.
+  still run. At its limit a suite's harness closes (`runner/suite-run.ts`): its work ends at its next check, and the limit
+  is the only failure shown.
 - `support/harness.ts`: `t.equal(actual, expected, name)` (failures show both), `t.includes`, `t.excludes`, `t.matches`,
   `t.throws(fn, 'text' | /regex/, name)` (message and fix hint), `t.check(ok, name, detail)`, `t.waitFor(read, ms)`,
   `t.touch(file)` (make a change clearly newer instead of sleeping), temp helpers `t.at`, `t.dir`, `t.write`,
@@ -50,9 +51,10 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
   `log.js` read session.json and create the log folder on import), the pure guest files tests rely on (`PURE_GUEST`)
   stay that way, nothing imports an entry point, and there are no import cycles. It also checks that the commands in
   `dist/bin` are bundled. A new guest file that host-side tests import goes in `PURE_GUEST`.
-- The `menu-perf` suite keeps the menu quick: no key or draw runs a program, the first screen does not wait for the
+- The `menu-perf` suite keeps the menu quick: no key or draw runs a program or waits for one, the first screen does not wait for the
   process list, a key is drawn at once, Esc is not held back, and an idle menu writes nothing.
-- **Cost rule:** a process start is 1-2 s (PowerShell), so a check that starts one is expensive. Start processes
+- **Cost rule:** a process start is 1-2 s (PowerShell, or Node with compiled modules from the mapped share; a bundle
+  takes 0.3 s), and on a busy sandbox any single start can take 10-50 s, so a check that starts one is expensive. Start processes
   through `support/spawn.ts` (`runProcess`, `runPowerShellFile`, `inParallel`, at most `PS_AT_ONCE` = 6 at a time),
   never `spawnSync` in a loop and never a fixed sleep.
 - **What not to test:** wording or help text, plain wiring (a flag reaching a function), constants, what TypeScript, zod

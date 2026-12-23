@@ -5,7 +5,6 @@
 // The handlers live in daemon/ (session, exec); this file is the polling loop.
 import { startRelays } from '../daemon/relays.js';
 import { startClipboardBridge } from '../daemon/clipboard.js';
-import { startProgramStarter } from '../daemon/program-starter.js';
 import { processSubscriptions } from '../audit/process-audit.js';
 import { startEventWatch } from '../audit/event-watch.js';
 import { startEventTail } from '../audit/event-tail.js';
@@ -27,7 +26,6 @@ process.on('uncaughtException', (e) => warn('daemon: unexpected error (continuin
 process.on('unhandledRejection', (e) => warn('daemon: unexpected error (continuing): ' + errMsg(e)));
 
 installPools();
-startProgramStarter();
 const secrets = adoptBootSecrets();
 log('Session daemon started (pid ' + process.pid + ').');
 safely('leftover processes', () => sessions.sweepLeftovers());

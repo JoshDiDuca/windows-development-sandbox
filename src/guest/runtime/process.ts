@@ -3,10 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process';
 import {
-  asProgram,
   lowerPriority,
   moveIntoPlace,
-  programStarter,
   spawnAsync,
   stagingFolder,
   type SpawnAsyncOptions,
@@ -370,10 +368,6 @@ export function execResultAsync(
   options: SpawnOptions & { readonly maxBytes?: number; readonly input?: string } = {},
 ): Promise<{ status: number; stdout: string; stderr: string }> {
   const { maxBytes = 4 * 1024 * 1024, input, ...spawnOptions } = options;
-  // In the daemon the program starts on the starter thread; spawn() here would hold its loop.
-  const starter = programStarter();
-  const request = starter && asProgram(file, args, spawnOptions);
-  if (starter && request) return starter.run({ ...request, maxBytes, ...(input !== undefined ? { input } : {}) });
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';

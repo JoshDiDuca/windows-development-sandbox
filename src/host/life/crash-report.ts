@@ -46,7 +46,7 @@ const MEMORY_TAIL_BYTES = 16 * 1024;
 const FLIGHT_TAIL_BYTES = 512 * 1024;
 /** A minute of a busy build's programs. */
 const PROGRAM_TAIL_BYTES = 256 * 1024;
-/** A heartbeat older than this at the end says nothing about it. */
+/** A heartbeat older than this at a blue screen says nothing about it; at a hang its age is part of the story. */
 const HEARTBEAT_TELLS_MS = 2 * 60 * 1000;
 
 /** A gap longer than this between "last seen running" and the restart means the PC stopped responding first. */
@@ -543,7 +543,9 @@ export function saveCrashReportFull(
   const windir = process.env.SystemRoot ?? 'C:\\Windows';
   const memoryNow = readHostMemory(storageRoot);
   const heartbeat = readHeartbeat(dataPath);
-  const heartbeatTells = heartbeat && Math.abs(Date.parse(cause.at) - Date.parse(heartbeat.at)) <= HEARTBEAT_TELLS_MS;
+  const heartbeatTells =
+    heartbeat &&
+    (cause.kind !== 'sandboxCrash' || Math.abs(Date.parse(cause.at) - Date.parse(heartbeat.at)) <= HEARTBEAT_TELLS_MS);
   const stop = guestStop(events);
   const guestDump = guestDumps.find((d) => d.vmId === stop?.vmId);
   const flightLog = logTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES);
@@ -574,7 +576,7 @@ export function saveCrashReportFull(
         }
       : {}),
     vgpu,
-    ...(heartbeat && heartbeatTells ? { lastInside: heartbeatLine(heartbeat) } : {}),
+    ...(heartbeatTells ? { lastInside: heartbeatLine(heartbeat) } : {}),
     dumps,
     ...(windows ? { windows } : {}),
     ...(graphics.length ? { graphics } : {}),

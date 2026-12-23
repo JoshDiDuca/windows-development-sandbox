@@ -161,17 +161,22 @@ export const flightRecorderSuite: Suite = {
       t.equal(wrong.kind, 'silent', 'a wrong token: the connection opens and nothing is said');
 
       t.section('programs that start, with the real length of their command line');
-      const program = (name: string): Promise<ProgramChange | null> =>
+      // By process id: the recorder also sees the programs of a test run beside this one, which have the same names.
+      const start = (helper: string): number => {
+        const running = spawn(helper, ['wait'], { stdio: 'ignore', windowsHide: true });
+        started.push(running);
+        return running.pid!;
+      };
+      const program = (pid: number, lengthRead: boolean): Promise<ProgramChange | null> =>
         t.waitFor(async () => {
           const reply = await askRecorder(endpoint, loopback);
-          const found = reply.kind === 'answer' ? reply.answer.changes.find((p) => p.name === name) : undefined;
-          return found && (name === 'hang-command.exe' || found.characters >= 0) ? found : null;
+          const found = reply.kind === 'answer' ? reply.answer.changes.find((p) => p.pid === pid) : undefined;
+          return found && (!lengthRead || found.characters >= 0) ? found : null;
         });
-      started.push(spawn(helpers[0]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
-      const unread = await program('hang-command.exe');
+      const unread = await program(start(helpers[0]!), false);
       t.equal(unread?.characters, -1, 'a program whose command line cannot be read is on record without a length');
-      started.push(spawn(helpers[1]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
-      const long = await program('long-command.exe');
+      const longPid = start(helpers[1]!);
+      const long = await program(longPid, true);
       t.check(
         long?.characters === 26_600 && long.text === '...',
         'the next one is still read: real length, and nothing of its text',
@@ -231,14 +236,14 @@ export const flightRecorderSuite: Suite = {
         return kept && kept.suspects.length > 0 && kept.suspects[0]!.kernelWaits !== null ? kept : null;
       });
       t.check(
-        freeze?.suspects[0]?.pid === started[1]!.pid && freeze?.suspects[0]?.kernelWaits !== null,
+        freeze?.suspects[0]?.pid === longPid && freeze?.suspects[0]?.kernelWaits !== null,
         'the freeze is kept, the longest command line first, with what its threads wait for',
         JSON.stringify(freeze),
       );
       started[1]!.kill();
       const ended = await t.waitFor(async () => {
         await watch.ask();
-        return /- \S+ \d+ long-command\.exe exit /.test(read(programLogFile(storageRoot, dataPath)));
+        return read(programLogFile(storageRoot, dataPath)).includes(' ' + longPid + ' long-command.exe exit ');
       });
       t.check(!!ended, 'its end reaches the PC with an exit code');
 

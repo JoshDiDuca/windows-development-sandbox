@@ -70,6 +70,8 @@ sealed class Beat
             lock (gate)
             {
                 began = Recorder.Clock.ElapsedMilliseconds;
+                // Not the last step of the round before: that one is over.
+                step = "start";
             }
             string failed = null;
             try
@@ -186,6 +188,7 @@ sealed class Beat
         string target = Path.Combine(folder, ".sandbox-probe");
         return step =>
         {
+            step("look for the folder");
             if (!Directory.Exists(folder))
             {
                 Directory.CreateDirectory(folder);

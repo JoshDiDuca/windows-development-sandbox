@@ -1,6 +1,7 @@
 // What the sandbox did in its last seconds and how it ended, for the status page and the crash report. The sandbox's
 // daemon writes run\heartbeat.json every 10 seconds; when the sandbox vanishes, the last one is the best evidence.
 // The guest wrote it, so it is read through the schema, never through a link, and printed through safeText.
+import fs from 'node:fs';
 import os from 'node:os';
 import { assertNoLinks, safeText } from '../../core/util/index.js';
 import { RunDir, type Heartbeat, HeartbeatSchema } from '../../shared/channel/index.js';
@@ -27,6 +28,30 @@ export function readHeartbeat(dataPath: string): Heartbeat | null {
     return readValid(HeartbeatSchema, file);
   } catch {
     // A link or an unreadable folder: no evidence, never an error.
+    return null;
+  }
+}
+
+/** The daemon beats every 10 seconds: after three missed beats it no longer counts as answering. */
+export const BEAT_STALE_MS = 30000;
+
+/**
+ * How long ago (ms) the daemon of the sandbox that started at `startedAt` (ms, null: unknown) last beat, from the time
+ * of its heartbeat file; null when that sandbox has not beaten yet. The file is not opened, so a look never gets in the
+ * way of the sandbox replacing it.
+ */
+export function lastBeatAge(dataPath: string, startedAt: number | null, nowMs = Date.now()): number | null {
+  try {
+    const root = hostDataRoot(dataPath);
+    const file = new RunDir(root).heartbeatFile;
+    assertNoLinks(root, file);
+    const stat = fs.lstatSync(file);
+    const at = stat.mtimeMs;
+    // From an earlier sandbox, or a time that cannot be (the sandbox can set it): no beat.
+    if (!stat.isFile() || at < (startedAt ?? 0) || at > nowMs + BEAT_STALE_MS) return null;
+    return Math.max(0, nowMs - at);
+  } catch {
+    // No heartbeat yet, or a link in its place.
     return null;
   }
 }

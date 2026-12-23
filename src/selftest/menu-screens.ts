@@ -338,6 +338,7 @@ export function renderScreens(dir: string): string {
         },
       ],
       crash: true,
+      freeze: true,
     },
     health: {
       last: {

@@ -10,13 +10,15 @@ using System.Threading;
 sealed class Mirror
 {
     private const int MaxQueued = 4000;
+    // Of a queue that is full the first lines stay (how it began) and the newest; the middle goes.
+    private const int KeepFirst = 2000;
     private const int KeepFiles = 10;
     private const int RetryMs = 1000;
 
     private readonly string folder;
     private readonly string header;
     private readonly object gate = new object();
-    private readonly Queue<KeyValuePair<string, string>> lines = new Queue<KeyValuePair<string, string>>();
+    private readonly List<KeyValuePair<string, string>> lines = new List<KeyValuePair<string, string>>();
     private readonly Dictionary<string, string> files = new Dictionary<string, string>();
     private readonly AutoResetEvent added = new AutoResetEvent(false);
     private int dropped;
@@ -40,12 +42,8 @@ sealed class Mirror
     {
         lock (gate)
         {
-            if (lines.Count >= MaxQueued)
-            {
-                lines.Dequeue();
-                dropped++;
-            }
-            lines.Enqueue(new KeyValuePair<string, string>(name, line));
+            lines.Add(new KeyValuePair<string, string>(name, line));
+            Trim();
         }
         added.Set();
     }
@@ -141,13 +139,8 @@ sealed class Mirror
     {
         lock (gate)
         {
-            List<KeyValuePair<string, string>> all = unwritten.Concat(lines).ToList();
-            dropped += Math.Max(0, all.Count - MaxQueued);
-            lines.Clear();
-            foreach (KeyValuePair<string, string> line in all.Skip(Math.Max(0, all.Count - MaxQueued)))
-            {
-                lines.Enqueue(line);
-            }
+            lines.InsertRange(0, unwritten);
+            Trim();
             foreach (KeyValuePair<string, string> file in whole)
             {
                 if (!files.ContainsKey(file.Key))
@@ -157,6 +150,16 @@ sealed class Mirror
             }
         }
         Thread.Sleep(RetryMs);
+    }
+
+    private void Trim()
+    {
+        int over = lines.Count - MaxQueued;
+        if (over > 0)
+        {
+            lines.RemoveRange(KeepFirst, over);
+            dropped += over;
+        }
     }
 
     private void AppendTo(string name, string text)

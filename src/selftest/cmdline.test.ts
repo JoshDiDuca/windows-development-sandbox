@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isWin } from '../core/util/index.js';
-import { cmdRefusal, commandLine, ptyHostInput, shellLaunch } from '../guest/sessions/cmdline.js';
+import { commandLine, programFile, ptyHostInput, shellLaunch } from '../guest/sessions/cmdline.js';
 import { runNode } from './support/fixtures.js';
 import type { Suite } from './support/suite.js';
 
@@ -99,10 +99,14 @@ export const cmdlineSuite: Suite = {
       'ptyhost gets both command lines on stdin as they are, line breaks and quotes included',
     );
     await t.throws(() => ptyHostInput('a\0b', 'a'), 'zero character', 'a zero character cannot shift the two lines');
+    const files = new Set(['C:\\work\\tool.cmd', 'C:\\bin\\node.exe', 'C:\\bin\\echo.exe', 'C:\\bin\\tool.exe']);
+    const env = { Path: 'C:\\bin', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+    const find = (name: string): Promise<string | null> =>
+      programFile(name, 'C:\\work', env, (f) => Promise.resolve(files.has(f)));
     t.equal(
-      [cmdRefusal('12345', 5), cmdRefusal('123456', 5)],
-      [null, 'The command line is too long.'],
-      "a line at cmd.exe's limit still runs; one over it gets cmd's own answer without a program start",
+      await Promise.all(['node', 'node.exe', 'C:\\bin\\node', 'tool', 'echo', 'none'].map(find)),
+      ['C:\\bin\\node.exe', 'C:\\bin\\node.exe', 'C:\\bin\\node.exe', null, null, null],
+      "a long exec starts a program without cmd; the folder's batch file and a builtin stay cmd's, as for a short one",
     );
 
     t.section('plain shell sessions');

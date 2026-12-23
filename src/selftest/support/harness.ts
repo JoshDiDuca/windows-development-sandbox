@@ -60,7 +60,23 @@ export interface Harness {
   ) => Promise<T | null>;
 }
 
+/** What a stopped suite's own work gets from its next use of the harness: it ends there and reports nothing. */
+export class SuiteStopped extends Error {
+  constructor() {
+    super('this suite was stopped at its time limit');
+  }
+}
+
+/** One suite's use of the harness. */
+export interface SuiteHarness {
+  readonly t: Harness;
+  /** From here on `t` throws SuiteStopped from every check, wait and file it is asked for; nothing more is said. */
+  readonly stop: () => void;
+}
+
 export interface RunningHarness extends Harness {
+  /** The harness for one suite: the same folder and counts, closed on its own when the suite is stopped. */
+  forSuite: () => SuiteHarness;
   /** Number of checks that failed so far. */
   failures: () => number;
   /** Number of checks that ran so far (passed or failed). */
@@ -78,93 +94,139 @@ const indent = (text: string): string =>
 const clip = (text: string, max = 800): string =>
   text.length > max ? text.slice(0, max) + ' ... (' + text.length + ' characters)' : text;
 
-export function createHarness(packageRoot: string): RunningHarness {
+export function createHarness(
+  packageRoot: string,
+  print: (line: string) => void = (line) => console.log(line),
+): RunningHarness {
   let failed = 0;
   let total = 0;
+  let stoppedSuite = false;
   const temp = fs.mkdtempSync(
     path.join(os.tmpdir(), 'agent-sandbox-test-' + (process.env.AGENT_SANDBOX_TEST_RUN ?? '')),
   );
 
-  const check: Harness['check'] = (ok, name, detail) => {
-    total++;
-    console.log((ok ? '\x1b[32mPASS\x1b[0m  ' : '\x1b[31mFAIL\x1b[0m  ') + name);
-    if (ok) return;
-    failed++;
-    if (detail) console.log(indent(detail));
-  };
+  /** The methods; `alive` throws once their user was stopped, and comes first in everything that reports or waits. */
+  const methods = (alive: () => void): Harness => {
+    const check: Harness['check'] = (ok, name, detail) => {
+      alive();
+      total++;
+      print((ok ? '\x1b[32mPASS\x1b[0m  ' : '\x1b[31mFAIL\x1b[0m  ') + name);
+      if (ok) return;
+      failed++;
+      if (detail) print(indent(detail));
+    };
 
-  /** Runs `fn` once; the message includes the `fix` hint of a UserError. */
-  const attempt = async (fn: () => unknown): Promise<{ threw: false } | { threw: true; message: string }> => {
-    try {
-      await fn();
-      return { threw: false };
-    } catch (e) {
-      return { threw: true, message: (errMsg(e) + ' ' + ((e as { fix?: string }).fix ?? '')).trim() };
-    }
-  };
-  const thrownMessage: Harness['thrownMessage'] = async (fn) => {
-    const outcome = await attempt(fn);
-    return outcome.threw ? outcome.message : '';
-  };
+    /** Runs `fn` once; the message includes the `fix` hint of a UserError. */
+    const attempt = async (fn: () => unknown): Promise<{ threw: false } | { threw: true; message: string }> => {
+      try {
+        await fn();
+        return { threw: false };
+      } catch (e) {
+        return { threw: true, message: (errMsg(e) + ' ' + ((e as { fix?: string }).fix ?? '')).trim() };
+      }
+    };
+    const thrownMessage: Harness['thrownMessage'] = async (fn) => {
+      const outcome = await attempt(fn);
+      return outcome.threw ? outcome.message : '';
+    };
 
-  const write: Harness['write'] = (file, content) => {
-    ensureDir(path.dirname(file));
-    fs.writeFileSync(file, content);
-    return file;
+    const write: Harness['write'] = (file, content) => {
+      alive();
+      ensureDir(path.dirname(file));
+      fs.writeFileSync(file, content);
+      return file;
+    };
+
+    return {
+      packageRoot,
+      temp,
+      check,
+      equal: (actual, expected, name) =>
+        check(isDeepStrictEqual(actual, expected), name, 'expected: ' + show(expected) + '\nactual:   ' + show(actual)),
+      includes: (text, needle, name) =>
+        check(text.includes(needle), name, 'expected to contain: ' + show(needle) + '\nactual: ' + show(clip(text))),
+      excludes: (text, needle, name) =>
+        check(
+          !text.includes(needle),
+          name,
+          'expected NOT to contain: ' + show(needle) + '\nactual: ' + show(clip(text)),
+        ),
+      matches: (text, pattern, name) =>
+        check(pattern.test(text), name, 'expected to match: ' + String(pattern) + '\nactual: ' + show(clip(text))),
+      throws: async (fn, expected, name) => {
+        const outcome = await attempt(fn);
+        const message = outcome.threw ? outcome.message : '';
+        const ok =
+          outcome.threw && (typeof expected === 'string' ? message.includes(expected) : expected.test(message));
+        check(
+          ok,
+          name,
+          'expected an error containing: ' +
+            String(expected) +
+            '\n' +
+            (outcome.threw ? 'actual error: ' + show(clip(message)) : 'but nothing was thrown'),
+        );
+      },
+      thrownMessage,
+      section: (title) => {
+        alive();
+        print('\n\x1b[36m-- ' + title + '\x1b[0m');
+      },
+      skip: (what) => {
+        alive();
+        print('SKIP  ' + what);
+      },
+      at: (...parts) => path.join(temp, ...parts),
+      dir: (...parts) => {
+        alive();
+        const p = path.join(temp, ...parts);
+        ensureDir(p);
+        return p;
+      },
+      write,
+      writeJson: (file, value) => write(file, JSON.stringify(value)),
+      readJson: (file) => JSON.parse(fs.readFileSync(file, 'utf8')),
+      touch: (file, secondsFromNow = 10) => {
+        const when = new Date(Date.now() + secondsFromNow * 1000);
+        fs.utimesSync(file, when, when);
+      },
+      waitFor: async (read, ms = 30000, everyMs = 100) => {
+        const end = Date.now() + ms;
+        for (;;) {
+          alive();
+          const value = await read();
+          if (value) return value;
+          if (Date.now() >= end) return null;
+          await sleep(everyMs);
+        }
+      },
+    };
   };
 
   return {
-    packageRoot,
-    temp,
+    ...methods(() => undefined),
+    forSuite: () => {
+      let stopped = false;
+      const alive = (): void => {
+        if (stopped) throw new SuiteStopped();
+      };
+      return {
+        t: methods(alive),
+        stop: () => {
+          stopped = stoppedSuite = true;
+        },
+      };
+    },
     failures: () => failed,
     checks: () => total,
-    check,
-    equal: (actual, expected, name) =>
-      check(isDeepStrictEqual(actual, expected), name, 'expected: ' + show(expected) + '\nactual:   ' + show(actual)),
-    includes: (text, needle, name) =>
-      check(text.includes(needle), name, 'expected to contain: ' + show(needle) + '\nactual: ' + show(clip(text))),
-    excludes: (text, needle, name) =>
-      check(!text.includes(needle), name, 'expected NOT to contain: ' + show(needle) + '\nactual: ' + show(clip(text))),
-    matches: (text, pattern, name) =>
-      check(pattern.test(text), name, 'expected to match: ' + String(pattern) + '\nactual: ' + show(clip(text))),
-    throws: async (fn, expected, name) => {
-      const outcome = await attempt(fn);
-      const message = outcome.threw ? outcome.message : '';
-      const ok = outcome.threw && (typeof expected === 'string' ? message.includes(expected) : expected.test(message));
-      check(
-        ok,
-        name,
-        'expected an error containing: ' +
-          String(expected) +
-          '\n' +
-          (outcome.threw ? 'actual error: ' + show(clip(message)) : 'but nothing was thrown'),
-      );
-    },
-    thrownMessage,
-    section: (title) => console.log('\n\x1b[36m-- ' + title + '\x1b[0m'),
-    skip: (what) => console.log('SKIP  ' + what),
-    at: (...parts) => path.join(temp, ...parts),
-    dir: (...parts) => {
-      const p = path.join(temp, ...parts);
-      ensureDir(p);
-      return p;
-    },
-    write,
-    writeJson: (file, value) => write(file, JSON.stringify(value)),
-    readJson: (file) => JSON.parse(fs.readFileSync(file, 'utf8')),
-    touch: (file, secondsFromNow = 10) => {
-      const when = new Date(Date.now() + secondsFromNow * 1000);
-      fs.utimesSync(file, when, when);
-    },
-    waitFor: async (read, ms = 30000, everyMs = 100) => {
-      const end = Date.now() + ms;
-      for (;;) {
-        const value = await read();
-        if (value) return value;
-        if (Date.now() >= end) return null;
-        await sleep(everyMs);
+    dispose: () => {
+      try {
+        fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+      } catch (e) {
+        if (!stoppedSuite) throw e;
+        // A program the stopped suite started still holds a file; its time limit is the failure, not this.
+        print('left behind by the stopped suite: ' + temp);
       }
     },
-    dispose: () => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }),
   };
 }

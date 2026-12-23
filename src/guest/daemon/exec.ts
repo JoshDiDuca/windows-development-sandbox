@@ -1,5 +1,6 @@
 // `exec` requests: a command run for the host in the workspace.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { stat } from 'node:fs/promises';
 import type { GuestRequest } from '../../core/types.js';
 import { SYSTEM } from '../../shared/system.js';
 import { exists } from '../runtime/fs.js';
@@ -7,7 +8,7 @@ import { ensureCompiledAsync } from '../runtime/csc.js';
 import { execResultAsync } from '../runtime/process.js';
 import { isWin } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
-import { cmdRefusal } from '../sessions/cmdline.js';
+import { CMD_LINE_MAX, commandLine, programFile } from '../sessions/cmdline.js';
 import { withRegistryPathAsync } from '../setup/environment.js';
 import { errMsg } from '../../core/util/errors.js';
 import { closeTidy } from './close-tidy.js';
@@ -27,18 +28,39 @@ function quoteForCmd(a: string): string {
   return /[\s"&|<>^]/.test(a) ? '"' + a.replace(/"/g, '""') + '"' : a;
 }
 
+/** Without blocking the daemon: PATH holds mapped folders, which can be slow to answer. */
+async function isFile(file: string): Promise<boolean> {
+  // Not there, or a folder that cannot be read: cmd would pass it by too.
+  return stat(file).then(
+    (s) => s.isFile(),
+    () => false,
+  );
+}
+
 function cap(s: string): string {
   return s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + '\n[output truncated]' : s;
 }
 
 /**
- * Starts the command line under cmd.exe. With memory protection on it goes through jobrun, which puts it into the
- * agents' job (governor, gate and backstop then cover it); without jobrun it is a plain child of the daemon.
+ * Starts the command under cmd.exe. A line longer than cmd accepts starts its program without it, so it arrives whole;
+ * one only cmd can run (a builtin, a batch file) goes to cmd, which answers as it does anywhere. With memory protection
+ * on it goes through jobrun, which puts it into the agents' job (governor, gate and backstop then cover it); without
+ * jobrun it is a plain child of the daemon.
  */
-async function startCommand(line: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcess> {
+async function startCommand(command: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcess> {
+  // chcp 65001 first: console programs then write UTF-8 (not the OEM code page) into the pipes.
+  const line = 'chcp 65001>nul & ' + command.map(quoteForCmd).join(' ');
+  const long = line.length > CMD_LINE_MAX;
+  const [name = '', ...args] = command;
+  const program = long ? await programFile(name, cwd, env, isFile) : null;
   const options = { cwd, env, windowsHide: true, windowsVerbatimArguments: true };
   const jobrun =
     isWin && session.pressureResponse !== false ? await ensureCompiledAsync('jobrun').catch(() => null) : null;
+  if (program) {
+    if (jobrun) return spawn(jobrun, ['--utf8 ' + commandLine(program, args)], options);
+    return spawn(program, args, { cwd, env, windowsHide: true });
+  }
+  // cmd refuses the whole line, so it never gets to chcp; the line reaches it whole all the same.
   if (jobrun) return spawn(jobrun, ['"' + SYSTEM.cmd() + '" /d /s /c "' + line + '"'], options);
   return spawn(SYSTEM.cmd(), ['/d', '/s', '/c', '"' + line + '"'], options);
 }
@@ -50,19 +72,11 @@ export async function execCommand(req: Extract<GuestRequest, { kind: 'exec' }>):
     return;
   }
   closeTidy.noteCwd(req.cwd);
-  // chcp 65001 first: console programs then write UTF-8 (not the OEM code page) into the pipes.
   // In a project registered after boot, its own environment (its Node, Python, database variables).
   const env = await withRegistryPathAsync(provisioner.provisionedFor(req.cwd)?.env ?? process.env);
-  const line = 'chcp 65001>nul & ' + req.command.map(quoteForCmd).join(' ');
-  // cmd.exe never runs such a line: its answer is given without starting jobrun and cmd with it.
-  const refusal = cmdRefusal(line);
-  if (refusal) {
-    respond(req.id, { ok: false, message: 'exit 1', exitCode: 1, stdout: '', stderr: refusal + '\r\n' });
-    return;
-  }
   let child: ChildProcess;
   try {
-    child = await startCommand(line, req.cwd, env);
+    child = await startCommand(req.command, req.cwd, env);
   } catch (e) {
     respond(req.id, { ok: false, message: 'Could not run the command: ' + errMsg(e) });
     return;

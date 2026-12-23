@@ -33,6 +33,13 @@ await build({
   outdir: 'dist/runtime',
 });
 
+// What the self-test runs of the guest in a process of its own (selftest/support/claude-mem-driver.ts).
+await build({
+  ...shared,
+  entryPoints: ['claude-mem', 'sqlite-snapshot'].map((name) => 'src/guest/setup/' + name + '.ts'),
+  outdir: 'dist/selftest/guest',
+});
+
 /** `self-test` imports the compiled self-test (dist/selftest/index.js, next to dist/bin) instead of bundling it. */
 const selfTestOutside = {
   name: 'self-test-outside',

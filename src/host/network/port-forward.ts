@@ -35,16 +35,24 @@ export function startPortForwards(
   address: () => string | null,
   note: (message: string) => void = () => undefined,
 ): () => void {
+  // The sandbox keeps its address while it runs: its status file is read for the first connection only, and again
+  // after a connection that did not come about.
+  let known: string | null = null;
   const servers = forwards.map((f, i) => {
     const server = net.createServer((client) => {
-      const ip = address();
+      const ip = (known ??= address());
       if (!ip) {
         client.destroy();
         return;
       }
       const target = net.connect(relayPort(i), ip);
       client.pipe(target).pipe(client);
-      target.on('error', () => client.destroy());
+      let connected = false;
+      target.on('connect', () => (connected = true));
+      target.on('error', () => {
+        if (!connected) known = null;
+        client.destroy();
+      });
       client.on('error', () => target.destroy());
     });
     server.on('error', (e: NodeJS.ErrnoException) =>

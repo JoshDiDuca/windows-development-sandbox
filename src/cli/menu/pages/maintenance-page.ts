@@ -20,7 +20,7 @@ import {
   type ContainedStatus,
   type StorageShow,
 } from '../../../app/features/storage/index.js';
-import { CRASH, listLogs, logsPage, type LogFiles } from '../../../app/features/logs/index.js';
+import { CRASH, FREEZE, listLogs, logsPage, type LogFiles } from '../../../app/features/logs/index.js';
 import { auditArgv, auditPage, listAudit, type AuditList } from '../../../app/features/audit/index.js';
 import { updatesPage, updatesStatus, type UpdatesStatus } from '../../../app/features/updates/updates.def.js';
 import { webPage, webStatus, type WebStatus } from '../../../app/features/web/index.js';
@@ -101,7 +101,7 @@ const CATEGORIES = [
 
 const MORE_COMMANDS = ['sync', 'config', 'generate', 'exec'];
 
-const NO_LOGS: LogFiles = { folder: '', files: [], crash: false };
+const NO_LOGS: LogFiles = { folder: '', files: [], crash: false, freeze: false };
 
 /** Until the status is read: the server counts as not running. */
 const NO_WEB: WebStatus = { running: false, port: null, address: null };
@@ -456,6 +456,7 @@ export class MaintenancePage extends ListPage<string> {
     if (target.kind !== 'view') return {};
     const name = target.params?.name;
     if (name === CRASH) return { exit: { kind: 'run', argv: ['logs', '--crash'] } };
+    if (name === FREEZE) return { exit: { kind: 'run', argv: ['freeze-report'] } };
     const file = this.logs.files.find((f) => f.name === name);
     return file ? { exit: { kind: 'view', file: file.path } } : {};
   }

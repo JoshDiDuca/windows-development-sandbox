@@ -1,7 +1,7 @@
 // Bun, uv and Deno: single-binary tools from GitHub releases (claude-mem needs Bun and uv).
 import fs from 'node:fs';
 import path from 'node:path';
-import { dryRun, localDir } from '../runtime/paths.js';
+import { dryRun, gitRoot, localDir } from '../runtime/paths.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { log, warn } from '../runtime/log.js';
@@ -109,7 +109,8 @@ export async function nodePmShims(env: ToolEnv, names: readonly string[], real: 
       if (!(duringSession() && exists(target))) fs.copyFileSync(compiled, target);
     }
     if (!env.prepend.includes(dir)) env.prepend.unshift(dir);
-    const git = tool('git', 'cmd', 'git.exe');
+    // The Git step sets its own value, which wins, once its copy on the sandbox's disk is made.
+    const git = path.join(gitRoot(), 'cmd', 'git.exe');
     Object.assign(env.vars, real, {
       AGENT_BUILD_DISK_EXE: await ensureCompiledAsync('builddisk'),
       ...(exists(git) ? { AGENT_NODE_BIND_GIT: git } : {}),

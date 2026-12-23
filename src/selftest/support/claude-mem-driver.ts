@@ -1,6 +1,7 @@
 // Runs the guest's claude-mem save and restore (and the SQLite snapshot) in its own process against temp folders, for
-// sync.test.ts. The guest modules read session.json and the environment (AGENT_*) on import, so a test cannot import
-// them. argv[2] is a JSON list of steps; the last output line is a JSON list of results.
+// claude-mem-saves.test.ts. The guest modules read session.json and the environment (AGENT_*) on import, so a test
+// cannot import them; they come bundled (dist/selftest/guest, scripts/bundle.mjs), as in a sandbox: as 180 separate
+// files each start took seconds. argv[2] is a JSON list of steps; the last output line is a JSON list of results.
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,18 +12,14 @@ interface Step {
 }
 
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
-const load = (file: string): Promise<any> => import(pathToFileURL(path.join(here, '..', '..', 'guest', file)).href); // eslint-disable-line @typescript-eslint/no-explicit-any
+const load = (file: string): Promise<any> => import(pathToFileURL(path.join(here, '..', 'guest', file)).href); // eslint-disable-line @typescript-eslint/no-explicit-any
 
 async function main(): Promise<void> {
-  const sqlite = await import('node:sqlite').catch(() => null);
+  const sqlite = await import('node:sqlite');
   const steps = JSON.parse(process.argv[2] ?? '[]') as Step[];
   const results: unknown[] = [];
-  if (!sqlite || typeof sqlite.backup !== 'function') {
-    console.log(JSON.stringify([null, { unavailable: true }]));
-    return;
-  }
-  const mem = await load('setup/claude-mem.js');
-  const snapshot = await load('setup/sqlite-snapshot.js');
+  const mem = await load('claude-mem.js');
+  const snapshot = await load('sqlite-snapshot.js');
   for (const step of steps) {
     try {
       if (step.op === 'paths') {
@@ -35,11 +32,6 @@ async function main(): Promise<void> {
         db.exec(String(step.sql));
         db.close();
         results.push(null);
-      } else if (step.op === 'count') {
-        const db = new sqlite.DatabaseSync(String(step.file), { readOnly: true });
-        const row = db.prepare('SELECT count(*) AS n FROM t').get() as { n: number };
-        db.close();
-        results.push(row.n);
       } else if (step.op === 'restore') {
         await mem.restoreClaudeMem();
         results.push('ok');

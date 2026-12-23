@@ -266,6 +266,20 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   do not"; "the sandbox does not answer at all" (either the connection opened and nothing came, so its network still
   runs, or no connection after earlier replies, so the VM or its network stopped); or "never reached", which says
   nothing about the sandbox.
+- **Which program did it?** `sandbox freeze-report` on your PC prints the last freeze: what stopped, and the programs
+  that started in the 3 minutes before and had not ended, the longest command line first, with those whose threads wait
+  inside Windows marked. Below that it compares all recorded freezes and says how many that is. A suspect is a lead,
+  not proof. The recorder looks once a second, so a program that ran for less than that can be missing; it had ended,
+  so it is no suspect. Every start and end is in `<storage>\logs\host-programs-<data>.log` (at most 2 files of 2 MB),
+  the freezes in `<storage>\logs\freezes\<data>`: the newest 20 of each data folder, and apart from those the newest 5
+  stalls that were over within a minute. Each has a record and a log of its own with the 10 minutes before, the start and
+  what came after (about 1 MB at most), which later lines cannot push out. Of a command line only its length and form are
+  kept (`-c ...; 412 lines; heredoc`), never its text. A process that the sandbox's Git Bash forks gets at most 8,190
+  characters of its parent's line; it is listed with those and with the whole length ("fork of a line of 26,600
+  characters"). A freeze needs `attach.enabled` and `sandbox.networking` to be
+  recorded. A sandbox that crashed, hung or lost its network leaves a record too. One that vanished while its heartbeat
+  was fresh and Windows logged nothing leaves none, because a closed window looks the same: the crash report, when there
+  is one, has the suspects.
 - **It just vanished.** When Windows logged nothing, but the sandbox was working and left no word of leaving, it counts
   as a crash ("ended suddenly while it was working"; the guest cannot tell a closed window from a crash). The report
   says what it was doing in its last seconds, and also reads graphics driver resets (Display 4101, GPU live kernel

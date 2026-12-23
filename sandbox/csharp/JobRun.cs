@@ -2,6 +2,9 @@
 // gate and the job's memory limit cover it (the daemon's exec requests). Compiled in the sandbox with the .NET Framework
 // csc.exe (C# 5) and run by path:
 //   JobRun <command line>   runs it with this program's standard handles and returns its exit code
+//   JobRun --utf8 <command line>
+//                           the same with the console on code page 65001 first: what `chcp 65001` does for a line that
+//                           is too long to go through cmd.exe
 //   JobRun --in-job         prints "yes" or "no": is this process in the agents' job (the self-test asks)
 //   JobRun --session <command line>
 //                           the same, plus a job of its own for this one run (kill-on-close): when JobRun ends (the
@@ -158,6 +161,12 @@ static class JobRun
     {
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetConsoleCtrlHandler(ConsoleHandler handler, bool add);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetConsoleCP(uint codePage);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetConsoleOutputCP(uint codePage);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JobExtendedLimit info, int length);
@@ -1033,6 +1042,12 @@ static class JobRun
         if (commandLine == "--in-job")
         {
             return InJob();
+        }
+        if (commandLine.StartsWith("--utf8 ", StringComparison.Ordinal))
+        {
+            commandLine = commandLine.Substring("--utf8 ".Length).TrimStart(' ', '\t');
+            NativeMethods.SetConsoleCP(65001);
+            NativeMethods.SetConsoleOutputCP(65001);
         }
         bool session = false;
         if (commandLine.StartsWith("--outside ", StringComparison.Ordinal))

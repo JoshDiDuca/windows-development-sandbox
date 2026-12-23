@@ -8,6 +8,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
+### Overview
+- **Needs attention** and `sandbox status` no longer say that a sandbox froze. Freezes are still recorded, and
+  `sandbox freeze-report` and the Logs page show them when you open them.
+
 ### Claude accounts
 - **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: several accounts side by side, with
   no second sign-in. Accounts > claude, the web UI and `sandbox account list` show each command. The sandbox's agent can

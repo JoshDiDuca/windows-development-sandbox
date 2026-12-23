@@ -1,7 +1,7 @@
 // The parts of the status page that answer "is all well?": what needs the owner (one list, each with its next step),
 // how full the sandbox is, and its sessions with a way into each. Pure; sandbox.def.ts puts the page together.
 import { action, ago, link, plural, type Fact, type Item, type Section } from '../../kernel/index.js';
-import { CRASH, FREEZE } from '../logs/logs.def.js';
+import { CRASH } from '../logs/logs.def.js';
 import { cleanUpSandbox, vmDumps } from './recovery.def.js';
 import type { SandboxStatus } from './sandbox.def.js';
 
@@ -27,13 +27,6 @@ export function attentionItems(o: SandboxStatus): Item[] {
         hint: o.lastEnd.text,
         primary: link({ kind: 'view', view: 'logs', params: { name: CRASH } }, 'Show crash report', { verb: 'show' }),
         actions: [action(vmDumps, { action: 'on' }, { key: 'd', verb: 'keep a VM crash dump', importance: 3 })],
-      }),
-    );
-  if (o.frozen)
-    items.push(
-      item('freeze', 'A sandbox froze ' + ago(o.frozen.at), {
-        hint: 'Which programs had just started is in the freeze report.',
-        primary: link({ kind: 'view', view: 'logs', params: { name: FREEZE } }, 'Show freeze report', { verb: 'show' }),
       }),
     );
   if (o.leftover)

@@ -97,10 +97,6 @@ export const SandboxStatusSchema = z.object({
     .optional()
     .describe('Open problems in the sandbox'),
   newVersion: z.string().optional().describe('A newer version the last check found'),
-  frozen: z
-    .object({ at: z.string().describe('When (ISO time)') })
-    .optional()
-    .describe('A sandbox froze lately'),
   health: z
     .object({ needsYou: z.number(), at: z.string() })
     .optional()
@@ -180,7 +176,6 @@ export const sandboxStatus = defineQuery({
         ...(o.load ? { load: o.load } : {}),
         ...(o.problems?.length ? { problems: o.problems } : {}),
         ...(o.newVersion ? { newVersion: o.newVersion } : {}),
-        ...(o.frozen ? { frozen: o.frozen } : {}),
         ...(o.health ? { health: o.health } : {}),
       };
     },

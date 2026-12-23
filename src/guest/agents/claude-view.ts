@@ -418,8 +418,7 @@ async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, ba
   if (main === 'absent') return;
   if (view === 'absent') {
     // A main login that is signed out right now says nothing about this one, which went through onboarding with it.
-    const seed =
-      main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
+    const seed = main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
     if (!(await writeIfUnchanged(viewFile, seed, viewStamp))) return;
     await writeJsonAtomicAsync(p.baseFile, { units: sharedParts(seed), main: settled(mainStamp), view: null });
     return;

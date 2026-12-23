@@ -320,16 +320,34 @@ export function mergeState(main: Json, view: Json, base: Json): { main: Json; vi
 }
 
 const StampSchema = z.object({ size: z.number(), mtimeMs: z.number(), ctimeMs: z.number() });
-type Stamp = z.output<typeof StampSchema>;
+export type Stamp = z.output<typeof StampSchema>;
 /** The base file: the shared parts at the last merge, and both files as they were then (null: read it again). */
 const BaseSchema = z.object({
   units: z.record(z.string(), z.unknown()),
+  /** identityOf the view's file, to know it again. */
+  identity: z.string(),
   main: StampSchema.nullable(),
   view: StampSchema.nullable(),
 });
 type Base = z.output<typeof BaseSchema>;
 
-async function stampOf(file: string): Promise<Stamp | null> {
+/** What Claude writes once into a config file and keeps: another value means the file was made anew. */
+const identityOf = (view: Json): string => JSON.stringify([view.firstStartTime ?? null, view.machineID ?? null]);
+
+/**
+ * Whether the view's file is not the one the base describes (Claude recreated it, empty or fresh): what it lacks was
+ * then never removed by anyone.
+ */
+function madeAnew(view: Json, base: Base): boolean {
+  const was = JSON.parse(base.identity) as readonly unknown[];
+  const now = JSON.parse(identityOf(view)) as readonly unknown[];
+  // Only a value the file had before counts: Claude adds the missing one on a first run.
+  if (was.some((v, i) => v !== null && v !== now[i])) return true;
+  // Claude's own removals leave the key behind, empty; a file made anew does not have it.
+  return ['mcpServers', 'projects'].some((key) => Object.hasOwn(base.units, key) && !Object.hasOwn(view, key));
+}
+
+export async function stampOf(file: string): Promise<Stamp | null> {
   const stat = await statOrNull(file);
   return stat && { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
 }
@@ -418,14 +436,17 @@ async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, ba
   if (main === 'absent') return;
   if (view === 'absent') {
     // A main login that is signed out right now says nothing about this one, which went through onboarding with it.
-    const seed = main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
+    const own = main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
+    // Its first start, so that there is always a value a file made anew would not have (identityOf).
+    const seed = { firstStartTime: new Date().toISOString(), ...own };
     if (!(await writeIfUnchanged(viewFile, seed, viewStamp))) return;
-    await writeJsonAtomicAsync(p.baseFile, { units: sharedParts(seed), main: settled(mainStamp), view: null });
+    const first: Base = { units: sharedParts(seed), identity: identityOf(seed), main: settled(mainStamp), view: null };
+    await writeJsonAtomicAsync(p.baseFile, first);
     return;
   }
   // With no base yet, what both have counts as unchanged in the view, so main wins; what only the view has is added.
   const known =
-    base?.units ??
+    (base && !madeAnew(view, base) ? base.units : null) ??
     unitsIn(view).reduce<Json>(
       (out, keys) => (valueAt(main, keys) === undefined ? out : withValue(out, keys, valueAt(view, keys))),
       {},
@@ -439,11 +460,27 @@ async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, ba
   if (merged.view[ONBOARDING] === false) units = withValue(units, [ONBOARDING], merged.main[ONBOARDING]);
   const next: Base = {
     units,
+    identity: identityOf(merged.view),
     // A file just written is read once more next time, rather than trusted by a stamp another write may share.
     main: merged.mainChanged ? null : settled(mainStamp),
     view: viewChanged ? null : settled(viewStamp),
   };
   if (!isDeepStrictEqual(next, base)) await writeJsonAtomicAsync(p.baseFile, next);
+}
+
+/**
+ * Puts another oauthAccount block into a config file, and nothing else: under Claude's lock, only into a file read
+ * whole, and only when it is still the file `stamp` was taken of. False: nothing was written.
+ */
+export async function replaceAccount(file: string, stamp: Stamp | null, block: Json): Promise<boolean> {
+  let written = false;
+  await withConfigLock(file, async () => {
+    if (!isDeepStrictEqual(await stampOf(file), stamp)) return;
+    const state = await readObject(file);
+    if (state === 'absent' || state === 'broken') return;
+    written = await writeIfUnchanged(file, { ...state, oauthAccount: block }, stamp);
+  });
+  return written;
 }
 
 async function mergeConfig(p: ViewPlaces): Promise<void> {
@@ -489,6 +526,28 @@ export async function syncView(p: ViewPlaces): Promise<void> {
     return;
   }
   await mergeConfig(p);
+}
+
+/**
+ * Takes a view away: what it has to give to the main folder first, then its links (themselves, never what they lead
+ * to), its own files and its base. Anything else still in it stays for a later round.
+ */
+export async function dropView(p: ViewPlaces): Promise<void> {
+  if (await statOrNull(p.viewDir)) {
+    await syncView(p);
+    const names = await fs.promises.readdir(p.viewDir);
+    for (const name of names) {
+      const entry = path.join(p.viewDir, name);
+      if ((await lstatOrNull(entry))?.isSymbolicLink()) await fs.promises.unlink(entry);
+    }
+    for (const name of names) {
+      if (isOwn(name)) await fs.promises.rm(path.join(p.viewDir, name), { recursive: true, force: true });
+    }
+    await fs.promises.rmdir(p.viewDir).catch((e: unknown) => {
+      if (codeOf(e) !== 'ENOTEMPTY') throw e;
+    });
+  }
+  await fs.promises.rm(p.baseFile, { force: true });
 }
 
 /** Approves a key in the view's .claude.json (its last 20 characters; also taken off `rejected`). */

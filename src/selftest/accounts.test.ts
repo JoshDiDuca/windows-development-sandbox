@@ -185,6 +185,15 @@ export const accountsSuite: Suite = {
       'Invalid account name',
       'an account cannot be named after a device (it would open a device)',
     );
+    for (const name of ['Epic', 'leases'])
+      await t.throws(
+        () => new AccountStore(storage).rename('personal', name),
+        'service sign-in',
+        'no account takes the file of a service sign-in (' + name + ')',
+      );
+    // One saved under such a name before this rule.
+    fs.copyFileSync(path.join(storage, 'accounts', 'personal.json'), path.join(storage, 'accounts', 'steam.json'));
+    t.check(new AccountStore(storage).meta('steam') !== null, 'and one saved under such a name earlier is still there');
   },
 };
 

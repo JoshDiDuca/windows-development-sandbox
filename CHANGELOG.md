@@ -11,6 +11,8 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ### Claude accounts
 - A Claude login that the server ended (its tokens are blank) is no longer saved over your good saved copy
   when you switch accounts.
+- A Claude login can no longer be saved or renamed to a name a service sign-in uses (`epic`, `steam`, `leases`,
+  ...): it would have overwritten that sign-in.
 
 ### Overview and open problems
 - The web UI opens on an **Overview**: what needs you first (a crash or a freeze, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a full build disk or full memory, health problems, a newer version), each with its next step; then your sessions with **Open**, the sandbox's state with memory and processor use, and its projects. It was System > Overview. `sandbox status` shows the same, in the same order.

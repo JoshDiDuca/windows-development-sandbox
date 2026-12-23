@@ -6,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { JsonFile } from '../../shared/io/index.js';
 import { SERVICE_KINDS, type ServiceKind } from '../../shared/accounts/index.js';
-import { accountsDir } from './store.js';
+import { accountsDir, LEASES_NAME } from './store.js';
 
 const LeaseSchema = z.object({
   kind: z.enum(SERVICE_KINDS),
@@ -44,7 +44,7 @@ export class AccountLeases {
   private readonly file: JsonFile<z.output<typeof LeasesSchema>>;
 
   constructor(storageRoot: string) {
-    this.file = new JsonFile(LeasesSchema, path.join(accountsDir(storageRoot), 'leases.json'));
+    this.file = new JsonFile(LeasesSchema, path.join(accountsDir(storageRoot), LEASES_NAME + '.json'));
   }
 
   private all(): Lease[] {

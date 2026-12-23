@@ -15,6 +15,7 @@ import { JsonFile } from '../../shared/io/index.js';
 import { storageOf } from '../storage/index.js';
 import { errMsg, fail, fileExists, isLink } from '../../core/util/index.js';
 import { SecretStore } from '../secrets/index.js';
+import { SERVICE_FILE_NAMES } from '../accounts/index.js';
 import { PluginShare } from './plugin-share.js';
 import { claudeMarks, compareClaude, isOlder, KEPT_PREFIX, keptName, preferred } from './login-identity.js';
 import {
@@ -130,9 +131,12 @@ function setActive(dataPath: string, name: string): void {
 function validName(name: string): boolean {
   return NAME.test(name) && name.toLowerCase() !== 'index' && isSafeFileName(name + '.json');
 }
+/** For a name being given. Not part of validName: a login saved under such a name earlier stays visible. */
 function assertName(name: string): void {
   if (!validName(name))
     fail('Invalid account name "' + name + '".', 'Use letters, numbers, - and _ only (max 40), e.g. work or personal.');
+  if (SERVICE_FILE_NAMES.includes(name.toLowerCase()))
+    fail('The account name "' + name + '" is taken: a service sign-in is kept under it.', 'Pick another name.');
 }
 const record = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;

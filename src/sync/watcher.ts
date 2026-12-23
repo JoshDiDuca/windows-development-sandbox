@@ -35,8 +35,9 @@ import {
   type WatchdogState,
   readGuestDrivers,
   saveCrashReportFull,
+  withoutOtherVms,
   SessionLedger,
-  type GuestDump,
+  type SeenVm,
   type StopCause,
 } from '../host/life/index.js';
 import { launchMemoryLine, readLaunchMemoryAsync } from '../host/launch/index.js';
@@ -131,6 +132,12 @@ export class Watcher {
       vm: () => this.memoryStream?.latest()?.vm,
     });
     this.guestDumps = new GuestDumpWatch({
+      launchedMs: () => {
+        const life = this.life.read();
+        return life ? Date.parse(life.started) : null;
+      },
+      processes: () => this.memoryStream?.latest(),
+      proven: (vmId) => this.life.vm(vmId, this.life.read()?.launchId),
       drivers: () => readGuestDrivers(this.storageRoot, dataPath, this.life.read()?.launchId),
       note: (m) => this.note(m),
     });
@@ -183,8 +190,8 @@ export class Watcher {
   private async finish(tenure: Tenure, gone: Gone | null): Promise<void> {
     try {
       this.stop(tenure.replaced());
-      const dumps = await this.guestDumps.finish();
-      let ours = await tenure.whileOurs(() => this.recordEnd(tenure.launchId || undefined, dumps));
+      const vm = await this.guestDumps.finish();
+      let ours = await tenure.whileOurs(() => this.recordEnd(tenure.launchId || undefined, vm));
       if (ours) {
         if (gone?.kind === 'closed') await sleep(SETTLE_MS);
         await this.syncAsync(true, tenure);
@@ -426,7 +433,7 @@ export class Watcher {
   }
 
   /** How the sandbox ended (and a crash report when it crashed), for the next launch. */
-  private recordEnd(launchId: string | undefined, dumps: readonly GuestDump[]): void {
+  private recordEnd(launchId: string | undefined, vm: SeenVm): void {
     try {
       const last = this.life.read();
       const endedAt = new Date();
@@ -440,7 +447,10 @@ export class Watcher {
       // of leaving (a heartbeat 30-60 s old) "vanished".
       const explained = last
         ? explainEnd({
-            events: readStopEvents(new Date(Date.parse(last.lastSeen) - 2 * 60 * 1000), this.storageRoot),
+            events: withoutOtherVms(
+              readStopEvents(new Date(Date.parse(last.lastSeen) - 2 * 60 * 1000), this.storageRoot),
+              vm.vmId,
+            ),
             heartbeatAgeS,
             pcBootAt: null, // this watcher kept running: this PC did not restart
             lastBeatAt: last.lastSeen,
@@ -461,7 +471,7 @@ export class Watcher {
       this.flight.ended({ cause, orderly, beatAgeMs });
       const saved =
         last && cause
-          ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId, dumps)
+          ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId, vm)
           : null;
       const closed =
         explained?.kind === 'closed'

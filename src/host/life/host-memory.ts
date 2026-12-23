@@ -16,6 +16,8 @@ const VmProcessSchema = z.object({
   name: z.string().max(100),
   pid: z.number().int().nonnegative(),
   cpuMs: z.number().nonnegative(),
+  /** When it started (ms since 1970). */
+  startedMs: z.number().nonnegative().optional(),
 });
 export type VmProcess = z.output<typeof VmProcessSchema>;
 
@@ -32,6 +34,8 @@ export const HostMemorySchema = z.object({
   diskQueue: z.number().nonnegative().max(100000).optional().catch(undefined),
   /** vmmem* and vmwp (HostTools only). */
   vm: z.array(VmProcessSchema).max(16).optional().catch(undefined),
+  /** When `vm` was read (ms since 1970). */
+  vmAtMs: z.number().nonnegative().optional().catch(undefined),
 });
 export type HostMemory = z.output<typeof HostMemorySchema>;
 

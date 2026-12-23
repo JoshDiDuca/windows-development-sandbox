@@ -18,6 +18,8 @@ sealed class RecorderSetup
     public string DataFolder;
     public string PublishFile;
     public string ViewerFile;
+    /// <summary>The boot makes it when the sandbox is ready.</summary>
+    public string BootOverFile;
     public string LaunchId = "";
     public string OffReason;
     public IPAddress Bind = IPAddress.Any;
@@ -81,7 +83,7 @@ sealed class Recorder
         programs = new Programs(line => Say(line, false), setup.ReadCommand);
         if (setup.OffReason == null)
         {
-            drivers = new Drivers(setup.LaunchId, line => Say(line, false));
+            drivers = new Drivers(setup.LaunchId, setup.BootOverFile, line => Say(line, false));
             outside = new Outside(setup.Bind, setup.AddFirewallRule, setup.LaunchId, AnswerTo, line => Say(line, true));
         }
         else

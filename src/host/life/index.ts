@@ -10,6 +10,7 @@ export * from './host-memory.js';
 export * from './watchdog.js';
 export * from './crash-evidence.js';
 export * from './kernel-dump.js';
+export * from './sandbox-vm.js';
 export * from './guest-dump.js';
 export * from './guest-drivers.js';
 export * from './guest-crash.js';

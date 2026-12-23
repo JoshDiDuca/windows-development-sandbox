@@ -1,7 +1,8 @@
 // Which drivers are loaded in this sandbox, where in memory, and their versions, for the PC to keep: after a blue screen
 // the addresses in the stop code can then be named without a dump (host/life/guest-crash.ts). A list from Windows' own
 // memory, looked at rarely; each driver's file is opened once, one at a time with a pause, because C:\Windows comes from
-// the PC. On a thread of its own: the recorder never waits for a file. C# 5.
+// the PC. Nothing is looked at before the sandbox's start-up is over: a crash before that has no list. On a thread of
+// its own: the recorder never waits for a file. C# 5.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,6 +17,7 @@ using System.Web.Script.Serialization;
 sealed class Drivers
 {
     private const int LookMs = 60 * 1000;
+    private const int BootLookMs = 2000;
     private const int BetweenFilesMs = 100;
     private const int MaxDrivers = 600;
 
@@ -47,10 +49,18 @@ sealed class Drivers
     private volatile string json;
     private volatile int number;
 
-    public Drivers(string launchId, Action<string> say)
+    /// <param name="bootOverFile">On the sandbox's own disk; there once its start-up is over.</param>
+    public Drivers(string launchId, string bootOverFile, Action<string> say)
     {
         this.launchId = launchId;
-        Thread thread = new Thread(() => Run(say));
+        Thread thread = new Thread(() =>
+        {
+            while (!File.Exists(bootOverFile))
+            {
+                Thread.Sleep(BootLookMs);
+            }
+            Run(say);
+        });
         thread.IsBackground = true;
         thread.Priority = ThreadPriority.BelowNormal;
         thread.Start();

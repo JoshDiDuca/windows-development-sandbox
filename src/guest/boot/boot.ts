@@ -63,7 +63,7 @@ import { BootConsole } from './boot-console.js';
 import { stepsDetail } from './progress-view.js';
 import { installPools } from '../runtime/pools.js';
 import { primaryProject, saveProjectStatus } from './project-status.js';
-import { dryRun, isWin, localDir, logsDir, run, toolsDir } from '../runtime/paths.js';
+import { dryRun, flightFile, isWin, localDir, logsDir, run, toolsDir } from '../runtime/paths.js';
 import { currentTask, log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
@@ -712,6 +712,11 @@ export class Boot {
     const env = this.env;
     this.ready = true;
     setSandboxStatus('ready', 'Ready');
+    // The flight recorder reads the drivers' files only from now on (Drivers.cs waits for this file).
+    if (!dryRun)
+      await soft('Telling the flight recorder that the boot is over', () =>
+        fs.promises.writeFile(flightFile('boot-over'), ''),
+      );
     // No agent, or a restart that adds a project (the host opens its sessions itself once the sandbox is ready).
     if (!session.harness || session.autoSession === false) {
       if (!dryRun) startDaemon(env, this.secrets);

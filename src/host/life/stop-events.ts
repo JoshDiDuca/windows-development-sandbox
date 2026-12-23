@@ -67,6 +67,20 @@ export function bugcheckCode(detail: string): string | null {
   return n > 0 ? '0x' + n.toString(16).toUpperCase() : null;
 }
 
+const VM_ID = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
+
+/** Whether a Hyper-V worker event names this VM; null when it is another kind of event or names none. */
+export function namesVm(e: StopEvent, vmId: string): boolean | null {
+  if (!/hyper-v-(worker|crashdump)/i.test(e.provider)) return null;
+  const ids = e.process.match(VM_ID);
+  return ids && ids.some((id) => id.toLowerCase() === vmId);
+}
+
+/** The events without those about another VM of this PC (pure); all of them while the sandbox's VM is not known. */
+export function withoutOtherVms(events: readonly StopEvent[], vmId: string | undefined): StopEvent[] {
+  return events.filter((e) => vmId === undefined || namesVm(e, vmId) !== false);
+}
+
 /**
  * The first event that ends a running sandbox (pure): Windows inside the sandbox crashing (Hyper-V 18590; `process`
  * holds its message with the stop code), a restart or shutdown, a crash or power loss, sleep, low memory. Switching
@@ -280,6 +294,7 @@ export function readStopEventsAsync(since: Date, storageRoot: string): Promise<S
 }
 
 /** Looking back from the last time the sandbox was seen running (a minute between checks, plus margin). */
-export function causeSince(lastSeen: string, storageRoot: string): StopCause | null {
-  return explainStop(readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot));
+export function causeSince(lastSeen: string, storageRoot: string, vmId?: string): StopCause | null {
+  const events = readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot);
+  return explainStop(withoutOtherVms(events, vmId));
 }

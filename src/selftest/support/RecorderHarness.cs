@@ -80,6 +80,7 @@ static class RecorderHarness
         setup.DataFolder = Path.Combine(root, "data");
         setup.PublishFile = Path.Combine(root, "recorder.json");
         setup.ViewerFile = Path.Combine(root, "viewers.log");
+        setup.BootOverFile = Path.Combine(root, "boot-over");
         setup.LaunchId = "1-abc";
         setup.Bind = IPAddress.Loopback;
         setup.BeforeDataWrite = hang;

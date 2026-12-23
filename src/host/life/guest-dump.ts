@@ -1,30 +1,51 @@
 // The dump Hyper-V writes on this PC when Windows inside the sandbox blue-screens. It is there for seconds only: the
 // file is made empty when the VM starts, filled at the crash, and deleted when the VM is torn down. So it is opened
-// while it is being filled; Windows keeps the data of an open file after its name is gone. What names the cause is
-// read out of it (kernel-dump.ts), then it is closed, which frees it: no copy of the sandbox's memory is ever made.
+// while it is being filled; Windows keeps the data of an open file after its name is gone. Only the file of the VM that
+// this PC proves to be the sandbox (sandbox-vm.ts) is ever opened. It is complete when the VM's vmwp.exe, which writes
+// it, has ended. What names the cause is then read out of it (kernel-dump.ts) and it is closed, which frees it: no copy
+// of the sandbox's memory is ever made.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { errMsg } from '../../core/util/index.js';
+import { errMsg, sleep } from '../../core/util/index.js';
+import type { HostMemory } from './host-memory.js';
 import { readKernelCrash, type Driver, type DumpSource, type KernelCrash } from './kernel-dump.js';
+import { proveSandboxVm, type SandboxVm, type VmDumpFile } from './sandbox-vm.js';
 
 const LOOK_MS = 1000;
+/** Once the sandbox is gone its vmwp.exe ends within seconds; 21 s of writing were seen. After this it is given up. */
+const WRITER_MS = 60 * 1000;
 const DUMP_NAME = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.dmp$/i;
-/** Other VMs' dumps can come by too; the report takes the one Windows' event names. */
-const MAX_DUMPS = 8;
 
-/** What became of one VM's dump: what it says, or why it could not be read. */
+/** What a dump says, or why it could not be read. */
 export interface GuestDump {
-  readonly vmId: string;
   readonly crash?: KernelCrash;
   readonly problem?: string;
 }
 
+/** What the helper saw of the sandbox's virtual machine. */
+export interface SeenVm {
+  /** Only when proven. */
+  readonly vmId?: string;
+  /** Why it is not proven. */
+  readonly why?: string;
+  /** Only when Windows wrote one. */
+  readonly dump?: GuestDump;
+}
+
 export interface GuestDumpOptions {
+  /** When the launch began (ms since 1970); null when that is not known. */
+  readonly launchedMs: () => number | null;
+  /** The newest reading of this PC's VM processes. */
+  readonly processes: () => Pick<HostMemory, 'vm' | 'vmAtMs'> | null | undefined;
   /** The drivers the sandbox named, for a dump whose own list cannot be read. */
   readonly drivers: () => readonly Driver[];
+  /** The sandbox's VM is proven. */
+  readonly proven: (vmId: string) => void;
   readonly note: (text: string) => void;
   /** Tests give their own folder. */
   readonly folder?: string;
+  /** Tests say when the writer has ended. */
+  readonly ended?: (pid: number) => boolean;
 }
 
 /** Where Windows' container service puts the dumps of the VMs it runs, Windows Sandbox among them. */
@@ -34,15 +55,19 @@ export function guestDumpFolder(): string {
 
 export class GuestDumpWatch {
   private readonly folder: string;
+  private readonly ended: (pid: number) => boolean;
   private timer: NodeJS.Timeout | null = null;
   private looking: Promise<void> | null = null;
-  /** Dumps that were there before this watch: not from this sandbox's crash. */
-  private old: Set<string> | null = null;
-  private readonly held = new Map<string, fs.FileHandle>();
-  private readonly done = new Map<string, GuestDump>();
+  /** The dump files, and when they had been listed: they are judged with a later reading of the processes. */
+  private listed: { readonly atMs: number; readonly files: readonly VmDumpFile[] } | null = null;
+  private vm: SandboxVm | null = null;
+  private why = 'the background helper did not see it start';
+  private held: fs.FileHandle | null = null;
+  private dump: GuestDump | null = null;
 
   constructor(private readonly o: GuestDumpOptions) {
     this.folder = o.folder ?? guestDumpFolder();
+    this.ended = o.ended ?? processEnded;
   }
 
   start(): void {
@@ -52,74 +77,111 @@ export class GuestDumpWatch {
 
   /** One look, one at a time; never rejects. */
   look(): Promise<void> {
-    this.looking ??= this.lookOnce().finally(() => (this.looking = null));
+    this.looking ??= this.lookOnce()
+      .catch((e: unknown) => this.o.note('looking for a dump of the sandbox failed: ' + errMsg(e)))
+      .finally(() => (this.looking = null));
     return this.looking;
   }
 
-  /** The VM is gone, so whatever was written is complete: reads what is still held, and stops. */
-  async finish(): Promise<GuestDump[]> {
+  /** The sandbox is gone. Waits only while its dump is still being written, then says what was seen. */
+  async finish(): Promise<SeenVm> {
     if (this.timer) clearInterval(this.timer);
     // A look under way began before the end.
     await this.looking;
     await this.look();
-    for (const vmId of [...this.held.keys()]) await this.readOut(vmId);
-    return [...this.done.values()];
+    const until = Date.now() + WRITER_MS;
+    while (this.held && Date.now() < until) {
+      await sleep(LOOK_MS);
+      await this.look();
+    }
+    if (this.held) {
+      await this.held.close().catch(() => undefined);
+      this.held = null;
+      this.dump = { problem: 'Windows had not finished it ' + WRITER_MS / 1000 + ' s after the sandbox was gone' };
+    }
+    if (!this.vm) return { why: this.why };
+    return { vmId: this.vm.vmId, ...(this.dump ? { dump: this.dump } : {}) };
   }
 
   private async lookOnce(): Promise<void> {
-    let names: string[];
-    try {
-      names = await fs.readdir(this.folder);
-    } catch {
-      // No VM of the container service ever ran, or no right to look: Windows' event still tells of the crash.
-      return;
+    this.vm ??= await this.prove();
+    if (!this.vm) return;
+    if (!this.held && !this.dump?.crash) await this.hold(this.vm.vmId);
+    if (this.held && this.ended(this.vm.workerPid)) await this.readOut(this.held);
+  }
+
+  private async prove(): Promise<SandboxVm | null> {
+    const seen = this.o.processes();
+    if (!this.listed) {
+      const files = await this.list();
+      this.listed = { atMs: Date.now(), files };
+      return null;
     }
-    const filled: { vmId: string; file: string }[] = [];
+    // A sandbox seen running after the listing had its file in it.
+    if (!seen?.vm || seen.vmAtMs === undefined || seen.vmAtMs < this.listed.atMs) return null;
+    const launchedMs = this.o.launchedMs();
+    if (launchedMs === null) return null;
+    const proof = proveSandboxVm({ launchedMs, processes: seen.vm, files: this.listed.files });
+    this.listed = null;
+    if ('why' in proof) {
+      if (proof.why !== this.why) this.o.note("the sandbox's virtual machine is not known: " + proof.why);
+      this.why = proof.why;
+      return null;
+    }
+    this.o.note("the sandbox's virtual machine is " + proof.vm.vmId);
+    this.o.proven(proof.vm.vmId);
+    return proof.vm;
+  }
+
+  private async list(): Promise<VmDumpFile[]> {
+    // Without the folder, or the right to look into it, there is nothing to prove with.
+    const names = await fs.readdir(this.folder).catch(() => []);
+    const files: VmDumpFile[] = [];
     for (const name of names) {
       const vmId = DUMP_NAME.exec(name)?.[1]?.toLowerCase();
-      if (!vmId) continue;
-      const file = path.join(this.folder, name);
-      const stat = await fs.lstat(file).catch(() => null);
-      if (stat?.isFile() && stat.size > 0) filled.push({ vmId, file });
+      const stat = vmId ? await fs.lstat(path.join(this.folder, name)).catch(() => null) : null;
+      if (vmId && stat?.isFile()) files.push({ vmId, madeMs: stat.birthtimeMs });
     }
-    if (!this.old) {
-      this.old = new Set(filled.map((f) => f.vmId));
-      return;
-    }
-    for (const { vmId, file } of filled) if (!this.old.has(vmId)) await this.hold(vmId, file);
-    // Without a name nobody writes to it any more.
-    for (const [vmId, handle] of [...this.held])
-      if ((await handle.stat().catch(() => null))?.nlink === 0) await this.readOut(vmId);
+    return files;
   }
 
   /** Node opens files so that others may still read, write, rename and delete them: Windows is never in the way. */
-  private async hold(vmId: string, file: string): Promise<void> {
-    const before = this.done.get(vmId);
-    if (this.held.has(vmId) || before?.crash || this.held.size + this.done.size >= MAX_DUMPS) return;
+  private async hold(vmId: string): Promise<void> {
+    const file = path.join(this.folder, vmId + '.dmp');
+    const stat = await fs.lstat(file).catch(() => null);
+    if (!stat?.isFile() || stat.size === 0) return;
     try {
-      this.held.set(vmId, await fs.open(file, 'r'));
-      this.done.delete(vmId);
-      this.o.note('a dump of the VM ' + vmId + ' is being written; it is read when it is complete');
+      this.held = await fs.open(file, 'r');
+      this.dump = null;
+      this.o.note('Windows writes a dump of the sandbox; it is read when it is complete');
     } catch (e) {
       const problem = whyNot((e as NodeJS.ErrnoException).code) ?? errMsg(e);
-      this.done.set(vmId, { vmId, problem });
-      if (before?.problem !== problem) this.o.note('the dump of the VM ' + vmId + ' could not be opened: ' + problem);
+      if (this.dump?.problem !== problem) this.o.note('the dump of the sandbox could not be opened: ' + problem);
+      this.dump = { problem };
     }
   }
 
-  private async readOut(vmId: string): Promise<void> {
-    const handle = this.held.get(vmId);
-    if (!handle) return;
-    this.held.delete(vmId);
+  private async readOut(handle: fs.FileHandle): Promise<void> {
     try {
-      this.done.set(vmId, { vmId, crash: await readKernelCrash(sourceOf(handle), this.o.drivers()) });
-      this.o.note('the dump of the VM ' + vmId + ' was read');
+      this.dump = { crash: await readKernelCrash(sourceOf(handle), this.o.drivers()) };
+      this.o.note('the dump of the sandbox was read');
     } catch (e) {
-      this.done.set(vmId, { vmId, problem: errMsg(e) });
-      this.o.note('the dump of the VM ' + vmId + ' could not be read: ' + errMsg(e));
+      this.dump = { problem: errMsg(e) };
+      this.o.note('the dump of the sandbox could not be read: ' + errMsg(e));
     } finally {
+      this.held = null;
       await handle.close().catch(() => undefined);
     }
+  }
+}
+
+/** vmwp.exe is another user's process: "access denied" means that it is there. */
+function processEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ESRCH';
   }
 }
 

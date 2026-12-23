@@ -1,21 +1,28 @@
 // The drivers loaded in the sandbox, as its flight recorder names them while it still runs (Drivers.cs), kept on this
 // PC. A blue screen's parameters are often addresses in the driver at fault: with this list they get a name, also when
-// no dump could be read. The sandbox says it, so names are plain text and every number is bounded.
+// no dump could be read. The sandbox says it, so names are plain text on one line and every number is bounded.
 import path from 'node:path';
 import { z } from 'zod';
-import { plainText } from '../../core/util/index.js';
 import { JsonFile } from '../../shared/io/index.js';
+import { oneLine } from './freeze-record.js';
 import type { Driver } from './kernel-dump.js';
 
 /** Far more than Windows loads, and few enough for the report. */
 const MAX_DRIVERS = 600;
 
 const DriverSchema = z.object({
-  name: z.string().max(260).transform(plainText),
+  name: z
+    .string()
+    .max(260)
+    .transform((n) => oneLine(n)),
   /** Hexadecimal, without 0x: more digits than a JSON number holds. */
   base: z.string().regex(/^[0-9a-f]{1,16}$/),
   size: z.number().int().min(1).max(0xffff_ffff),
-  version: z.string().max(60).transform(plainText).optional(),
+  version: z
+    .string()
+    .max(60)
+    .transform((v) => oneLine(v))
+    .optional(),
 });
 
 const DriversSchema = z.object({

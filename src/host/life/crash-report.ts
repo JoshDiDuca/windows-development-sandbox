@@ -13,10 +13,11 @@ import {
   guestCrashLines,
   guestStop,
   loadedDriversOf,
+  unprovenStopLines,
   type GuestCrashEvidence,
 } from './guest-crash.js';
 import { readGuestDrivers } from './guest-drivers.js';
-import type { GuestDump } from './guest-dump.js';
+import type { SeenVm } from './guest-dump.js';
 import { logTail } from './host-log.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { LastStartRecord, type LastStart } from './last-start.js';
@@ -37,7 +38,14 @@ import {
   readGraphicsAdapters,
   readMiniDump,
 } from './crash-evidence.js';
-import { bugcheckCode, explainStop, readStopEvents, type StopCause, type StopEvent } from './stop-events.js';
+import {
+  bugcheckCode,
+  explainStop,
+  readStopEvents,
+  withoutOtherVms,
+  type StopCause,
+  type StopEvent,
+} from './stop-events.js';
 
 const KEEP_REPORTS = 20;
 /** Copies kept in <data>\logs\crashes, where the next sandbox and its agents can read why the last one ended. */
@@ -75,6 +83,8 @@ export interface CrashExtra {
   readonly before?: readonly string[];
   /** A blue screen inside the sandbox: its stop code, dump and drivers. */
   readonly guest?: GuestCrashEvidence;
+  /** Instead of `guest`: a blue screen of a VM that is not proven to be the sandbox (unprovenStopLines). */
+  readonly unproven?: readonly string[];
   /** The sandbox's last heartbeat as a line (see heartbeatLine): what it was doing inside. */
   readonly lastInside?: string;
   /** This PC's Windows (build, edition) as the OS reports it: the release decides whether a VM crash can be fixed. */
@@ -208,7 +218,7 @@ export function findingLines(events: readonly StopEvent[]): string[] {
   const guestStopped = has((e) => e.id === 18590 && lower(e).includes('hyper-v-worker'));
   if (guestStopped)
     lines.push(
-      'Hyper-V 18590: Windows inside the sandbox stopped with a blue screen of its own. This PC did not crash.',
+      'Hyper-V 18590: Windows inside the virtual machine stopped with a blue screen of its own. This PC did not crash.',
     );
   if (has((e) => lower(e).includes('hyper-v') && e.id !== 18590 && e.id !== 40001))
     lines.push("Hyper-V events: the sandbox's virtual machine (or the service that runs it) reported a problem.");
@@ -374,6 +384,7 @@ export function crashReportText(
     ...(servicing?.line ? [servicing.line] : []),
     '',
     ...(guest ? ['The blue screen inside the sandbox:', ...guestCrashLines(guest).map((l) => '  ' + l), ''] : []),
+    ...(extra.unproven?.length ? ['Whose blue screen it was:', ...extra.unproven.map((l) => '  ' + l), ''] : []),
     ...(extra.before?.length ? ['Right before it:', ...extra.before.map((l) => '  ' + l), ''] : []),
     'Windows events around then:',
     ...eventLines,
@@ -518,12 +529,14 @@ export function saveCrashReport(
   lastSeen: string,
   known: StopCause | null = null,
   launchId?: string,
+  vmId?: string,
 ): string | null {
-  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known, launchId)?.file ?? null;
+  const vm = vmId ? { vmId } : {};
+  return saveCrashReportFull(storageRoot, dataPath, lastSeen, known, launchId, vm)?.file ?? null;
 }
 
 /**
- * saveCrashReport, also naming the VM dump. `guestDumps`: what the helper read while it watched (GuestDumpWatch).
+ * saveCrashReport, also naming the VM dump. `vm`: what the helper saw of the sandbox's VM (GuestDumpWatch).
  * The report is copied to the data folder as well (copyReportToData).
  */
 export function saveCrashReportFull(
@@ -532,11 +545,12 @@ export function saveCrashReportFull(
   lastSeenStamp: string,
   known: StopCause | null = null,
   launchId?: string,
-  guestDumps: readonly GuestDump[] = [],
+  vm: SeenVm = {},
 ): SavedReport | null {
   const launch = new LastStartRecord(storageRoot).read();
   const lastSeen = trustedLastSeen(lastSeenStamp, launch?.at ?? null);
-  const events = relatedEvents(readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot), lastSeen);
+  const logged = readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot);
+  const events = withoutOtherVms(relatedEvents(logged, lastSeen), vm.vmId);
   const cause = explainStop(events) ?? known;
   if (!cause || !REPORTED.includes(cause.kind)) return null;
   const dir = crashDir(storageRoot);
@@ -549,8 +563,8 @@ export function saveCrashReportFull(
   const heartbeatTells =
     heartbeat &&
     (cause.kind !== 'sandboxCrash' || Math.abs(Date.parse(cause.at) - Date.parse(heartbeat.at)) <= HEARTBEAT_TELLS_MS);
-  const stop = guestStop(events);
-  const guestDump = guestDumps.find((d) => d.vmId === stop?.vmId);
+  const stop = vm.vmId ? guestStop(events, vm.vmId) : null;
+  const unproven = vm.vmId ? [] : unprovenStopLines(events, vm.why);
   const flightLog = logTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES);
   const vgpu = launchHadVgpu(storageRoot, lastSeen);
   const dumps = findDumps([path.join(windir, 'Minidump'), windir, vmDumpFolder()], since);
@@ -573,11 +587,12 @@ export function saveCrashReportFull(
       ? {
           guest: {
             stop,
-            ...(guestDump ? { dump: guestDump } : {}),
+            ...(vm.dump ? { dump: vm.dump } : {}),
             drivers: readGuestDrivers(storageRoot, dataPath, launchId),
           },
         }
       : {}),
+    ...(unproven.length ? { unproven } : {}),
     vgpu,
     ...(heartbeatTells ? { lastInside: heartbeatLine(heartbeat) } : {}),
     dumps,

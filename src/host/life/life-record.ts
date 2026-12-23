@@ -13,6 +13,8 @@ const LifeSchema = z.object({
   started: IsoSchema,
   /** The launch this record belongs to (absent in records of older versions). */
   launchId: z.string().max(128).optional(),
+  /** Its virtual machine, once this PC showed which one it is (sandbox-vm.ts). */
+  vmId: z.string().max(36).optional(),
   lastSeen: IsoSchema,
   keepAwake: z.boolean(),
   ended: z
@@ -82,6 +84,12 @@ export class LifeRecord {
     if (life) this.file.write({ ...life, lastSeen: now.toISOString() });
   }
 
+  /** This PC showed which virtual machine the sandbox is. */
+  vm(vmId: string, launchId?: string): void {
+    const life = this.open(launchId);
+    if (life) this.file.write({ ...life, vmId });
+  }
+
   /**
    * The watcher saw the sandbox close while this PC kept running: closed by you (no cause), or by sleep / low memory.
    */
@@ -119,7 +127,7 @@ export class LifeRecord {
     // The watcher writes the report when it sees the end; when this PC itself went down, it is written now.
     const report = (): string | null =>
       life.ended?.report ??
-      (find ? null : saveCrashReport(this.storageRoot, this.dataPath, life.lastSeen, null, life.launchId));
-    return stopWarning(life, find ?? ((since) => causeSince(since, this.storageRoot)), report);
+      (find ? null : saveCrashReport(this.storageRoot, this.dataPath, life.lastSeen, null, life.launchId, life.vmId));
+    return stopWarning(life, find ?? ((since) => causeSince(since, this.storageRoot, life.vmId)), report);
   }
 }

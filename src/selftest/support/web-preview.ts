@@ -148,12 +148,12 @@ export function sampleStatus(running: boolean): unknown {
           project(
             'windows-sandbox',
             true,
-            SESSIONS.filter((s) => s.project === 'windows-sandbox'),
+            SESSIONS.filter((s) => s.phase === 'running' && s.project === 'windows-sandbox'),
           ),
           project(
             'mw2-agent',
             false,
-            SESSIONS.filter((s) => s.project === 'mw2-agent'),
+            SESSIONS.filter((s) => s.phase === 'running' && s.project === 'mw2-agent'),
           ),
         ]
       : [],

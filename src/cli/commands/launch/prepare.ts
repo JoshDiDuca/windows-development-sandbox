@@ -3,20 +3,29 @@ import fs from 'node:fs';
 import { AccountsService } from '../../services/index.js';
 import { SandboxChannel } from '../../../host/channel/index.js';
 import { describePrune, hostDataFolder, pruneStorage } from '../../../host/storage/index.js';
-import { RepoGuardStore, readDataSize, saveMarkedProjects } from '../../../host/guard/index.js';
+import { clearStaleLocks, RepoGuardStore, readDataSize, saveMarkedProjects } from '../../../host/guard/index.js';
 import { ensureConpty, ensureTerminal } from '../../../host/tools/index.js';
 import { planView, viewSkipped, saveActiveViews, WorkspaceView } from '../../../host/workspace-view/index.js';
 import { saveForwards } from '../../../host/network/index.js';
 import { saveAuditSettings } from '../../../host/audit/index.js';
 import { humanBytes } from '../../../core/disk.js';
-import { syncBeforeLaunch, watcherRunning } from '../../../sync/index.js';
+import { syncBeforeLaunch, watcherLog, watcherRunning } from '../../../sync/index.js';
 import type { Config, ResolvedRun } from '../../../core/types.js';
 import { errMsg, safeText } from '../../../core/util/index.js';
 import { c, working } from '../../output/index.js';
 import { type Context } from '../context.js';
 import { firstStartNotice, pendingDownloads } from './first-start.js';
 import { offerVmDumps } from './vm-dump-offer.js';
-import { LifeRecord, readLastEnd, UPDATE_RESTART_WARNING, updateRestartPending } from '../../../host/life/index.js';
+import {
+  LifeRecord,
+  readHeartbeat,
+  readLastEnd,
+  SessionLedger,
+  unseenRun,
+  UPDATE_RESTART_WARNING,
+  updateRestartPending,
+} from '../../../host/life/index.js';
+import { helperLine } from '../../../host/helpers/index.js';
 
 /** Nothing has been installed into this data set yet: the first start downloads every toolchain once. */
 export function firstBoot(dataPath: string): boolean {
@@ -137,7 +146,8 @@ export async function prepare(ctx: Context, run: ResolvedRun): Promise<Prepared>
     : { exe: null, message: 'disabled' };
   const conpty = config.provisioning.conpty.enabled ? await ensureConpty(dataPath, config.provisioning.refresh) : 'off';
   const history = syncSummary(config, dataPath, run.workspaceHost);
-  const guarded = new RepoGuardStore(dataPath).check();
+  const guard = new RepoGuardStore(dataPath);
+  const guarded = guard.check();
   if (guarded.length)
     console.warn(
       c.yellow(
@@ -153,6 +163,10 @@ export async function prepare(ctx: Context, run: ResolvedRun): Promise<Prepared>
   if (lastEnd) console.log('Last sandbox: ' + lastEnd.text);
   const stopped = life.lastStopWarning(watcherAlive);
   if (stopped) console.warn(c.yellow(stopped));
+  // The sandbox before this one ended with nobody watching: a git that died with it may have left its lock.
+  const closedOnPurpose = new SessionLedger(storageRoot, dataPath).read()?.closedOnPurpose === true;
+  const unseen = watcherAlive ? null : unseenRun(life.read(), closedOnPurpose, readHeartbeat(dataPath));
+  if (unseen) clearStaleLocks(guard.writable(), unseen, (line) => helperLine(watcherLog(dataPath), line));
   await offerVmDumps(ctx, lastCause);
   if (updateRestartPending()) console.warn(c.yellow(UPDATE_RESTART_WARNING));
   new SandboxChannel(dataPath).reset();

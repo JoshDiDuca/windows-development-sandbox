@@ -248,6 +248,12 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
 - **Your conversations are kept.** `sandbox resume` starts the sandbox again and reopens its sessions, each in its own
   conversation (or `/resume` in Claude). `resume.sessions` can do it at the next launch, and
   `resume.restartAfterCrash` by itself after a crash ([reopening sessions](configuration.md#reopening-sessions)).
+- **A git lock it left behind is cleared.** A git that dies with the sandbox leaves an empty `.git/index.lock`, and
+  every git command in that project then fails. When the sandbox ends without a clean stop, your PC renames such a lock
+  to `index.lock.stale-<time>` (nothing is deleted), in each mapped project, its worktrees and submodules: as the
+  sandbox ends, or, when your PC went down with it, at the next launch. Only a lock that is empty, was written while
+  that sandbox ran and is open in no program: a lock with content or from another time stays. `sandbox stop` and a
+  restart count as clean. `<storage>\logs\host-sync-<data>.log` has one line for each.
 - **Sleep, sign-out and restarts close it.** Switching user does not. `sandbox.keepAwake` (on by default) stops the PC
   from sleeping while a sandbox runs. The launch and `sandbox doctor` warn when Windows Update is waiting to restart:
   restart first, or pause updates.

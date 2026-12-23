@@ -74,6 +74,24 @@ export function shouldReopen(
   return endedUnexpectedly(life, ledger.closedOnPurpose === true, watcherAlive) ? 'reopen' : 'no';
 }
 
+/** The watcher beats once a minute: a sandbox can have run this long past the last beat on record. */
+const BEAT_GRACE_MS = 2 * 60 * 1000;
+
+/**
+ * When a sandbox ran whose end nobody saw (this PC went down, or the watcher did), if it was not stopped cleanly: no
+ * stop asked for, and no word from inside that it was shutting down. null otherwise.
+ */
+export function unseenRun(
+  life: Life | null,
+  closedOnPurpose: boolean,
+  beat: { readonly at: string; readonly phase?: string } | null,
+): { from: number; to: number } | null {
+  if (!life || life.ended || closedOnPurpose) return null;
+  const from = Date.parse(life.started);
+  if (beat?.phase === 'ending' && Date.parse(beat.at) >= from) return null;
+  return { from, to: Date.parse(life.lastSeen) + BEAT_GRACE_MS };
+}
+
 /** May the watcher start the sandbox again? (Fewer than three automatic restarts in the last six hours.) */
 export function autoRestartAllowed(restarts: readonly string[], now: Date): boolean {
   return recent(restarts, now).length < AUTO_RESTARTS;

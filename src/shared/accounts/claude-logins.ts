@@ -1,0 +1,122 @@
+// Every saved Claude login as its own command, claude-<name> (docs/design/claude-saved-logins-2026-12.md): what the PC
+// hands the sandbox, the command each login gets, and the login keys of Claude's .credentials.json. Pure, web-safe: no
+// Node built-ins.
+import { z } from 'zod';
+import { anthropicKeyProblem } from './anthropic.js';
+
+export const CLAUDE_LOGINS_FOLDER = 'claude-logins'; // below state\, and below C:\nvm\
+export const MAX_CLAUDE_LOGINS = 64;
+const Folder = z
+  .string()
+  .max(48)
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+
+export const ClaudeLoginSchema = z
+  .strictObject({
+    /** The saved login's name, as the owner typed it. */
+    name: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+    command: z
+      .string()
+      .max(48)
+      .regex(/^claude-[a-z0-9]+(-[a-z0-9]+)*$/),
+    /** Its folder below state\claude-logins (two names of one login share it). */
+    folder: Folder,
+    kind: z.enum(['subscription', 'console', 'api-key']),
+    apiKey: z
+      .string()
+      .max(512)
+      .refine((k) => anthropicKeyProblem(k) === null)
+      .optional(),
+  })
+  .refine((l) => (l.kind === 'subscription') === (l.apiKey === undefined));
+export type ClaudeLogin = z.output<typeof ClaudeLoginSchema>;
+
+export const ClaudeLoginsSchema = z.strictObject({
+  /** The folder of the subscription the main Claude uses now; null when it is a key or not known. */
+  active: Folder.nullable(),
+  logins: z.array(ClaudeLoginSchema).max(MAX_CLAUDE_LOGINS),
+});
+export type ClaudeLogins = z.output<typeof ClaudeLoginsSchema>;
+
+/** state\claude-logins\<folder>\account.json, written by the sandbox. `refresh`: SHA-256 of the refresh token. */
+export const ClaudeLoginOwnerSchema = z.strictObject({
+  refresh: z.string().regex(/^[0-9a-f]{64}$/),
+  oauthAccount: z.looseObject({}),
+});
+
+export type LoginCommand = { readonly command: string } | { readonly problem: string };
+
+/** Commands other things already answer to; so is everything below claude-user- (`agent-account` logins). */
+const RESERVED = new Set(['claude-mem', 'claude-code', 'claude-user', 'claude-desktop']);
+
+function commandFor(name: string): LoginCommand {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  if (!slug) return { problem: 'The name has no letter or digit to make a command of: rename the login.' };
+  const command = 'claude-' + slug;
+  if (RESERVED.has(command) || command.startsWith('claude-user-'))
+    return { problem: command + ' is reserved: rename the login.' };
+  return { command };
+}
+
+/** Section 4.6 for a whole list. Sorts the names itself, so the order given does not matter. */
+export function loginCommands(names: readonly string[]): ReadonlyMap<string, LoginCommand> {
+  const commands = new Map<string, LoginCommand>();
+  const owners = new Map<string, string>();
+  for (const name of [...names].sort()) {
+    const result = commandFor(name);
+    if ('problem' in result) {
+      commands.set(name, result);
+      continue;
+    }
+    const owner = owners.get(result.command);
+    if (owner === undefined) owners.set(result.command, name);
+    commands.set(
+      name,
+      owner === undefined
+        ? result
+        : { problem: result.command + ' already starts the login "' + owner + '": rename this one.' },
+    );
+  }
+  return commands;
+}
+
+/** What of `.credentials.json` belongs to the login; the rest (MCP server sign-ins) stays where it is. */
+const LOGIN_KEYS = ['claudeAiOauth', 'organizationUuid'] as const;
+
+const record = (v: unknown): Record<string, unknown> | null =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+const token = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+
+/** The login in a .credentials.json, or null when there is none or its tokens are blank. */
+export function usableLogin(credentials: unknown): { refreshToken: string | null; expiresAt: number | null } | null {
+  const oauth = record(record(credentials)?.claudeAiOauth);
+  if (!oauth) return null;
+  const refreshToken = token(oauth.refreshToken);
+  if (refreshToken === null && token(oauth.accessToken) === null) return null;
+  const expiresAt = typeof oauth.expiresAt === 'number' && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : null;
+  return { refreshToken, expiresAt };
+}
+
+/** `saved`'s login keys put into `current`; everything else in `current` stays. Without a readable one, `saved`. */
+export function withLogin(current: unknown, saved: unknown): unknown {
+  const kept = record(current);
+  if (!kept) return saved;
+  const next = { ...kept };
+  for (const key of LOGIN_KEYS) {
+    delete next[key];
+    const value = record(saved)?.[key];
+    if (value !== undefined) next[key] = value;
+  }
+  return next;
+}
+
+/** `current` without its login keys; null when nothing is left. */
+export function withoutLogin(current: unknown): Record<string, unknown> | null {
+  const next = { ...record(current) };
+  for (const key of LOGIN_KEYS) delete next[key];
+  return Object.keys(next).length ? next : null;
+}

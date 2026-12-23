@@ -5,6 +5,10 @@
 
 export const SERVICE_KINDS = ['epic', 'steam', 'unity', 'cfx', 'perplexity', 'comet', 'perplexityapp'] as const;
 export type ServiceKind = (typeof SERVICE_KINDS)[number];
+/** The name of the leases file next to the saved sign-ins. */
+export const LEASES_NAME = 'leases';
+/** The names of the .json files the sign-ins keep in <storage>\accounts: no Claude login may take one. */
+export const SERVICE_FILE_NAMES: readonly string[] = [...SERVICE_KINDS, LEASES_NAME];
 
 /** The toolchains a sign-in can serve (each is a key of `toolchains`). */
 export type ToolchainUser = 'unreal' | 'steam' | 'unity' | 'fivem';

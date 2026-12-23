@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Config } from '../core/types.js';
 import { assertNoLinks } from '../core/util/index.js';
-import { takeHandoffs } from '../host/accounts/index.js';
+import { ClaudeLoginShare, shareClaudeLogins, takeHandoffs } from '../host/accounts/index.js';
 import { hostClaudeDir, PluginShare } from '../host/profile/index.js';
 import { hostDataFolder, hostDataRoot, storageOf } from '../host/storage/index.js';
 import { hostClaudeMemDir, syncClaudeMem, type MemResult } from './claude-mem.js';
@@ -125,6 +125,13 @@ function startSyncBack(dataPath: string, final: boolean): SyncState | null {
     takeHandoffs(dataPath, final);
   } catch {
     // Never stops a sync: a sign-in that could not be taken stays in the data folder for the next cycle.
+  }
+  // Saved Claude logins: renewed ones come back, and a running sandbox gets what changed.
+  try {
+    if (final) new ClaudeLoginShare(storageOf(dataPath)).takeBack(dataPath);
+    else shareClaudeLogins(dataPath);
+  } catch {
+    // Never stops a sync: the live files stay in the data folder for the next cycle.
   }
   return readSyncState(dataPath);
 }

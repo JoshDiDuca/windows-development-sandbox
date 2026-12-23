@@ -11,6 +11,7 @@ import type {
   MappingSchema,
 } from './schema/index.js';
 
+import type { ClaudeLogins } from '../shared/accounts/claude-logins.js';
 import type { Payloads } from '../shared/accounts/payloads.js';
 import type { ServiceKind } from '../shared/accounts/kinds.js';
 import type { PcInstallManifest } from '../shared/paths/pc-installs.js';
@@ -169,6 +170,8 @@ export interface GenerateOptions {
   githubToken?: string;
   /** Saved service sign-ins this launch hands over (accounts.<kind>.share): only ever in the one-shot file. */
   serviceAccounts?: Payloads;
+  /** The saved Claude logins and their commands (claudeProfile.loginCommands): only ever in the one-shot file. */
+  claudeLogins?: ClaudeLogins;
   /** The kinds whose lease this launch holds (a sign-in made or renewed there may come back). Names only. */
   accountLeases?: ServiceKind[];
   /** The launch's id, when the caller made it first (service-account leases name it). */

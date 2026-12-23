@@ -8,7 +8,6 @@ import { JsonFile } from '../../shared/io/index.js';
 import {
   ACCOUNT_SOURCES,
   PAYLOADS,
-  SERVICE_KINDS,
   SERVICE_SPECS,
   type AccountSource,
   type Payload,
@@ -35,11 +34,6 @@ export interface AccountInfo {
   readonly summary: string | null;
   readonly pcFingerprint?: string;
 }
-
-/** The name of the leases file in accountsDir (leases.ts). */
-export const LEASES_NAME = 'leases';
-/** The names of the .json files the service sign-ins keep in accountsDir: no Claude login may take one. */
-export const SERVICE_FILE_NAMES: readonly string[] = [...SERVICE_KINDS, LEASES_NAME];
 
 /** Host-only storage, never mapped: the service sign-ins and leases, and the saved agent logins (host/profile). */
 export function accountsDir(storageRoot: string): string {

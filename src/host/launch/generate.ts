@@ -225,6 +225,8 @@ export function generateSandbox(
     ...(o.githubToken && githubTokenAllowed(config, others) ? { githubToken: o.githubToken } : {}),
     // Checked again here: only the kinds you share, and none a project in this sandbox turned off.
     ...withSharedAccounts(o.serviceAccounts, config, others),
+    // Decided by prepareClaudeLogins; an empty list tells the sandbox to clear what an earlier launch left.
+    ...(o.claudeLogins ? { claudeLogins: o.claudeLogins } : {}),
   });
   fs.writeFileSync(path.join(launchPath, 'env.cmd'), logonEnv(session.workspace), 'utf8');
   copyRuntime(o.packageRoot, launchPath);

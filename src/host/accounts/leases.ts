@@ -5,8 +5,8 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { JsonFile } from '../../shared/io/index.js';
-import { SERVICE_KINDS, type ServiceKind } from '../../shared/accounts/index.js';
-import { accountsDir, LEASES_NAME } from './store.js';
+import { LEASES_NAME, SERVICE_KINDS, type ServiceKind } from '../../shared/accounts/index.js';
+import { accountsDir } from './store.js';
 
 const LeaseSchema = z.object({
   kind: z.enum(SERVICE_KINDS),

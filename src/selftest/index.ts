@@ -20,6 +20,7 @@ import { runSuiteWork } from './runner/suite-run.js';
 import { accountsSuite } from './accounts.test.js';
 import { claudeLoginsSuite } from './claude-logins.test.js';
 import { claudeLoginsGuestSuite } from './claude-logins-guest.test.js';
+import { claudeLoginsHostSuite } from './claude-logins-host.test.js';
 import { serviceAccountsSuite } from './service-accounts.test.js';
 import { persistedInstallsSuite } from './persisted-installs.test.js';
 import { pcInstallsSuite } from './pc-installs.test.js';
@@ -169,6 +170,7 @@ export const SUITES: Suite[] = [
   accountsSuite,
   claudeLoginsSuite,
   claudeLoginsGuestSuite,
+  claudeLoginsHostSuite,
   credentialsSuite,
   vpnSuite,
   githubSuite,

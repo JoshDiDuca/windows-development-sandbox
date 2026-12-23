@@ -46,16 +46,17 @@ export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
 
 /**
  * provisioning.git.attribution = false: every repo in the sandbox gets a commit-msg hook that removes AI attribution
- * lines (the one thing that works whatever agent wrote the commit), through the global git config (writeGitHooks). The
- * repo's own hooks keep running. The global config is copied again at every boot, so allowing attribution needs no
- * clean-up.
+ * lines (the one thing that works whatever agent wrote the commit) through a global core.hooksPath. The hooks chain to
+ * the repo's own hooks. A repo that sets its own core.hooksPath (husky) keeps that and bypasses these. The global
+ * config is copied again at every boot, so allowing attribution needs no clean-up.
  */
 async function installAttributionHooks(config: (args: string[]) => Promise<void>): Promise<void> {
   if (session.provisioning.git.attribution === true) return;
   try {
+    const template = await fs.promises.readFile(path.join(sandboxScriptsDir(), 'githooks', 'hook.sh'), 'utf8');
     const dir = path.join(os.homedir(), '.sandbox-githooks');
-    const settings = await writeGitHooks(dir, path.join(sandboxScriptsDir(), 'githooks'));
-    for (const [key, value] of settings) await config(['config', '--global', key, value]);
+    await writeGitHooks(dir, template);
+    await config(['config', '--global', 'core.hooksPath', dir.replace(/\\/g, '/')]);
   } catch {
     // Without the hooks the agents' own switches (Claude, Aider) still apply.
   }

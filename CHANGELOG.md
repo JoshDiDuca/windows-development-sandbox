@@ -8,9 +8,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
-### Git
-- The hook that removes AI attribution now also works in repos with their own hooks folder (husky).
-
 ### Launch
 - A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
 

@@ -139,7 +139,6 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/git-runtime/repair.patch',
   'sandbox/git-runtime/repairs.json',
   'sandbox/githooks/hook.sh',
-  'sandbox/githooks/strip-attribution.sh',
   'sandbox/msbuild/Sandbox.Directory.Build.props',
   'sandbox/scripts/add-firewall-port.ps1',
   'sandbox/scripts/enable-vt-input.ps1',

@@ -57,33 +57,61 @@ are bounded and testable.
 
 ### 4.1 Places
 
-| What | Where | Kept |
+A login is a pair of files in one folder that is kept: `.credentials.json` (the token) and `.claude.json`, whose
+`oauthAccount` says whose it is. Claude writes both: `/login` writes both, and each start fetches the profile and writes
+`oauthAccount`. Nothing else records whose a token is, and nobody infers an owner from the token before it.
+
+| Login | Pair | `claude-<name>` starts with |
 | --- | --- | --- |
-| Saved login (backup) | PC: `<storage>\accounts\<name>.json`, sealed, as today | yes |
-| Live login of the main account | `state\claude\.credentials.json`, as today | yes |
-| Live login of every other subscription | `state\claude-logins\<folder>\.credentials.json` | yes |
-| Whose that live login is | `state\claude-logins\<folder>\account.json` | yes |
-| API keys and the list of commands | `C:\nvm\claude-logins\logins.json` | no |
-| Link to the folder with the live login | `C:\nvm\claude-logins\links\<folder>` (junction) | no |
-| Config folder of a login (its view) | `C:\nvm\claude-logins\views\<folder>` | no |
-| What the PC delivered | PC: `<storage>\accounts\claude-logins\<data set>.json` (hashes, no tokens) | yes |
+| Main (active) | `state\claude\` | config folder `configs\<folder>`, a junction to `state\claude`; login folder `links\<folder>`, a junction to `state\claude` |
+| Any other subscription | `state\claude-logins\<folder>\` | `configs\<folder>` -> `views\<folder>`, whose `.claude.json` is a file symlink to the pair's; `links\<folder>` -> the pair's folder |
+| API key, console key | none (the key is in `logins.json`) | `configs\<folder>` -> the view, with a real `.claude.json` there |
 
-### 4.2 One live copy per login
+`configs`, `links`, `views`, `base` and `logins.json` are below `C:\nvm\claude-logins`, the sandbox's own disk, wiped on
+close. So `claude-<main login>` is plain `claude`, on the same files and the same locks. The PC keeps a sealed backup of
+each login in `<storage>\accounts\<name>.json`, and in `<storage>\accounts\claude-logins\<data set>.json` what it
+delivered (hashes, no tokens).
 
-A refresh token works once, so exactly one file per login is ever renewed: the main file for the active login, its own
-folder for any other. The PC's copy is a backup that is never renewed.
+### 4.2 One live copy per login, and the switch
 
-- `claude-<active>` reaches the main file through its junction, so it and plain `claude` renew one file. Claude's
-  renewal lock is inside that folder, so it holds for both (measured).
-- **Switching the main login while tabs are open:** the PC writes the outgoing login to its own folder and the new one
-  to the main file, then asks the sandbox to repoint the two junctions. Open tabs keep their account. If a tab renews
-  in the second between the two steps, the sandbox keeps the copy that expires later (4.5, step 4).
-- **Two sandboxes:** this tool starts a sandbox only when none runs. The launch first takes back what every other data
-  set renewed, then delivers. A stale copy in another data set is replaced at that set's next launch, before use. If
-  another data set's sandbox does run, the logins it holds are left out, with a note.
-- **Same login saved twice** (equal refresh token): one folder, both commands use it.
-- **This PC's own Claude** signed in with the same login (saved with `--from-host`) is a second live copy that this
-  design cannot join: as today, whichever renews first ends the other. The docs say so.
+A refresh token works once, so only one file per login is ever renewed: the main pair for the active login, its own
+folder for any other. The PC's copy is a backup that is never renewed. Two sandboxes: this tool starts one only when
+none runs; a launch first takes back what every other data set renewed, then delivers, and leaves out, with a note, the
+logins a running data set holds. The same login saved twice (equal refresh token) has one folder. This PC's own Claude
+signed in with the same login (saved with `--from-host`) is a second live copy that the design cannot join: whichever
+renews first ends the other.
+
+A running Claude follows a repointed junction only for a file with a new modification time, so every repoint ends by
+touching both files of the pair (measured with one `claude -p` session and fake tokens).
+
+Switching the main login from W to H ("tab": an open `claude-<name>` tab):
+
+| Step | Who | What | If it stops right after this step |
+| --- | --- | --- | --- |
+| 1 | PC | Waits until no sent list is unanswered, takes back every pair (4.5) | Nothing changed |
+| 2 | PC | No `main-tab.json`, or no sandbox that can answer: go to 6 | - |
+| 3 | PC | Records `switching: {pid, at}`; sends the list with `active: null` | The next pass finds the pid dead and sends the true list; the guest moves the tab back |
+| 4 | Guest | `moveOut`: copies W's pair to W's folder, repoints, touches; deletes `main-tab.json` | No answer, and main is untouched. W is in main and in its folder with one token; the next launch keeps the newer |
+| 5 | Guest | Answers `ok: true` (an error: `ok: false`) | No answer: error, main untouched |
+| 6 | PC | `AccountStore.activate()`: saves W from main, writes H into main | The next pass takes main's pair for what it is |
+| 7 | PC | Clears `switching`, sends the list with `active` = H's folder; does not wait | The watcher sends it at its next pass; until then the guest's `moveIn` keeps the newer of H's two copies |
+| 8 | Guest | `moveIn`: a later token in H's folder goes into main; repoints H to main, touches | The pass after a missing answer sends it again |
+
+- No answer within 45 s, or `ok: false`: the switch fails with "The sandbox did not let go of the login in use, so nothing
+  was switched." It never goes on without the answer: a tab would run on the other account.
+- No sandbox running, a sandbox of an older version, or no `claude-<main>` tab in it: steps 3 to 5 are skipped.
+- A sandbox can answer when it is not stopped and the launch IDs of the last start, the sandbox status and the record
+  agree.
+- A pair of H or W that is "not yet" (4.5): waited for once, else the switch fails ("is being renewed right now").
+- With `switching` of a live process under 2 minutes old, no other pass sends or writes.
+
+`moveOut` waits for a renewal under way (`.oauth_refresh.lock`, unless over 60 s old; an error after 15 s), copies only
+when main's pair belongs to W and its token is the later one (state file first, then token), and reads main again after
+the repoint (at most 3 rounds). `moveIn` waits the same way, refuses to copy between different or unknown owners, takes
+the login keys out of the own folder's `.credentials.json` (the state file stays), and writes `main-tab.json` when the
+login has a view, so a tab may be open. `apply` of a list: `moveOut` first (a failure throws at once), then the other
+folders, `moveIn`, folders no longer listed that lead to main are repointed to their own, and `logins.json` is written
+last. A failure of one login does not stop the others.
 
 ### 4.3 What a tab starts with
 
@@ -92,44 +120,80 @@ folder for any other. The PC's copy is a backup that is never renewed.
 
 | Variable | Value |
 | --- | --- |
-| `CLAUDE_CONFIG_DIR` | the view |
-| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | the junction |
+| `CLAUDE_CONFIG_DIR` | `configs\<folder>` |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | `links\<folder>` |
 | `CLAUDE_CODE_PLUGIN_CACHE_DIR` | main `plugins`, unless already set |
 | `ANTHROPIC_API_KEY` | only for `api-key` and `console` logins |
 
-**Proof before start (subscriptions):** when the live file holds a usable login, run `claude auth status` with the same
-environment. Unless it answers `loggedIn: true`, stop with exit code 1 and:
-`This version of Claude Code did not accept the saved login "<name>", so it was not started (it could have used another account). Start claude, or update Claude Code and try again.`
-The view never holds a `.credentials.json` (the wrapper deletes one it finds), so there is no other login to fall back
-to. With no usable login in the file, print
-`The saved login "<name>" has ended: type /login to sign in to it again.` and start; that sign-in goes to this login.
+Before the start: the view is prepared (not for the main login); if `links\<folder>` leads to main, `main-tab.json` is
+written; then the pair is checked, read through the two junctions:
+
+| Token in the pair | Owner in the pair | Start |
+| --- | --- | --- |
+| None or blank | any | Says the saved login has ended: type `/login`; starts |
+| Any | the saved login's | Starts |
+| Any | another | Refuses: signed in to another account now |
+| Any | unknown, the saved login has one | Refuses: try again in a moment |
+| Any | any, the saved login has none | Starts |
+
+A file that is there but cannot be read or is not JSON: refused.
+
+**Proof before start (subscriptions):** with a usable login, `claude auth status` with the same environment must answer
+`loggedIn: true`, else exit code 1: the installed Claude Code did not accept the saved login and could have used another
+account. A `.credentials.json` in the view is deleted (by the view's path, never through `configs`, which can be the
+main folder), so there is no other login to fall back to.
 
 ### 4.4 The view
 
 - Every entry of the main folder is linked (junction for folders, symlink for files), except the view's own:
   `.claude.json*`, `.credentials.json`, `backups`, `remote-settings.json`, `policy-limits.json`,
   `policy-limits.json.stamp.json`, `mcp-needs-auth-cache.json`, `*.lock`, `*.tmp` and `*.tmp.*`.
-- Its `.claude.json` starts as the main one without the account's keys. After that a three-way merge (main, view, and
-  the state at the last merge) carries MCP servers, folder trust and preferences both ways. If both changed one key, the
-  view's value wins. Main is written only when something changed.
+- A subscription's state file is the one in its own folder, linked into the view; a key's is in the view. It is read and
+  written at its real path (an atomic rename onto the link would replace it), under Claude's lock beside the view's
+  `.claude.json`. A real file found where the link belongs is written to the real path and linked again.
+- With no base file (first use in this sandbox) the state file becomes the main one without the account's keys, plus the
+  `oauthAccount` it already had. Main's owner is never copied.
+- After that a three-way merge (main, view, and the state at the last merge) carries MCP servers, folder trust and
+  preferences both ways. If both changed one key, the view's value wins. Main is written only when something changed.
 - An entry Claude made in the view that is not a link is moved to the main folder and linked, or, when main has one, the
-  newer of the two is kept.
-- When: before each start, after each exit, and every 2 minutes from the daemon (a closed tab or a crash loses at most
-  that).
+  newer of the two is kept. A `.jsonl` replaces main's only when it starts with all of main's content; else both stay,
+  with a warning.
+- When: before each start, after each exit (not while `configs\<folder>` leads to main), and every 2 minutes from the
+  daemon.
+- A view is never removed: the folder name belongs to one login, and the disk is wiped on close.
 
 ### 4.5 Life of a login
 
 | State | Trigger | What happens |
 | --- | --- | --- |
 | Saved | menu or CLI | Sealed on the PC. If the sandbox runs: delivered at once |
-| Delivered | launch, or `share()` | 1. The PC takes back first. 2. Subscriptions: written to their folder if it holds no usable login or an older one. 3. The list and API keys go in the one-shot secrets file. 4. The sandbox repoints junctions, moves a newer active login from its folder into the main file, clears that folder's login, deletes folders not on the list, writes the commands |
-| Renewed | Claude, in the live file | On the PC's disk at once: a crash cannot lose it |
-| Handed back | watcher every minute; launch; before a switch, rename or remove; end | Newer than the saved one and same identity: sealed into the store. Blank: ignored. Older: ignored |
-| Signed in as someone else | `/login` in a tab | Kept as a new saved login `kept-N`; that folder now belongs to it, and the old login gets a new folder from the store |
-| Main changed | `accounts use` or `default`, or `/login` in the main session | 4.2 |
-| Renamed | menu or CLI | The folder keeps its name; only the command changes. Open tabs go on |
-| Removed | menu or CLI | Its live file is deleted in every data set and the command goes. An open tab works until its access token ends |
-| Ended | server refuses, or `/logout` | The saved copy stays; a start says how to sign in again |
+| Delivered | launch, or a change | The PC takes back, writes each subscription's pair (state file first, then token) and sends the list and API keys in the one-shot secrets file; the guest applies it (4.2) and writes the commands |
+| Renewed | Claude, in the live file | On the PC's disk at once |
+| Handed back | watcher every minute; launch; before a switch, rename or remove; end | The table below |
+| Renamed | menu or CLI | The folder keeps its name; only the command changes |
+| Removed | menu or CLI | The login file is deleted in every data set and the command goes; the state file goes at the next launch |
+| Ended | server refuses, or `/logout` | The saved copy stays; a start says to type `/login` |
+
+Take-back, main and own folders alike. "Known": the token equals a saved login's.
+
+| Token in the pair | Owner in the pair | Take-back |
+| --- | --- | --- |
+| None or blank | any | Nothing. An own folder gets a newer saved token, never the one it already had |
+| Any | the saved login's | Unknown token: saved to that login and to every name that had the same old token |
+| Any | another | Unknown token: that account's saved login, else kept as `kept-N` |
+| Any | unknown, the saved login has one | Known: writes the saved owner into the state file. Unknown: left as it is, told after 10 minutes |
+| Any | any, the saved login has none | Known: learns the owner the pair names. Unknown: named, `kept-N`; not named, left |
+| Unknown, a file changed under 5 s ago, sandbox not stopped | any | "Not yet": left for the next pass, never written over |
+| File there but not readable or not JSON | any | Sandbox not stopped: "not yet". Stopped: counts as none |
+
+- **Ended logins.** The record keeps the hash of the token last seen in each own folder (`laid`, empty while the login is
+  main). A saved token with that hash is never written back into a folder without a usable login, nor into a blank main
+  file, so after `/logout` or a refused renewal the start still says the login has ended.
+- **Unanswered lists.** Never two at once: requests are read in no fixed order. `ok` records the list as sent; not `ok`
+  sends it again with a note; no answer sends nothing while the request file is there, and sends it again when it is gone.
+- **This PC's copied login** (only when main has no login file): main's `oauthAccount` is set to this PC's, or removed
+  when that is not known. If that cannot be written and main's state file names an account or cannot be read, the login
+  is not copied, and the launch says to sign in with `/login`.
 
 A change made while the sandbox runs needs no new launch: it uses the request channel (`run\requests` plus a one-shot
 secrets file). If the request is missed (still booting), the watcher sends it within a minute.
@@ -156,10 +220,11 @@ delivered and folders from earlier launches are cleared after a take-back.
 Differences from today, to be named to the owner and in docs/security.md:
 
 - Every saved Claude login, API keys included, is readable by the agent in every sandbox. Today only the active one is.
-- Subscriptions rest in the kept state folder, as the main login does. API keys never do, not even in part: the
+- Subscriptions and their account details rest in the kept state folder, as the main login does. API keys never do, not even in part: the
   approval (last 20 characters) is only in the view, which is wiped.
-- The sandbox is hostile: it can hand back a false token for a login it was given, as it can today for the main one.
-  It cannot name another login or data set, and size, shape and links are checked.
+- The sandbox is hostile: a new token is attributed by the state file the sandbox wrote, so it can replace the saved
+  copy of a login with a false token, or add a `kept-N`. It cannot name a path or a data set, and size, shape and links
+  are checked.
 
 Differences from plain `claude` that remain: sign-ins to remote MCP servers and plugin secrets are per login (Claude
 keeps them in the login file), so each login signs in to those once; and a login does not show in the other's account
@@ -176,76 +241,40 @@ page.
 Other agents: `state\claude-logins` and the request are Claude's own. Codex and others can later deliver into their
 existing home accounts (`agent-accounts\<agent>\<name>\home`); nothing here uses those paths.
 
-## 5. Contract (package 0, merged before the others start)
+## 5. Contract
 
-New file `src/shared/accounts/claude-logins.ts`, exported from `src/shared/accounts/index.ts`. Web-safe: no node
-imports.
+`src/shared/accounts/claude-logins.ts`, exported from `src/shared/accounts/index.ts`. Web-safe: no node imports.
 
 ```ts
 export const CLAUDE_LOGINS_FOLDER = 'claude-logins'; // below state\, and below C:\nvm\
+export const CLAUDE_LOGIN_FILE = '.credentials.json';
+export const CLAUDE_STATE_FILE = '.claude.json';
+/** state\claude-logins\main-tab.json, written by the sandbox: a tab may use the main folder. Only its presence counts. */
+export const CLAUDE_MAIN_TAB_FILE = 'main-tab.json';
 export const MAX_CLAUDE_LOGINS = 64;
-const Folder = z.string().max(48).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+export const MAX_CLAUDE_LOGIN_BYTES = 1024 * 1024;
+export const MAX_CLAUDE_STATE_BYTES = 256 * 1024 * 1024;
+/** Claude writes the two files of a /login apart: a new token is attributed once both have been still this long. */
+export const CLAUDE_PAIR_SETTLE_MS = 5000;
 
-export const ClaudeLoginSchema = z
-  .strictObject({
-    /** The saved login's name, as the owner typed it. */
-    name: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
-    command: z.string().max(48).regex(/^claude-[a-z0-9]+(-[a-z0-9]+)*$/),
-    /** Its folder below state\claude-logins (two names of one login share it). */
-    folder: Folder,
-    kind: z.enum(['subscription', 'console', 'api-key']),
-    apiKey: z.string().max(512).refine((k) => anthropicKeyProblem(k) === null).optional(),
-  })
-  .refine((l) => (l.kind === 'subscription') === (l.apiKey === undefined));
-export type ClaudeLogin = z.output<typeof ClaudeLoginSchema>;
-
-export const ClaudeLoginsSchema = z.strictObject({
-  /** The folder of the subscription the main Claude uses now; null when it is a key or not known. */
-  active: Folder.nullable(),
-  logins: z.array(ClaudeLoginSchema).max(MAX_CLAUDE_LOGINS),
-});
-export type ClaudeLogins = z.output<typeof ClaudeLoginsSchema>;
-
-/** state\claude-logins\<folder>\account.json, written by the sandbox. `refresh`: SHA-256 of the refresh token. */
-export const ClaudeLoginOwnerSchema = z.strictObject({
-  refresh: z.string().regex(/^[0-9a-f]{64}$/),
-  oauthAccount: z.looseObject({}),
-});
-
-export type LoginCommand = { readonly command: string } | { readonly problem: string };
-/** Section 4.6 for a whole list. Sorts the names itself, so the order given does not matter. */
-export function loginCommands(names: readonly string[]): ReadonlyMap<string, LoginCommand>;
-
-/** The login in a .credentials.json, or null when there is none or its tokens are blank. */
-export function usableLogin(credentials: unknown): { refreshToken: string | null; expiresAt: number | null } | null;
-/** `saved`'s login keys put into `current`; everything else in `current` stays. Moved from accounts.ts. */
-export function withLogin(current: unknown, saved: unknown): unknown;
-/** `current` without its login keys; null when nothing is left. */
-export function withoutLogin(current: unknown): Record<string, unknown> | null;
+/** Whose a pair is, from its state file; null: not known. */
+export function claudeOwner(state: unknown): ClaudeOwner | null;
+/** The same person in another organization is another account. */
+export function compareOwner(a: ClaudeOwner | null | undefined, b: ClaudeOwner | null | undefined): OwnerMatch;
 ```
 
-`usableLogin`: `claudeAiOauth` is an object with a non-empty `refreshToken` or `accessToken`.
-
-Also in package 0:
-
-| File | Change |
-| --- | --- |
-| `src/shared/channel/secrets.ts` | `claudeLogins: ClaudeLoginsSchema.optional()` in `SecretsFileSchema` |
-| `src/host/secrets/launch-secrets.ts` | `!secrets.claudeLogins &&` in `empty` |
-| `src/shared/channel/schema.ts` | request `z.strictObject({ kind: z.literal('claude-logins'), id: IdSchema, createdAt: TimeSchema })` |
-| `src/guest/daemon/daemon.ts` | a `case 'claude-logins'` that answers `{ ok: false, message: 'not supported yet' }` (package 3 replaces it) |
-| `src/core/schema/profile.ts` | `loginCommands` in `ClaudeProfileSchema`: "Start any saved Claude login with claude-<name> in a sandbox terminal, several at once. Hands every saved Claude login to the sandbox, where the agent can use them. A project file can only turn it off." |
-| `src/core/config/defaults.ts`, `config.example.json` | `loginCommands: true` |
-| `src/core/local-config/overrides.ts` | `'claudeProfile.loginCommands'` in `OFF_IS_SAFER` |
-| `src/host/profile/claude-login.ts` | `hasSubscription(c)` becomes `usableLogin(c) !== null`. Fixes an existing fault: a blanked login could be saved over a good one |
-| `src/host/profile/accounts.ts` | use the shared `withLogin`; delete `LOGIN_KEYS` and the local copy |
-| `schemas/*.json` | from `npm run build` |
-
-Tests, new suite `src/selftest/claude-logins.test.ts` registered in `src/selftest/index.ts`: `loginCommands` (each row of
-4.6), `usableLogin` with blank tokens, `withLogin` keeps `mcpOAuth`, a project file cannot turn the setting on. In
-`accounts.test.ts`: switching away from a blanked login leaves the saved copy unchanged.
+- `ClaudeLoginsSchema`: the list of logins (name, command, folder, kind, API key, the saved account) and `active`, the
+  folder of the subscription the main Claude uses. `active: null`: none is known, or the PC is about to change main, and
+  every `claude-<name>` tab must be off the main folder before the guest answers.
+- `loginCommands`, `usableLogin`, `withLogin`, `withoutLogin`: names (4.6) and the login keys of a `.credentials.json`.
+- Channel request `{ kind: 'claude-logins', id, createdAt }`; the list is in that request's secrets file. Always
+  answered: `ok: true` only when all of it is in place, so after `active: null` no tab uses the main folder.
+- The PC reads the guest's files with a size cap and no links, and reads a state file only when the token is not a saved
+  one or the saved login has no identity.
 
 ## 6. Packages 1 to 4 (in parallel, each in its own worktree branched from package 0)
+
+These work packages built the first version. Where they differ from sections 4 and 5, sections 4 and 5 hold.
 
 No two packages touch the same file. Each adds its own suite file; `src/selftest/index.ts` and `layout.test.ts` get one
 line each per package, and those lines are the only expected merge conflict.

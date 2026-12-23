@@ -13,11 +13,16 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   `sandbox freeze-report` and the Logs page show them when you open them.
 
 ### Claude accounts
-- **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: type it in a new tab to use that
-  account. Several run at once, side by side, with no second sign-in. To save a second login, sign in with it
+- **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: a login saved as `alt` starts with
+  `claude-alt` in a new tab, beside your main one, with no second sign-in. To save a second login, sign in with it
   (`/login`) in a sandbox and run `sandbox account save <name>`. Accounts > claude, the web UI and
   `sandbox account list` show each command. While this is on, the sandbox's agent can read every saved Claude login;
   `claudeProfile.loginCommands: false` turns it off.
+- **Switching the main login** with `claude-<name>` tabs open first moves them off it. If the sandbox does not answer
+  within 45 seconds, the switch stops with a message and changes nothing.
+- A login whose sign-in has ended says `type /login` when its command starts.
+- `claude-<main login>` is the same sign-in as plain `claude`: after a `/login` there as another account, an open tab of
+  it runs on that account for up to about a minute.
 - In the menu, a saved login's line reads its state, command and kind, with no icon, and uses more than half the row
   when the name leaves the room, so the command is not cut.
 - A Claude login that the server ended (its tokens are blank) is no longer saved over your good saved copy

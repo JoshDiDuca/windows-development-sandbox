@@ -711,6 +711,8 @@ export const claudeLoginsHostSuite: Suite = {
       ['kept-1', 'xeno-9', 'main-1', 'xeno-9'],
       'it is the active login, kept under a name, and the one before stays saved',
     );
+    own.store().remove('kept-1');
+    t.equal(launch(own), 'main', 'once you remove it, the next launch uses the default again');
     own.store().setDefault('alt');
     t.equal([launch(own), own.main()], ['alt', 'alt-1'], 'a new default is what the next launch uses');
 
@@ -732,7 +734,9 @@ export const claudeLoginsHostSuite: Suite = {
     // The note's shape is ClaudeLoginOwnerSchema, which the sandbox's side reads it with.
     const mainNote = (pc3: Pc, set = 'a'): string | null => {
       const file = path.join(pc3.data(set), 'state', 'claude-logins', 'main-account.json');
-      return fs.existsSync(file) ? ClaudeLoginOwnerSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))).refresh : null;
+      return fs.existsSync(file)
+        ? ClaudeLoginOwnerSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))).refresh
+        : null;
     };
     const sha = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
     const boot = new Pc(t, 'cl-boot').two();

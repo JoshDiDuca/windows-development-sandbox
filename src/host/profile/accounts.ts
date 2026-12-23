@@ -673,7 +673,8 @@ export class AccountStore {
   /** Whether the active login is one signed in to in the sandbox, which a launch leaves in place. */
   followsLogin(dataPath: string): boolean {
     const followed = readIndex(storageOf(dataPath)).followed?.[dataName(dataPath)];
-    return followed !== undefined && followed === this.activeFor(dataPath);
+    // Not one you have removed since: there is nothing to stay with.
+    return followed !== undefined && followed === this.activeFor(dataPath) && this.meta(followed) !== null;
   }
 
   setDefault(name: string | null): void {

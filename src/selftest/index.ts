@@ -46,6 +46,7 @@ import { agentPathsSuite } from './agent-paths.test.js';
 import { agentSettingsSuite } from './agent-settings.test.js';
 import { claudeSettingsSuite } from './claude-settings.test.js';
 import { claudePluginsSuite } from './claude-plugins.test.js';
+import { claudeViewSuite } from './claude-view.test.js';
 import { cmdlineSuite } from './cmdline.test.js';
 import { pnpmRcSuite } from './pnpm-rc.test.js';
 import { bunShimSuite } from './bun-shim.test.js';
@@ -229,6 +230,7 @@ export const SUITES: Suite[] = [
   agentSettingsSuite,
   claudeSettingsSuite,
   claudePluginsSuite,
+  claudeViewSuite,
   setupSuite,
   dataSuite,
   repairSuite,

@@ -14,7 +14,7 @@ import {
   findEngineFolders,
   findUnrealInstalls,
   pcSourceBuilds,
-  unrealPcFiles,
+  unrealPcFilesAsync,
 } from '../../../host/pc-installs/unreal.js';
 import { pcDdcDir } from '../../../host/pc-installs/unreal-ddc.js';
 import { PC_VAULT_FS, vaultDirs } from '../../../host/pc-installs/unreal-vault.js';
@@ -64,17 +64,22 @@ export function readStatus(dataPath: string): UnrealStatus | null {
 
 const settingText = (v: unknown): string => (Array.isArray(v) ? v.join(', ') || 'none' : String(v));
 
+interface PcLook {
+  readonly engines: UnrealOverview['pc']['engines'];
+  readonly vault: UnrealOverview['vault']['folders'];
+}
+
 /** The overview from the sandbox's status and this PC's own look (no sandbox needed). */
-export function unrealOverviewOf(
+async function unrealOverviewOf(
   ctx: Context,
   status: UnrealStatus | null,
-  pcLook: () => { engines: UnrealOverview['pc']['engines']; vault: UnrealOverview['vault']['folders'] },
-): UnrealOverview {
+  pcLook: () => Promise<PcLook>,
+): Promise<UnrealOverview> {
   const config = ctx.loaded.config;
-  let pc: ReturnType<typeof pcLook> = { engines: [], vault: [] };
+  let pc: PcLook = { engines: [], vault: [] };
   let problem: string | null = null;
   try {
-    pc = pcLook();
+    pc = await pcLook();
   } catch (e) {
     problem = 'Could not look at this PC: ' + errMsg(e);
   }
@@ -130,10 +135,10 @@ export function unrealOverviewOf(
 }
 
 /** What this PC has for the next sandbox: its engines, the registered folders, its vault packs. */
-function lookAtPc(ctx: Context): ReturnType<Parameters<typeof unrealOverviewOf>[2]> {
+async function lookAtPc(ctx: Context): Promise<PcLook> {
   const config = ctx.loaded.config.pcInstalls;
   const pc = pcEnv();
-  const files = unrealPcFiles(pc);
+  const files = await unrealPcFilesAsync(pc);
   const folders = findEngineFolders(files, config.unrealEngineFolders);
   const installs =
     config.unrealEngines === false

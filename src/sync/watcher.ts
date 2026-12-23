@@ -144,6 +144,7 @@ export class Watcher {
     this.holdContained();
     await tenure.pause(FIRST_SYNC_MS);
     while (!(await tenure.look())) {
+      if (tenure.running) this.flight.running();
       await this.round(tenure);
       await tenure.pause(WATCH_INTERVAL_MS);
     }
@@ -418,6 +419,7 @@ export class Watcher {
     try {
       const last = this.life.read();
       const endedAt = new Date();
+      const sinceAnswerMs = this.flight.sinceAnswerMs();
       const heartbeat = readHeartbeat(this.dataPath);
       // Only a heartbeat written during this run says anything about how it ended.
       const mine = last && heartbeat && Date.parse(heartbeat.at) >= Date.parse(last.started) - 60000 ? heartbeat : null;
@@ -443,6 +445,9 @@ export class Watcher {
             : last
               ? vanishedCause(mine, last.started, orderly, endedAt.getTime())
               : null;
+      // This looks once a minute, so a closed window can be found late: its age when the sandbox last answered counts.
+      const beatAgeMs = heartbeatAgeS !== null && sinceAnswerMs !== null ? heartbeatAgeS * 1000 - sinceAnswerMs : null;
+      this.flight.ended({ cause, orderly, beatAgeMs });
       const saved =
         last && cause
           ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId)

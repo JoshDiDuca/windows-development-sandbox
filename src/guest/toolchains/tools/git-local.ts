@@ -46,6 +46,11 @@ export interface LocalGitOptions {
   readonly inSession: boolean;
   /** Throws when the sandbox's disk is too full for the copy. */
   readonly assertRoom: () => void;
+  /**
+   * Changes the whole copy before anything runs from it, and returns the way back (null: nothing was changed), which is
+   * taken when the changed copy does not work. The store is never changed.
+   */
+  readonly adapt?: (work: string) => Promise<((root: string) => Promise<void>) | null>;
   /** Whether Git and its bash start from this folder. */
   readonly works: (root: string) => Promise<boolean>;
   /** Copies one folder of Git, without the `without` folders in it (the self-test makes it fail). */
@@ -110,8 +115,14 @@ export async function localGit(o: LocalGitOptions): Promise<LocalGit> {
       work,
       o.copy ?? ((from, to, without) => robocopyAsync(from, to, { excludeDirs: without, threads: THREADS })),
     );
+    const undo = (await o.adapt?.(work)) ?? null;
     await fs.promises.rename(work, o.local);
-    if (!(await o.works(o.local))) throw new Error('Git does not start from the copy');
+    let works = await o.works(o.local);
+    if (!works && undo) {
+      await undo(o.local);
+      works = await o.works(o.local);
+    }
+    if (!works) throw new Error('Git does not start from the copy');
     await fs.promises.writeFile(stampOf(o.local).file, JSON.stringify({ store: build }));
     return { root: o.local, problem: null, copied: true };
   } catch (e) {

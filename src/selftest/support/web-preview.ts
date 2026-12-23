@@ -545,6 +545,7 @@ export function sampleLogs(): unknown {
       },
     ],
     crash: true,
+    freeze: true,
   });
 }
 

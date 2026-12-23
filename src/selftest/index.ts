@@ -16,6 +16,7 @@ import { changedFiles, describeSelection, findMentions, loadReach, selectSuites 
 import { runWithLanes, printSummaryRows } from './runner/lanes-run.js';
 import { workerCount } from './runner/lanes.js';
 import { doneMarker, suiteMarker } from './runner/markers.js';
+import { runSuiteWork } from './runner/suite-run.js';
 import { accountsSuite } from './accounts.test.js';
 import { serviceAccountsSuite } from './service-accounts.test.js';
 import { persistedInstallsSuite } from './persisted-installs.test.js';
@@ -96,9 +97,15 @@ import { setupSuite } from './setup.test.js';
 import { syncSuite } from './sync.test.js';
 import { eventFeedSuite } from './event-feed.test.js';
 import { programStarterSuite } from './program-starter.test.js';
+import { claudeMemSavesSuite } from './claude-mem-saves.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
 import { linkShimSuite } from './link-shim.test.js';
+import { freezeCasesSuite } from './freeze-cases.test.js';
+import { freezeLogSuite } from './freeze-log.test.js';
+import { freezeReportSuite } from './freeze-report.test.js';
+import { bashLauncherSuite } from './bash-launcher.test.js';
+import { gitRuntimeSuite } from './git-runtime.test.js';
 import { flightRecorderSuite } from './flight-recorder.test.js';
 import { webSuite } from './web.test.js';
 import { remoteSuite } from './remote.test.js';
@@ -156,6 +163,7 @@ export const SUITES: Suite[] = [
   resumeSuite,
   // syncing with this PC
   syncSuite,
+  claudeMemSavesSuite,
   accountsSuite,
   credentialsSuite,
   vpnSuite,
@@ -190,7 +198,12 @@ export const SUITES: Suite[] = [
   bootConsoleSuite,
   toolchainsSuite,
   linkShimSuite,
+  bashLauncherSuite,
+  gitRuntimeSuite,
   flightRecorderSuite,
+  freezeCasesSuite,
+  freezeLogSuite,
+  freezeReportSuite,
   persistedInstallsSuite,
   steamSuite,
   enginesSuite,
@@ -261,47 +274,17 @@ interface Result {
 /** A lane child of the parallel runner (runner/lanes-run.ts): prints markers around each suite and no summary. */
 const LANE_MODE = process.env.AGENT_SANDBOX_TEST_LANE === '1';
 
-const withDeadline = async <T>(work: Promise<T>, ms: number, what: string): Promise<T> => {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(what + ' did not finish within ' + Math.round(ms / 1000) + ' s')), ms);
-  });
-  try {
-    return await Promise.race([work, deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
 const runSuite = async (suite: Suite, t: RunningHarness, f: ReturnType<typeof createFixtures>): Promise<Result> => {
-  const checksBefore = t.checks();
-  const failedBefore = t.failures();
-  const started = Date.now();
-  let note: string | undefined;
   if (LANE_MODE) console.log(suiteMarker(suite.name));
+  let result: Result;
   if (suite.live && !liveTestsAvailable()) {
     t.section(suite.name);
     t.skip(suite.title + ' (needs Windows with the .NET Framework compiler)');
-    note = 'skipped';
+    result = { suite, checks: 0, failed: 0, seconds: 0, note: 'skipped' };
   } else {
-    try {
-      await withDeadline(Promise.resolve(suite.run(t, f)), suite.timeoutMs ?? 120000, 'suite "' + suite.name + '"');
-    } catch (e) {
-      t.check(
-        false,
-        'suite "' + suite.name + '" stopped with an unexpected error',
-        errMsg(e) + (e instanceof Error && e.stack ? '\n' + e.stack : ''),
-      );
-    }
+    result = { suite, ...(await runSuiteWork(suite, t, f)) };
   }
-  const result: Result = {
-    suite,
-    checks: t.checks() - checksBefore,
-    failed: t.failures() - failedBefore,
-    seconds: (Date.now() - started) / 1000,
-    note,
-  };
-  if (LANE_MODE) console.log(doneMarker(suite.name, result.checks, result.failed, result.seconds, note));
+  if (LANE_MODE) console.log(doneMarker(suite.name, result.checks, result.failed, result.seconds, result.note));
   return result;
 };
 

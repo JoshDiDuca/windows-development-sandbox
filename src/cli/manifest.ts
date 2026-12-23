@@ -516,6 +516,13 @@ const COMMAND_LIST = [
     ],
   },
   {
+    name: 'freeze-report',
+    summary: 'print which programs had just started when the sandbox last froze, compared with earlier freezes',
+    group: 'Health',
+    args: [],
+    options: [],
+  },
+  {
     name: 'setup',
     summary: 'check this PC can run Windows Sandbox and offer to turn it on',
     group: 'Health',

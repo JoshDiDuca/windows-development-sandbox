@@ -235,6 +235,20 @@ project's own toolchains still win). Nothing is installed or changed for that: a
 toolchain that is not installed yet, still gets it from its own settings and detection. A `python` or `python.cmd`
 file you put in `C:\AgentData\tools\bin` as a workaround is no longer needed and can be deleted.
 
+Claude Code and other Windows programs start Git Bash through a small launcher (`C:\nvm\git-bash`, source in
+`sandbox/bash-launcher`). Git Bash hangs on very long command lines, so a line over 8,000 characters is handed to it in
+a private file, which Windows deletes when the command ends. Shorter lines are passed on untouched.
+
+Git Bash in the sandbox runs with a repaired build of its runtime (`msys-2.0.dll`; `sandbox/git-runtime`, `NOTICE.md`
+there): a long line that reaches Git Bash past the launcher is no longer handed on in full to every process it forks. Each
+boot puts it into the new copy on the sandbox's own disk (`C:\nvm\tools\git`), checks it, and starts bash with it once.
+If that fails, Git's own runtime goes back into the copy. The kept Git and your PC's Git are never changed.
+
+- Only Git 2.56.1 (both releases) has a repaired build. Another version runs with its own, and the boot log says so.
+- When Git has to run from the kept folder (its copy failed; the boot summary says why), it runs with its own runtime.
+- The first start of a program from inside Git Bash still gets its whole command line, as before.
+- `uname -r` ends in other characters than with Git's own runtime.
+
 Git's `usr\bin` (coreutils) is last on PATH, after MSVC's folder, and its `link.exe` is renamed to
 `link-coreutils.exe` in the sandbox's copies of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
 builds fail with os error 1392.

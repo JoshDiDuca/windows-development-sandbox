@@ -7,7 +7,16 @@ import { downloader, moveIntoPlace, stagingFolder } from '../../../shared/downlo
 import { JsonFile } from '../../../shared/io/index.js';
 import { safeRemoveAsync } from '../../../shared/io/safe-remove.js';
 import { z } from 'zod';
-import { dataDir, dryRun, gitLocal, gitStore, hostToolsDir, launchDir, toolsDir } from '../../runtime/paths.js';
+import {
+  dataDir,
+  dryRun,
+  gitLocal,
+  gitStore,
+  hostToolsDir,
+  launchDir,
+  localDir,
+  toolsDir,
+} from '../../runtime/paths.js';
 import { execAsync, execOutputAsync, execResultAsync, robocopyAsync } from '../../runtime/process.js';
 import { exists, mkdirp } from '../../runtime/fs.js';
 import { log, warn } from '../../runtime/log.js';
@@ -18,6 +27,8 @@ import { ensureCompiledAsync } from '../../runtime/csc.js';
 import { arch, tool, type ToolEnv } from '../tool-env.js';
 import { assertLocalRoom } from '../persisted.js';
 import { GIT_COPY_BYTES, gitPlatformFile, localGit } from './git-local.js';
+import { installBashLauncher } from './bash-launcher.js';
+import { repairGitRuntime, restoreGitRuntime } from './git-runtime.js';
 import { duringSession } from '../../runtime/project-context.js';
 import { msysRuntimeOk, msysRuntimeOld, portableGitAsset, swapGit } from '../../../shared/git/index.js';
 
@@ -187,10 +198,37 @@ async function upgradeGit(root: string, release: string, hostGit: string, hostCo
   }
 }
 
-/** Whether Git and its bash start from this folder. */
-const gitStarts = async (root: string): Promise<boolean> =>
-  (await execResultAsync(path.join(root, 'cmd', 'git.exe'), ['--version'])).status === 0 &&
-  (await execResultAsync(path.join(root, 'bin', 'bash.exe'), ['-c', 'true'])).status === 0;
+const START_MS = 60_000;
+
+/** Whether Git and its bash start from this folder, and bash can fork. A start that hangs is a no. */
+const gitStarts = async (root: string): Promise<boolean> => {
+  const check = async (): Promise<boolean> => {
+    if ((await execResultAsync(path.join(root, 'cmd', 'git.exe'), ['--version'])).status !== 0) return false;
+    const bash = await execResultAsync(path.join(root, 'bin', 'bash.exe'), ['-c', 'x=$(echo ok | cat); echo "$x"']);
+    return bash.status === 0 && bash.stdout.trim() === 'ok';
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<boolean>((resolve) => (timer = setTimeout(resolve, START_MS, false)));
+  return Promise.race([check(), late]).finally(() => clearTimeout(timer));
+};
+
+/** Repairs the runtime of a new copy (git-local.ts, `adapt`). Git works without the repair, so this never throws. */
+async function repairCopy(work: string): Promise<((root: string) => Promise<void>) | null> {
+  try {
+    const runtime = await repairGitRuntime(path.join(launchDir, 'sandbox', 'git-runtime'), work);
+    if (runtime) {
+      log('Git Bash: its runtime ' + runtime + ' was replaced in the copy by our repaired build (long commands).');
+      return async (root) => {
+        warn("Git Bash: the repaired runtime does not start here, so this sandbox uses Git's own.");
+        await restoreGitRuntime(root);
+      };
+    }
+    warn('Git Bash: there is no repaired runtime for this version of Git, so it runs with its own.');
+  } catch (e) {
+    warn('Git Bash: its runtime could not be repaired, so it runs with its own (' + errMsg(e) + ').');
+  }
+  return null;
+}
 
 /** The folder Git runs from: this boot's copy on the sandbox's own disk, or the store (a summary line says why). */
 async function runFrom(store: string, env: ToolEnv): Promise<string> {
@@ -202,11 +240,15 @@ async function runFrom(store: string, env: ToolEnv): Promise<string> {
       local: gitLocal,
       inSession: duringSession(),
       assertRoom: () => assertLocalRoom(GIT_COPY_BYTES, "Git's local copy"),
+      adapt: repairCopy,
       works: gitStarts,
     }),
   );
   if (git.copied) log("Git runs from the sandbox's own disk (copied in " + duration(Date.now() - began) + ').');
-  if (git.problem) env.summary.push('git: runs from the shared tools folder in this sandbox (' + git.problem + ')');
+  if (git.problem)
+    env.summary.push(
+      "git: runs from the shared tools folder in this sandbox, with Git's own runtime (" + git.problem + ')',
+    );
   return git.root;
 }
 
@@ -215,15 +257,21 @@ export async function setupGit(env: ToolEnv, hostCopy: boolean, refresh: boolean
   if (!exists(path.join(gitStore, 'bin', 'bash.exe'))) return; // a dry run without Git
   const root = await runFrom(gitStore, env);
   const gitExe = path.join(root, 'cmd', 'git.exe');
+  // Git Bash must never get a long command line: it hangs, and takes the mapped folders with it.
+  const launcher = await installBashLauncher({
+    shipped: path.join(launchDir, 'sandbox', 'bash-launcher', 'bash.exe'),
+    gitRoot: root,
+    base: path.join(localDir, 'git-bash'),
+  });
   Object.assign(env.vars, {
-    CLAUDE_CODE_GIT_BASH_PATH: path.join(root, 'bin', 'bash.exe'),
+    CLAUDE_CODE_GIT_BASH_PATH: launcher.bash,
     AGENT_GIT_ROOT: root,
     AGENT_NODE_BIND_GIT: gitExe,
     // `git config --system` reads and writes the kept Git's file: a setting made there outlives this sandbox.
     GIT_CONFIG_SYSTEM: posix(path.join(gitStore, 'etc', 'gitconfig')),
   });
   // usr\bin is on PATH for Git's tools in cmd and PowerShell, last (path-plan.ts keeps MSVC before it).
-  env.append.push(path.join(root, 'usr', 'bin'));
+  env.append.push(launcher.pathFolder, path.join(root, 'usr', 'bin'));
   const version = (await execOutputAsync(gitExe, ['--version'])).replace(/^git version /, '');
   if (access === 'full') {
     env.prepend.push(path.join(root, 'cmd'));

@@ -765,7 +765,10 @@ export const projectsSuite: Suite = {
     const pclLaunch = '1700000000003-abc123';
     const pclPath = path.join(pclStorage, 'launches', pclLaunch);
     t.write(path.join(pclPath, 'session.json'), JSON.stringify({ launchId: pclLaunch }));
-    t.write(path.join(pclStorage, 'logs', 'crashes', 'crash-2026-01-10.txt'), 'report');
+    t.write(
+      path.join(pclStorage, 'logs', 'crashes', 'crash-2026-01-10.txt'),
+      'Sandbox crash report (data folder testdata), written x',
+    );
     t.write(
       path.join(pclData, 'run', 'sandbox.json'),
       JSON.stringify({

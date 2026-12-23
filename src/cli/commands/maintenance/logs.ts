@@ -1,10 +1,10 @@
 // `sandbox logs`: the end of the newest log, the last crash report (--crash), and with --follow the new text until
 // Ctrl+C. It reads through the logs feature's queries (readQuery) and only prints and loops: --follow cannot be a
 // one-shot operation (see logs.def.ts).
-import { CRASH, listLogs, tailLog, type LogTail } from '../../../app/features/logs/index.js';
+import { CRASH, FREEZE, listLogs, tailLog, type LogTail } from '../../../app/features/logs/index.js';
 import { readQuery } from '../../../app/registry.js';
 import { fail, sleep } from '../../../core/util/index.js';
-import { type Context } from '../context.js';
+import { requireOnPc, type Context } from '../context.js';
 
 export async function logs(ctx: Context): Promise<number> {
   const crash = Boolean(ctx.options.crash);
@@ -26,6 +26,13 @@ export async function logs(ctx: Context): Promise<number> {
   if (!ctx.options.follow) return 0;
   console.error('(following; Ctrl+C to stop)');
   return follow(ctx, tail);
+}
+
+/** `sandbox freeze-report`: the last freeze's suspects and all recorded freezes compared (the logs page has it too). */
+export async function freezeReportCommand(ctx: Context): Promise<number> {
+  requireOnPc('freeze-report');
+  process.stdout.write((await readQuery(tailLog, ctx, { name: FREEZE })).text);
+  return 0;
 }
 
 /** Prints what is added to the log until Ctrl+C, and moves on to a newer log when one starts. */

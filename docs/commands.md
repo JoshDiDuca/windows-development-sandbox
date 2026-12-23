@@ -161,6 +161,7 @@ exits with 1. More: [install](install.md#updating).
 | `sandbox build-disk [reset] [-y]`                  | the build disk (build outputs on a disk image; [configuration](configuration.md#build-disk)): status, or delete its file (asks first) |
 | `sandbox sync`                                     | copy history back to this PC now                                                                                                                                             |
 | `sandbox logs [-f] [--crash]`                      | the newest sandbox log (`-f` follows it). `--crash`: the report of the last crash ([troubleshooting](troubleshooting.md#the-pc-froze-or-restarted-during-heavy-builds))      |
+| `sandbox freeze-report`                            | the programs that had just started when the sandbox last froze, compared with earlier freezes ([troubleshooting](troubleshooting.md#the-sandbox-was-gone-in-the-morning))    |
 
 ## Engines (Alpha)
 

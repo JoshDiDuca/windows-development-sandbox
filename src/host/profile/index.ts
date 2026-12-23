@@ -18,7 +18,15 @@ export {
 } from './claude-profile.js';
 export { capturePersonalization } from './personalize.js';
 export { toRegFile, type RegValue } from './reg-file.js';
-export { AccountStore, accountsDir, type Account, type AccountMeta, type AccountRow } from './accounts.js';
+export {
+  AccountStore,
+  accountsDir,
+  MAX_KEPT,
+  type TokenOwner,
+  type Account,
+  type AccountMeta,
+  type AccountRow,
+} from './accounts.js';
 export { PluginShare, PLUGIN_SETTING_KEYS, MAX_PLUGIN_FILES, MAX_PLUGIN_BYTES } from './plugin-share.js';
 export { AgentAccountStore, type HostFiles } from './agent-accounts.js';
 export {
@@ -26,7 +34,10 @@ export {
   maskApiKey,
   sandboxClaudeDir,
   writeSandboxJson,
-  MAX_LOGIN_BYTES,
+  proveToken,
+  provePcLogin,
+  MAIN_OWNER_FILE,
+  readLive,
   type LoginKind,
 } from './claude-login.js';
 export { claudeMarks, compareClaude } from './login-identity.js';

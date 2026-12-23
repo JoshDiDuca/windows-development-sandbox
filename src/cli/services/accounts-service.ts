@@ -137,6 +137,7 @@ export class AccountsService {
         name,
         fromHost ? this.hostLogin() : null,
         fromHost ? { keyOnly, envKey: this.env.ANTHROPIC_API_KEY ?? null } : { keyOnly },
+        this.share.proof(this.ctx.dataPath),
       );
       this.replaced(before, saved);
       return claudeRef(saved);
@@ -171,9 +172,10 @@ export class AccountsService {
     if (agent === CLAUDE) {
       // activate() saves this data set's main login itself, and says what it did with it.
       this.takeBack(this.ctx.dataPath);
-      const a = this.claude.activate(this.ctx.dataPath, name);
+      const a = this.claude.activate(this.ctx.dataPath, name, this.share.proof(this.ctx.dataPath));
       const shared = shareClaudeLogins(this.ctx.dataPath, this.share) ?? '';
-      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared]);
+      const late = this.share.overdue(this.ctx.dataPath);
+      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared, ...late]);
       return { ...claudeRef(a), note };
     }
     const { store, stateDir } = this.other(agent);
@@ -217,6 +219,7 @@ export class AccountsService {
       this.noted([NOT_FOLLOWED]);
     }
     this.noted([shareClaudeLogins(this.ctx.dataPath, this.share) ?? '']);
+    this.noted(this.share.overdue(this.ctx.dataPath));
   }
 
   private noted(said: readonly string[]): string | undefined {
@@ -238,6 +241,11 @@ export class AccountsService {
     if (!this.agents().some((a) => a.name === agent && a.kept)) return null;
     // This PC's own login, when you asked for it and did not name another: it replaces the saved login.
     if (wanted === null && this.copyPcLogin(agent)) return null;
+    // A login you signed in to in the sandbox stays until you choose another one or another default.
+    if (wanted === null && agent === CLAUDE && this.claude.followsLogin(this.ctx.dataPath)) {
+      this.claude.syncPlugins(this.ctx.dataPath);
+      return this.activeName(agent);
+    }
     const name = wanted ?? this.defaultName(agent);
     if (!name) return this.activeName(agent);
     if (name !== this.activeName(agent)) this.activate(name, agent);

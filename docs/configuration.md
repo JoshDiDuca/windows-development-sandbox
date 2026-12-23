@@ -673,15 +673,16 @@ How the sandbox behaves under heavy load: [troubleshooting](troubleshooting.md#t
   your own in the agent's environment wins).
 - **Codex** has no attribution switch in the installed version (it is told in its prompt), and the other agents have
   none either: the hook below is what covers them.
-- **Every agent:** a `commit-msg` hook in the sandbox's global Git configuration (`hook.sandbox-attribution`) removes
+- **Every agent:** a global `core.hooksPath` points at a sandbox folder (`~\.sandbox-githooks`) whose `commit-msg` hook removes
   `Co-authored-by:` lines that name Claude, Anthropic, Codex, OpenAI, Copilot, Gemini, Cursor or Aider, and
-  "Generated with [Claude Code]" lines. Other co-authors stay. Git runs it next to the repo's own hooks, husky's
-  included. A Git older than 2.54 has no hooks in its configuration: there a global `core.hooksPath` points at
-  `~\.sandbox-githooks`, whose scripts run the repo's own hook of each name, and a repo with its own `core.hooksPath`
-  (husky) bypasses them.
+  "Generated with [Claude Code]" lines. Other co-authors stay. Every other standard hook name in that folder runs the
+  repo's own hook of that name (`.git/hooks/<name>`, also in worktrees) with the same arguments and input, so the
+  hooks of a repo keep working. A repo with its own `core.hooksPath` (husky) does not look in that folder, so the same
+  script is also a hook in the Git configuration (`hook.sandbox-attribution`), which Git 2.54 and later run there too.
 
-Limits: the hook does not rewrite a pull request text made by an agent (`gh pr create --body`); a commit made on this
-PC is not touched. A project's `.sandbox-config.json` cannot turn attribution on.
+Limits: an older Git (some apps bring their own) misses repos with their own `core.hooksPath`; the hook does not
+rewrite a pull request text made by an agent (`gh pr create --body`); a commit made on this PC is not touched. A
+project's `.sandbox-config.json` cannot turn attribution on.
 
 ## Auto mode in the sandbox
 

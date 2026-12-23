@@ -53,16 +53,7 @@ export function hookScript(template: string): string {
 export const CONFIG_HOOK = 'sandbox-attribution';
 const STRIP_FILE = 'strip-attribution';
 
-/** Does this Git (`git --version`) run hooks defined in the configuration? Since 2.54; an unreadable answer is no. */
-export function hasConfigHooks(version: string): boolean {
-  const m = /(\d+)\.(\d+)/.exec(version);
-  return m !== null && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 54));
-}
-
-/**
- * Every client-side hook git runs, for a Git without configuration hooks: each one is a copy of hook.sh, which chains
- * to the repo's own hook.
- */
+/** Every client-side hook git runs: each one is a copy of hook.sh, which chains to the repo's own hook. */
 export const GIT_HOOK_NAMES: readonly string[] = [
   'applypatch-msg',
   'pre-applypatch',
@@ -99,28 +90,27 @@ export function attributionEnvironment(agent: string, allow: boolean): Readonly<
 }
 
 /**
- * Writes the hook that strips attribution into `dir` (made if needed) from the templates in `templates`
- * (sandbox/githooks), and returns the git settings that turn it on. With configuration hooks git starts it for
- * commit-msg only, and finds the repo's own hooks itself. An older Git needs core.hooksPath, which hides the repo's
- * hooks, so there every hook name gets a script that looks for the repo's: two programs per hook, several hooks per
- * commit and one per index refresh.
+ * Writes the hooks that strip attribution into `dir` (made if needed) from the templates in `templates`
+ * (sandbox/githooks), and returns the git settings that turn them on. Two ways in, because a sandbox can hold several
+ * Gits with one global config (an app or Visual Studio brings its own, often older):
+ *  - core.hooksPath, which every Git follows. It hides the repo's hooks, so every hook name gets a script that runs
+ *    the repo's.
+ *  - a hook in the configuration, which Git 2.54 and later also runs in a repo with its own core.hooksPath (husky).
  */
 export async function writeGitHooks(
   dir: string,
   templates: string,
-  configHooks: boolean,
 ): Promise<readonly (readonly [key: string, value: string])[]> {
   const posix = dir.replace(/\\/g, '/');
   const script = async (file: string): Promise<string> =>
     hookScript(await fs.readFile(path.join(templates, file), 'utf8'));
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(path.join(dir, STRIP_FILE), await script(STRIP_FILE + '.sh'), { mode: 0o755 });
-  if (configHooks)
-    return [
-      ['hook.' + CONFIG_HOOK + '.event', 'commit-msg'],
-      ['hook.' + CONFIG_HOOK + '.command', '"' + posix + '/' + STRIP_FILE + '"'],
-    ];
   const text = await script('hook.sh');
   await Promise.all(GIT_HOOK_NAMES.map((name) => fs.writeFile(path.join(dir, name), text, { mode: 0o755 })));
-  return [['core.hooksPath', posix]];
+  return [
+    ['core.hooksPath', posix],
+    ['hook.' + CONFIG_HOOK + '.event', 'commit-msg'],
+    ['hook.' + CONFIG_HOOK + '.command', '"' + posix + '/' + STRIP_FILE + '"'],
+  ];
 }

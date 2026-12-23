@@ -137,6 +137,7 @@ export class AccountsService {
         name,
         fromHost ? this.hostLogin() : null,
         fromHost ? { keyOnly, envKey: this.env.ANTHROPIC_API_KEY ?? null } : { keyOnly },
+        this.share.proof(this.ctx.dataPath),
       );
       this.replaced(before, saved);
       return claudeRef(saved);
@@ -171,7 +172,7 @@ export class AccountsService {
     if (agent === CLAUDE) {
       // activate() saves this data set's main login itself, and says what it did with it.
       this.takeBack(this.ctx.dataPath);
-      const a = this.claude.activate(this.ctx.dataPath, name);
+      const a = this.claude.activate(this.ctx.dataPath, name, this.share.proof(this.ctx.dataPath));
       const shared = shareClaudeLogins(this.ctx.dataPath, this.share) ?? '';
       const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared]);
       return { ...claudeRef(a), note };

@@ -27,6 +27,10 @@ export const ClaudeLoginSchema = z
       .max(512)
       .refine((k) => anthropicKeyProblem(k) === null)
       .optional(),
+    /** Whose a subscription is (ids only): a tab on another account's token can be told. */
+    account: z
+      .strictObject({ accountUuid: z.string().max(64).optional(), organizationUuid: z.string().max(64).optional() })
+      .optional(),
   })
   .refine((l) => (l.kind === 'subscription') === (l.apiKey === undefined));
 export type ClaudeLogin = z.output<typeof ClaudeLoginSchema>;
@@ -35,6 +39,8 @@ export const ClaudeLoginsSchema = z.strictObject({
   /** The folder of the subscription the main Claude uses now; null when it is a key or not known. */
   active: Folder.nullable(),
   logins: z.array(ClaudeLoginSchema).max(MAX_CLAUDE_LOGINS),
+  /** Folders whose login you removed. A folder that is only missing from `logins` has no command, no more. */
+  removed: z.array(Folder).max(256).default([]),
 });
 export type ClaudeLogins = z.output<typeof ClaudeLoginsSchema>;
 

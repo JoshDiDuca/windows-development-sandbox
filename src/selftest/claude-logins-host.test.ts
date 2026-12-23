@@ -6,7 +6,7 @@ import path from 'node:path';
 import { AccountsService } from '../cli/services/index.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ClaudeLoginShare, shareClaudeLogins } from '../host/accounts/index.js';
-import { AccountStore } from '../host/profile/index.js';
+import { AccountStore, MAX_KEPT } from '../host/profile/index.js';
 import { SecretStore } from '../host/secrets/index.js';
 import type { SandboxState } from '../host/sandbox/index.js';
 import type { ClaudeLogins } from '../shared/accounts/index.js';
@@ -38,7 +38,17 @@ class Pc {
     return secrets ? new AccountStore(this.storage, false, secrets) : new AccountStore(this.storage);
   }
   share(store = this.store()): ClaudeLoginShare {
-    return new ClaudeLoginShare(this.storage, store, () => this.state);
+    // Plain folder names, to read them here; the real ones are tested below.
+    return new ClaudeLoginShare(
+      this.storage,
+      store,
+      () => this.state,
+      (base, taken) => {
+        let folder = base;
+        for (let n = 2; taken.has(folder); n++) folder = base + '-' + n;
+        return folder;
+      },
+    );
   }
   prepare(set = 'a', enabled = true): ClaudeLogins | null {
     fs.mkdirSync(this.data(set), { recursive: true });
@@ -61,6 +71,17 @@ class Pc {
           .digest('hex'),
         oauthAccount: whose(who),
       });
+  }
+
+  /** The sandbox's account.json for a login that is in the main file: written into a folder of this data set. */
+  name(folder: string, who: string, n: number, set = 'a'): void {
+    this.t.writeJson(path.join(this.folder(folder, set), 'account.json'), {
+      refresh: crypto
+        .createHash('sha256')
+        .update(who + '-' + n)
+        .digest('hex'),
+      oauthAccount: whose(who),
+    });
   }
 
   saved(name: string): string | null {
@@ -166,9 +187,9 @@ export const claudeLoginsHostSuite: Suite = {
     pc.state = 'stopped';
     pc.share().takeBack(pc.data());
     t.equal(
-      [pc.saved('alt'), pc.saved('kept-1')],
-      ['alt-4', 'alt-3'],
-      'after the sandbox stopped a login nobody named is taken, and the copy it replaces is kept',
+      [pc.saved('alt'), pc.live('alt'), pc.store().meta('kept-1')],
+      ['alt-3', 'alt-4', null],
+      'nor is it taken once the sandbox has stopped: it stays where it is',
     );
 
     // /login as someone else in the claude-alt tab.
@@ -180,14 +201,14 @@ export const claudeLoginsHostSuite: Suite = {
     fs.writeFileSync(record, before);
     pc.share().takeBack(pc.data());
     t.equal(
-      [pc.saved('alt'), pc.saved('kept-2'), pc.store().meta('kept-3')],
-      ['alt-4', 'third-9', null],
+      [pc.saved('alt'), pc.saved('kept-1'), pc.store().meta('kept-2')],
+      ['alt-3', 'third-9', null],
       'a foreign login is kept under its own name, once, and the old one stays',
     );
     const split = pc.prepare();
     t.equal(
       [folders(split), pc.live('alt-2'), pc.live('alt')],
-      [['alt>alt-2', 'kept-1>kept-1', 'kept-2>alt', 'main>main'], 'alt-4', 'third-9'],
+      [['alt>alt-2', 'kept-1>alt', 'main>main'], 'alt-3', 'third-9'],
       'the folder is now its, and the old name gets a new one',
     );
 
@@ -211,6 +232,7 @@ export const claudeLoginsHostSuite: Suite = {
     );
 
     sw.login('newcomer', 2);
+    sw.name('main', 'newcomer', 2);
     sw.share().takeBack(sw.data());
     t.equal(
       [sw.store().activeFor(sw.data()), sw.saved('kept-1'), sw.saved('alt')],
@@ -323,14 +345,16 @@ export const claudeLoginsHostSuite: Suite = {
     crash.state = 'running';
     crash.renew('alt', 'alt', 2, false);
     crash.share().refresh(crash.data());
-    const waiting = crash.saved('alt');
     crash.state = 'stopped';
     const next = crash.prepare();
     t.equal(
-      [waiting, crash.saved('alt'), crash.saved('kept-1'), crash.live('alt'), folders(next)],
-      ['alt-1', 'alt-2', 'alt-1', 'alt-2', ['alt>alt', 'kept-1>kept-1', 'main>main']],
-      'the next launch takes it from the folder on this PC and keeps what it replaces',
+      [crash.saved('alt'), crash.live('alt'), folders(next)],
+      ['alt-1', 'alt-2', ['alt>alt', 'main>main']],
+      'the next launch leaves it where it is, unsaved but whole',
     );
+    crash.name('alt', 'alt', 2);
+    crash.share().takeBack(crash.data());
+    t.equal(crash.saved('alt'), 'alt-2', 'and takes it once the sandbox names it');
 
     t.section('a main login that is half written');
     const half = new Pc(t, 'cl-half').two();
@@ -346,6 +370,7 @@ export const claudeLoginsHostSuite: Suite = {
     );
     t.equal(fs.readFileSync(mainFile, 'utf8'), '{"claudeAiOauth":{"refreshTo', 'and is left as it is');
     half.login('main', 2);
+    half.name('main', 'main', 2);
     half.share().takeBack(half.data());
     t.equal(half.saved('main'), 'main-2', 'the next round reads it');
 
@@ -372,6 +397,149 @@ export const claudeLoginsHostSuite: Suite = {
       [null, 'other-3'],
       'another account: the folder no longer holds the old one',
     );
+
+    t.section('a /login in a tab of the active login');
+    const tab = new Pc(t, 'cl-tab').two();
+    const payload = tab.prepare();
+    t.equal(
+      payload?.logins.map((l) => l.account?.accountUuid),
+      ['alt', 'main'],
+      'the sandbox is told whose each login is',
+    );
+    tab.state = 'running';
+    // The tokens land in the main file; the state file there still names the old account.
+    t.writeJson(path.join(tab.claude(), '.credentials.json'), credentials('xeno', 9));
+    tab.share().takeBack(tab.data());
+    t.equal(
+      [tab.saved('main'), tab.main(), tab.share().refresh(tab.data())],
+      ['main-1', 'xeno-9', null],
+      'nothing names them: not saved over the active login, and the sandbox is told nothing new',
+    );
+    tab.store().activate(tab.data(), 'alt', tab.share().proof(tab.data()));
+    t.equal(
+      [tab.saved('main'), tab.saved('kept-1'), tab.main()],
+      ['main-1', 'xeno-9', 'alt-1'],
+      'a switch keeps them under a name of their own',
+    );
+
+    t.section('switching to a login whose folder holds another one');
+    const to = new Pc(t, 'cl-to').two();
+    to.prepare();
+    to.state = 'running';
+    to.renew('alt', 'third', 9, false);
+    to.share().takeBack(to.data());
+    to.store().activate(to.data(), 'alt', to.share().proof(to.data()));
+    const early = to.share().refresh(to.data());
+    t.equal(
+      [early?.active, to.main(), to.live('alt'), to.saved('alt')],
+      [null, 'alt-1', 'third-9', 'alt-1'],
+      'the held folder is not sent as active',
+    );
+    to.name('alt', 'third', 9);
+    const late = to.share().refresh(to.data());
+    t.equal(
+      [late?.active, to.saved('alt'), to.saved('kept-1'), to.live('alt')],
+      ['alt-2', 'alt-1', 'third-9', 'third-9'],
+      'once named, the other one has its own name and the switch is finished',
+    );
+
+    t.section('off, or nothing saved: the main login is not touched');
+    const no = new Pc(t, 'cl-no').two();
+    no.prepare('a', false);
+    no.login('newcomer', 2);
+    no.name('main', 'newcomer', 2);
+    no.share().takeBack(no.data());
+    t.equal(
+      [no.store().meta('kept-1'), no.store().activeFor(no.data()), no.share().proof(no.data())],
+      [null, 'main', undefined],
+      'off: nothing is kept aside or switched',
+    );
+    const none = new Pc(t, 'cl-none');
+    none.prepare();
+    none.login('newcomer', 2);
+    none.name('main', 'newcomer', 2);
+    none.share().takeBack(none.data());
+    t.equal(none.store().meta('kept-1'), null, 'nothing saved: the same');
+
+    t.section('only the PC deletes a folder, and never one with an unsaved login');
+    const gone = new Pc(t, 'cl-gone').two();
+    gone.login('code', 1);
+    gone.store().save(gone.data(), 'code', null);
+    const listed = gone.prepare();
+    t.equal(
+      [listed?.logins.map((l) => l.name), listed?.removed],
+      [['alt', 'main'], []],
+      'a login with a reserved name has no command, and is not called removed',
+    );
+    gone.state = 'running';
+    gone.renew('alt', 'alt', 2, false);
+    gone.share().takeBack(gone.data());
+    gone.store().remove('alt');
+    gone.share().removed('alt');
+    const without = gone.share().refresh(gone.data());
+    t.equal(
+      [without?.removed, gone.live('alt')],
+      [['alt'], 'alt-2'],
+      'removed: the command goes, the unsaved login stays on disk',
+    );
+    gone.name('alt', 'alt', 2);
+    gone.share().takeBack(gone.data());
+    t.equal(gone.saved('kept-1'), 'alt-2', 'and is kept once it is named');
+
+    t.section('a hostile sandbox');
+    const bad1 = new Pc(t, 'cl-hostile').two();
+    bad1.prepare();
+    bad1.renew('alt', 'alt', 2);
+    t.writeJson(path.join(bad1.folder('alt'), 'account.json'), {
+      refresh: crypto.createHash('sha256').update('alt-2').digest('hex'),
+      oauthAccount: { ...whose('alt'), pad: 'x'.repeat(300000) },
+    });
+    bad1.share().takeBack(bad1.data());
+    t.equal([bad1.saved('alt'), bad1.live('alt')], ['alt-1', 'alt-2'], 'a padded login never replaces a readable one');
+    for (let n = 0; n < MAX_KEPT + 4; n++) {
+      bad1.renew('alt', 'fake' + n, n + 10);
+      bad1.share().takeBack(bad1.data());
+    }
+    const kept = fs.readdirSync(path.join(bad1.storage, 'accounts')).filter((n) => n.startsWith('kept-'));
+    t.equal(
+      [kept.length, bad1.saved('kept-1'), bad1.live('alt')],
+      [MAX_KEPT, 'fake0-10', 'fake' + (MAX_KEPT + 3) + '-' + (MAX_KEPT + 13)],
+      'made-up identities stop at the limit; none kept is dropped, the newest stays in its file',
+    );
+
+    t.section('folder names are never used twice');
+    const names = new Pc(t, 'cl-names').two();
+    fs.mkdirSync(names.data(), { recursive: true });
+    const real = (): ClaudeLoginShare => new ClaudeLoginShare(names.storage, names.store(), () => 'stopped');
+    const folderOf = (): string =>
+      real()
+        .prepare(names.data(), true, () => false)
+        .payload!.logins.find((l) => l.name === 'alt')!.folder;
+    const one = folderOf();
+    t.equal(folderOf(), one, 'a name keeps its folder');
+    names.store().remove('alt');
+    real().removed('alt');
+    names.login('other', 1);
+    names.store().save(names.data(), 'alt', null);
+    t.check(folderOf() !== one, 'another account under the same name gets another folder', one);
+
+    t.section('a pass with nothing changed opens nothing');
+    const idle = new Pc(t, 'cl-idle').two();
+    idle.prepare();
+    idle.state = 'running';
+    idle.renew('alt', 'alt', 2, false); // a held login makes the watcher look again every time
+    let opens = 0;
+    const counting = SecretStore.memory();
+    const open = counting.openJson.bind(counting);
+    counting.openJson = (sealed) => {
+      opens++;
+      return open(sealed);
+    };
+    idle.share(idle.store(counting)).refresh(idle.data());
+    opens = 0;
+    idle.share(idle.store(counting)).refresh(idle.data());
+    idle.share(idle.store(counting)).refresh(idle.data());
+    t.equal(opens, 0, 'no login is decrypted again');
 
     t.section('telling a running sandbox');
     const run = new Pc(t, 'cl-run').two();

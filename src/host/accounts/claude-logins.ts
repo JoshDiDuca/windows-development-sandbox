@@ -33,6 +33,7 @@ import {
   readLive,
   writeSandboxJson,
   type Account,
+  type TokenOwner,
 } from '../profile/index.js';
 import { sandboxState, type SandboxState } from '../sandbox/index.js';
 import { hostDataFolder, hostDataRoot, setNameOf, storageOf } from '../storage/index.js';
@@ -53,10 +54,14 @@ const RecordSchema = z.object({
     .array(
       z.object({
         folder: Folder,
-        names: z.array(z.string().max(40)).max(64), // the saved logins that use it
+        names: z.array(z.string().max(40)).max(64), // the saved logins that use it; none: kept for its file
       }),
     )
-    .max(64),
+    .max(256),
+  /** SHA-256 of the refresh tokens the PC has put or seen saved in this data set: copies of its own. */
+  wrote: z.array(z.string().max(64)).max(256).default([]),
+  /** Folders whose login you removed. */
+  removed: z.array(Folder).max(256).default([]),
   /** fingerprint() of the payload last sent. */
   sent: z.string().max(128).nullable(),
 });
@@ -77,6 +82,27 @@ interface Held {
 
 const tokenHash = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
+/** A folder name of its own for good: never one another account's sessions or views have known. */
+export function uniqueFolder(base: string): string {
+  return base.slice(0, 39).replace(/-$/, '') + '-' + crypto.randomBytes(4).toString('hex');
+}
+
+/** Records `token` as one of the PC's own copies (the newest 256). */
+function remember(record: Shared, token: string): void {
+  const hash = tokenHash(token);
+  if (!record.wrote.includes(hash)) record.wrote = [...record.wrote, hash].slice(-256);
+}
+
+/** The ids of an oauthAccount block, for the sandbox to tell whose a folder's login should be. */
+function accountIds(oauthAccount: unknown): ClaudeLogin['account'] {
+  const given = (oauthAccount ?? {}) as Record<string, unknown>;
+  const id = (v: unknown): string | undefined => (typeof v === 'string' && v && v.length <= 64 ? v : undefined);
+  const accountUuid = id(given.accountUuid);
+  const organizationUuid = id(given.organizationUuid);
+  if (!accountUuid && !organizationUuid) return undefined;
+  return { ...(accountUuid ? { accountUuid } : {}), ...(organizationUuid ? { organizationUuid } : {}) };
+}
+
 export class ClaudeLoginShare {
   /** Per data set, what the files looked like at the last complete pass (the watcher's cheap check). */
   private static readonly seen = new Map<string, string>();
@@ -87,15 +113,23 @@ export class ClaudeLoginShare {
     private readonly storageRoot: string,
     private readonly store: AccountStore = new AccountStore(storageRoot),
     private readonly sandbox: () => SandboxState = sandboxState,
+    private readonly newFolder: (base: string, taken: ReadonlySet<string>) => string = uniqueFolder,
   ) {}
 
   /** Before a launch, with no sandbox of this data set running. */
   prepare(dataPath: string, enabled: boolean, isRunning: (dataSet: string) => boolean): ClaudeLoginsDelivery {
     return this.locked(() => {
       const own = setNameOf(dataPath);
-      this.backAll();
+      // This data set's main login is left to the decision of this launch (off: it is not touched).
+      this.backAll(dataPath);
       const before = this.record(own).read();
-      this.record(own).write({ enabled, folders: before?.folders ?? [], sent: null });
+      this.record(own).write({
+        enabled,
+        folders: before?.folders ?? [],
+        wrote: before?.wrote ?? [],
+        removed: before?.removed ?? [],
+        sent: null,
+      });
       // Logins another data set's running sandbox holds are its own until it stops.
       const elsewhere = new Map<string, string>();
       for (const set of this.recorded()) {
@@ -118,9 +152,11 @@ export class ClaudeLoginShare {
           );
       }
       const active = this.store.activeFor(dataPath);
-      if (!held.main && active !== null && !elsewhere.has(active))
+      if (enabled && !held.main && active !== null && !elsewhere.has(active))
         try {
-          this.store.refreshMain(dataPath);
+          const wrote = this.record(own).read()?.wrote ?? [];
+          this.store.refreshMain(dataPath, (token) => wrote.includes(tokenHash(token)));
+          this.back(dataPath); // what was just put there is one of the PC's copies
         } catch {
           notes.push('The saved Claude login "' + active + '" could not be put into the sandbox.');
         }
@@ -149,8 +185,20 @@ export class ClaudeLoginShare {
       if (!record.read()) return null;
       const { payload, held } = this.lay(dataPath, new Set(), []);
       this.unsaved = held.main || held.folders.size > 0;
+      // While the main file's login is nobody's yet, the sandbox keeps what it has.
+      if (held.main) return null;
       return payload && fingerprint(payload) !== record.read()?.sent ? payload : null;
     });
+  }
+
+  /**
+   * What the store may believe about the main file's token, for a data set the logins are shared with; undefined when
+   * they are not (the store then does what it always did).
+   */
+  proof(dataPath: string): TokenOwner | undefined {
+    const record = this.record(setNameOf(dataPath)).read();
+    if (!record?.enabled || !this.names(dataPath).length) return undefined;
+    return (token) => this.ownerIn(dataPath, record, token);
   }
 
   /** Records that `payload` was sent. */
@@ -190,7 +238,10 @@ export class ClaudeLoginShare {
     });
   }
 
-  /** Deletes the login's live file in every data set and drops it from the records. */
+  /**
+   * The command goes, and its file in every data set, unless that holds a login not saved yet: it stays on disk, in a
+   * folder without a name.
+   */
   removed(name: string): void {
     this.locked(() => {
       for (const set of this.recorded()) {
@@ -199,9 +250,13 @@ export class ClaudeLoginShare {
         const folders: Shared['folders'] = [];
         for (const entry of record.folders) {
           const names = entry.names.filter((n) => n !== name);
-          // A folder another name uses (the same login saved twice) keeps its file.
-          if (names.length) folders.push({ folder: entry.folder, names });
-          else this.drop(this.dataPathOf(set), entry.folder);
+          if (names.length || !entry.names.includes(name)) {
+            folders.push({ folder: entry.folder, names });
+            continue;
+          }
+          record.removed = [...record.removed, entry.folder].slice(-256);
+          if (this.spent(this.dataPathOf(set), record, entry.folder)) this.drop(this.dataPathOf(set), entry.folder);
+          else folders.push({ folder: entry.folder, names });
         }
         this.record(set).write({ ...record, folders });
       }
@@ -306,56 +361,101 @@ export class ClaudeLoginShare {
     return given.data.refresh === tokenHash(refreshToken) ? given.data.oauthAccount : null;
   }
 
-  /** Takes back one folder's login. True when it has to wait: nobody says whose it is yet. */
+  /** The identity some folder's account.json ties to this very token. */
+  private ownerIn(dataPath: string, record: Shared, token: string): unknown {
+    for (const { folder } of record.folders)
+      try {
+        const owner = this.ownerOf(dataPath, folder, token);
+        if (owner) return owner;
+      } catch {
+        // A note that cannot be read proves nothing.
+      }
+    return null;
+  }
+
+  /** Whether a folder's file holds nothing that is not saved: only then does the PC delete it. */
+  private spent(dataPath: string, record: Shared, folder: string): boolean {
+    try {
+      const live = usableLogin(readLive(this.file(dataPath, folder, LIVE_FILE), () => this.running()));
+      return !live || (live.refreshToken !== null && record.wrote.includes(tokenHash(live.refreshToken)));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Takes back one folder's login. True: nothing shows whose it is, so it is left where it is. */
   private takeFolder(dataPath: string, record: Shared, entry: Shared['folders'][number]): boolean {
     const credentials = readLive(this.file(dataPath, entry.folder, LIVE_FILE), () => this.running());
     const live = usableLogin(credentials);
     if (!live) return false;
+    const token = live.refreshToken;
+    if (token === null) return true;
     const saved = entry.names.flatMap((name): Account[] => {
       const account = this.store.read(name);
       return account?.kind === 'subscription' ? [account] : [];
     });
-    // Nothing to take from the saved copy itself, or from one older than it: fill() may write over that.
-    const news = saved.some((a) => {
-      const kept = usableLogin(a.credentials);
-      if (kept?.refreshToken === live.refreshToken && kept?.expiresAt === live.expiresAt) return false;
-      return live.expiresAt === null || (kept?.expiresAt ?? 0) <= live.expiresAt;
-    });
-    if (!news) return false;
-    const oauthAccount = this.ownerOf(dataPath, entry.folder, live.refreshToken);
-    // A renewal and a /login as someone else look alike until the sandbox says whose it is, which it does while it
-    // runs. Once it has stopped nothing more will be said, and a renewal is by far the likelier.
-    if (oauthAccount === null && this.running()) return true;
-    const marks = claudeMarks(credentials, oauthAccount);
-    const matches = saved.map((a) => compareClaude(marks, claudeMarks(a.credentials, a.oauthAccount)));
-    if (matches.every((m) => m === 'different')) {
+    const oauthAccount = this.ownerOf(dataPath, entry.folder, token);
+    let owners = saved.filter((a) => usableLogin(a.credentials)?.refreshToken === token);
+    if (!owners.length) {
+      // An older copy the PC itself had there holds nothing to take.
+      const older = saved.every((a) => (usableLogin(a.credentials)?.expiresAt ?? 0) >= (live.expiresAt ?? 0));
+      if (older && record.wrote.includes(tokenHash(token))) return false;
+      if (oauthAccount === null) return true;
+      const marks = claudeMarks(credentials, oauthAccount);
+      owners = saved.filter((a) => compareClaude(marks, claudeMarks(a.credentials, a.oauthAccount)) === 'same');
+    }
+    if (owners.length) {
+      for (const a of owners) this.store.renewed(a.name, credentials, oauthAccount);
+      remember(record, token);
+    } else {
+      // Another account's: it gets a name of its own, and the folder with it.
       entry.names = [this.store.aside({ kind: 'subscription', credentials, oauthAccount })];
+      remember(record, token);
       this.record(setNameOf(dataPath)).write(record);
-    } else
-      saved.forEach((a, i) => {
-        if (matches[i] !== 'different') this.store.renewed(a.name, credentials, oauthAccount);
-      });
+    }
     return false;
   }
 
+  /** `main`: the main file too, for a data set the logins are shared with once one is saved. */
   private back(dataPath: string, main = true): Held {
     const held: Held = { main: false, folders: new Set() };
-    if (!fs.existsSync(dataPath)) return held;
-    if (main)
+    const file = this.record(setNameOf(dataPath));
+    const record = file.read();
+    if (!record || !fs.existsSync(dataPath)) return held;
+    const before = JSON.stringify(record);
+    if (main && record.enabled && this.names(dataPath).length)
       try {
-        this.store.settleMain(dataPath, () => this.running());
+        const settled = this.store.settleMain(
+          dataPath,
+          () => this.running(),
+          (token) => this.ownerIn(dataPath, record, token),
+          (token) => record.wrote.includes(tokenHash(token)),
+        );
+        if (settled) this.rememberMain(dataPath, record);
+        else held.main = true;
       } catch {
         held.main = true; // whatever it is, it is not written over
       }
-    const record = this.record(setNameOf(dataPath)).read();
-    if (record)
-      for (const entry of record.folders)
-        try {
-          if (this.takeFolder(dataPath, record, entry)) held.folders.add(entry.folder);
-        } catch {
-          held.folders.add(entry.folder);
-        }
+    for (const entry of record.folders)
+      try {
+        if (this.takeFolder(dataPath, record, entry)) held.folders.add(entry.folder);
+      } catch {
+        held.folders.add(entry.folder);
+      }
+    if (JSON.stringify(record) !== before) file.write(record);
     return held;
+  }
+
+  /** A main file that holds a saved login's token holds one of the PC's copies. */
+  private rememberMain(dataPath: string, record: Shared): void {
+    const main = path.join(hostDataFolder(dataPath, 'state'), 'claude', LIVE_FILE);
+    assertNoLinks(hostDataRoot(dataPath), main);
+    const token = usableLogin(readLive(main, () => this.running()))?.refreshToken;
+    if (!token) return;
+    const saved = this.names(dataPath).some(
+      (n) => usableLogin(this.store.read(n)?.credentials)?.refreshToken === token,
+    );
+    if (saved) remember(record, token);
   }
 
   private backAll(keepMain?: string): void {
@@ -382,7 +482,7 @@ export class ClaudeLoginShare {
     if (!record.enabled) {
       // The sandbox never sees these (persistAgentState off) or clears them: not while one could not be saved.
       for (const entry of record.folders) if (!held.folders.has(entry.folder)) this.drop(dataPath, entry.folder);
-      return { payload: held.folders.size ? null : { active: null, logins: [] }, held };
+      return { payload: held.folders.size ? null : { active: null, logins: [], removed: record.removed }, held };
     }
     const names = this.names(dataPath);
     const previous = new Map(record.folders.flatMap((f) => f.names.map((n) => [n, f.folder] as const)));
@@ -391,16 +491,18 @@ export class ClaudeLoginShare {
       (name) => held.folders.has(previous.get(name) ?? ''),
     );
     const commands = loginCommands(names);
-    const folders = assignFolders(logins, commands, previous, new Set(record.folders.map((f) => f.folder)));
-    // A folder not laid this time keeps its entry while a login of it is still saved.
+    const taken = new Set([...record.folders.map((f) => f.folder), ...record.removed]);
+    const folders = assignFolders(logins, commands, previous, taken, this.newFolder);
+    // A folder not laid this time keeps its entry while a login of it is saved, or its file holds one that is not.
     const laid = new Set([...folders.values()].flat());
     const others = record.folders
       .filter((f) => !folders.has(f.folder))
       .map((f) => ({ folder: f.folder, names: f.names.filter((n) => names.includes(n) && !laid.has(n)) }))
-      .filter((f) => f.names.length);
+      .filter((f) => f.names.length || !this.spent(dataPath, record, f.folder));
     const entries = [...folders].map(([folder, members]) => ({ folder, names: members.slice(0, 64) }));
     // Written before the files: a launch cut off in between leaves a record that names every folder it wrote.
-    this.record(set).write({ ...record, folders: [...entries, ...others].slice(0, 64) });
+    const next: Shared = { ...record, folders: [...entries, ...others].slice(0, 256) };
+    this.record(set).write(next);
 
     const activeName = this.store.activeFor(dataPath);
     let active: string | null = null;
@@ -409,10 +511,12 @@ export class ClaudeLoginShare {
       const first = logins.get(members[0]!)!;
       const subscription = first.kind === 'subscription';
       const isActive = subscription && activeName !== null && members.includes(activeName);
-      if (isActive) active = folder;
+      // A login nobody can name yet is never the one the sandbox is told to use.
+      if (isActive && !held.main && !held.folders.has(folder)) active = folder;
       if (subscription && !held.folders.has(folder))
         try {
-          this.fill(dataPath, folder, isActive ? null : first.account);
+          const put = this.fill(dataPath, folder, isActive ? null : first.account);
+          if (put) remember(next, put);
         } catch {
           notes.push(`The Claude login "${members.join('", "')}" could not be put into the sandbox.`);
         }
@@ -421,13 +525,15 @@ export class ClaudeLoginShare {
         const { kind, account } = logins.get(name)!;
         if (!command || !('command' in command)) continue;
         const apiKey = kind === 'subscription' ? {} : { apiKey: account?.apiKey };
-        list.push({ name, command: command.command, folder, kind, ...apiKey });
+        const ids = kind === 'subscription' ? accountIds(account?.oauthAccount) : undefined;
+        list.push({ name, command: command.command, folder, kind, ...apiKey, ...(ids ? { account: ids } : {}) });
       }
     }
     list.sort((a, b) => (a.name < b.name ? -1 : 1));
     if (list.length > MAX_CLAUDE_LOGINS)
       notes.push('Only the first ' + MAX_CLAUDE_LOGINS + ' saved Claude logins get a command.');
-    return { payload: { active, logins: list.slice(0, MAX_CLAUDE_LOGINS) }, held };
+    this.record(set).write(next);
+    return { payload: { active, logins: list.slice(0, MAX_CLAUDE_LOGINS), removed: next.removed }, held };
   }
 
   /** The saved logins that can be delivered. One that cannot be opened is listed only to keep a held folder. */
@@ -445,16 +551,26 @@ export class ClaudeLoginShare {
     return logins;
   }
 
-  /** Makes the login's folder; writes the saved copy when the folder holds no usable login or an older one. */
-  private fill(dataPath: string, folder: string, account: Account | null): void {
+  /**
+   * Makes the login's folder; writes the saved copy when the folder holds no usable login or an older one, and says
+   * whose it is. Returns the saved token when the folder holds it.
+   */
+  private fill(dataPath: string, folder: string, account: Account | null): string | null {
     const file = this.file(dataPath, folder, LIVE_FILE);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const saved = usableLogin(account?.credentials);
-    if (!account || !saved) return;
+    if (!account || !saved) return null;
     const current = readLive(file, () => this.running());
     const live = usableLogin(current);
-    if (live && (live.expiresAt ?? 0) >= (saved.expiresAt ?? 0)) return;
-    writeSandboxJson(file, withLogin(current, account.credentials));
+    if (!live || (live.expiresAt ?? 0) < (saved.expiresAt ?? 0))
+      writeSandboxJson(file, withLogin(current, account.credentials));
+    else if (live.refreshToken !== saved.refreshToken) return null;
+    const token = saved.refreshToken;
+    if (token === null) return null;
+    const owner = ClaudeLoginOwnerSchema.safeParse({ refresh: tokenHash(token), oauthAccount: account.oauthAccount });
+    if (owner.success && this.ownerOf(dataPath, folder, token) === null)
+      writeSandboxJson(this.file(dataPath, folder, OWNER_FILE), owner.data);
+    return token;
   }
 }
 
@@ -469,6 +585,7 @@ function assignFolders(
   commands: ReturnType<typeof loginCommands>,
   previous: ReadonlyMap<string, string>,
   taken: Set<string>,
+  newFolder: (base: string, taken: ReadonlySet<string>) => string,
 ): Map<string, string[]> {
   const groups = new Map<string, string[]>();
   for (const name of [...logins.keys()].sort()) {
@@ -483,9 +600,7 @@ function assignFolders(
     if (folder === undefined) {
       const first = members.map((n) => commands.get(n)).find((c) => c && 'command' in c);
       if (!first || !('command' in first)) continue;
-      const base = first.command.slice('claude-'.length);
-      folder = base;
-      for (let n = 2; taken.has(folder); n++) folder = base + '-' + n;
+      folder = newFolder(first.command.slice('claude-'.length), taken);
     }
     taken.add(folder);
     folders.set(folder, members);

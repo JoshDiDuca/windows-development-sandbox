@@ -26,6 +26,7 @@ export const COMMAND_PLACES: Readonly<Record<string, CommandPlace>> = {
   unity: { place: 'Sandbox > Unity' },
   sync: { place: 'Maintenance > More commands' },
   logs: { place: 'Maintenance > Logs (key f follows)' },
+  'freeze-report': { place: 'Maintenance > Logs > Freeze report' },
   setup: { place: 'Maintenance > Health' },
   doctor: { place: 'Maintenance > Health' },
   repair: { place: 'Maintenance > Health' },

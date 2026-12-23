@@ -167,6 +167,12 @@ export async function tabAccount(login: ClaudeLogin, p: LoginPlaces): Promise<Ma
   return compareAccount(await ownerOf(file, live?.refreshToken ?? null), login.account);
 }
 
+/** Where a file that is itself a link leads (a view's settings.json and .claude.json are); else the file. */
+async function followLink(file: string): Promise<string> {
+  const stat = await lstatOrNull(file);
+  return stat?.isSymbolicLink() ? path.resolve(path.dirname(file), await fs.promises.readlink(file)) : file;
+}
+
 /**
  * The settings file entry that would sign a tab of this login in as something else (settings beat what the tab is
  * started with), or null. A file that cannot be read says nothing, so it counts as one.
@@ -175,7 +181,7 @@ export async function otherSignIn(login: ClaudeLogin, files: readonly string[]):
   for (const file of files) {
     let settings: { env?: Record<string, unknown>; apiKeyHelper?: unknown };
     try {
-      settings = ((await readJson(file, MAX_LOGIN_BYTES)) ?? {}) as typeof settings;
+      settings = ((await readJson(await followLink(file), MAX_LOGIN_BYTES)) ?? {}) as typeof settings;
     } catch {
       return file + ' (cannot be read)';
     }

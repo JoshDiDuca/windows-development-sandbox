@@ -198,6 +198,11 @@ async function proof(t: Harness): Promise<void> {
     [false, true, true, true, false],
     'settings that would sign the tab in as something else are found',
   );
+  // A view's settings.json is a link to the main one.
+  t.writeJson(settings, { env: { FOO: '1' } });
+  const linked = path.join(t.dir('proof', 'linked'), 'settings.json');
+  fs.symlinkSync(settings, linked, 'file');
+  t.equal(await otherSignIn(login, [linked]), null, 'a linked settings file is read, not refused');
 }
 
 /** The main login's token and the two configs that share it, round by round. */

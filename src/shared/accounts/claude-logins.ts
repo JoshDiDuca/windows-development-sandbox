@@ -6,6 +6,21 @@ import { anthropicKeyProblem } from './anthropic.js';
 
 export const CLAUDE_LOGINS_FOLDER = 'claude-logins'; // below state\, and below C:\nvm\
 export const MAX_CLAUDE_LOGINS = 64;
+/**
+ * A login is a pair of files in one folder: the token, and Claude's state file, whose `oauthAccount` says whose it is.
+ * The main login's folder is state\claude; every other subscription's is state\claude-logins\<folder>.
+ */
+export const CLAUDE_LOGIN_FILE = '.credentials.json';
+export const CLAUDE_STATE_FILE = '.claude.json';
+/**
+ * state\claude-logins\main-tab.json, written by the sandbox: a claude-<name> tab may be using the main folder. Only its
+ * presence counts. Without it a switch needs no answer from the sandbox.
+ */
+export const CLAUDE_MAIN_TAB_FILE = 'main-tab.json';
+export const MAX_CLAUDE_LOGIN_BYTES = 1024 * 1024;
+export const MAX_CLAUDE_STATE_BYTES = 256 * 1024 * 1024;
+/** Claude writes the two files of a /login apart: a new token is attributed once both have been still this long. */
+export const CLAUDE_PAIR_SETTLE_MS = 5000;
 const Folder = z
   .string()
   .max(48)
@@ -36,7 +51,10 @@ export const ClaudeLoginSchema = z
 export type ClaudeLogin = z.output<typeof ClaudeLoginSchema>;
 
 export const ClaudeLoginsSchema = z.strictObject({
-  /** The folder of the subscription the main Claude uses now; null when it is a key or not known. */
+  /**
+   * The folder of the subscription the main Claude uses now. null: none is known, or the PC is about to change main:
+   * every claude-<name> tab must be off the main folder before you answer.
+   */
   active: Folder.nullable(),
   logins: z.array(ClaudeLoginSchema).max(MAX_CLAUDE_LOGINS),
   /** Folders whose login you removed. A folder that is only missing from `logins` has no command, no more. */
@@ -44,7 +62,10 @@ export const ClaudeLoginsSchema = z.strictObject({
 });
 export type ClaudeLogins = z.output<typeof ClaudeLoginsSchema>;
 
-/** state\claude-logins\<folder>\account.json, written by the sandbox. `refresh`: SHA-256 of the refresh token. */
+/**
+ * state\claude-logins\<folder>\account.json, written by the sandbox. `refresh`: SHA-256 of the refresh token.
+ * @deprecated removed in the last commit of the fix
+ */
 export const ClaudeLoginOwnerSchema = z.strictObject({
   refresh: z.string().regex(/^[0-9a-f]{64}$/),
   oauthAccount: z.looseObject({}),
@@ -105,6 +126,26 @@ export function usableLogin(credentials: unknown): { refreshToken: string | null
   if (refreshToken === null && token(oauth.accessToken) === null) return null;
   const expiresAt = typeof oauth.expiresAt === 'number' && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : null;
   return { refreshToken, expiresAt };
+}
+
+export type ClaudeOwner = NonNullable<ClaudeLogin['account']>;
+export type OwnerMatch = 'same' | 'different' | 'unknown';
+
+/** Whose a pair is, from its state file; null: not known (no file, no oauthAccount, no account id in it). */
+export function claudeOwner(state: unknown): ClaudeOwner | null {
+  const given = record(record(state)?.oauthAccount);
+  const id = (v: unknown): string | undefined => (typeof v === 'string' && v && v.length <= 64 ? v : undefined);
+  const accountUuid = id(given?.accountUuid);
+  const organizationUuid = id(given?.organizationUuid);
+  if (!accountUuid) return null;
+  return { accountUuid, ...(organizationUuid ? { organizationUuid } : {}) };
+}
+
+/** The same person in another organization is another account. */
+export function compareOwner(a: ClaudeOwner | null | undefined, b: ClaudeOwner | null | undefined): OwnerMatch {
+  if (!a?.accountUuid || !b?.accountUuid) return 'unknown';
+  if (a.organizationUuid && b.organizationUuid && a.organizationUuid !== b.organizationUuid) return 'different';
+  return a.accountUuid === b.accountUuid ? 'same' : 'different';
 }
 
 /** `saved`'s login keys put into `current`; everything else in `current` stays. Without a readable one, `saved`. */

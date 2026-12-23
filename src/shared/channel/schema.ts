@@ -130,7 +130,10 @@ export const GuestRequestSchema = z.discriminatedUnion('kind', [
     createdAt: TimeSchema,
   }),
   z.strictObject({ kind: z.literal('ping'), id: IdSchema, createdAt: TimeSchema }),
-  /** The saved Claude logins changed: they are in this request's secrets file. */
+  /**
+   * The saved Claude logins changed: they are in this request's secrets file. Always answered: `ok: true` only when all
+   * of it is in place. `active: null` in it releases the main folder: after `ok: true` no claude-<name> tab uses it.
+   */
   z.strictObject({ kind: z.literal('claude-logins'), id: IdSchema, createdAt: TimeSchema }),
   /** `sandbox stop`: run git gc in the projects' repos (up to budgetMs) before the shutdown; answered when done. */
   z.strictObject({

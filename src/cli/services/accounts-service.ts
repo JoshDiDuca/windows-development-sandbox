@@ -174,7 +174,8 @@ export class AccountsService {
       this.takeBack(this.ctx.dataPath);
       const a = this.claude.activate(this.ctx.dataPath, name, this.share.proof(this.ctx.dataPath));
       const shared = shareClaudeLogins(this.ctx.dataPath, this.share) ?? '';
-      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared]);
+      const late = this.share.overdue(this.ctx.dataPath);
+      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared, ...late]);
       return { ...claudeRef(a), note };
     }
     const { store, stateDir } = this.other(agent);
@@ -218,6 +219,7 @@ export class AccountsService {
       this.noted([NOT_FOLLOWED]);
     }
     this.noted([shareClaudeLogins(this.ctx.dataPath, this.share) ?? '']);
+    this.noted(this.share.overdue(this.ctx.dataPath));
   }
 
   private noted(said: readonly string[]): string | undefined {

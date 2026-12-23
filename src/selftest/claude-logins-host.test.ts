@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AccountsService } from '../cli/services/index.js';
 import { DEFAULTS } from '../core/config/index.js';
-import { ClaudeLoginShare, shareClaudeLogins } from '../host/accounts/index.js';
+import { ClaudeLoginShare, shareClaudeLogins, type ClaudeLoginsDelivery } from '../host/accounts/index.js';
 import { AccountStore, MAX_KEPT } from '../host/profile/index.js';
 import { SecretStore } from '../host/secrets/index.js';
 import type { SandboxState } from '../host/sandbox/index.js';
@@ -17,6 +17,7 @@ import type { Suite } from './support/suite.js';
 class Pc {
   readonly storage: string;
   state: SandboxState = 'stopped';
+  clock = 1000;
 
   constructor(
     private readonly t: Harness,
@@ -48,11 +49,15 @@ class Pc {
         for (let n = 2; taken.has(folder); n++) folder = base + '-' + n;
         return folder;
       },
+      () => this.clock,
     );
   }
   prepare(set = 'a', enabled = true): ClaudeLogins | null {
+    return this.launch(set, enabled).payload;
+  }
+  launch(set = 'a', enabled = true): ClaudeLoginsDelivery {
     fs.mkdirSync(this.data(set), { recursive: true });
-    return this.share().prepare(this.data(set), enabled, () => false).payload;
+    return this.share().prepare(this.data(set), enabled, () => false);
   }
 
   /** The main Claude of a data set, signed in as `who` with the n-th tokens (a later n is a later expiry). */
@@ -272,13 +277,18 @@ export const claudeLoginsHostSuite: Suite = {
       ['alt-7', 'main-7', 'alt-1', ['alt>alt', 'main>main']],
       'what cannot be saved is left where it is, and stays listed so the sandbox keeps it',
     );
-    t.check(
-      failed.notes.some((n) => n.includes('"alt"')) && !failed.notes.join().includes('alt-7'),
-      'the note names the login, never a token',
-      failed.notes.join('\n'),
-    );
+    broken.clock += 11 * 60 * 1000;
+    const told = broken
+      .share(broken.store(secrets))
+      .prepare(broken.data(), true, () => false)
+      .notes.join();
+    t.check(told.includes('"alt"') && !told.includes('alt-7'), 'the note names the login, never a token', told);
     const off = broken.share(broken.store(secrets)).prepare(broken.data(), false, () => false);
-    t.equal([off.payload, broken.live('alt')], [null, 'alt-7'], 'nor cleared when the setting is off');
+    t.equal(
+      [off.payload?.logins, broken.live('alt')],
+      [[], 'alt-7'],
+      'off: the sandbox is still told to clear, and the unsaved login stays on disk',
+    );
     const cleared = broken.prepare('a', false);
     t.equal(
       [cleared?.logins.length, broken.live('alt'), broken.saved('alt')],
@@ -362,7 +372,7 @@ export const claudeLoginsHostSuite: Suite = {
     half.state = 'running';
     const mainFile = path.join(half.claude(), '.credentials.json');
     t.write(mainFile, '{"claudeAiOauth":{"refreshTo');
-    half.share().refresh(half.data());
+    half.prepare();
     t.equal(
       [half.saved('main'), half.store().activeFor(half.data()), half.store().meta('kept-1')],
       ['main-1', 'main', null],
@@ -390,12 +400,19 @@ export const claudeLoginsHostSuite: Suite = {
       ['alt-5', 'alt-5'],
       'the same account: a newer renewal in its folder stays and comes back',
     );
-    again.login('other', 3);
-    service.save('alt', false);
+    const fresh = new Pc(t, 'cl-again-other').two();
+    fresh.prepare();
+    fresh.renew('alt', 'alt', 5, false); // nobody has named it, so nothing can take it back
+    fresh.login('other', 3);
+    new AccountsService({
+      storageRoot: fresh.storage,
+      dataPath: fresh.data(),
+      loaded: { config: structuredClone(DEFAULTS), configPath: null, base: t.temp },
+    }).save('alt', false);
     t.equal(
-      [again.live('alt'), again.saved('alt')],
-      [null, 'other-3'],
-      'another account: the folder no longer holds the old one',
+      [fresh.live('alt'), fresh.saved('alt')],
+      ['alt-5', 'other-3'],
+      'another account under the name: the unsaved login stays on disk',
     );
 
     t.section('a /login in a tab of the active login');
@@ -478,13 +495,23 @@ export const claudeLoginsHostSuite: Suite = {
     gone.share().removed('alt');
     const without = gone.share().refresh(gone.data());
     t.equal(
-      [without?.removed, gone.live('alt')],
-      [['alt'], 'alt-2'],
-      'removed: the command goes, the unsaved login stays on disk',
+      [without?.logins.map((l) => l.name), without?.removed, gone.live('alt')],
+      [['main'], [], 'alt-2'],
+      'removed with an unsaved login: the command goes; its folder is not called removed',
     );
+    gone.state = 'stopped';
+    gone.launch();
+    gone.clock += 11 * 60 * 1000;
+    t.equal(gone.launch().notes.join().includes('cannot be matched'), false, 'and it is not waited for');
+    gone.state = 'running';
     gone.name('alt', 'alt', 2);
     gone.share().takeBack(gone.data());
-    t.equal(gone.saved('kept-1'), 'alt-2', 'and is kept once it is named');
+    const back = gone.share().refresh(gone.data());
+    t.equal(
+      [gone.saved('kept-1'), back?.logins.map((l) => l.folder).includes('alt'), back?.removed],
+      ['alt-2', true, []],
+      'and is kept once it is named; the folder in use is not called removed',
+    );
 
     t.section('a hostile sandbox');
     const bad1 = new Pc(t, 'cl-hostile').two();
@@ -540,6 +567,112 @@ export const claudeLoginsHostSuite: Suite = {
     idle.share(idle.store(counting)).refresh(idle.data());
     idle.share(idle.store(counting)).refresh(idle.data());
     t.equal(opens, 0, 'no login is decrypted again');
+
+    t.section('the first launch after the update');
+    const up = new Pc(t, 'cl-first').two();
+    up.login('main', 5); // renewed since it was saved; no tab has ever existed
+    const started = up.prepare();
+    t.equal(
+      [up.saved('main'), up.main(), started?.active],
+      ['main-5', 'main-5', 'main'],
+      'the main state file says whose it is',
+    );
+
+    t.section('the sandbox names the main login beside the folders');
+    const named = new Pc(t, 'cl-main-note').two();
+    named.prepare();
+    t.writeJson(path.join(named.claude(), '.credentials.json'), credentials('main', 4));
+    t.writeJson(path.join(named.data(), 'state', 'claude-logins', 'main-account.json'), {
+      refresh: crypto.createHash('sha256').update('main-4').digest('hex'),
+      oauthAccount: whose('main'),
+    });
+    named.share().takeBack(named.data());
+    t.equal(named.saved('main'), 'main-4', 'main-account.json is read');
+
+    t.section('a held main login does not hold up the rest');
+    const stuck = new Pc(t, 'cl-stuck').two();
+    stuck.prepare();
+    stuck.state = 'running';
+    t.writeJson(path.join(stuck.claude(), '.credentials.json'), credentials('xeno', 9));
+    stuck.store().rename('alt', 'spare');
+    stuck.share().renamed('alt', 'spare');
+    const changed = stuck.share().refresh(stuck.data());
+    t.equal(
+      [changed?.logins.map((l) => l.name), changed?.active, stuck.main()],
+      [['main', 'spare'], 'main', 'xeno-9'],
+      'the change goes out; the active login stays named and is not overwritten',
+    );
+
+    t.section('a login that waits too long is told once');
+    const slow = new Pc(t, 'cl-slow').two();
+    slow.prepare();
+    const file2 = path.join(slow.folder('alt'), '.credentials.json');
+    slow.renew('alt', 'alt', 2, false);
+    fs.utimesSync(file2, new Date(2000, 0), new Date(2000, 0));
+    slow.store().setDefault('main');
+    fs.utimesSync(file2, new Date(), new Date());
+    const atOnce = slow.launch().notes.join();
+    slow.clock += 11 * 60 * 1000;
+    const onTime = slow.launch().notes.join();
+    const again3 = slow.launch().notes.join();
+    t.equal(
+      [
+        atOnce.includes('sandbox account'),
+        onTime.includes('sandbox account save alt'),
+        again3.includes('sandbox account'),
+      ],
+      [false, true, false],
+      'not at once, then once, with what to do',
+    );
+    slow.login('alt', 3);
+    slow.store().save(slow.data(), 'alt', null);
+    const saved = slow.prepare();
+    t.equal(
+      [slow.saved('alt'), slow.live('alt'), folders(saved)],
+      ['alt-3', 'alt-2', ['alt>alt-2', 'main>main']],
+      'saving it again gives the name a new folder; the unmatched file stays',
+    );
+
+    t.section('a login saved without identity');
+    const anon = new Pc(t, 'cl-anon');
+    anon.login('alt', 1);
+    t.writeJson(path.join(anon.claude(), '.claude.json'), {});
+    anon.store().save(anon.data(), 'alt', null);
+    anon.login('main', 1);
+    anon.store().save(anon.data(), 'main', null);
+    anon.prepare();
+    anon.name('alt', 'alt', 1);
+    anon.share().takeBack(anon.data());
+    anon.renew('alt', 'alt', 2);
+    anon.share().takeBack(anon.data());
+    t.equal(
+      [anon.saved('alt'), anon.store().meta('kept-1')],
+      ['alt-2', null],
+      'it gets its identity for the same token, so its renewal is not another login',
+    );
+
+    t.section('a foreign login that expires earlier');
+    const early2 = new Pc(t, 'cl-earlier').two();
+    early2.prepare();
+    early2.renew('alt', 'third', 0);
+    early2.share().takeBack(early2.data());
+    t.equal(
+      [early2.saved('alt'), early2.saved('kept-1')],
+      ['alt-1', 'third-0'],
+      'it is a login of its own, and the saved one stays',
+    );
+
+    t.section('a pass that changes nothing writes nothing');
+    const calm = new Pc(t, 'cl-calm').two();
+    calm.prepare();
+    calm.state = 'running';
+    calm.renew('alt', 'alt', 2, false);
+    calm.share().refresh(calm.data());
+    const kept2 = path.join(calm.storage, 'accounts', 'claude-logins', 'a.json');
+    const then = new Date(2000, 0);
+    fs.utimesSync(kept2, then, then);
+    calm.share().refresh(calm.data());
+    t.equal(fs.statSync(kept2).mtime.getFullYear(), 2000, 'the record is left alone');
 
     t.section('telling a running sandbox');
     const run = new Pc(t, 'cl-run').two();

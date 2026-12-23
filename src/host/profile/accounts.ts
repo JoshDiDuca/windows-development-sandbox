@@ -477,14 +477,23 @@ export class AccountStore {
     return [...a.secrets].some((s) => b.secrets.has(s)) || compareClaude(a, b) === 'same';
   }
 
+  /** Who the main state file says is signed in. Proof of the main login only while no tab has ever existed. */
+  stateOwner(dataPath: string): unknown {
+    return record(readUntrusted(sandboxLogin(dataPath).globalStateFile, MAX_STATE_BYTES))?.oauthAccount ?? null;
+  }
+
   /** Saves a renewed copy of a subscription; the caller has shown whose it is. False when nothing was saved. */
   renewed(name: string, credentials: unknown, oauthAccount: unknown): boolean {
     const saved = this.read(name);
     if (!saved || saved.kind !== 'subscription' || !replaces(credentials, saved.credentials)) return false;
     const now = usableLogin(credentials);
     const kept = usableLogin(saved.credentials);
-    if (now?.refreshToken === kept?.refreshToken && now?.expiresAt === kept?.expiresAt) return false;
-    const whose = claudeMarks(credentials, oauthAccount).ids.size ? oauthAccount : saved.oauthAccount;
+    const named = claudeMarks(credentials, oauthAccount).ids.size > 0;
+    // A login saved without identity gets it as soon as it is known for the same token: else its next renewal looks
+    // like another account's.
+    const learned = named && !claudeMarks(saved.credentials, saved.oauthAccount).ids.size;
+    if (!learned && now?.refreshToken === kept?.refreshToken && now?.expiresAt === kept?.expiresAt) return false;
+    const whose = named ? oauthAccount : saved.oauthAccount;
     this.store(name, { kind: 'subscription', credentials, oauthAccount: whose });
     return true;
   }

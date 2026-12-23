@@ -4,11 +4,10 @@ import path from 'node:path';
 import { spawnAsync } from '../../shared/download/index.js';
 import { dryRun, gitRoot, gitStore, launchDir } from '../runtime/paths.js';
 import { exists } from '../runtime/fs.js';
-import { execOutputAsync } from '../runtime/process.js';
 import { session } from '../runtime/session.js';
 import { sandboxScriptsDir } from '../../shared/scripts.js';
 import { gitPlatformFile } from '../toolchains/tools/git-local.js';
-import { hasConfigHooks, writeGitHooks } from './attribution.js';
+import { writeGitHooks } from './attribution.js';
 
 /**
  * Your Git identity from this PC (name/email only), plus safe.directory for the mapped workspace (its owner SID
@@ -42,7 +41,7 @@ export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
   const manual = gitPlatformFile(gitStore, path.join('share', 'doc', 'git-doc'));
   if (manual && gitRoot() !== gitStore)
     await config(['config', '--global', 'help.htmlPath', manual.replace(/\\/g, '/')]);
-  await installAttributionHooks(git, config);
+  await installAttributionHooks(config);
 }
 
 /**
@@ -51,12 +50,11 @@ export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
  * repo's own hooks keep running. The global config is copied again at every boot, so allowing attribution needs no
  * clean-up.
  */
-async function installAttributionHooks(git: string, config: (args: string[]) => Promise<void>): Promise<void> {
+async function installAttributionHooks(config: (args: string[]) => Promise<void>): Promise<void> {
   if (session.provisioning.git.attribution === true) return;
   try {
     const dir = path.join(os.homedir(), '.sandbox-githooks');
-    const configHooks = hasConfigHooks(await execOutputAsync(git, ['--version']));
-    const settings = await writeGitHooks(dir, path.join(sandboxScriptsDir(), 'githooks'), configHooks);
+    const settings = await writeGitHooks(dir, path.join(sandboxScriptsDir(), 'githooks'));
     for (const [key, value] of settings) await config(['config', '--global', key, value]);
   } catch {
     // Without the hooks the agents' own switches (Claude, Aider) still apply.

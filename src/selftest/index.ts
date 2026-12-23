@@ -21,6 +21,7 @@ import { accountsSuite } from './accounts.test.js';
 import { claudeLoginsSuite } from './claude-logins.test.js';
 import { claudeLoginsGuestSuite } from './claude-logins-guest.test.js';
 import { claudeLoginsHostSuite } from './claude-logins-host.test.js';
+import { claudeLoginsE2eSuite } from './claude-logins-e2e.test.js';
 import { serviceAccountsSuite } from './service-accounts.test.js';
 import { persistedInstallsSuite } from './persisted-installs.test.js';
 import { pcInstallsSuite } from './pc-installs.test.js';
@@ -171,6 +172,7 @@ export const SUITES: Suite[] = [
   claudeLoginsSuite,
   claudeLoginsGuestSuite,
   claudeLoginsHostSuite,
+  claudeLoginsE2eSuite,
   credentialsSuite,
   vpnSuite,
   githubSuite,

@@ -137,7 +137,6 @@ export class AccountsService {
         name,
         fromHost ? this.hostLogin() : null,
         fromHost ? { keyOnly, envKey: this.env.ANTHROPIC_API_KEY ?? null } : { keyOnly },
-        this.share.proof(this.ctx.dataPath),
       );
       this.replaced(before, saved);
       return claudeRef(saved);
@@ -168,11 +167,15 @@ export class AccountsService {
   }
 
   /** Makes the sandbox use a saved login. Running sessions keep the old one until restart(). */
-  activate(name: string, agent = CLAUDE): AccountRef {
+  async activate(name: string, agent = CLAUDE): Promise<AccountRef> {
     if (agent === CLAUDE) {
-      // activate() saves this data set's main login itself, and says what it did with it.
-      this.takeBack(this.ctx.dataPath);
-      const a = this.claude.activate(this.ctx.dataPath, name, this.share.proof(this.ctx.dataPath));
+      const a = await this.share.switching(
+        this.ctx.dataPath,
+        name,
+        // activate() saves this data set's main login itself, and says what it did with it.
+        () => this.takeBack(this.ctx.dataPath),
+        () => this.claude.activate(this.ctx.dataPath, name),
+      );
       const shared = shareClaudeLogins(this.ctx.dataPath, this.share) ?? '';
       const late = this.share.overdue(this.ctx.dataPath);
       const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared, ...late]);
@@ -237,7 +240,7 @@ export class AccountsService {
    * Makes the sandbox use `wanted`, else the agent's default, when it uses another login now (a launch, or a session
    * started with --account). Returns the login it then uses; null when the agent keeps no login or none is saved.
    */
-  ensure(agent: string, wanted: string | null): string | null {
+  async ensure(agent: string, wanted: string | null): Promise<string | null> {
     if (!this.agents().some((a) => a.name === agent && a.kept)) return null;
     // This PC's own login, when you asked for it and did not name another: it replaces the saved login.
     if (wanted === null && this.copyPcLogin(agent)) return null;
@@ -248,7 +251,7 @@ export class AccountsService {
     }
     const name = wanted ?? this.defaultName(agent);
     if (!name) return this.activeName(agent);
-    if (name !== this.activeName(agent)) this.activate(name, agent);
+    if (name !== this.activeName(agent)) await this.activate(name, agent);
     else if (agent === CLAUDE) this.claude.syncPlugins(this.ctx.dataPath);
     return name;
   }

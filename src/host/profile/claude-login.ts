@@ -7,18 +7,20 @@
 // key login goes in with no `claudeAiOauth` next to it, and a subscription goes in with no `primaryApiKey`.
 // The sandbox's copies are guest-written: read without following links and size-capped; links are replaced, never
 // written through. A key read from the sandbox must have the shape of an API key.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   anthropicKeyProblem,
-  CLAUDE_LOGINS_FOLDER,
-  ClaudeLoginOwnerSchema,
+  CLAUDE_LOGIN_FILE,
+  CLAUDE_PAIR_SETTLE_MS,
+  CLAUDE_STATE_FILE,
+  MAX_CLAUDE_LOGIN_BYTES,
+  MAX_CLAUDE_STATE_BYTES,
   usableLogin,
 } from '../../shared/accounts/index.js';
-import { claudeMarks } from './login-identity.js';
 import { assertTestWritable } from '../test-guard.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
+import { readBoundedFile } from '../../shared/io/index.js';
 import { assertNoLinks, fail, fileExists, isLink, removeLink, tryReadJson, writeJson } from '../../core/util/index.js';
 
 /** subscription: claude.ai OAuth; console: the key a Console login made; api-key: a key you gave. */
@@ -66,9 +68,9 @@ export interface LoginFiles {
   readonly globalStateFile: string;
 }
 
-export const MAX_LOGIN_BYTES = 1024 * 1024;
+export const MAX_LOGIN_BYTES = MAX_CLAUDE_LOGIN_BYTES;
 /** .claude.json holds per-project state and can be large; still capped so a hostile file cannot exhaust memory. */
-export const MAX_STATE_BYTES = 256 * 1024 * 1024;
+export const MAX_STATE_BYTES = MAX_CLAUDE_STATE_BYTES;
 /** Caches tied to an account (Claude deletes these on /logout). */
 const ACCOUNT_CACHES = ['remote-settings.json', 'policy-limits.json', 'policy-limits.json.stamp.json'] as const;
 
@@ -81,32 +83,72 @@ export function emailOf(oauthAccount: unknown): string | null {
   return typeof email === 'string' ? email.slice(0, 200) : null;
 }
 
+const parseJson = (bytes: Buffer): unknown => JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')) as unknown;
+
 /** Reads a JSON file that may be sandbox-written: no links, size-capped. */
 export function readUntrusted(file: string, max: number): unknown {
-  return fileExists(file) && !isLink(file) && fs.statSync(file).size <= max ? tryReadJson<unknown>(file) : null;
+  const bytes = readBoundedFile(file, max);
+  if (!bytes) return null;
+  try {
+    return parseJson(bytes);
+  } catch {
+    return null; // not JSON: nothing in it can be used
+  }
 }
 
 /**
- * The login in a file the sandbox writes: null when there is none (missing, a link, oversized, or not JSON while
- * nothing can be writing it). Throws when it is there and cannot be read now, so it is not taken for "none".
+ * A file the sandbox writes: null when there is none (missing, a link, oversized, or unreadable while nothing can be
+ * writing it). Throws when it is there and cannot be read now, so it is not taken for "none".
  */
-export function readLive(file: string, running: () => boolean): unknown {
-  let text: string;
+export function readLive(file: string, running: () => boolean, max = MAX_LOGIN_BYTES): unknown {
   try {
     const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > MAX_LOGIN_BYTES) return null;
-    text = fs.readFileSync(file, 'utf8');
+    if (!stat.isFile() || stat.size > max) return null;
+    const bytes = readBoundedFile(file, max);
+    if (bytes) return parseJson(bytes);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw e;
   }
-  try {
-    return JSON.parse(text.replace(/^\uFEFF/, '')) as unknown;
-  } catch {
-    // Half written by a running Claude, or damaged: only the second may be written over.
-    if (running()) throw new Error('A login file in the sandbox cannot be read yet.');
-    return null;
-  }
+  // Half written by a running Claude, or damaged: only the second may be written over.
+  if (running()) throw new Error('A login file in the sandbox cannot be read yet.');
+  return null;
+}
+
+/** A login in one folder: the token, and Claude's state file, which says whose it is. */
+export interface Pair {
+  readonly credentials: unknown;
+  readonly login: ReturnType<typeof usableLogin>;
+  /** The oauthAccount block of the state file, read on each call (that file is large); null when it names nobody. */
+  oauthAccount(): unknown;
+  /**
+   * Claude writes the two files of a /login apart: how long until both have been still long enough to belong together
+   * (0: they do, or nothing is writing them). Ask after reading both.
+   */
+  unsettledMs(): number;
+}
+
+export function pairAt(dir: string, running: () => boolean): Pair {
+  const credentials = readLive(path.join(dir, CLAUDE_LOGIN_FILE), running);
+  return {
+    credentials,
+    login: usableLogin(credentials),
+    oauthAccount: () => {
+      const state = readLive(path.join(dir, CLAUDE_STATE_FILE), running, MAX_STATE_BYTES);
+      return (state as { oauthAccount?: unknown } | null)?.oauthAccount ?? null;
+    },
+    unsettledMs: () => {
+      if (!running()) return 0;
+      let left = 0;
+      for (const name of [CLAUDE_LOGIN_FILE, CLAUDE_STATE_FILE])
+        try {
+          const age = Date.now() - fs.lstatSync(path.join(dir, name)).mtimeMs;
+          left = Math.max(left, Math.min(CLAUDE_PAIR_SETTLE_MS, CLAUDE_PAIR_SETTLE_MS - age));
+        } catch {
+          // A file that is not there is not being written.
+        }
+      return left;
+    },
+  };
 }
 
 /**
@@ -200,44 +242,32 @@ export function sandboxLogin(dataPath: string): LoginFiles {
   };
 }
 
-/** Beside the login folders: whose the main file's token is, whichever login is active. */
-export const MAIN_OWNER_FILE = 'main-account.json';
-
 /**
- * Tells the sandbox whose a token is, in `file` ({refresh: SHA-256, oauthAccount}). Call it before writing the token:
- * a break-off then leaves a note for a token that is not there, never a token without one. Writes nothing when the
- * identity is not known or a note for this token is there.
+ * The sandbox is about to copy this PC's login into a main folder that holds none: main's state file is made to name
+ * this PC's account first (nobody, when that is not known). False: it could not be, and it names another account or
+ * cannot be read, so the login must not be handed over.
  */
-export function proveToken(file: string, credentials: unknown, oauthAccount: unknown): void {
-  const token = usableLogin(credentials)?.refreshToken;
-  if (!token || !claudeMarks(credentials, oauthAccount).ids.size) return;
-  const refresh = crypto.createHash('sha256').update(token).digest('hex');
-  const note = ClaudeLoginOwnerSchema.safeParse({ refresh, oauthAccount });
-  if (!note.success) return;
-  const there = ClaudeLoginOwnerSchema.safeParse(readUntrusted(file, MAX_LOGIN_BYTES));
-  if (there.success && there.data.refresh === refresh) return;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeSandboxJson(file, note.data);
-}
-
-/** proveToken for a token the PC is about to put into the main file of `dataPath`. */
-export function proveMainToken(dataPath: string, credentials: unknown, oauthAccount: unknown): void {
-  const file = path.join(hostDataFolder(dataPath, 'state'), CLAUDE_LOGINS_FOLDER, MAIN_OWNER_FILE);
-  assertNoLinks(hostDataRoot(dataPath), file);
-  proveToken(file, credentials, oauthAccount);
-}
-
-/** This PC's login, which a sandbox that holds none is about to copy (copyCredentials): named before that. */
-export function provePcLogin(dataPath: string, text: string, globalStateFile: string): void {
-  if (fileExists(path.join(sandboxLogin(dataPath).claudeDir, '.credentials.json'))) return;
-  let credentials: unknown;
+export function ownPcLogin(dataPath: string, globalStateFile: string): boolean {
+  let target: string | null = null;
   try {
-    credentials = JSON.parse(text);
+    const files = sandboxLogin(dataPath);
+    if (fileExists(path.join(files.claudeDir, CLAUDE_LOGIN_FILE))) return true;
+    target = files.globalStateFile;
+    const current = readUntrusted(target, MAX_STATE_BYTES) as Record<string, unknown> | null;
+    if (current === null && fileExists(target) && !isLink(target)) return false;
+    const { oauthAccount: before, ...rest } = current ?? {};
+    const pc = tryReadJson<{ oauthAccount?: unknown }>(globalStateFile)?.oauthAccount;
+    if (pc === undefined && before === undefined) return true;
+    fs.mkdirSync(files.claudeDir, { recursive: true });
+    writeSandboxJson(target, pc === undefined ? rest : { ...rest, oauthAccount: pc });
+    return true;
   } catch {
-    return; // Claude will not read it either.
+    // Not written: only a state file that names nobody is harmless, Claude fills it in at its first start.
+    if (target === null) return false;
+    if (!fileExists(target)) return true;
+    const current = readUntrusted(target, MAX_STATE_BYTES) as { oauthAccount?: unknown } | null;
+    return current !== null && current.oauthAccount === undefined;
   }
-  const state = tryReadJson<{ oauthAccount?: unknown }>(globalStateFile);
-  proveMainToken(dataPath, credentials, state?.oauthAccount);
 }
 
 /** Replaces a file that may be a sandbox-planted link instead of writing through it. */

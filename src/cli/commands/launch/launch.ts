@@ -312,7 +312,7 @@ class Launcher {
     // claudeProfile.loginCommands: every saved Claude login, for the one-shot file only.
     const claudeLogins = generateOnly
       ? null
-      : prepareClaudeLogins(config, bootWants.wants.projects, run.dataPath, () => isSandboxRunning());
+      : prepareClaudeLogins(config, bootWants.wants.projects, run.dataPath, () => isSandboxRunning(), launchId);
     // Store apps (apps.install): their packages are fetched with this PC's own Store tooling.
     const store = generateOnly
       ? null
@@ -371,6 +371,7 @@ class Launcher {
     const notes = [...run.notes, ...bootWants.notes, ...generated.projects.notes, ...generated.mappingNotes];
     for (const note of notes) console.log(note);
     if (generated.memoryNote) console.log(c.yellow(generated.memoryNote));
+    if (generated.loginNote) console.log(c.yellow(generated.loginNote));
     const protection = memoryProtectionWarning(generated.bootConfig.sandbox.pressureResponse);
     if (protection) console.log(c.yellow(protection + ': low memory will not slow sandbox builds down.'));
     if (generated.bootConfig.sandbox.vGpu) {

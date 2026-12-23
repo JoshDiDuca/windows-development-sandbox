@@ -193,6 +193,8 @@ export interface Generated {
   freeMbAtStart?: number;
   /** Plain words when the PC's commit made the memory much smaller than free RAM allowed. */
   memoryNote: string | null;
+  /** Why this PC's Claude login was not copied in, when it was not; else null. */
+  loginNote: string | null;
   /** The config the sandbox boots with: the launch folder's plus what the other projects mapped at boot want. */
   bootConfig: Config;
   /** Boot settings turned on for another project (setting -> project). */

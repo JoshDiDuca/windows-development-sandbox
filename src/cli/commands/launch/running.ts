@@ -112,18 +112,18 @@ export function waitForStart(ctx: Context, requestId: string, what: string): Pro
 }
 
 /** Asks the sandbox for a session; the agent's definition goes along (the sandbox may have booted with another). */
-function requestSession(
+async function requestSession(
   ctx: Context,
   channel: SandboxChannel,
   harness: string,
   args: string[],
   joined: Joined,
-): string {
+): Promise<string> {
   const harnessSpec = ctx.loaded.config.harnesses[harness];
   // --account into a running sandbox switches its login first (sessions already running switch on their restart).
   if (ctx.options.account && !ctx.borrowed) {
     const accounts = new AccountsService(ctx);
-    accounts.ensure(harness, ctx.options.account);
+    await accounts.ensure(harness, ctx.options.account);
     for (const note of accounts.notes) console.warn(c.yellow(safeText(note)));
   }
   return channel.requestSession(harness, args, joined.guestDir, {
@@ -174,7 +174,7 @@ export async function openSession(
           '; the first time sets up what it needs).'
       : 'Sandbox already running: starting another ' + harness + ' session in ' + cwd,
   );
-  const requestId = requestSession(ctx, new SandboxChannel(dataPath), harness, args, joined);
+  const requestId = await requestSession(ctx, new SandboxChannel(dataPath), harness, args, joined);
   const session = await waitForStart(ctx, requestId, 'Starting ' + harness + ' in ' + cwd);
   if (o.attach) return attachHere(ctx, session);
   console.log(
@@ -212,11 +212,13 @@ export function contextFor(ctx: Context, want: Want): Context {
 async function openSessions(ctx: Context, ready: SandboxStatus, list: readonly JoinedSession[]): Promise<number> {
   const { loaded, options } = ctx;
   const channel = new SandboxChannel(ctx.dataPath);
-  const requests = list.map(({ ctx: at, joined }) => {
+  const requests: { id: string; harness: string; folder: string; cwd: string }[] = [];
+  // One after another: each may switch the agent's login first.
+  for (const { ctx: at, joined } of list) {
     const harness = at.options.harness ?? joined.harness ?? loaded.config.defaultHarness;
-    const id = requestSession(ctx, channel, harness, at.options.passthrough, joined);
-    return { id, harness, folder: at.options.workspace ?? joined.guestDir, cwd: joined.guestDir };
-  });
+    const id = await requestSession(ctx, channel, harness, at.options.passthrough, joined);
+    requests.push({ id, harness, folder: at.options.workspace ?? joined.guestDir, cwd: joined.guestDir });
+  }
   let started = 0;
   const results = await working(
     () => 'Starting ' + requests.length + ' sessions (' + started + ' running)',

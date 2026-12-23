@@ -32,6 +32,8 @@ import {
   compareClaude,
   readLive,
   writeSandboxJson,
+  proveToken,
+  MAIN_OWNER_FILE,
   type Account,
   type TokenOwner,
 } from '../profile/index.js';
@@ -41,8 +43,6 @@ import { accountsDir } from './store.js';
 
 const LIVE_FILE = '.credentials.json';
 const OWNER_FILE = 'account.json';
-/** Beside the folders: the sandbox's name for the main file's token, whichever login is active. */
-const MAIN_OWNER_FILE = 'main-account.json';
 
 const Folder = z
   .string()
@@ -651,15 +651,12 @@ export class ClaudeLoginShare {
     const live = usableLogin(current);
     // The active login's file is the main one: its folder gets no copy, only the note of whose the saved token is,
     // which is how the sandbox learns it after you saved the login again.
-    if (!active && (!live || (live.expiresAt ?? 0) < (saved.expiresAt ?? 0)))
-      writeSandboxJson(file, withLogin(current, account.credentials));
-    else if (live && live.refreshToken !== saved.refreshToken) return null;
-    const token = saved.refreshToken;
-    if (token === null) return null;
-    const owner = ClaudeLoginOwnerSchema.safeParse({ refresh: tokenHash(token), oauthAccount: account.oauthAccount });
-    if (owner.success && this.ownerOf(dataPath, folder, token) === null)
-      writeSandboxJson(this.file(dataPath, folder, OWNER_FILE), owner.data);
-    return active ? null : token;
+    const write = !active && (!live || (live.expiresAt ?? 0) < (saved.expiresAt ?? 0));
+    if (!write && live && live.refreshToken !== saved.refreshToken) return null;
+    // The note first: the sandbox holds a new token it finds none for.
+    proveToken(this.file(dataPath, folder, OWNER_FILE), account.credentials, account.oauthAccount);
+    if (write) writeSandboxJson(file, withLogin(current, account.credentials));
+    return active ? null : saved.refreshToken;
   }
 }
 

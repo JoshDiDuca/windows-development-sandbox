@@ -431,7 +431,7 @@ export const accountsView = defineView({
   id: 'accounts',
   title: 'Accounts',
   summary:
-    'Logins saved on this PC for each agent (every launch starts with the default; "Use this login" switches now), and the service sign-ins sandboxes may get (Epic, Steam, Unity, signing keys ...).',
+    'Logins saved on this PC for each agent (a launch starts with the default; a Claude /login you make inside the sandbox while on the default stays until you use another login or change the default; "Use this login" switches now), and the service sign-ins sandboxes may get (Epic, Steam, Unity, signing keys ...).',
   queries: { accounts: listAccounts, services: listServices, github: githubStatus },
   operations: [
     saveAccount,

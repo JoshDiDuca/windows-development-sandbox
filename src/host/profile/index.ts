@@ -34,6 +34,9 @@ export {
   maskApiKey,
   sandboxClaudeDir,
   writeSandboxJson,
+  proveToken,
+  provePcLogin,
+  MAIN_OWNER_FILE,
   readLive,
   type LoginKind,
 } from './claude-login.js';

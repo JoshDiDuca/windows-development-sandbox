@@ -6,10 +6,10 @@ import path from 'node:path';
 import { AccountsService } from '../cli/services/index.js';
 import { DEFAULTS } from '../core/config/index.js';
 import { ClaudeLoginShare, shareClaudeLogins, type ClaudeLoginsDelivery } from '../host/accounts/index.js';
-import { AccountStore, MAX_KEPT } from '../host/profile/index.js';
+import { AccountStore, MAX_KEPT, provePcLogin } from '../host/profile/index.js';
 import { SecretStore } from '../host/secrets/index.js';
 import type { SandboxState } from '../host/sandbox/index.js';
-import type { ClaudeLogins } from '../shared/accounts/index.js';
+import { ClaudeLoginOwnerSchema, type ClaudeLogins } from '../shared/accounts/index.js';
 import type { Harness } from './support/harness.js';
 import type { Suite } from './support/suite.js';
 
@@ -727,6 +727,71 @@ export const claudeLoginsHostSuite: Suite = {
       ['alt', 'alt-1', 'xeno-9', 'main-1'],
       'a switch keeps it under a name of its own',
     );
+
+    t.section('a token the PC puts into main comes with its note');
+    // The note's shape is ClaudeLoginOwnerSchema, which the sandbox's side reads it with.
+    const mainNote = (pc3: Pc, set = 'a'): string | null => {
+      const file = path.join(pc3.data(set), 'state', 'claude-logins', 'main-account.json');
+      return fs.existsSync(file) ? ClaudeLoginOwnerSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))).refresh : null;
+    };
+    const sha = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
+    const boot = new Pc(t, 'cl-boot').two();
+    fs.mkdirSync(boot.data('b'), { recursive: true });
+    boot.store().activate(boot.data('b'), 'main');
+    t.equal(mainNote(boot, 'b'), sha('main-1'), 'a switch writes it');
+    boot.prepare('b');
+    boot.prepare('a');
+    boot.login('main', 3);
+    boot.name('main', 'main', 3);
+    boot.share().takeBack(boot.data('a'));
+    boot.prepare('b'); // between two boots of b: the newer token is put there
+    t.equal([boot.main('b'), mainNote(boot, 'b')], ['main-3', sha('main-3')], 'and so does a newer saved copy');
+    t.writeJson(path.join(boot.claude('b'), '.credentials.json'), credentials('main', 4));
+    t.writeJson(path.join(boot.data('b'), 'state', 'claude-logins', 'main-account.json'), {
+      refresh: sha('main-4'),
+      oauthAccount: whose('main'),
+    });
+    boot.share().takeBack(boot.data('b'));
+    t.equal(boot.saved('main'), 'main-4', 'a later renewal the sandbox names is saved');
+
+    const off2 = new Pc(t, 'cl-break').two();
+    const blocked = path.join(off2.claude(), '.credentials.json');
+    fs.rmSync(blocked);
+    fs.mkdirSync(blocked);
+    let broke = false;
+    try {
+      off2.store().activate(off2.data(), 'alt');
+    } catch {
+      broke = true;
+    }
+    t.equal([broke, mainNote(off2)], [true, sha('alt-1')], 'broken off before the token: the note is there already');
+
+    off2.store().activate(off2.data('b'), 'alt');
+    off2.prepare('b');
+    fs.rmSync(path.join(off2.folder('main', 'b'), '.credentials.json'), { force: true });
+    fs.mkdirSync(path.join(off2.folder('main', 'b'), '.credentials.json'));
+    fs.rmSync(path.join(off2.folder('main', 'b'), 'account.json'), { force: true });
+    off2.prepare('b');
+    t.check(
+      fs.existsSync(path.join(off2.folder('main', 'b'), 'account.json')),
+      "the same for a login's folder: the note comes before the token",
+    );
+
+    const blank = new Pc(t, 'cl-unknown').two();
+    blank.login('anon', 1);
+    t.writeJson(path.join(blank.claude(), '.claude.json'), {});
+    blank.store().save(blank.data(), 'anon', null);
+    fs.mkdirSync(blank.data('b'), { recursive: true });
+    blank.store().activate(blank.data('b'), 'main');
+    blank.store().activate(blank.data('b'), 'anon');
+    t.equal(mainNote(blank, 'b'), sha('main-1'), 'identity unknown: no note, and the one there is not removed');
+
+    const copy = new Pc(t, 'cl-copy');
+    fs.mkdirSync(copy.data(), { recursive: true });
+    const pcState = path.join(copy.storage, 'pc.claude.json');
+    t.writeJson(pcState, { oauthAccount: whose('pc') });
+    provePcLogin(copy.data(), JSON.stringify(credentials('pc', 1)), pcState);
+    t.equal(mainNote(copy), sha('pc-1'), "this PC's own login, copied into an empty sandbox, is named too");
 
     t.section('telling a running sandbox');
     const run = new Pc(t, 'cl-run').two();

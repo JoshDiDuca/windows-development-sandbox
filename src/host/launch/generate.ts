@@ -10,7 +10,13 @@ import { isServiceKind, type Payloads } from '../../shared/accounts/index.js';
 import { widenForProjects } from '../../core/local-config/index.js';
 import { dirExists, ensureDir, fail, writeJson } from '../../core/util/index.js';
 import { engineFor, realLiveFolders, type EnginePlan, type SandboxEngine } from '../engines/index.js';
-import { capturePersonalization, stageClaudeProfile, stageSandboxLayer } from '../profile/index.js';
+import {
+  capturePersonalization,
+  hostGlobalStateFile,
+  provePcLogin,
+  stageClaudeProfile,
+  stageSandboxLayer,
+} from '../profile/index.js';
 import { resolveClipboard } from '../../core/clipboard.js';
 import { newClipboardLink } from '../../shared/clipboard/index.js';
 import { removeOldClipboardFolder, saveClipboardSettings } from '../clipboard/index.js';
@@ -178,6 +184,12 @@ export function generateSandbox(
   if (harnessName === 'claude') stageSandboxLayer(storageRoot, launchPath);
   // This PC's Claude login leaves the launch folder for the one-shot file (with the agent environment and VPN login).
   const claudeCredentials = takeStagedCredentials(launchPath);
+  if (claudeCredentials)
+    try {
+      provePcLogin(dataPath, claudeCredentials, hostGlobalStateFile(config.claudeProfile));
+    } catch {
+      // Never stops a launch: the sandbox holds the copied login until it can be named.
+    }
   stageGitIdentity(launchPath);
   const personalization = config.personalization.enabled ? capturePersonalization(launchPath) : 'disabled';
   const databases = o.databases ?? planDatabases(config.databases, workspaceHost);

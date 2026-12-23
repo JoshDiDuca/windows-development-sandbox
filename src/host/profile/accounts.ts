@@ -34,6 +34,7 @@ import {
   subscriptionState,
   writeSandboxJson,
   hasSubscription,
+  proveMainToken,
   MAX_LOGIN_BYTES,
   type CaptureOptions,
   type Login,
@@ -659,6 +660,8 @@ export class AccountStore {
     // A state file that is there but cannot be read (too big, not JSON) is not replaced.
     const writable = state !== null || !fileExists(globalStateFile) || isLink(globalStateFile);
     const { oauthAccount, ...anonymous } = state ?? {};
+    // First: the sandbox holds a new main token it finds no note for.
+    proveMainToken(dataPath, account.credentials, account.oauthAccount);
     // The old account block goes before the new tokens arrive: a switch cut off in between then leaves a login
     // that is nobody's, never one that looks like the old account's.
     if (writable && oauthAccount !== undefined) writeSandboxJson(globalStateFile, anonymous);

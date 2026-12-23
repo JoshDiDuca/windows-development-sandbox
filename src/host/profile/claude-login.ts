@@ -7,9 +7,16 @@
 // key login goes in with no `claudeAiOauth` next to it, and a subscription goes in with no `primaryApiKey`.
 // The sandbox's copies are guest-written: read without following links and size-capped; links are replaced, never
 // written through. A key read from the sandbox must have the shape of an API key.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { anthropicKeyProblem, usableLogin } from '../../shared/accounts/index.js';
+import {
+  anthropicKeyProblem,
+  CLAUDE_LOGINS_FOLDER,
+  ClaudeLoginOwnerSchema,
+  usableLogin,
+} from '../../shared/accounts/index.js';
+import { claudeMarks } from './login-identity.js';
 import { assertTestWritable } from '../test-guard.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
 import { assertNoLinks, fail, fileExists, isLink, removeLink, tryReadJson, writeJson } from '../../core/util/index.js';
@@ -191,6 +198,46 @@ export function sandboxLogin(dataPath: string): LoginFiles {
     claudeDir: sandboxClaudeDir(dataPath),
     globalStateFile: path.join(sandboxClaudeDir(dataPath), '.claude.json'),
   };
+}
+
+/** Beside the login folders: whose the main file's token is, whichever login is active. */
+export const MAIN_OWNER_FILE = 'main-account.json';
+
+/**
+ * Tells the sandbox whose a token is, in `file` ({refresh: SHA-256, oauthAccount}). Call it before writing the token:
+ * a break-off then leaves a note for a token that is not there, never a token without one. Writes nothing when the
+ * identity is not known or a note for this token is there.
+ */
+export function proveToken(file: string, credentials: unknown, oauthAccount: unknown): void {
+  const token = usableLogin(credentials)?.refreshToken;
+  if (!token || !claudeMarks(credentials, oauthAccount).ids.size) return;
+  const refresh = crypto.createHash('sha256').update(token).digest('hex');
+  const note = ClaudeLoginOwnerSchema.safeParse({ refresh, oauthAccount });
+  if (!note.success) return;
+  const there = ClaudeLoginOwnerSchema.safeParse(readUntrusted(file, MAX_LOGIN_BYTES));
+  if (there.success && there.data.refresh === refresh) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeSandboxJson(file, note.data);
+}
+
+/** proveToken for a token the PC is about to put into the main file of `dataPath`. */
+export function proveMainToken(dataPath: string, credentials: unknown, oauthAccount: unknown): void {
+  const file = path.join(hostDataFolder(dataPath, 'state'), CLAUDE_LOGINS_FOLDER, MAIN_OWNER_FILE);
+  assertNoLinks(hostDataRoot(dataPath), file);
+  proveToken(file, credentials, oauthAccount);
+}
+
+/** This PC's login, which a sandbox that holds none is about to copy (copyCredentials): named before that. */
+export function provePcLogin(dataPath: string, text: string, globalStateFile: string): void {
+  if (fileExists(path.join(sandboxLogin(dataPath).claudeDir, '.credentials.json'))) return;
+  let credentials: unknown;
+  try {
+    credentials = JSON.parse(text);
+  } catch {
+    return; // Claude will not read it either.
+  }
+  const state = tryReadJson<{ oauthAccount?: unknown }>(globalStateFile);
+  proveMainToken(dataPath, credentials, state?.oauthAccount);
 }
 
 /** Replaces a file that may be a sandbox-planted link instead of writing through it. */

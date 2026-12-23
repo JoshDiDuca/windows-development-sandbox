@@ -1,8 +1,38 @@
 // The daemon's event-log watcher (guest/audit/event-feed.ts, audit-lines.ts): it resumes where it was, polls while the
 // helper cannot start, and loses no line of a burst.
-import { EventFeed, FIRST_WAIT_MS, type Helper, type Subscription } from '../guest/audit/event-feed.js';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { EventFeed, FIRST_WAIT_MS, STEADY_MS, type Helper, type Subscription } from '../guest/audit/event-feed.js';
 import { AuditLines, LINES_PER_FILE } from '../guest/audit/audit-lines.js';
+import { CSC, liveTestsAvailable } from './support/live.js';
+import { runProcess } from './support/spawn.js';
 import type { Suite } from './support/suite.js';
+
+/** The compiled helper on the real Application log, asked for an event that log never gets. */
+async function realHelper(t: Parameters<Suite['run']>[0]): Promise<void> {
+  const exe = path.join(t.dir('eventwatch'), 'eventwatch.exe');
+  const source = path.join(t.packageRoot, 'sandbox', 'csharp', 'EventWatch.cs');
+  const built = await runProcess(CSC, ['/nologo', '/out:' + exe, source]);
+  t.check(built.status === 0, 'EventWatch.cs compiles', built.out + built.err);
+  if (built.status !== 0) return;
+  const child = spawn(exe, ['app', 'Application', '(EventID=65534)', '1'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  // Waited for below: its exe cannot be deleted with the temp folder while it runs.
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  let out = '';
+  child.stdout.setEncoding('utf8').on('data', (c: string) => (out += c));
+  const positions = (): number[] => [...out.matchAll(/^S app (\d+)/gm)].map((m) => Number(m[1]));
+  try {
+    await t.waitFor(() => positions().length > 1, 20000);
+    t.check(
+      positions()[0] === 1 && (positions()[1] ?? 0) > 1,
+      'the position moves over records that do not match, so overwriting them is not a loss',
+      out.slice(0, 400),
+    );
+  } finally {
+    child.stdin.end();
+    await closed;
+  }
+}
 
 interface Fake extends Helper {
   args: readonly string[];
@@ -12,9 +42,10 @@ interface Fake extends Helper {
 
 export const eventFeedSuite: Suite = {
   name: 'event-feed',
-  title: 'the event-log watcher: resume, polling fallback, bursts',
+  title: 'the event-log watcher: resume, polling fallback, bursts, position',
   async run(t) {
     const taken: string[] = [];
+    const warnings: string[] = [];
     const polled: (number | undefined)[] = [];
     const timers: { ms: number; work: () => void }[] = [];
     const helpers: Fake[] = [];
@@ -51,8 +82,7 @@ export const eventFeedSuite: Suite = {
         helpers.push(fake);
         return fake;
       },
-      warn: () => undefined,
-      now: () => 0,
+      warn: (line) => void warnings.push(line),
       later: (ms, work) => {
         const timer = { ms, work };
         timers.push(timer);
@@ -95,6 +125,22 @@ export const eventFeedSuite: Suite = {
       'after it ends it starts again after a longer wait, from the last record it handed over',
       JSON.stringify({ helpers: helpers.map((h) => h.args), polled, waits: timers.map((x) => x.ms) }),
     );
+
+    helpers[1]!.say('ready');
+    helpers[1]!.die();
+    fire(FIRST_WAIT_MS * 4);
+    await settle();
+    helpers[2]!.say('ready');
+    const troubled = warnings.length;
+    fire(STEADY_MS);
+    t.check(
+      troubled === 1 && warnings.length === 2 && /running again/.test(warnings[1]!),
+      'a watcher that keeps dying is reported once, and as running again only when it has stayed up',
+      JSON.stringify(warnings),
+    );
+
+    if (liveTestsAvailable()) await realHelper(t);
+    else t.skip('the real eventwatch.exe (needs csc)');
 
     const files: string[] = [];
     let later: (() => void) | undefined;

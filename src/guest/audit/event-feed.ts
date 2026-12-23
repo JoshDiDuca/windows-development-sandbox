@@ -28,7 +28,6 @@ export interface Helper {
 export interface FeedPorts {
   open(args: readonly string[]): Promise<Helper>;
   warn(line: string): void;
-  now(): number;
   /** setTimeout that returns its cancel. */
   later(ms: number, work: () => void): () => void;
 }
@@ -36,8 +35,8 @@ export interface FeedPorts {
 export const FIRST_WAIT_MS = 1000;
 export const MAX_WAIT_MS = 5 * 60 * 1000;
 export const READY_LIMIT_MS = 60 * 1000;
-/** A helper that lived this long was not part of a crash loop. */
-const STEADY_MS = 10 * 60 * 1000;
+/** A helper that lived this long ends a run of failures: the next one is news again. */
+export const STEADY_MS = 10 * 60 * 1000;
 /** Batches waiting before the helper's output is left unread (it then waits, and the events stay in the log). */
 const HOLD_AT = 4;
 
@@ -68,22 +67,24 @@ export class EventFeed {
     try {
       helper = await this.ports.open(args);
     } catch (e) {
-      this.ended(e instanceof Error ? e.message : String(e), false, 0);
+      this.ended(e instanceof Error ? e.message : String(e), false);
       return;
     }
-    let readyAt: number | undefined;
+    let ready = false;
+    let steady: (() => void) | undefined;
     const giveUp = this.ports.later(READY_LIMIT_MS, () => helper.kill());
     helper.listen(
       (text) => {
         if (text === 'ready') {
           giveUp();
-          readyAt = this.ports.now();
-          if (this.failures > 0) this.ports.warn('events: the watcher is running again');
+          ready = true;
+          steady = this.ports.later(STEADY_MS, () => this.recovered());
         } else this.read(helper, text);
       },
       (why) => {
         giveUp();
-        this.ended(why, readyAt !== undefined, readyAt === undefined ? 0 : this.ports.now() - readyAt);
+        steady?.();
+        this.ended(why, ready);
       },
     );
   }
@@ -118,9 +119,14 @@ export class EventFeed {
     this.work.set(name, done);
   }
 
-  private ended(why: string, wasReady: boolean, lived: number): void {
-    if (lived >= STEADY_MS) this.failures = 0;
-    // Said once for a run of failures: the growing wait must not fill the log.
+  private recovered(): void {
+    if (this.failures > 0) this.ports.warn('events: the watcher is running again');
+    this.failures = 0;
+  }
+
+  private ended(why: string, wasReady: boolean): void {
+    // One line when a run of failures begins and one when it is over (recovered): a helper that keeps dying, even
+    // after `ready`, must not fill the log.
     if (this.failures === 0)
       this.ports.warn('events: the watcher ' + (wasReady ? 'ended' : 'did not start') + ': ' + why);
     const wait = Math.min(MAX_WAIT_MS, FIRST_WAIT_MS * 2 ** Math.min(this.failures, 20));

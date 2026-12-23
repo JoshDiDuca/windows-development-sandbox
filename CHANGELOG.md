@@ -29,7 +29,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 None of these is a proven fix for the freezes.
 - The sandbox no longer starts a program every few seconds to look for new events (process audit, crash and error log): one watcher is told of them by Windows.
 - The sandbox daemon no longer waits on the data folder for what its timers read and write (the conversation of a new session, project status, service sign-ins), or when it starts a session.
-- A program that is slow to start no longer holds up the sandbox daemon (sessions, requests, heartbeat): the programs it runs to their end start on a thread of their own.
 - The daemon's log now says which work blocked it, and how much of that time was its own CPU.
 - Git commands in the sandbox start fewer programs: the hook that removes AI attribution is started for the commit message only. Before, Git started two programs for every kind of hook, several times per commit, just to look for a hook of the repo. In one measurement a commit took 881 ms before and 285 ms after. The hook also works in repos with husky now.
 

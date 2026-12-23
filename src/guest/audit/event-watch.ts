@@ -44,7 +44,6 @@ export function startEventWatch(subscriptions: readonly Subscription[]): void {
   const feed = new EventFeed(subscriptions, {
     open,
     warn,
-    now: () => Date.now(),
     later: (ms, work) => {
       const timer = setTimeout(work, ms);
       timer.unref();

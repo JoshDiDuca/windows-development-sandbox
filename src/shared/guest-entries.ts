@@ -4,7 +4,6 @@
 export const GUEST_ENTRIES: readonly string[] = [
   'main',
   'daemon',
-  'starter',
   'view',
   'gitguard',
   'db',

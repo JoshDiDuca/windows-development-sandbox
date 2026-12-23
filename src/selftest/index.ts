@@ -97,7 +97,6 @@ import { secretsSuite } from './secrets.test.js';
 import { setupSuite } from './setup.test.js';
 import { syncSuite } from './sync.test.js';
 import { eventFeedSuite } from './event-feed.test.js';
-import { programStarterSuite } from './program-starter.test.js';
 import { claudeMemSavesSuite } from './claude-mem-saves.test.js';
 import { testGuardSuite } from './test-guard.test.js';
 import { toolchainsSuite } from './toolchains.test.js';
@@ -137,7 +136,6 @@ export const SUITES: Suite[] = [
   // settings and project files
   configSuite,
   eventFeedSuite,
-  programStarterSuite,
   recommendSuite,
   clipboardSuite,
   migrateSuite,

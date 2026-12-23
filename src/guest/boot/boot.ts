@@ -67,7 +67,8 @@ import { dryRun, flightFile, isWin, localDir, logsDir, run, toolsDir } from '../
 import { currentTask, log, logPath, notice, record, runQuiet, warn, withLogContext } from '../runtime/log.js';
 import { exists, mkdirp } from '../runtime/fs.js';
 import { claudeDir, session, workspace } from '../runtime/session.js';
-import { refreshShims } from '../agents/agent-account.js';
+import { loginPlaces, refreshShims } from '../agents/agent-account.js';
+import { applyClaudeLogins } from '../agents/claude-logins.js';
 import { applyBootEnvironment, BOOT_SECRETS_VARIABLE, takeSecrets } from '../runtime/secrets.js';
 import type { SecretsFile } from '../../shared/channel/secrets.js';
 import { setBackgroundWork, setSandboxStatus } from '../runtime/status.js';
@@ -398,12 +399,19 @@ export class Boot {
   /**
    * The host's one-shot file, read once. Your saved service sign-ins (accounts.<kind>.share) go to their tools before
    * anything opens them, and leave memory at once; what they give the agent (EXPO_TOKEN ...) joins its environment
-   * (in memory only).
+   * (in memory only). The saved Claude logins are laid out (before dbCommands writes their commands) and dropped too.
    */
   private async takeSecretsAndAccounts(): Promise<Readonly<SecretsFile>> {
     const taken = takeSecrets(session.launchId);
     const given = taken.serviceAccounts;
-    let secrets: SecretsFile = { ...taken, serviceAccounts: undefined };
+    let secrets: SecretsFile = { ...taken, serviceAccounts: undefined, claudeLogins: undefined };
+    if (!dryRun && taken.claudeLogins) {
+      try {
+        await applyClaudeLogins(taken.claudeLogins, loginPlaces);
+      } catch (e) {
+        warn('Saved Claude logins failed (continuing): ' + errMsg(e));
+      }
+    }
     if (!dryRun && (given || session.accountLeases?.length)) {
       try {
         const env = await applyServiceAccounts(given, {

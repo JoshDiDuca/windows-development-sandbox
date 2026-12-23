@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Harness } from '../../core/types.js';
+import type { ClaudeLogin } from '../../shared/accounts/claude-logins.js';
 import { readBoundedFileAsync } from '../../shared/io/bounded.js';
 import { writeJsonAtomicAsync } from '../../shared/io/json.js';
 import { agentCommand, posixPath } from './agent-files.js';
@@ -42,7 +43,8 @@ export const ACCOUNT_KINDS = {
     variable: 'CLAUDE_CODE_OAUTH_TOKEN',
     prefix: 'sk-ant-oat',
     howTo: null,
-    clear: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    // A claude-<login> tab moves the login file elsewhere: a token account belongs to the main one.
+    clear: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_SECURESTORAGE_CONFIG_DIR'],
     shared: 'conversations, settings and MCP servers',
   },
   amp: {
@@ -456,13 +458,51 @@ export interface ShimPlan {
   readonly text: string;
 }
 
+/** The commands of the logins saved on the PC: `<command>.cmd` and the Git Bash file, running `run-login <name>`. */
+export function planLoginShims(
+  logins: readonly ClaudeLogin[],
+  taken: ReadonlySet<string>,
+  runner: Runner,
+): { shims: ShimPlan[]; skipped: { login: ClaudeLogin; reason: string }[] } {
+  const shims: ShimPlan[] = [];
+  const skipped: { login: ClaudeLogin; reason: string }[] = [];
+  const used = new Set<string>();
+  for (const login of logins) {
+    const problem =
+      commandProblem(login.command, taken) ?? (used.has(login.command) ? login.command + ' is used twice' : null);
+    if (problem) {
+      skipped.push({ login, reason: problem });
+      continue;
+    }
+    used.add(login.command);
+    shims.push({
+      file: login.command + '.cmd',
+      text:
+        SHIM_MARKER +
+        ' login ' +
+        login.name +
+        '\r\n@"' +
+        runner.node +
+        '" "' +
+        runner.script +
+        '" run-login ' +
+        login.name +
+        ' %*\r\n',
+    });
+    shims.push(shellShim(login.command, runner, ['run-login', login.name]));
+  }
+  return { shims, skipped };
+}
+
 /** Every shim the saved accounts need: `<command>.cmd`, and `claude-user-<name>.cmd` for Claude accounts. Accounts of
- *  agents that are not configured, or whose command is taken, are left out and returned in `skipped`. */
+ *  agents that are not configured, or whose command is taken, are left out and returned in `skipped`. A command a
+ *  saved login has (`loginCommands`) is the login's: such an account is only `claude-user-<name>`. */
 export function planShims(
   accounts: readonly Account[],
   agents: Readonly<Record<string, Harness>>,
   taken: ReadonlySet<string>,
   runner: Runner,
+  loginCommands: ReadonlySet<string> = new Set(),
 ): { shims: ShimPlan[]; skipped: { account: Account; reason: string }[] } {
   const shims: ShimPlan[] = [];
   const skipped: { account: Account; reason: string }[] = [];
@@ -475,6 +515,11 @@ export function planShims(
       continue;
     }
     const command = accountCommand(account.agent, harness, account.name);
+    if (loginCommands.has(command)) {
+      skipped.push({ account, reason: command + ' starts the login of that name saved on your PC' });
+      if (account.agent === 'claude') legacy.push(account);
+      continue;
+    }
     const problem =
       commandProblem(command, taken) ?? (used.has(command) ? command + ' is used by another account' : null);
     if (problem) {
@@ -558,10 +603,17 @@ export async function syncShims(binDir: string, shims: readonly ShimPlan[]): Pro
   return kept;
 }
 
-/** `agent-account list`: Agent, Name, Command, Saved (date). Never a token. */
-export function accountTable(accounts: readonly Account[], commandOf: (a: Account) => string): string {
-  if (!accounts.length) return 'No accounts saved. Add one with: agent-account add <agent> <name>';
-  const rows = accounts.map((a) => [a.agent, a.name, commandOf(a), a.savedAt.slice(0, 10)]);
+/** `agent-account list`: Agent, Name, Command, Saved (date, or the PC for `logins`). Never a token. */
+export function accountTable(
+  accounts: readonly Account[],
+  commandOf: (a: Account) => string,
+  logins: readonly ClaudeLogin[] = [],
+): string {
+  if (!accounts.length && !logins.length) return 'No accounts saved. Add one with: agent-account add <agent> <name>';
+  const rows = [
+    ...logins.map((l) => ['claude', l.name, l.command, 'saved on this PC']),
+    ...accounts.map((a) => [a.agent, a.name, commandOf(a), a.savedAt.slice(0, 10)]),
+  ];
   const head = ['Agent', 'Name', 'Command', 'Saved'];
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)) + 2);
   const line = (cells: readonly string[]): string => cells.map((c, i) => (i < 3 ? c.padEnd(widths[i]!) : c)).join('');

@@ -2,13 +2,25 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CLAUDE_LOGINS_FOLDER, type ClaudeLogin } from '../../shared/accounts/claude-logins.js';
 import { errMsg } from '../../core/util/errors.js';
 import { SYSTEM } from '../../shared/system.js';
-import { localDir } from '../runtime/paths.js';
-import { session, stateDir } from '../runtime/session.js';
+import { localDir, toolsDir } from '../runtime/paths.js';
+import { claudeDir, session, stateDir } from '../runtime/session.js';
 import { warn } from '../runtime/log.js';
 import { exists } from '../runtime/fs.js';
-import { agentCommand, codexConfigOwned, MAX_CODEX_CONFIG_BYTES } from './agent-files.js';
+import { agentCommand, agentPaths, codexConfigOwned, MAX_CODEX_CONFIG_BYTES, pendingPath } from './agent-files.js';
+import {
+  liveLogin,
+  linkOf,
+  loginEnv,
+  noteOwner,
+  readClaudeLogins,
+  saysLoggedIn,
+  viewOf,
+  type LoginPlaces,
+} from './claude-logins.js';
+import { approveKey, prepareView, syncView } from './claude-view.js';
 import {
   ACCOUNT_KINDS,
   AgentAccountStore,
@@ -26,6 +38,7 @@ import {
   legacyArguments,
   managerShimText,
   nameProblem,
+  planLoginShims,
   planShims,
   shellShim,
   syncShims,
@@ -45,6 +58,24 @@ const binDir = path.join(localDir, 'bin');
 const store = new AgentAccountStore(path.join(stateDir, 'agent-accounts'), warn);
 const localRoot = path.join(localDir, 'agent-accounts');
 
+export const loginPlaces: LoginPlaces = {
+  stateRoot: path.join(stateDir, CLAUDE_LOGINS_FOLDER),
+  mainDir: claudeDir,
+  localRoot: path.join(localDir, CLAUDE_LOGINS_FOLDER),
+  warn,
+};
+
+/** The logins saved on the PC that this sandbox was given. */
+async function savedLogins(): Promise<readonly ClaudeLogin[]> {
+  return (await readClaudeLogins(loginPlaces)).logins;
+}
+
+async function savedLogin(name: string): Promise<ClaudeLogin | null> {
+  const logins = await savedLogins();
+  const lower = name.toLowerCase();
+  return logins.find((l) => l.name === name) ?? logins.find((l) => l.name.toLowerCase() === lower) ?? null;
+}
+
 function configuredAgents(): NonNullable<typeof session.agents> {
   return session.agents ?? {};
 }
@@ -62,6 +93,7 @@ async function baseTaken(): Promise<Set<string>> {
 /** baseTaken plus every program on PATH (the boot does not scan PATH: the toolchains are still installing). */
 async function takenCommands(): Promise<Set<string>> {
   const taken = await baseTaken();
+  for (const login of await savedLogins()) taken.add(login.command);
   const exts = new Set(
     (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean).concat('.ps1'),
   );
@@ -89,8 +121,9 @@ async function takenCommands(): Promise<Set<string>> {
   return taken;
 }
 
-/** Boot and after add/remove: moves old claude-user accounts, then writes `agent-account.cmd`, `claude-user.cmd`
- *  and one shim per saved account of a configured agent; old ones go. Never throws; problems go to the log. */
+/** Boot, after add/remove and when the PC sends its logins: moves old claude-user accounts, then writes
+ *  `agent-account.cmd`, `claude-user.cmd`, one shim per saved account of a configured agent and one per login saved
+ *  on the PC; old ones go. Never throws; problems go to the log. */
 export async function refreshShims(): Promise<void> {
   try {
     await store.migrateLegacy(path.join(stateDir, 'claude-users'));
@@ -100,10 +133,14 @@ export async function refreshShims(): Promise<void> {
       node: process.execPath,
       script: path.join(path.dirname(process.argv[1] ?? ''), 'agent-account.js'),
     };
-    const { shims, skipped } = planShims(accounts, agents, await baseTaken(), runner);
+    const taken = await baseTaken();
+    const logins = planLoginShims(agents.claude ? await savedLogins() : [], taken, runner);
+    for (const s of logins.skipped) warn('Saved login "' + s.login.name + '" has no command: ' + s.reason);
+    const commands = new Set(logins.shims.map((s) => path.parse(s.file).name));
+    const { shims, skipped } = planShims(accounts, agents, taken, runner, commands);
     for (const s of skipped)
       warn('Account ' + s.account.agent + ' "' + s.account.name + '" has no command: ' + s.reason);
-    const all: ShimPlan[] = [];
+    const all: ShimPlan[] = [...logins.shims];
     if (Object.keys(agents).some((a) => accountKind(a) !== null))
       all.push(
         { file: 'agent-account.cmd', text: managerShimText(runner, false) },
@@ -188,13 +225,16 @@ function askLine(prompt: string): Promise<string> {
   });
 }
 
-/** Runs a command shim with the terminal and returns its exit code. `quietSignals`: Ctrl+C belongs to the child. */
+/** Runs a command shim with the terminal and returns its exit code. `quietSignals`: Ctrl+C belongs to the child.
+ *  `silent`: without the terminal, showing nothing. */
 function runShim(
   shim: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   quietSignals: boolean,
+  silent = false,
 ): Promise<number> {
+  const stdio = silent ? 'ignore' : 'inherit';
   return new Promise((resolve) => {
     const ignore = (): void => undefined;
     if (quietSignals) {
@@ -211,8 +251,8 @@ function runShim(
     // The .exe beside the .cmd where the boot wrote one: no batch file reads the arguments or answers Ctrl+C.
     const exe = shim.replace(/\.cmd$/i, '.exe');
     const child = exists(exe)
-      ? spawn(exe, [...args], { stdio: 'inherit', env })
-      : spawn(SYSTEM.cmd(), ['/d', '/c', shim, ...args], { stdio: 'inherit', env });
+      ? spawn(exe, [...args], { stdio, env })
+      : spawn(SYSTEM.cmd(), ['/d', '/c', shim, ...args], { stdio, env });
     child.on('error', (e) => {
       console.error('Could not start ' + path.parse(shim).name + ': ' + e.message);
       done(1);
@@ -289,7 +329,13 @@ async function add(agent: string | undefined, name: string | undefined, fromStdi
 async function remove(agent: string | undefined, name: string | undefined, yes: boolean): Promise<number> {
   if (!agent || !name) return (console.error('Usage: agent-account remove <agent> <name>'), 1);
   const account = await store.get(agent, name);
-  if (!account) return (console.error('No ' + agent + ' account "' + name + '".'), 1);
+  if (!account) {
+    if (agent === 'claude' && (await savedLogin(name))) {
+      console.error('"' + name + '" is a login saved on your PC: remove it there, under Accounts > claude.');
+      return 1;
+    }
+    return (console.error('No ' + agent + ' account "' + name + '".'), 1);
+  }
   if (account.kind.kind === 'home' && process.stdin.isTTY && !yes) {
     const answer = (
       await askLine('Delete ' + agent + ' account "' + name + '" with its sign-in and conversations? [y/N] ')
@@ -351,6 +397,7 @@ async function runAccount(
   const name = rawName.toLowerCase().replace(/_/g, '-');
   const account = await store.get(agent, name);
   if (!account) {
+    if (agent === 'claude' && (await savedLogin(rawName))) return runLogin(rawName, args);
     const names = (await store.list()).filter((a) => a.agent === agent).map((a) => a.name);
     console.error(
       'No ' +
@@ -372,8 +419,10 @@ async function runAccount(
   const local = path.join(localRoot, agent, name);
   await prepareHome(account, home, local);
   const env = accountEnv(process.env, account, { home, local });
+  // Started inside a claude-<login> tab: a token account shares the main folder, not that login's.
+  if (agent === 'claude' && insideViews(env.CLAUDE_CONFIG_DIR)) env.CLAUDE_CONFIG_DIR = claudeDir;
   if (process.stdout.isTTY) {
-    process.stdout.write('\u001b]0;' + agent.charAt(0).toUpperCase() + agent.slice(1) + ' (' + name + ')\u0007');
+    setTitle(agent.charAt(0).toUpperCase() + agent.slice(1) + ' (' + name + ')');
     // Both share one .credentials.json: /login and /logout act on the main login there, never on this token.
     if (agent === 'claude')
       console.log(
@@ -381,6 +430,113 @@ async function runAccount(
       );
   }
   return runShim(path.join(binDir, agentCommand(agent, harness) + '.cmd'), args, env, true);
+}
+
+const insideViews = (dir: string | undefined): boolean =>
+  !!dir && dir.toLowerCase().startsWith(path.join(loginPlaces.localRoot, 'views').toLowerCase() + path.sep);
+
+function setTitle(title: string): void {
+  process.stdout.write('\u001b]0;' + title + '\u0007');
+}
+
+/** How long `claude auth status` may take before the start is given up. */
+const PROOF_MS = 15_000;
+const MAX_STATUS = 64 * 1024;
+
+/**
+ * Whether this Claude uses the login file the environment points it at. Fails closed: no answer in time, a crash or
+ * output that is not the status all mean no. Nothing it prints is shown (it names the account).
+ */
+function acceptsLogin(program: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  return new Promise((resolve) => {
+    const status = ['auth', 'status'];
+    const child = /\.cmd$/i.test(program)
+      ? spawn(SYSTEM.cmd(), ['/d', '/c', program, ...status], { stdio: ['ignore', 'pipe', 'ignore'], env })
+      : spawn(program, status, { stdio: ['ignore', 'pipe', 'ignore'], env });
+    let output = '';
+    child.stdout.on('data', (d: Buffer) => {
+      if (output.length < MAX_STATUS) output += d.toString('utf8');
+    });
+    const timer = setTimeout(() => {
+      child.kill();
+      // A .cmd launcher's own child would hold the pipe open and keep this command waiting.
+      child.stdout.destroy();
+      resolve(false);
+    }, PROOF_MS);
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 && saysLoggedIn(output));
+    });
+  });
+}
+
+/** `claude-<login>`: the installed Claude in that login's own config folder. */
+async function runLogin(rawName: string, args: readonly string[]): Promise<number> {
+  const login = await savedLogin(rawName);
+  if (!login) {
+    console.error('No login "' + rawName + '" saved on your PC was given to this sandbox.');
+    return 1;
+  }
+  const harness = configuredAgents().claude;
+  if (!harness) return (console.error('claude is not an agent of this sandbox.'), 1);
+  const link = linkOf(loginPlaces, login.folder);
+  // Without its junction Claude would make a folder of its own there, and keep the login in it.
+  if (
+    !(await fs.promises
+      .lstat(link)
+      .then((s) => s.isSymbolicLink())
+      .catch(() => false))
+  ) {
+    console.error('The saved login "' + login.name + '" is not set up in this sandbox yet: try again in a moment.');
+    return 1;
+  }
+  const view = viewOf(loginPlaces, login.folder);
+  await prepareView(view);
+  // Claude would fall back to a login file in the view: there is never to be one.
+  await fs.promises.rm(path.join(view.viewDir, '.credentials.json'), { force: true });
+  if (login.apiKey) await approveKey(view.viewDir, login.apiKey);
+  const env = loginEnv(process.env, login, loginPlaces);
+  const shim = path.join(binDir, agentCommand('claude', harness) + '.cmd');
+  if (login.kind === 'subscription') {
+    if (await liveLogin(link)) {
+      const paths = agentPaths(toolsDir, 'claude', harness);
+      const program = paths.exe ?? paths.cmd;
+      // Its command installs a missing program and swaps in a waiting update before it starts: both have to happen
+      // before the proof, or another program than the proven one would run.
+      if (program && !exists(program)) await runShim(shim, ['--version'], env, true);
+      else if (paths.exe && exists(pendingPath(paths.exe))) await runShim(shim, ['--version'], env, true, true);
+      if (!program || !(await acceptsLogin(program, env))) {
+        console.error(
+          'This version of Claude Code did not accept the saved login "' +
+            login.name +
+            '", so it was not started (it could have used another account). Start claude, or update Claude Code and ' +
+            'try again.',
+        );
+        return 1;
+      }
+    } else console.log('The saved login "' + login.name + '" has ended: type /login to sign in to it again.');
+  }
+  if (process.stdout.isTTY) {
+    setTitle('Claude (' + login.name + ')');
+    if (login.kind === 'subscription')
+      console.log('Login "' + login.name + '". /logout here ends this saved login everywhere, on your PC too.');
+  }
+  // Ctrl+C is Claude's: it stays ignored here until what this run left behind is taken care of.
+  const ignore = (): void => undefined;
+  process.on('SIGINT', ignore);
+  process.on('SIGBREAK', ignore);
+  try {
+    return await runShim(shim, args, env, true);
+  } finally {
+    await syncView(view);
+    await noteOwner(login, loginPlaces).catch((e: unknown) => warn('Saved login "' + login.name + '": ' + errMsg(e)));
+    process.off('SIGINT', ignore);
+    process.off('SIGBREAK', ignore);
+  }
 }
 
 /** Runs one agent-account command; returns the exit code. */
@@ -392,17 +548,17 @@ export async function runAgentAccount(argv: readonly string[]): Promise<number> 
     if (verb === undefined || verb === 'list') {
       const accounts = (await store.list()).filter((x) => !a || x.agent === a);
       const agents = configuredAgents();
-      console.log(
-        accountTable(accounts, (x) =>
-          Object.hasOwn(agents, x.agent) ? accountCommand(x.agent, agents[x.agent]!, x.name) : '(agent off)',
-        ),
-      );
+      const logins = !a || a === 'claude' ? await savedLogins() : [];
+      const commandOf = (x: Account): string =>
+        Object.hasOwn(agents, x.agent) ? accountCommand(x.agent, agents[x.agent]!, x.name) : '(agent off)';
+      console.log(accountTable(accounts, commandOf, logins));
       return 0;
     }
     if (verb === 'add') return await add(a, b, rest.includes('--token-stdin'));
     if (verb === 'remove') return await remove(a, b, rest.includes('--yes'));
     if (verb === 'agents') return (console.log(agentsTable()), 0);
     if (verb === 'run') return await runAccount(a, b, rest);
+    if (verb === 'run-login' && a) return await runLogin(a, args.slice(2));
     if (verb === 'help' || verb === '--help' || verb === '-h') return (console.log(USAGE), 0);
     console.error(USAGE);
     return 1;

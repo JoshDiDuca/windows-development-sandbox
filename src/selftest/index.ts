@@ -19,6 +19,7 @@ import { doneMarker, suiteMarker } from './runner/markers.js';
 import { runSuiteWork } from './runner/suite-run.js';
 import { accountsSuite } from './accounts.test.js';
 import { claudeLoginsSuite } from './claude-logins.test.js';
+import { claudeLoginsGuestSuite } from './claude-logins-guest.test.js';
 import { serviceAccountsSuite } from './service-accounts.test.js';
 import { persistedInstallsSuite } from './persisted-installs.test.js';
 import { pcInstallsSuite } from './pc-installs.test.js';
@@ -47,6 +48,7 @@ import { agentPathsSuite } from './agent-paths.test.js';
 import { agentSettingsSuite } from './agent-settings.test.js';
 import { claudeSettingsSuite } from './claude-settings.test.js';
 import { claudePluginsSuite } from './claude-plugins.test.js';
+import { claudeViewSuite } from './claude-view.test.js';
 import { cmdlineSuite } from './cmdline.test.js';
 import { pnpmRcSuite } from './pnpm-rc.test.js';
 import { bunShimSuite } from './bun-shim.test.js';
@@ -166,6 +168,7 @@ export const SUITES: Suite[] = [
   claudeMemSavesSuite,
   accountsSuite,
   claudeLoginsSuite,
+  claudeLoginsGuestSuite,
   credentialsSuite,
   vpnSuite,
   githubSuite,
@@ -231,6 +234,7 @@ export const SUITES: Suite[] = [
   agentSettingsSuite,
   claudeSettingsSuite,
   claudePluginsSuite,
+  claudeViewSuite,
   setupSuite,
   dataSuite,
   repairSuite,

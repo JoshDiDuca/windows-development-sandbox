@@ -1512,6 +1512,10 @@
           "type": "boolean",
           "description": "Copy your Claude LOGIN into the sandbox. Prefer saving the login in Accounts instead."
         },
+        "loginCommands": {
+          "type": "boolean",
+          "description": "Start any saved Claude login with claude-<name> in a sandbox terminal, several at once. Hands every saved Claude login to the sandbox, where the agent can use them. A project file can only turn it off."
+        },
         "syncHistory": {
           "type": "boolean",
           "description": "Bring conversation history in, and sync new history back (path-translated)."

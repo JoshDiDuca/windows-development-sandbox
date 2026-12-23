@@ -193,6 +193,7 @@ export const DEFAULTS: Config = {
     copyCredentials: false,
     overwrite: true,
     sharePluginsAcrossAccounts: false,
+    loginCommands: true,
     syncHistory: true,
     historyScope: 'project',
     syncClaudeMem: true,

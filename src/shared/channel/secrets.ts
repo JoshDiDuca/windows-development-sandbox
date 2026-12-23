@@ -4,6 +4,7 @@
 // sandbox may change run\, never this folder. The agent in the sandbox can still read what it was given (its own
 // environment, its login): that is inherent. Every part is optional.
 import { z } from 'zod';
+import { ClaudeLoginsSchema } from '../accounts/claude-logins.js';
 import { ServiceAccountsSchema } from '../accounts/payloads.js';
 import { ClipboardLinkSchema } from '../clipboard/index.js';
 import { GithubTokenSchema } from '../github/index.js';
@@ -34,6 +35,8 @@ export const SecretsFileSchema = z.strictObject({
   githubToken: GithubTokenSchema.optional(),
   /** Your saved service sign-ins (accounts.<kind>.share): each goes to its tool's own files at boot. */
   serviceAccounts: ServiceAccountsSchema.optional(),
+  /** claudeProfile.loginCommands: the saved Claude logins, each to get its own command (claude-<name>). */
+  claudeLogins: ClaudeLoginsSchema.optional(),
   /** sandbox.clipboard "text": where the sandbox's clipboard helper listens, and the token it asks for. */
   clipboard: ClipboardLinkSchema.optional(),
   /** projects.liveFolders "hcs": this launch's key for signed live-folder requests (live.ts). */

@@ -185,6 +185,15 @@ export const accountsSuite: Suite = {
       'Invalid account name',
       'an account cannot be named after a device (it would open a device)',
     );
+    for (const name of ['Epic', 'leases'])
+      await t.throws(
+        () => new AccountStore(storage).rename('personal', name),
+        'service sign-in',
+        'no account takes the file of a service sign-in (' + name + ')',
+      );
+    // One saved under such a name before this rule.
+    fs.copyFileSync(path.join(storage, 'accounts', 'personal.json'), path.join(storage, 'accounts', 'steam.json'));
+    t.check(new AccountStore(storage).meta('steam') !== null, 'and one saved under such a name earlier is still there');
   },
 };
 
@@ -249,6 +258,12 @@ function switchRules(t: Harness, f: Fixtures): void {
   login('main', 1);
   use('main');
   t.equal([live(), saved('main')], ['main-3', 'main-3'], 'an older copy never replaces a newer saved one');
+
+  // A refused renewal blanks both tokens but keeps the block (and its expiry, so it does not look older).
+  t.writeJson(credentials, { claudeAiOauth: { refreshToken: '', accessToken: '', expiresAt: 99 } });
+  use('alt');
+  t.equal([live(), saved('main')], ['alt-4', 'main-3'], 'a blanked login is never saved over a good one');
+  use('main');
 
   t.writeJson(credentials, { claudeAiOauth: { refreshToken: 'who-9', expiresAt: 9 } });
   t.writeJson(globalState, { other: 1 });

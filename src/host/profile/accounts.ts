@@ -9,12 +9,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { ANTHROPIC_KEY_HINT } from '../../shared/accounts/index.js';
+import { ANTHROPIC_KEY_HINT, withLogin } from '../../shared/accounts/index.js';
 import { isSafeFileName } from '../../shared/paths/index.js';
 import { JsonFile } from '../../shared/io/index.js';
 import { storageOf } from '../storage/index.js';
 import { errMsg, fail, fileExists, isLink } from '../../core/util/index.js';
 import { SecretStore } from '../secrets/index.js';
+import { SERVICE_FILE_NAMES } from '../accounts/index.js';
 import { PluginShare } from './plugin-share.js';
 import { claudeMarks, compareClaude, isOlder, KEPT_PREFIX, keptName, preferred } from './login-identity.js';
 import {
@@ -130,28 +131,15 @@ function setActive(dataPath: string, name: string): void {
 function validName(name: string): boolean {
   return NAME.test(name) && name.toLowerCase() !== 'index' && isSafeFileName(name + '.json');
 }
+/** For a name being given. Not part of validName: a login saved under such a name earlier stays visible. */
 function assertName(name: string): void {
   if (!validName(name))
     fail('Invalid account name "' + name + '".', 'Use letters, numbers, - and _ only (max 40), e.g. work or personal.');
+  if (SERVICE_FILE_NAMES.includes(name.toLowerCase()))
+    fail('The account name "' + name + '" is taken: a service sign-in is kept under it.', 'Pick another name.');
 }
-/** What of `.credentials.json` belongs to the account; the rest (MCP server logins) stays with the sandbox. */
-const LOGIN_KEYS = ['claudeAiOauth', 'organizationUuid'] as const;
-
 const record = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-
-/** The account's login keys put into the sandbox's `.credentials.json`; without a readable one, the saved file. */
-function withLogin(current: unknown, saved: unknown): unknown {
-  const kept = record(current);
-  if (!kept) return saved;
-  const next = { ...kept };
-  for (const key of LOGIN_KEYS) {
-    delete next[key];
-    const value = record(saved)?.[key];
-    if (value !== undefined) next[key] = value;
-  }
-  return next;
-}
 
 /** What became of the login the sandbox held before a switch. */
 interface Kept {

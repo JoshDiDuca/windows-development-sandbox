@@ -69,6 +69,8 @@ export const OFF_IS_SAFER = [
   'sandbox.removeMergedWorktrees',
   'sandbox.vGpu',
   'claudeProfile.copyCredentials',
+  // Hands every saved Claude login to the sandbox.
+  'claudeProfile.loginCommands',
   // Hands your saved service sign-ins (Epic, Steam, signing keys ...) to the sandbox.
   ...SERVICE_KINDS.map((kind) => 'accounts.' + kind + '.share'),
   // Copies this PC's Perplexity app sign-in into the sandbox.

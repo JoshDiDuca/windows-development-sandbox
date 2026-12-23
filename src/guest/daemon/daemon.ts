@@ -150,6 +150,8 @@ export class Daemon {
         return governor.hostPressure(req.seconds, req.reason, req.level ?? 'slow', req.diskQueue);
       case 'tidy':
         return closeTidy.runAll(req.budgetMs).then(() => respond(req.id, { ok: true, message: 'tidied' }));
+      case 'claude-logins':
+        return respond(req.id, { ok: false, message: 'not supported yet' });
       case 'ping':
         return respond(req.id, { ok: true, message: 'pong (' + sessions.count + ' session(s) running)' });
     }

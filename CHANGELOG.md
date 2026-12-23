@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## Unreleased
+## 1.43.0 (2026-12-23)
 
 ### Freezes
 - Git Bash in the sandbox gets a repaired runtime (`msys-2.0.dll`, built from Git for Windows' own source with a small patch). With Git's own one, every process that bash forks was given the whole command line of its parent again, up to 32,767 characters, although it never reads it; now it gets at most 8,190. This is the likely step at which long commands hang: in the one test with 29,500 characters, Git's own runtime froze the sandbox and a first build of the repair did not. Why Windows hangs there is still not known.
@@ -21,6 +21,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - New command `sandbox freeze-report` (also on the Logs page): the last freeze with its suspects, and all recorded freezes compared. It also reads logs from before this version, which have no lengths.
 
 ### Fixes
+- The menu's Sandbox section opens at once: it no longer waits for a registry look-up, which could hold up the keys for seconds.
 - Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
 - The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
 

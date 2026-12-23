@@ -130,6 +130,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/VtInput.cs',
   'sandbox/csharp/WorkspaceMembers.cs',
   'sandbox/git-runtime/COPYING.LIB',
+  'sandbox/git-runtime/COPYING.NEWLIB',
   'sandbox/git-runtime/COPYING3',
   'sandbox/git-runtime/CYGWIN_LICENSE',
   'sandbox/git-runtime/NOTICE.md',

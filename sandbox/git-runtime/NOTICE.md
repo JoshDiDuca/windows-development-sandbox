@@ -6,13 +6,14 @@ Report problems with them to this project.
 
 | | |
 | --- | --- |
-| Source | https://github.com/git-for-windows/msys2-runtime, at the commit `repairs.json` names for each file |
-| Changes | `repair.patch`, made in December 2026, the same for every file |
-| Build | `node scripts/build-git-runtime.mjs <work folder>` in this project's repository: compiler, packages and flags |
-| Licence | GNU Lesser General Public License, version 3 or later, with Cygwin's linking exception: `CYGWIN_LICENSE`, `COPYING.LIB`, `COPYING3` |
+| Source of `msys-2.0-3.6.10.dll` | https://github.com/git-for-windows/msys2-runtime/archive/5a1665c8a0fb24930e55f1621441dfd98a798c15.tar.gz |
+| Source of `msys-2.0-3.6.12.dll` | https://github.com/git-for-windows/msys2-runtime/archive/d25c02bd8bbfef7da4b42eab6f0834bcb9d9343e.tar.gz |
+| Changes | `repair.patch` in this folder, made in December 2026, the same for both files |
+| Build | `scripts/build-git-runtime.mjs` and `.sh` of this package: compiler, packages and flags. The same files, the patch and the DLLs of each release: https://github.com/JoshDiDuca/windows-development-sandbox, tag `v` and the version |
+| Licence | GNU Lesser General Public License, version 3 or later, with Cygwin's linking exception: `CYGWIN_LICENSE`, `COPYING.LIB`, `COPYING3`. Its C library, newlib: `COPYING.NEWLIB` |
 
-The DLL is a file of its own that you may replace: the sandbox only changes a `msys-2.0.dll` it knows by its SHA-256,
-and keeps Git's own beside it as `msys-2.0.dll.shipped`.
+The DLL is a file of its own that you may replace. The sandbox puts it only into its own copy of Git, in place of a
+`msys-2.0.dll` it knows by its SHA-256, and keeps that one beside it as `msys-2.0.dll.shipped`.
 
 ## What is changed
 

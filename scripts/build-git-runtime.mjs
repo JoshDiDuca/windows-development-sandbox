@@ -6,8 +6,7 @@
 // SDK had for that runtime (git-for-windows/git-sdk-64, var/lib/pacman/local), checked by SHA-256, and the only date in
 // the DLL is the commit's: a build in another folder differs in the linker's build ID and the file's checksum alone.
 // To check a DLL, build it and compare; commit a new one only after a change.
-// After a change of repair.patch: build every runtime again. The old SHA-256 of the DLL stays in repairs.json, behind
-// the new one: that is how a sandbox knows the file it put there itself.
+// After a change of repair.patch: build every runtime again.
 import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -150,9 +149,8 @@ for (const repair of content.repairs.filter((r) => !only || r.runtime === only))
   if (done.status !== 0) throw new Error('The build of ' + repair.runtime + ' failed: see ' + log);
 
   fs.copyFileSync(out, path.join(folder, repair.file));
-  const built = sha256(out);
-  repair.repaired = [built, ...repair.repaired.filter((hash) => hash !== built)];
+  repair.repaired = sha256(out);
   content.patch = sha256(patch);
   fs.writeFileSync(manifest, JSON.stringify(content, null, 2) + '\n');
-  console.log(repair.file + ': ' + fs.statSync(out).size + ' bytes, ' + built);
+  console.log(repair.file + ': ' + fs.statSync(out).size + ' bytes, ' + repair.repaired);
 }

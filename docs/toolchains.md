@@ -239,12 +239,15 @@ Claude Code and other Windows programs start Git Bash through a small launcher (
 `sandbox/bash-launcher`). Git Bash hangs on very long command lines, so a line over 8,000 characters is handed to it in
 a private file, which Windows deletes when the command ends. Shorter lines are passed on untouched.
 
-The runtime of Git Bash itself (`msys-2.0.dll`) is replaced at boot by a repaired build of the same version
-(`sandbox/git-runtime`, `NOTICE.md` there): a long line that reaches Git Bash past the launcher is no longer handed on
-in full to every process it forks. The repair goes into the kept Git (`C:\AgentData\tools\git`), and the copy on the
-sandbox's own disk is made from that. Your PC's Git is never changed. Only versions we have a repair for are: Git
-2.56.1 (its first and second release). Any other version keeps its own runtime, and the boot log says so. Git's own file
-stays beside it as `msys-2.0.dll.shipped`. `uname -r` ends in other characters than with Git's own runtime.
+Git Bash in the sandbox runs with a repaired build of its runtime (`msys-2.0.dll`; `sandbox/git-runtime`, `NOTICE.md`
+there): a long line that reaches Git Bash past the launcher is no longer handed on in full to every process it forks. Each
+boot puts it into the new copy on the sandbox's own disk (`C:\nvm\tools\git`), checks it, and starts bash with it once.
+If that fails, Git's own runtime goes back into the copy. The kept Git and your PC's Git are never changed.
+
+- Only Git 2.56.1 (both releases) has a repaired build. Another version runs with its own, and the boot log says so.
+- When Git has to run from the kept folder (its copy failed; the boot summary says why), it runs with its own runtime.
+- The first start of a program from inside Git Bash still gets its whole command line, as before.
+- `uname -r` ends in other characters than with Git's own runtime.
 
 Git's `usr\bin` (coreutils) is last on PATH, after MSVC's folder, and its `link.exe` is renamed to
 `link-coreutils.exe` in the sandbox's copies of Git. Otherwise `link` was the coreutils program, which made MSVC Rust

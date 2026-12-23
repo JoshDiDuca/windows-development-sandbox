@@ -74,6 +74,24 @@ export const gitLocalSuite: Suite = {
     });
     await refused('a Git that does not start', { works: async () => false });
 
+    t.section('a changed copy');
+    const dll = (root: string): string => fs.readFileSync(path.join(root, 'usr', 'bin', 'msys-2.0.dll'), 'utf8');
+    const adapt = async (work: string): Promise<(root: string) => Promise<void>> => {
+      fs.writeFileSync(path.join(work, 'usr', 'bin', 'msys-2.0.dll'), 'changed');
+      return async (root) =>
+        fs.copyFileSync(file('usr', 'bin', 'msys-2.0.dll'), path.join(root, 'usr', 'bin', 'msys-2.0.dll'));
+    };
+    const changed = await make(at('changed'), { adapt });
+    t.equal([changed.root, dll(changed.root)], [path.join(at('changed')), 'changed'], 'a change that works is used');
+    const back = await make(at('back'), { adapt, works: async (root) => dll(root) !== 'changed' });
+    t.equal(
+      [back.root, back.problem, dll(back.root)],
+      [at('back'), null, 'build 1 usr/bin/msys-2.0.dll'],
+      'one that does not start is taken back, and the copy is used all the same',
+    );
+    await refused('a copy that does not start either way', { adapt, works: async () => false });
+    t.equal(dll(store), 'build 1 usr/bin/msys-2.0.dll', 'the store is never changed');
+
     t.section("the store's build");
     fs.writeFileSync(file('usr', 'bin', 'msys-2.0.dll'), 'build 2, updated');
     t.equal(

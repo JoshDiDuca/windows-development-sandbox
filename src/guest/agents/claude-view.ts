@@ -175,8 +175,32 @@ async function replaceWithCopy(from: string, to: string, before: fs.Stats): Prom
   }
 }
 
+const CHUNK_BYTES = 1024 * 1024;
+
+/** Whether `file` starts with everything `start` holds. */
+async function startsWith(file: string, start: string): Promise<boolean> {
+  const handles: fs.promises.FileHandle[] = [];
+  try {
+    for (const name of [file, start]) handles.push(await fs.promises.open(name, 'r'));
+    const [whole, part] = handles as [fs.promises.FileHandle, fs.promises.FileHandle];
+    const size = (await part.stat()).size;
+    const buffers = [Buffer.alloc(CHUNK_BYTES), Buffer.alloc(CHUNK_BYTES)] as const;
+    for (let at = 0; at < size; at += CHUNK_BYTES) {
+      const length = Math.min(CHUNK_BYTES, size - at);
+      const a = await whole.read(buffers[0], 0, length, at);
+      const b = await part.read(buffers[1], 0, length, at);
+      if (a.bytesRead !== length || b.bytesRead !== length) return false;
+      if (!buffers[0].subarray(0, length).equals(buffers[1].subarray(0, length))) return false;
+    }
+    return true;
+  } finally {
+    for (const handle of handles) await handle.close();
+  }
+}
+
 /**
- * Moves a real entry of the view into the main folder, file by file; where both have a file, the newer one is kept.
+ * Moves a real entry of the view into the main folder, file by file; where both have a file, the newer one is kept,
+ * but a transcript (.jsonl, which only grows) only when it goes on from main's: else both stay.
  * Only files that arrived are removed from the view, and only folders that are empty by then.
  */
 async function moveToMain(from: string, to: string, warn: ViewPlaces['warn']): Promise<void> {
@@ -200,7 +224,12 @@ async function moveToMain(from: string, to: string, warn: ViewPlaces['warn']): P
     }
     return;
   }
-  if ((!target || source.mtimeMs > target.mtimeMs) && !(await replaceWithCopy(from, to, source))) return;
+  const transcript = target !== null && to.toLowerCase().endsWith('.jsonl');
+  if (transcript && !(await startsWith(from, to))) {
+    warn('Not moved, the main folder has lines this file has not: ' + from);
+    return;
+  }
+  if ((!target || transcript || source.mtimeMs > target.mtimeMs) && !(await replaceWithCopy(from, to, source))) return;
   if (await unchanged(from, source)) await fs.promises.unlink(from);
 }
 

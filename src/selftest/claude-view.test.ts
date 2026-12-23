@@ -126,6 +126,30 @@ async function adoption(t: Harness): Promise<void> {
   t.equal(fs.readdirSync(inMain('skills')).sort(), ['mine', 'theirs'], 'a folder is merged into the one in main');
   t.check(isLink(inView('skills')), 'and is linked again');
 
+  // A transcript only grows: the copy that does not start with all of main's lines never takes its place.
+  t.write(inMain('projects', 'p', 's.jsonl'), '1\n2\n3\n');
+  t.touch(inMain('projects', 'p', 's.jsonl'), -3600);
+  fs.unlinkSync(inView('projects'));
+  t.write(inView('projects', 'p', 's.jsonl'), '1\n');
+  age(t, inView('projects'));
+  main.warnings.length = 0;
+  await syncView(p);
+  t.equal(
+    [text(inMain('projects', 'p', 's.jsonl')), text(inView('projects', 'p', 's.jsonl'))],
+    ['1\n2\n3\n', '1\n'],
+    'a shorter transcript leaves the longer one of main alone, and stays',
+  );
+  t.check(
+    main.warnings.some((w) => w.includes('s.jsonl')),
+    'and is reported',
+  );
+  t.write(inView('projects', 'p', 's.jsonl'), '1\n2\n3\n4\n');
+  age(t, inView('projects'));
+  t.touch(inView('projects', 'p', 's.jsonl'), -7200);
+  await syncView(p);
+  t.equal(text(inMain('projects', 'p', 's.jsonl')), '1\n2\n3\n4\n', 'one that goes on from main moves');
+  t.check(isLink(inView('projects')), 'and the folder is linked again');
+
   t.write(inView('odd', 'file'), 'x');
   fs.symlinkSync(inMain('skills'), inView('odd', 'into-main'), 'junction');
   age(t, inView('odd', 'file'));

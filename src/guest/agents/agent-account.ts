@@ -2,7 +2,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { CLAUDE_LOGINS_FOLDER, type ClaudeLogin } from '../../shared/accounts/claude-logins.js';
 import { errMsg } from '../../core/util/errors.js';
 import { SYSTEM } from '../../shared/system.js';
@@ -12,19 +11,18 @@ import { warn } from '../runtime/log.js';
 import { exists } from '../runtime/fs.js';
 import { agentCommand, agentPaths, codexConfigOwned, MAX_CODEX_CONFIG_BYTES, pendingPath } from './agent-files.js';
 import {
-  liveLogin,
+  configOf,
+  leadsToMain,
   linkOf,
   loginEnv,
-  noteOwner,
-  noteStart,
+  markMainTab,
   otherSignIn,
-  tabAccount,
   readClaudeLogins,
   saysLoggedIn,
+  startCheck,
   viewOf,
   type LoginPlaces,
 } from './claude-logins.js';
-import { SETTLE_MS } from './claude-owner.js';
 import { approveKey, prepareView, syncView } from './claude-view.js';
 import {
   ACCOUNT_KINDS,
@@ -425,7 +423,7 @@ async function runAccount(
   await prepareHome(account, home, local);
   const env = accountEnv(process.env, account, { home, local });
   // Started inside a claude-<login> tab: a token account shares the main folder, not that login's.
-  if (agent === 'claude' && insideViews(env.CLAUDE_CONFIG_DIR)) env.CLAUDE_CONFIG_DIR = claudeDir;
+  if (agent === 'claude' && insideLogins(env.CLAUDE_CONFIG_DIR)) env.CLAUDE_CONFIG_DIR = claudeDir;
   if (process.stdout.isTTY) {
     setTitle(agent.charAt(0).toUpperCase() + agent.slice(1) + ' (' + name + ')');
     // Both share one .credentials.json: /login and /logout act on the main login there, never on this token.
@@ -437,8 +435,12 @@ async function runAccount(
   return runShim(path.join(binDir, agentCommand(agent, harness) + '.cmd'), args, env, true);
 }
 
-const insideViews = (dir: string | undefined): boolean =>
-  !!dir && dir.toLowerCase().startsWith(path.join(loginPlaces.localRoot, 'views').toLowerCase() + path.sep);
+/** Whether `dir` is a saved login's config folder (or the view behind it). */
+const insideLogins = (dir: string | undefined): boolean =>
+  !!dir &&
+  ['configs', 'views'].some((name) =>
+    dir.toLowerCase().startsWith(path.join(loginPlaces.localRoot, name).toLowerCase() + path.sep),
+  );
 
 function setTitle(title: string): void {
   process.stdout.write('\u001b]0;' + title + '\u0007');
@@ -489,24 +491,27 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
   const harness = configuredAgents().claude;
   if (!harness) return (console.error('claude is not an agent of this sandbox.'), 1);
   const link = linkOf(loginPlaces, login.folder);
-  // Without its junction Claude would make a folder of its own there, and keep the login in it.
-  if (
-    !(await fs.promises
-      .lstat(link)
-      .then((s) => s.isSymbolicLink())
-      .catch(() => false))
-  ) {
-    console.error('The saved login "' + login.name + '" is not set up in this sandbox yet: try again in a moment.');
-    return 1;
+  // Without its junctions Claude would make folders of its own there, and keep the login in them.
+  const configDir = configOf(loginPlaces, login.folder);
+  for (const junction of [link, configDir]) {
+    const there = await fs.promises.lstat(junction).catch(() => null);
+    if (!there?.isSymbolicLink()) {
+      console.error('The saved login "' + login.name + '" is not set up in this sandbox yet: try again in a moment.');
+      return 1;
+    }
   }
-  const view = viewOf(loginPlaces, login.folder);
-  await prepareView(view);
-  // Claude would fall back to a login file in the view: there is never to be one.
+  const view = viewOf(loginPlaces, login);
+  // The main login's tab is in the main folder itself: it has no view to make.
+  if (!(await leadsToMain(loginPlaces, link))) await prepareView(view);
+  // Claude would fall back to a login file in the view: there is never to be one. By the view's own path: the config
+  // junction can lead to the main folder.
   await fs.promises.rm(path.join(view.viewDir, '.credentials.json'), { force: true });
   if (login.apiKey) await approveKey(view.viewDir, login.apiKey);
+  // Noted before anything is looked at, so that a switch of the main login asks first.
+  if (await leadsToMain(loginPlaces, link)) await markMainTab(loginPlaces);
   const settings = ['settings.json', 'settings.local.json'];
   const other = await otherSignIn(login, [
-    path.join(view.viewDir, 'settings.json'),
+    path.join(configDir, 'settings.json'),
     ...settings.map((f) => path.join(process.cwd(), '.claude', f)),
   ]);
   if (other) {
@@ -516,28 +521,23 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
   const env = loginEnv(process.env, login, loginPlaces);
   const shim = path.join(binDir, agentCommand('claude', harness) + '.cmd');
   if (login.kind === 'subscription') {
-    if (await liveLogin(link)) {
-      // A change just made is decided on a second look.
-      if (await noteOwner(login, loginPlaces)) {
-        await delay(SETTLE_MS + 100);
-        await noteOwner(login, loginPlaces);
-      }
-      const account = await tabAccount(login, loginPlaces);
-      if (account !== 'same') {
-        console.error(
-          account === 'different'
-            ? '"' +
-                login.name +
-                '" is signed in to another account now, so it was not started. Your PC saves that ' +
-                'account as a login of its own: try again in a minute.'
-            : 'It cannot be told which account "' +
-                login.name +
-                '" is signed in to, so it was not started. Try ' +
-                'again in a minute, or /login as that account in plain claude, then run on your PC: sandbox account save ' +
-                login.name,
-        );
-        return 1;
-      }
+    const check = await startCheck(login, loginPlaces);
+    if (check === 'different' || check === 'unknown') {
+      console.error(
+        check === 'different'
+          ? '"' +
+              login.name +
+              '" is signed in to another account now, so it was not started. Your PC saves that account as a login ' +
+              'of its own: try again in a minute.'
+          : 'It cannot be told which account "' +
+              login.name +
+              '" is signed in to, so it was not started. Try again in a moment, or /login as that account in plain ' +
+              'claude, then run on your PC: sandbox account save ' +
+              login.name,
+      );
+      return 1;
+    }
+    if (check === 'start') {
       const paths = agentPaths(toolsDir, 'claude', harness);
       const program = paths.exe ?? paths.cmd;
       // Its command installs a missing program and swaps in a waiting update before it starts: both have to happen
@@ -555,7 +555,6 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
       }
     } else console.log('The saved login "' + login.name + '" has ended: type /login to sign in to it again.');
   }
-  await noteStart(login, loginPlaces);
   if (process.stdout.isTTY) {
     setTitle('Claude (' + login.name + ')');
     if (login.kind === 'subscription')
@@ -568,8 +567,7 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
   try {
     return await runShim(shim, args, env, true);
   } finally {
-    await syncView(view);
-    await noteOwner(login, loginPlaces).catch((e: unknown) => warn('Saved login "' + login.name + '": ' + errMsg(e)));
+    if (!(await leadsToMain(loginPlaces, configDir))) await syncView(view);
     process.off('SIGINT', ignore);
     process.off('SIGBREAK', ignore);
   }

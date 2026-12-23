@@ -25,7 +25,18 @@ class Main {
       mainDir: this.dir,
       viewDir: this.t.at(this.name, 'views', login),
       baseFile: this.t.at(this.name, 'base', login + '.json'),
+      stateFile: this.t.at(this.name, 'views', login, '.claude.json'),
       warn: (message) => this.warnings.push(message),
+    };
+  }
+
+  /** A subscription's view in sandbox number `boot`: its state file is kept, everything else is new each time. */
+  kept(boot: number): ViewPlaces {
+    return {
+      ...this.view(),
+      viewDir: this.t.at(this.name, 'boot' + boot, 'view'),
+      baseFile: this.t.at(this.name, 'boot' + boot, 'base.json'),
+      stateFile: this.t.at(this.name, 'kept', '.claude.json'),
     };
   }
 
@@ -278,6 +289,46 @@ async function merge(t: Harness): Promise<void> {
   t.check(main.warnings.length === 1, 'and is reported', main.warnings.join('; '));
 }
 
+async function keptState(t: Harness): Promise<void> {
+  t.section('the kept state file of a subscription');
+  const servers = { a: { command: 'a' }, x: { command: 'x' } };
+  const main = new Main(t, 'kept', { oauthAccount: { accountUuid: 'main' }, mcpServers: servers });
+  const first = main.kept(1);
+  t.writeJson(first.stateFile, { oauthAccount: { accountUuid: 'mine' } });
+  await prepareView(first);
+  const entry = main.config(first.viewDir);
+  t.check(isLink(entry), "the view's .claude.json is a link to it");
+  t.equal<unknown>(main.read(first.viewDir).oauthAccount, { accountUuid: 'mine' }, "with its owner, never main's");
+
+  // Claude replaced the link by a file of its own.
+  const state = main.read(first.viewDir);
+  fs.unlinkSync(entry);
+  main.put(entry, { ...state, mcpServers: { ...state.mcpServers, b: { command: 'b' } } });
+  await syncView(first);
+  const stored = t.readJson(first.stateFile);
+  t.check(isLink(entry), 'a replaced link is a link again');
+  t.equal(
+    [stored.oauthAccount, serversIn(stored), serversIn(main.read())],
+    [{ accountUuid: 'mine' }, ['a', 'b', 'x'], ['a', 'b', 'x']],
+    'what the file held is kept, the owner with it',
+  );
+
+  main.edit(null, (s) => {
+    delete (s.mcpServers as Record<string, unknown>).x;
+  });
+  const second = main.kept(2);
+  await prepareView(second);
+  t.equal(
+    [serversIn(main.read()), serversIn(t.readJson(second.stateFile))],
+    [
+      ['a', 'b'],
+      ['a', 'b'],
+    ],
+    'a server removed in main is not brought back by the kept state file',
+  );
+  t.equal<unknown>(t.readJson(second.stateFile).oauthAccount, { accountUuid: 'mine' }, 'and the owner stays');
+}
+
 async function lockAndSkip(t: Harness): Promise<void> {
   t.section('unchanged files and the lock');
   const main = new Main(t, 'lock', { theme: 'dark' });
@@ -325,6 +376,7 @@ export const claudeViewSuite: Suite = {
     await links(t);
     await adoption(t);
     await merge(t);
+    await keptState(t);
     await lockAndSkip(t);
   },
 };

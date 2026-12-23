@@ -4,9 +4,9 @@
 import { fail, failWith, safeText } from '../../../core/util/index.js';
 import { AccountsService, type AccountRef } from '../../../cli/services/index.js';
 import { AccountLeases, ServiceAccountStore } from '../../../host/accounts/index.js';
-import { SERVICE_KINDS } from '../../../shared/accounts/index.js';
+import { loginCommands, SERVICE_KINDS } from '../../../shared/accounts/index.js';
 import { apiKeyProblem } from '../../../host/profile/index.js';
-import { implement } from '../../context.js';
+import { implement, type AppContext } from '../../context.js';
 import { serviceRow } from './services.run.js';
 import { cancelled, type OperationIO } from '../../kernel/index.js';
 import {
@@ -46,6 +46,22 @@ function savedLogins(service: AccountsService, agent: string): AccountRow[] {
     // The menu has always shown such an agent with no logins; the command line says so too.
     return [];
   }
+}
+
+/** The rows with the command each Claude login gets (claude-<name>); left as they are when that is turned off. */
+function withCommands(ctx: AppContext, agent: string, rows: AccountRow[]): AccountRow[] {
+  if (agent !== 'claude' || !ctx.loaded.config.claudeProfile.loginCommands) return rows;
+  const commands = loginCommands(rows.map((r) => r.name));
+  return rows.map((r) => {
+    const c = commands.get(r.name)!;
+    return 'command' in c ? { ...r, command: c.command } : { ...r, commandProblem: c.problem };
+  });
+}
+
+/** What the message of a save or a rename ends with: how to start the login, when it has a command. */
+function howToStart(ctx: AppContext, service: AccountsService, agent: string, name: string): string {
+  const command = withCommands(ctx, agent, savedLogins(service, agent)).find((r) => r.name === name)?.command;
+  return command ? ' In a sandbox terminal: ' + command + '.' : '';
 }
 
 /**
@@ -92,7 +108,7 @@ export const listAccountsRun = implement(listAccounts, async (ctx, input) => {
     canSavePc: a.canSavePc,
     // Given only where it can be turned on: an agent whose login we know on this PC (Claude has copyCredentials).
     ...(a.canSavePc && a.name !== 'claude' ? { copyPcLogin: a.copyPcLogin } : {}),
-    accounts: a.kept ? savedLogins(service, a.name) : [],
+    accounts: a.kept ? withCommands(ctx, a.name, savedLogins(service, a.name)) : [],
   }));
   // An agent that keeps no login, or no such agent: the command line says why (the store's own message).
   if (!agents.some((a) => a.name === input.agent && a.kept)) service.list(input.agent);
@@ -125,7 +141,8 @@ export const saveAccountRun = implement(saveAccount, async (ctx, input, io) => {
       ? service.saveApiKey(name, await askApiKey(io))
       : service.save(name, input.fromHost, input.agent, input.apiKey);
   const kind = saved.kind && saved.kind !== 'subscription' ? kindText(saved) : null;
-  return { name: saved.name, message: 'Saved account ' + label(saved) + (kind ? ' (' + kind + ')' : '') + '.' };
+  const message = 'Saved account ' + label(saved) + (kind ? ' (' + kind + ')' : '') + '.';
+  return { name: saved.name, message: message + howToStart(ctx, service, input.agent, saved.name) };
 });
 
 /**
@@ -183,7 +200,7 @@ export const renameAccountRun = implement(renameAccount, async (ctx, input, io) 
   const to = typed?.trim();
   if (to === undefined || to === name) cancelled();
   service.rename(name, to, input.agent);
-  return { message: 'Renamed account ' + name + ' to ' + to + '.' };
+  return { message: 'Renamed account ' + name + ' to ' + to + '.' + howToStart(ctx, service, input.agent, to) };
 });
 
 export const removeAccountRun = implement(removeAccount, async (ctx, input, io) => {

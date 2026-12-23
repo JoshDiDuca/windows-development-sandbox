@@ -31,6 +31,8 @@ export const AccountRowSchema = z.object({
   isDefault: z.boolean().describe('New launches start with it'),
   isActive: z.boolean().describe('The sandbox uses it now'),
   savedAt: z.string().describe('When it was saved (ISO time)'),
+  command: z.string().optional().describe('Claude: the command that starts this login in a sandbox terminal'),
+  commandProblem: z.string().optional().describe('Claude: why this login has no command, and what to do'),
   kind: z
     .enum(['subscription', 'console', 'api-key'])
     .optional()
@@ -110,13 +112,24 @@ function agentText(o: AccountsList): string {
           o.agent;
   // The KIND column only for an agent whose logins have kinds (Claude).
   const kinds = rows.some((a) => a.kind);
+  // The COMMAND column only when commands are on (rows of Claude then have one, or say why not).
+  const commands = rows.some((a) => a.command || a.commandProblem);
   // The PROVIDERS column only for an agent that says which providers a login holds (opencode, kilo).
   const providers = rows.some((a) => a.providers);
   const table = [
-    ['', 'NAME', ...(kinds ? ['KIND'] : []), ...(providers ? ['PROVIDERS'] : []), 'EMAIL', 'SAVED'],
+    [
+      '',
+      'NAME',
+      ...(commands ? ['COMMAND'] : []),
+      ...(kinds ? ['KIND'] : []),
+      ...(providers ? ['PROVIDERS'] : []),
+      'EMAIL',
+      'SAVED',
+    ],
     ...rows.map((a) => [
       (a.isActive ? '*' : ' ') + (a.isDefault ? 'D' : ' '),
       a.name,
+      ...(commands ? [a.command ?? '-'] : []),
       ...(kinds ? [kindText(a) ?? '-'] : []),
       ...(providers ? [providersText(a)] : []),
       a.email ?? '-',
@@ -125,7 +138,8 @@ function agentText(o: AccountsList): string {
   ];
   const widths = table[0].map((_, i) => Math.max(...table.map((r) => r[i].length)));
   const lines = table.map((r) => r.map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i] + 2))).join(''));
-  return [...lines, '', '* = active in the sandbox   D = default for new launches'].join('\n');
+  const problems = rows.flatMap((a) => (a.commandProblem ? [a.name + ': ' + a.commandProblem] : []));
+  return [...lines, '', '* = active in the sandbox   D = default for new launches', ...problems].join('\n');
 }
 
 export const listAccounts = defineQuery({
@@ -317,7 +331,9 @@ function saveItems(a: AgentAccounts): Item[] {
 /** One saved login: its state in the hint and badges, Enter or a click uses it, d/r/x change it. */
 function loginItem(a: AgentAccounts, r: AgentAccounts['accounts'][number]): Item {
   const kind = kindText(r);
+  // The command comes first: a narrow menu cuts a hint at its end.
   const hint = [
+    r.command ?? (r.commandProblem ? 'no command' : ''),
     r.kind ? KIND_LABELS[r.kind] : '',
     r.providers?.length ? r.providers.join(', ') : '',
     r.isActive ? 'in the sandbox' : '',
@@ -331,6 +347,8 @@ function loginItem(a: AgentAccounts, r: AgentAccounts['accounts'][number]): Item
     group: 'Saved logins',
     icon: a.name,
     hint,
+    // The web shows the states as badges, so its line is the command alone.
+    ...(r.command || r.commandProblem ? { webHint: r.command ?? r.commandProblem } : {}),
     badges: [
       ...(r.kind ? [{ text: KIND_LABELS[r.kind], tone: r.kind === 'subscription' ? 'muted' : 'warn' } as const] : []),
       ...(r.isActive ? [{ text: 'in the sandbox', tone: 'ok' as const }] : []),
@@ -339,6 +357,7 @@ function loginItem(a: AgentAccounts, r: AgentAccounts['accounts'][number]): Item
     description: r.isActive ? 'The sandbox uses this login now.' : 'Choose it to make the sandbox use this login.',
     details: [
       'Agent  ' + a.name,
+      ...(r.command || r.commandProblem ? ['Command  ' + (r.command ?? r.commandProblem)] : []),
       ...(kind ? ['Kind   ' + kind] : []),
       ...(r.providers ? ['Providers  ' + providersText(r)] : []),
       'Email  ' + (r.email ?? '-'),
@@ -346,6 +365,7 @@ function loginItem(a: AgentAccounts, r: AgentAccounts['accounts'][number]): Item
     ],
     webDetails: [
       { label: 'Agent', value: a.name },
+      ...(r.command || r.commandProblem ? [{ label: 'Command', value: r.command ?? r.commandProblem! }] : []),
       ...(kind ? [{ label: 'Kind', value: kind }] : []),
       ...(r.providers ? [{ label: 'Providers', value: providersText(r) }] : []),
       { label: 'Email', value: r.email ?? '-' },

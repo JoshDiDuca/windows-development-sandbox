@@ -43,6 +43,11 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
   DPAPI for your Windows user. The files in `<storage>\accounts` and `<storage>\vpn` hold only names, dates and e-mail
   addresses in the clear (and, for an API key account, its kind and the key's last 4 characters). Nobody else can open
   them, even with a copy of the files.
+- **Every saved Claude login goes to the sandbox,** so that `claude-<name>` can start it
+  ([agent accounts](agent-accounts.md#your-saved-logins)). The agent in every sandbox can read all of them, API keys
+  included. Subscription logins are kept in `<data>\state\claude-logins`, between sandboxes. API keys are only on the
+  sandbox's own disk, which is wiped when it closes. `claudeProfile.loginCommands: false` (yours, or one project's)
+  hands over only the login in use.
 - **The login in use is in the sandbox's Claude state.** Switching writes it where Claude Code keeps it, in
   `<data>\state\claude`: a subscription's tokens in `.credentials.json`, an API key (Console or your own) as
   `primaryApiKey` in `.claude.json`. That folder is kept between sandboxes, so the agent can read the key, as it can any
@@ -59,9 +64,9 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
   at once; anything left is removed when the sandbox stops. A shared sandbox never gets your values.
 - **Agent account tokens stay in the sandbox.** Second logins made with `agent-account` (`state\agent-accounts`) stay in the
   sandbox's persistent state next to the agents' own logins. Your PC never reads them.
-- **What the agent can always see:** its own environment, the login it was started with, and everything in your project
-  folder. The agent is an administrator inside. Treat every key you give it as one it can read, use and leak: use keys
-  you can revoke, with the smallest rights.
+- **What the agent can always see:** its own environment, the login it was started with, your saved Claude logins (unless
+  `claudeProfile.loginCommands` is off), and everything in your project folder. The agent is an administrator inside.
+  Treat every key you give it as one it can read, use and leak: use keys you can revoke, with the smallest rights.
 - **Settings print `***`** for secret values (`sandbox config show`, the settings screen, `doctor`, every `--json`).
 - **The audit log** ([audit log](configuration.md#audit-log), on by default) records command lines, file names and
   commit messages, on your PC only (`<storage>\audit`), for `audit.days` (7) at most. Credentials are hidden first, but a

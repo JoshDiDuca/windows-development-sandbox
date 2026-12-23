@@ -483,6 +483,10 @@ sandbox claude --account work          # this launch only
 The same works for every agent that keeps a login (`--agent codex` and so on). `use` lasts until the next launch;
 `default` stays. When sessions are running, both offer to restart them under the new login (`--no-restart` skips that).
 
+Every saved Claude login also has its own command in the sandbox, `claude-<name>`, to use several at once
+([agent accounts](agent-accounts.md#your-saved-logins)). `claudeProfile.loginCommands` (default on) controls it: it
+hands all of them to the sandbox, where the agent can read them. A project file can only turn it off.
+
 No switch loses a login. Before it replaces the sandbox's login, that login is saved to the account it belongs to (told
 by its account ID or e-mail, or by unchanged tokens), never over a newer copy. A login that belongs to no saved account
 is kept as a new one, `kept-1`, and the switch says so: rename or remove it like any account. Only the login is

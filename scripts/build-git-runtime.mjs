@@ -2,9 +2,10 @@
 //   node scripts/build-git-runtime.mjs <work folder> [runtime, e.g. 3.6.10]
 //
 // Everything happens in the work folder: an MSYS2 is unpacked there, not installed. It must be on a local disk with
-// 12 GB free, and the build takes about 15 minutes per runtime. Same inputs, same bytes: the compiler packages are the
-// ones Git's own SDK had for that runtime (git-for-windows/git-sdk-64, var/lib/pacman/local), checked by SHA-256, and
-// the only date in the DLL is the commit's.
+// 12 GB free, and the build takes about 15 minutes per runtime. The compiler packages are the ones Git's own
+// SDK had for that runtime (git-for-windows/git-sdk-64, var/lib/pacman/local), checked by SHA-256, and the only date in
+// the DLL is the commit's: a build in another folder differs in the linker's build ID and the file's checksum alone.
+// To check a DLL, build it and compare; commit a new one only after a change.
 // After a change of repair.patch: build every runtime again. The old SHA-256 of the DLL stays in repairs.json, behind
 // the new one: that is how a sandbox knows the file it put there itself.
 import { execFileSync, spawnSync } from 'node:child_process';

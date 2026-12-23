@@ -9,8 +9,7 @@
       "shipped": "2a89b7c31b323c42e2fb37900af087aeb27417694e630a210bc75b0369410bc7",
       "file": "msys-2.0-3.6.10.dll",
       "repaired": [
-        "36d74a6992aa0a84425f96714ac81523e85bf627c0469727091a61b396c137bb",
-        "b041579c7b169c56d517ca81ccfb531c6c1e4760e92bf4c0ed5fc7e897a4dc64"
+        "36d74a6992aa0a84425f96714ac81523e85bf627c0469727091a61b396c137bb"
       ]
     },
     {
@@ -20,8 +19,7 @@
       "shipped": "a0cd88f95779f6729dbc01414d8aefdb56f7ebcbdcd045986909f9b968efcfe1",
       "file": "msys-2.0-3.6.12.dll",
       "repaired": [
-        "0aafae7138e3b44c078f01b13070c1d7849549068e3af5da6f8eb1f4391a51a7",
-        "1dcfb3246d08d398c96110fc269e718f463b7a5c4e3a553bf8a6605a8af471cf"
+        "0aafae7138e3b44c078f01b13070c1d7849549068e3af5da6f8eb1f4391a51a7"
       ]
     }
   ]

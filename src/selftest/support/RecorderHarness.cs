@@ -247,11 +247,24 @@ static class RecorderHarness
         mirror.Flush(10000);
     }
 
+    private static string Folder(IntPtr process)
+    {
+        string path = ProcessLook.ImagePath(process);
+        return path == null ? null : path.Substring(0, path.LastIndexOf('\\') + 1);
+    }
+
+    // The recorder sees every program in Windows, another test run's copies of these names included: only the
+    // copies beside this harness are its own.
     private static string MadeUpCommand(int id)
     {
         IntPtr process = ProcessLook.Open(id);
         string name = ProcessLook.Name(process);
+        bool own = Folder(process) == Folder(System.Diagnostics.Process.GetCurrentProcess().Handle);
         ProcessLook.CloseHandle(process);
+        if (!own)
+        {
+            return name;
+        }
         if (name == "hang-command.exe")
         {
             Thread.Sleep(Timeout.Infinite);

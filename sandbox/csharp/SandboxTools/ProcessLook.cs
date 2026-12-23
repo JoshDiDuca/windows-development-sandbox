@@ -67,14 +67,16 @@ static class ProcessLook
     /// <summary>The file name from the native path, which the kernel keeps: the drive letter form asks the volume.</summary>
     public static string Name(IntPtr process)
     {
+        string full = ImagePath(process);
+        return full == null ? "?" : full.Substring(full.LastIndexOf('\\') + 1);
+    }
+
+    /// <summary>The whole native path (\Device\...), or null when Windows does not say.</summary>
+    public static string ImagePath(IntPtr process)
+    {
         StringBuilder path = new StringBuilder(1024);
         int size = path.Capacity;
-        if (!QueryFullProcessImageName(process, NativeName, path, ref size))
-        {
-            return "?";
-        }
-        string full = path.ToString();
-        return full.Substring(full.LastIndexOf('\\') + 1);
+        return QueryFullProcessImageName(process, NativeName, path, ref size) ? path.ToString() : null;
     }
 
     /// <summary>The id of the program that started it, or 0.</summary>

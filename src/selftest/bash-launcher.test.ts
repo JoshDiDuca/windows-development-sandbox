@@ -1,5 +1,5 @@
 // The launcher in front of Git Bash (sandbox/bash-launcher/bash-launcher.c): whatever a caller writes, Git Bash must do
-// the same with it as without it, and must never see a long line. Every case runs twice, through Git's own programs and
+// the same with it as without it, and must never see a long line. Every case runs through Git's own programs and
 // through the launcher, and the answers are compared. No line here is long: the border is lowered instead, because a
 // long line that does reach Git Bash can stop the machine this runs on.
 import { spawn } from 'node:child_process';
@@ -90,6 +90,13 @@ function gitRoot(): string | undefined {
   );
 }
 
+interface Case {
+  readonly label: string;
+  /** What the caller writes behind the program's name. */
+  readonly tail: string;
+  readonly env?: Record<string, string | undefined>;
+}
+
 async function sameAsGit(t: Harness, git: string, shipped: string): Promise<void> {
   // Just enough for the program's own path and an option for Git's launcher: every line below is longer.
   const border = (base: string): number => base.length + 38;
@@ -104,49 +111,67 @@ async function sameAsGit(t: Harness, git: string, shipped: string): Promise<void
   };
   const words = path.join(t.dir('words'), 'more words.txt');
   t.write(words, 'one "two three" four');
-  const pairs = (launcher: BashLauncher): [string, string][] => [
-    [path.join(git, 'bin', 'bash.exe'), launcher.bash],
-    [path.join(git, 'usr', 'bin', 'sh.exe'), path.join(launcher.pathFolder, 'sh.exe')],
+  const cases: Case[] = [
+    ...Object.entries(TEXTS).map(([label, text]) => ({ label, tail: '-c ' + quoted(text) + ' zero "one two" "" @x' })),
+    { label: 'a login shell with options', tail: '--norc -lo pipefail -c ' + quoted('false | true; echo $?') + ' x' },
+    ...TAILS.map((tail, i) => ({
+      label: 'words as written, ' + (i + 1),
+      tail: '-c ' + quoted('printf "[%s]" "$@"') + ' x ' + tail,
+    })),
+    // A caller that cuts a long text into arguments, below the runtime's own cut, and lets bash join them.
+    {
+      label: 'a text in several arguments',
+      tail:
+        '-c ' +
+        quoted('IFS=; eval "$*"') +
+        ' x ' +
+        ['printf "%s|" "$#" "it', "'s ", '\\\\" * {a} "; ', 'exit 6'].map(quoted).join(' '),
+    },
+    { label: 'a file of arguments', tail: '-c ' + quoted('printf "[%s]" "$@"') + ' x @"' + words + '" @none' },
+    { label: 'no name behind the text', tail: '-c ' + quoted('echo "$0 $BASH"; echo no name behind this') },
+    ...['C', 'en_US.UTF-8'].map((LC_ALL) => ({
+      label: 'Unicode with LC_ALL=' + LC_ALL,
+      tail: '-c ' + quoted('printf "$1" | od -An -tx1') + ' x é漢',
+      env: { LC_ALL },
+    })),
+    {
+      label: 'no MSYS variable',
+      tail: '-c ' + quoted(TEXTS['what the programs it starts see']!) + ' x',
+      env: { MSYS: undefined },
+    },
+    {
+      label: 'MSYS options stay',
+      tail: '-c ' + quoted('echo "MSYS is [$MSYS]"') + ' x',
+      env: { MSYS: 'winsymlinks:native' },
+    },
   ];
-  for (const [route, launcher] of Object.entries(routes)) {
-    t.section(route);
-    const base = path.dirname(path.dirname(launcher.pathFolder));
-    for (const [real, ours] of pairs(launcher)) {
-      // argv[0] is the caller's word for the program, so $0 without a name differs by the path alone.
-      const compare = async (
-        label: string,
-        tail: string,
-        env: Record<string, string | undefined> = {},
-      ): Promise<void> => {
-        const long = ours.length + 1 + tail.length > border(base);
+  const baseOf = (launcher: BashLauncher): string => path.dirname(path.dirname(launcher.pathFolder));
+  const programs: [string, (launcher: BashLauncher) => string][] = [
+    [path.join(git, 'bin', 'bash.exe'), (launcher) => launcher.bash],
+    [path.join(git, 'usr', 'bin', 'sh.exe'), (launcher) => path.join(launcher.pathFolder, 'sh.exe')],
+  ];
+  for (const [real, oursOf] of programs) {
+    // argv[0] is the caller's word for the program, so $0 without a name differs by the path alone.
+    t.section(path.basename(real));
+    for (const { label, tail, env } of cases) {
+      const ours = Object.entries(routes).map(([route, launcher]) => {
+        const exe = oursOf(launcher);
+        const long = exe.length + 1 + tail.length > border(baseOf(launcher));
         if (route !== 'short line' && !long) throw new Error('not a long line: ' + tail);
-        const [want, got] = [await start(real, tail, env), await start(ours, tail, env)];
-        const same = JSON.stringify(want) === JSON.stringify(got);
-        t.check(same, path.basename(ours) + ': ' + label, JSON.stringify({ want, got }));
-      };
-      for (const [label, text] of Object.entries(TEXTS))
-        await compare(label, '-c ' + quoted(text) + ' zero "one two" "" @x');
-      await compare('a login shell with options', '--norc -lo pipefail -c ' + quoted('false | true; echo $?') + ' x');
-      for (const [i, tail] of TAILS.entries())
-        await compare('words as written, ' + (i + 1), '-c ' + quoted('printf "[%s]" "$@"') + ' x ' + tail);
-      // A caller that cuts a long text into arguments, below the runtime's own cut, and lets bash join them.
-      const pieces = ['printf "%s|" "$#" "it', "'s ", '\\\\" * {a} "; ', 'exit 6'].map(quoted).join(' ');
-      await compare('a text in several arguments', '-c ' + quoted('IFS=; eval "$*"') + ' x ' + pieces);
-      await compare('a file of arguments', '-c ' + quoted('printf "[%s]" "$@"') + ' x @"' + words + '" @none');
-      await compare('no name behind the text', '-c ' + quoted('echo "$0 $BASH"; echo no name behind this'));
-      for (const LC_ALL of ['C', 'en_US.UTF-8'])
-        await compare('Unicode with LC_ALL=' + LC_ALL, '-c ' + quoted('printf "$1" | od -An -tx1') + ' x é漢', {
-          LC_ALL,
-        });
-      await compare('no MSYS variable', '-c ' + quoted(TEXTS['what the programs it starts see']!) + ' x', {
-        MSYS: undefined,
+        return { route, exe };
       });
-      await compare('MSYS options stay', '-c ' + quoted('echo "MSYS is [$MSYS]"') + ' x', {
-        MSYS: 'winsymlinks:native',
-      });
+      // Git's own answer is asked once and holds for every route; the four starts do not wait for each other.
+      const [want, ...answers] = await Promise.all(
+        [real, ...ours.map((o) => o.exe)].map((exe) => start(exe, tail, env)),
+      );
+      for (const [i, { route }] of ours.entries()) {
+        const same = JSON.stringify(want) === JSON.stringify(answers[i]);
+        t.check(same, route + ': ' + label, JSON.stringify({ want, got: answers[i] }));
+      }
     }
-    t.check(fs.readdirSync(path.join(base, 'run')).length === 0, 'no text is left on the disk');
   }
+  for (const [route, launcher] of Object.entries(routes))
+    t.check(fs.readdirSync(path.join(baseOf(launcher), 'run')).length === 0, route + ': no text is left on the disk');
   t.section('the file is gone before bash reads it');
   const lost = await start(
     path.join(git, 'usr', 'bin', 'bash.exe'),

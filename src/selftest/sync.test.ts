@@ -314,7 +314,10 @@ export const syncSuite: Suite = {
           ev(41, 'Microsoft-Windows-Kernel-Power', '2026-10-13T02:20:00Z'),
           ev(42, 'Microsoft-Windows-Kernel-Power', '2026-10-13T02:10:00Z'),
         ])?.kind,
-        explainStop([ev(18590, 'Microsoft-Windows-Hyper-V-Worker', '2026-10-13T08:49:08Z', crashMessage)])?.text,
+        explainStop(
+          [ev(18590, 'Microsoft-Windows-Hyper-V-Worker', '2026-10-13T08:49:08Z', crashMessage)],
+          '8abb707a-972e-42e2-9599-01d125d4595c',
+        )?.text,
         explainStop([ev(41, 'SomethingElse', '2026-10-13T02:10:00Z')]),
         explainStop([
           ev(24, 'Microsoft-Windows-TerminalServices-LocalSessionManager', '2026-10-13T08:41:40Z', 'PC\\Admin'),

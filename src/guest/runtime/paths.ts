@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { RunDir } from '../../shared/channel/run-dir.js';
 
@@ -24,3 +25,6 @@ export function gitRoot(store: string = gitStore, local: string = gitLocal): str
 }
 export const logsDir = path.join(dataDir, 'logs');
 export const run = new RunDir(dataDir);
+/** What the flight recorder (SandboxTools) is told goes through files in its folder on the sandbox's own disk. */
+export const flightFile = (name: 'viewers.log' | 'boot-over'): string =>
+  path.join(os.tmpdir(), 'agent-sandbox', 'flight', name);

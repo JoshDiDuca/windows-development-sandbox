@@ -1,12 +1,11 @@
 // Starts one ptyhost (the ConPTY bridge, sandbox/csharp/PtyHost.cs) per agent session and waits for it to listen.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { portOpen } from '../runtime/ports.js';
 import { execResultAsync } from '../runtime/process.js';
-import { logsDir, run, toolsDir } from '../runtime/paths.js';
+import { flightFile, logsDir, run, toolsDir } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
 import { ptyHostInput } from './cmdline.js';
 
@@ -111,7 +110,7 @@ export async function startPtyHost(o: PtyHostOptions): Promise<ChildProcess> {
     PTYHOST_SESSION_ID: o.id,
     PTYHOST_SESSION_KIND: o.kind,
     // The flight recorder (SandboxTools) reads who connected from this file.
-    PTYHOST_VIEWER_LOG: path.join(os.tmpdir(), 'agent-sandbox', 'flight', 'viewers.log'),
+    PTYHOST_VIEWER_LOG: flightFile('viewers.log'),
     PTYHOST_END_PROCESSES: session.hygiene?.endSessionProcesses === false ? '0' : '1',
   };
   Object.assign(env, sessionBuildEnv(o.id, env));

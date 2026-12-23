@@ -137,13 +137,16 @@ namespace AgentSandbox
         private static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int needed);
 
         /// <summary>
-        /// The CPU time of the VM processes (vmmem*, vmwp), as ,"vm":[{"name":..,"pid":..,"cpuMs":..}], so a stopped VM
-        /// (flat) can be told from one that only lost its folders. Read from the process list itself, which any user
+        /// The CPU time of the VM processes (vmmem*, vmwp), as ,"vmAtMs":..,"vm":[{"name":..,"pid":..,"cpuMs":..,
+        /// "startedMs":..}]: a stopped VM (flat) can be told from one that only lost its folders, and the sandbox's VM
+        /// from others by its start (host/life/sandbox-vm.ts). Read from the process list itself, which any user
         /// gets without opening the process. Empty when there is none or it cannot be read.
         /// </summary>
         private static string VmCpuJson()
         {
             int length = 1 << 19;
+            // Before the reading: what it shows was there at this time or later.
+            long at = UnixMs(DateTime.UtcNow.ToFileTimeUtc());
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 IntPtr buffer = Marshal.AllocHGlobal(length);
@@ -156,7 +159,7 @@ namespace AgentSandbox
                         length = needed + (1 << 16);
                         continue;
                     }
-                    return status == 0 && IntPtr.Size == 8 ? VmProcesses(buffer) : "";
+                    return status == 0 && IntPtr.Size == 8 ? VmProcesses(buffer, at) : "";
                 }
                 finally
                 {
@@ -166,8 +169,8 @@ namespace AgentSandbox
             return "";
         }
 
-        /// <summary>SYSTEM_PROCESS_INFORMATION records (64-bit): next at 0, user and kernel time at 40 and 48, name at 56, pid at 80.</summary>
-        private static string VmProcesses(IntPtr first)
+        /// <summary>SYSTEM_PROCESS_INFORMATION records (64-bit): next at 0, start time at 32, user and kernel time at 40 and 48, name at 56, pid at 80.</summary>
+        private static string VmProcesses(IntPtr first, long at)
         {
             StringBuilder found = new StringBuilder();
             IntPtr record = first;
@@ -184,6 +187,7 @@ namespace AgentSandbox
                         .Append("{\"name\":\"").Append(name.Replace("\\", "").Replace("\"", ""))
                         .Append("\",\"pid\":").Append(Marshal.ReadIntPtr(record, 80).ToInt64().ToString(CultureInfo.InvariantCulture))
                         .Append(",\"cpuMs\":").Append((ticks / TimeSpan.TicksPerMillisecond).ToString(CultureInfo.InvariantCulture))
+                        .Append(",\"startedMs\":").Append(UnixMs(Marshal.ReadInt64(record, 32)).ToString(CultureInfo.InvariantCulture))
                         .Append('}');
                 }
                 int next = Marshal.ReadInt32(record, 0);
@@ -193,7 +197,13 @@ namespace AgentSandbox
                 }
                 record = IntPtr.Add(record, next);
             }
-            return count == 0 ? "" : ",\"vm\":[" + found + "]";
+            return count == 0 ? "" : ",\"vmAtMs\":" + at.ToString(CultureInfo.InvariantCulture) + ",\"vm\":[" + found + "]";
+        }
+
+        /// <summary>A Windows file time as milliseconds since 1970 (UTC).</summary>
+        private static long UnixMs(long fileTime)
+        {
+            return (fileTime - 116444736000000000L) / TimeSpan.TicksPerMillisecond;
         }
 
         private static PerformanceCounter diskCounter;

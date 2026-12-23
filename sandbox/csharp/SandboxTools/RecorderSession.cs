@@ -17,6 +17,7 @@ static class RecorderSession
         setup.LocalFolder = Path.Combine(Path.GetTempPath(), "agent-sandbox", "flight");
         setup.DataFolder = dataLogs;
         setup.ViewerFile = Path.Combine(setup.LocalFolder, "viewers.log");
+        setup.BootOverFile = Path.Combine(setup.LocalFolder, "boot-over");
         Directory.CreateDirectory(setup.LocalFolder);
         setup.Beats.Add(Pair("local disk", Beat.File(setup.LocalFolder)));
         setup.Beats.Add(Pair("data folder", Beat.File(dataLogs)));

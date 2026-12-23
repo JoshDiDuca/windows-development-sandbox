@@ -1,22 +1,24 @@
 // What a blue screen inside the sandbox says about its cause (pure): the stop code from Windows' event, the drivers its
 // parameters point into, and the calls from the dump. It names what is seen and no more: a driver is only mentioned
-// when an address leads to it. Everything from the sandbox goes through safeText.
-import { safeText } from '../../core/util/index.js';
+// when an address leads to it. Every name comes from the sandbox (its dump or its recorder) and is shown with
+// oneLine, so none can add a line to the report.
+import { oneLine } from './freeze-record.js';
 import type { GuestDump } from './guest-dump.js';
 import { driverAt, type Driver } from './kernel-dump.js';
-import type { StopEvent } from './stop-events.js';
+import { namesVm, type StopEvent } from './stop-events.js';
 
 /** The stop as Windows logged it on this PC (Hyper-V-Worker 18590). */
 export interface GuestStop {
-  readonly vmId: string;
   readonly code: number;
   readonly parameters: readonly bigint[];
 }
 
 export interface GuestCrashEvidence {
   readonly stop: GuestStop;
-  /** The dump of this VM, when one was seen. */
+  /** What became of its dump, when one was seen. */
   readonly dump?: GuestDump;
+  /** Windows still writes the dump; the report is completed when it is there. */
+  readonly writing?: boolean;
   /** The drivers the sandbox named while it ran. */
   readonly drivers: readonly Driver[];
 }
@@ -54,30 +56,42 @@ const DRIVERS_PER_LINE = 3;
 
 const hex = (value: bigint | number): string => '0x' + value.toString(16).toUpperCase();
 
-/** The blue screen among these events, or null. */
-export function guestStop(events: readonly StopEvent[]): GuestStop | null {
-  const event = events.find((e) => e.id === 18590 && /hyper-v-worker/i.test(e.provider));
+const isGuestStop = (e: StopEvent): boolean => e.id === 18590 && /hyper-v-worker/i.test(e.provider);
+
+/** The blue screen of the VM `vmId` among these events, or null. */
+export function guestStop(events: readonly StopEvent[], vmId: string): GuestStop | null {
+  const event = events.find((e) => isGuestStop(e) && namesVm(e, vmId));
   const codes = [0, 1, 2, 3, 4].map(
     (n) => new RegExp('ErrorCode' + n + ':\\s*(0x[0-9a-f]{1,16})\\b', 'i').exec(event?.process ?? '')?.[1],
   );
-  const vmId = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i.exec(event?.process ?? '')?.[0];
-  if (!codes[0] || !vmId) return null;
+  if (!codes[0]) return null;
   return {
-    vmId: vmId.toLowerCase(),
     code: Number(codes[0]),
     parameters: codes.slice(1).flatMap((c) => (c ? [BigInt(c)] : [])),
   };
+}
+
+/** For a blue screen of a VM that could not be proven to be the sandbox; [] when there was none. */
+export function unprovenStopLines(events: readonly StopEvent[], why: string | undefined): string[] {
+  if (!events.some(isGuestStop)) return [];
+  return [
+    'Windows logged a blue screen inside a virtual machine (event 18590 below), but it is not proven that this was the sandbox: ' +
+      (why ?? 'the background helper did not see it start') +
+      '.',
+    'So no dump was opened, and what the event says is left out: it may be about another virtual machine. Event Viewer has it (Hyper-V-Worker, Admin).',
+  ];
 }
 
 /** "dxgkrnl.sys+0x35800A (10.0.26100.9549)", or null when the address is in no driver. */
 function place(drivers: readonly Driver[], address: bigint): string | null {
   const driver = driverAt(drivers, address);
   if (!driver) return null;
-  return safeText(driver.name) + '+' + hex(address - driver.base) + (driver.version ? ' (' + driver.version + ')' : '');
+  const version = driver.version ? ' (' + oneLine(driver.version) + ')' : '';
+  return oneLine(driver.name) + '+' + hex(address - driver.base) + version;
 }
 
 /** The report's lines about a blue screen inside the sandbox. */
-export function guestCrashLines({ stop, dump, drivers }: GuestCrashEvidence): string[] {
+export function guestCrashLines({ stop, dump, writing, drivers }: GuestCrashEvidence): string[] {
   const loaded = loadedDriversOf({ stop, drivers, ...(dump ? { dump } : {}) });
   const name = STOP_NAMES[stop.code];
   const calls = dump?.crash?.calls ?? [];
@@ -106,17 +120,25 @@ export function guestCrashLines({ stop, dump, drivers }: GuestCrashEvidence): st
     ...(DAMAGE.includes(stop.code)
       ? ['This stop means that memory was found damaged: the code that found it need not be the code that did it.']
       : []),
-    ...(graphics ? ['The graphics path of the sandbox is involved: ' + safeText(graphics) + ' is named above.'] : []),
-    ...(calls.length ? [] : [noCalls(dump)]),
+    ...(graphics ? ['The graphics path of the sandbox is involved: ' + oneLine(graphics) + ' is named above.'] : []),
+    ...(calls.length ? [] : [writing ? WRITING : noCalls(dump)]),
+    ...(loaded.length ? [] : [NO_DRIVERS]),
     ...(pointed.length || calls.length ? [] : ['So nothing here names a driver as the cause.']),
   ];
 }
 
 const isGraphics = (name: string | undefined): boolean => name !== undefined && GRAPHICS_DRIVER.test(name);
 
+const NO_DRIVERS =
+  'Addresses have no names here: the sandbox names its drivers to this PC once its start-up is over, and no list came.';
+
+const WRITING =
+  "Windows was still writing the sandbox's dump when this report was made. What it shows is added to the crash report on " +
+  'your PC when it is complete, and to its copy in the data folder unless a new sandbox has started by then.';
+
 function noCalls(dump: GuestDump | undefined): string {
   const why = dump?.problem ?? dump?.crash?.missing;
-  if (why) return "The calls that led to it could not be read from the sandbox's dump: " + safeText(why) + '.';
+  if (why) return "The calls that led to it could not be read from the sandbox's dump: " + oneLine(why) + '.';
   return "The sandbox's dump was not seen: Windows deletes it when the sandbox has closed, and no helper was watching.";
 }
 
@@ -134,11 +156,11 @@ export function loadedDriversOf({ dump, drivers }: GuestCrashEvidence): readonly
 export function driverListLines(drivers: readonly Driver[]): string[] {
   const all = drivers.map((d) =>
     [
-      safeText(d.name),
+      oneLine(d.name),
       d.base.toString(16),
       d.size.toString(16),
       ...(d.stamp === undefined ? [] : [d.stamp.toString(16).toUpperCase().padStart(8, '0')]),
-      ...(d.version ? [d.version] : []),
+      ...(d.version ? [oneLine(d.version)] : []),
     ].join(' '),
   );
   const lines: string[] = [];

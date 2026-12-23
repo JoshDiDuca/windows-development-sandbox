@@ -1,6 +1,6 @@
 // What this PC's logs show right before the sandbox stopped (pure): the last sample the sandbox sent and the programs
 // that came and went. The text in those logs is the sandbox's own, so it is matched with bounded patterns.
-import { safeText } from '../../core/util/index.js';
+import { oneLine } from './freeze-record.js';
 
 /** Programs of this long before the stop are named. */
 const PROGRAMS_MS = 60 * 1000;
@@ -43,9 +43,9 @@ function lastSample(lines: readonly string[], at: string): string[] {
       `${ram} of ${ramTotal} MB RAM and ${commit} of ${commitTotal} MB commit in use` +
       (short ? ' (it was short of memory); ' : ' (not short of memory); ') +
       (/ pending | failed:/.test(beats)
-        ? 'not everything answered: ' + safeText(beats)
+        ? 'not everything answered: ' + oneLine(beats, 600)
         : 'its folders and new programs answered, the slowest in ' + slowest + ' ms') +
-      (m[7] ? '; ' + safeText(m[7]) : '') +
+      (m[7] ? '; ' + oneLine(m[7], 400) : '') +
       '.',
   ];
 }
@@ -73,6 +73,6 @@ function counted(lines: readonly string[], pattern: RegExp): string {
   return [...counts]
     .sort((a, b) => b[1] - a[1])
     .slice(0, MAX_NAMES)
-    .map(([name, count]) => safeText(name) + ' ' + count)
+    .map(([name, count]) => oneLine(name) + ' ' + count)
     .join(', ');
 }

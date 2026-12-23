@@ -145,6 +145,12 @@ export const flightRecorderSuite: Suite = {
       await watch.ask();
       t.includes(flight(), 'the sandbox answers', 'the PC logs the first answer');
 
+      t.equal(
+        readGuestDrivers(storageRoot, dataPath, endpoint.launchId),
+        [],
+        'no drivers are read while the sandbox still starts',
+      );
+      t.write(path.join(root, 'boot-over'), '');
       const drivers = await t.waitFor(async () => {
         await watch.ask();
         const kept = readGuestDrivers(storageRoot, dataPath, endpoint.launchId);

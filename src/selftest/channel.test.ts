@@ -89,20 +89,20 @@ export const channelSuite: Suite = {
     tracker.succeeded('save');
     tracker.succeeded('save');
     t.check(published.length === 2 && published[1].length === 0, 'one success closes it, once');
-    const hostile = t.at('problems');
-    const problemFile = new RunDir(hostile).problemsFile;
+    const guestData = t.at('problems');
+    const problemFile = new RunDir(guestData).problemsFile;
     fs.mkdirSync(path.dirname(problemFile), { recursive: true });
     fs.writeFileSync(
       problemFile,
       JSON.stringify([{ id: 'x', what: 'W\u001b]52;c;AA\u0007', why: 'w\u001b[2J', since: 'now' }]),
     );
-    const read = readOpenProblems(hostile);
+    const read = readOpenProblems(guestData);
     t.check(
       read.length === 1 && !/[\u0007\u001b]/.test(read[0].what + read[0].why),
       'what the sandbox wrote is cleaned of terminal control characters',
     );
     fs.writeFileSync(problemFile, JSON.stringify(Array(17).fill({ id: 'x', what: 'w', why: 'w', since: 'now' })));
-    t.check(readOpenProblems(hostile).length === 0, 'a list longer than the guest may write is ignored');
+    t.check(readOpenProblems(guestData).length === 0, 'a list longer than the guest may write is ignored');
 
     t.section('requests and session status');
     const validRequest = (r: unknown): boolean => GuestRequestSchema.safeParse(r).success;

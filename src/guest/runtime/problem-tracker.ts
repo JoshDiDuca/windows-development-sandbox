@@ -1,6 +1,7 @@
 // A failure that repeats is one open problem, not hundreds of log lines: background work that runs again and again
 // (saves, sign-in watches) reports each attempt here. After OPEN_AFTER failures in a row the problem is published for
-// the PC (run\problems.json) and the log goes quiet about it; one success clears it. Pure: the caller publishes and logs.
+// the PC (run\problems.json) and the log goes quiet about it; one success clears it. Pure: the caller publishes and
+// logs.
 import type { Problem } from '../../shared/channel/schema.js';
 
 /** Failures in a row before a failure is a problem rather than a hiccup. */

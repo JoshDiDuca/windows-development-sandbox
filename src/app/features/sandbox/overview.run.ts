@@ -1,6 +1,7 @@
-// Where the overview's extra facts come from: the sandbox's last heartbeat and its problem list (the guest's words, read
-// through the schemas and printed through safeText), and what this PC remembers: a newer version, a freeze, the last
-// health check. Cheap reads only, because an open page asks every few seconds: nothing is checked or downloaded here.
+// Where the overview's extra facts come from: the sandbox's last heartbeat and its problem list (the guest's words,
+// read through the schemas and printed through safeText), and what this PC remembers: a newer version, a freeze, the
+// last health check. Cheap reads only, because an open page asks every few seconds: nothing is checked or downloaded
+// here.
 import path from 'node:path';
 import { userDir } from '../../../core/config/index.js';
 import { BEAT_STALE_MS, lastBeatAge, readFreezes, readHeartbeat, readOpenProblems } from '../../../host/life/index.js';

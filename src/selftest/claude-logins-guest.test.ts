@@ -17,6 +17,7 @@ import {
   viewOf,
   type LoginPlaces,
 } from '../guest/agents/claude-logins.js';
+import { configReads } from '../guest/agents/claude-owner.js';
 import type { ClaudeLogin, ClaudeLogins } from '../shared/accounts/claude-logins.js';
 import type { Harness } from './support/harness.js';
 import type { Suite } from './support/suite.js';
@@ -201,12 +202,20 @@ async function proof(t: Harness): Promise<void> {
 /** The main login's token and the two configs that share it, round by round. */
 class Shared {
   private made = 0;
-  readonly p: LoginPlaces;
+  private boots = 0;
+  p: LoginPlaces;
   private constructor(
     private readonly t: Harness,
-    name: string,
+    private readonly name: string,
   ) {
     this.p = places(t, 'shared-' + name);
+  }
+
+  /** Closes the sandbox and boots another: the state folder stays, everything on its own disk is new. */
+  async reboot(): Promise<void> {
+    this.p = { ...this.p, localRoot: this.t.dir('shared-' + this.name, 'local-' + ++this.boots) };
+    await applyClaudeLogins({ active: 'a', logins: [sub('a', 'a')], removed: [] }, this.p);
+    await this.rounds();
   }
 
   static async make(t: Harness, name: string, active: string | null = 'a'): Promise<Shared> {
@@ -331,6 +340,110 @@ async function owners(t: Harness): Promise<void> {
   t.equal(pc.owner(), 'u-a', 'what the PC itself put there is its owner');
 }
 
+/** Closing the sandbox loses the views and everything else on its disk, not what was learnt about the tokens. */
+async function reboots(t: Harness): Promise<void> {
+  t.section('close and boot again');
+  const named = async (name: string, before: (s: Shared) => Promise<void>): Promise<string | null> => {
+    const s = await Shared.make(t, name);
+    signedIn(t, s.view, 'a');
+    await s.rounds();
+    await before(s);
+    await s.reboot();
+    return s.owner();
+  };
+  t.equal(await named('kept', async () => undefined), 'u-a', 'a named token stays named');
+  const seenOnce = await named('seen-once', async (s) => {
+    s.renew();
+    signedIn(t, s.view, 'x');
+    await noteMain(s.p);
+  });
+  t.check(seenOnce !== 'u-a', 'a /login in the tab seen once before closing is not the old account', String(seenOnce));
+  const unseen = await named('unseen', async (s) => {
+    s.renew();
+    signedIn(t, s.view, 'x');
+  });
+  t.equal(unseen, null, 'nor one nothing saw: the token is held');
+  const held = await named('held', async (s) => {
+    await s.login(s.p.mainDir, 'x');
+    await s.login(s.view, 'a');
+  });
+  t.equal(held, null, 'a held token stays held');
+  const cut = await named('cut', async (s) => {
+    const record = path.join(s.p.stateRoot, 'main-record.json');
+    const text = fs.readFileSync(record, 'utf8');
+    t.check(!text.includes('rt-') && !text.includes('at-'), 'the record holds no token');
+    t.write(record, text.slice(0, text.length / 2));
+    s.renew();
+  });
+  t.equal(cut, null, 'with a half-written record nothing is taken as proven');
+  const lost = await named('lost', async (s) => {
+    fs.rmSync(path.join(s.p.stateRoot, 'main-record.json'));
+    s.renew();
+  });
+  t.equal(lost, null, 'without a record, an account.json of another token proves main is not to be trusted');
+  const delivered = await named('delivered', async (s) => {
+    s.renew();
+    const oauthAccount = { accountUuid: 'u-a' };
+    t.writeJson(path.join(s.p.stateRoot, 'main-account.json'), { refresh: sha('rt-t2'), oauthAccount });
+  });
+  t.equal(delivered, 'u-a', 'a token the PC names itself is taken at its word');
+}
+
+/** A login saved without account ids has nothing to compare: it is the token the PC delivered. */
+async function withoutIds(t: Harness): Promise<void> {
+  t.section('a login saved without ids');
+  const p = places(t, 'noids');
+  const login: ClaudeLogin = { name: 'n', command: 'claude-n', folder: 'n', kind: 'subscription' };
+  const list: ClaudeLogins = { active: null, logins: [login], removed: [] };
+  const file = path.join(p.stateRoot, 'n', '.credentials.json');
+  t.writeJson(file, credentials('n', 100));
+  await applyClaudeLogins(list, p);
+  t.equal(await tabAccount(login, p), 'same', 'the delivered token starts');
+  const view = viewOf(p, 'n').viewDir;
+  signedIn(t, view, 'n');
+  await noteOwner(login, p);
+  t.writeJson(file, credentials('other', 100));
+  t.equal(await tabAccount(login, p), 'unknown', 'another token is not it');
+  await applyClaudeLogins(list, p);
+  t.equal(await tabAccount(login, p), 'unknown', 'nor after the list comes again: a tab could have made it');
+}
+
+/** A tab of the main login follows main; once it is moved back, what it saw there names nothing. */
+async function repointed(t: Harness): Promise<void> {
+  t.section('a tab moved off the main login');
+  const s = await Shared.make(t, 'moved');
+  signedIn(t, s.view, 'a');
+  await s.rounds();
+  const own = path.join(s.p.stateRoot, 'a', '.credentials.json');
+  t.writeJson(own, credentials('own', 100));
+  owned(t, s.p, 'a', 'own', 'a');
+  signedIn(t, s.p.mainDir, 'x');
+  signedIn(t, s.view, 'x');
+  await applyClaudeLogins({ active: null, logins: [sub('a', 'a')], removed: [] }, s.p);
+  t.writeJson(own, credentials('own-renewed', 200));
+  await noteOwner(sub('a', 'a'), s.p);
+  await noteOwner(sub('a', 'a'), s.p);
+  const note = t.readJson(path.join(s.p.stateRoot, 'a', 'account.json'));
+  t.equal(
+    [note.refresh, note.oauthAccount.accountUuid],
+    [sha('rt-own-renewed'), 'u-a'],
+    "the renewal of the login's own token is not filed as the account the tab showed",
+  );
+}
+
+/** The main config is large and on the share: an unchanged one is not opened again. */
+async function unchanged(t: Harness): Promise<void> {
+  t.section('an unchanged main config');
+  const s = await Shared.make(t, 'unchanged', null);
+  const config = path.join(s.p.mainDir, '.claude.json');
+  const old = new Date(Date.now() - 60_000);
+  fs.utimesSync(config, old, old);
+  await s.rounds();
+  const count = configReads.count;
+  await s.rounds();
+  t.equal(configReads.count, count, 'no config was opened');
+}
+
 /** The view and its base belong to one account. */
 async function views(t: Harness): Promise<void> {
   t.section('a view goes with its login');
@@ -430,6 +543,10 @@ export const claudeLoginsGuestSuite: Suite = {
     await proof(t);
     await views(t);
     await owners(t);
+    await reboots(t);
+    await withoutIds(t);
+    await repointed(t);
+    await unchanged(t);
     await starts(t);
     await commands(t);
   },

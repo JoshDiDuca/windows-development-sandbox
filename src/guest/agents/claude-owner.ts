@@ -2,7 +2,7 @@
 // and the view of the main login): a /login writes the token and that config's oauthAccount, a renewal the token
 // only. So the identities are compared with what each config said before the token changed, and nothing is named
 // until token and identities have stayed the same. No session or log import: the self-test imports this file.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -16,6 +16,7 @@ import { replaceAccount, stampOf, type Stamp } from './claude-view.js';
 export const SETTLE_MS = 5000;
 const MAX_LOGIN_BYTES = 1024 * 1024;
 const MAX_CONFIG_BYTES = 256 * 1024 * 1024;
+const STAMP_SETTLED_MS = 2000;
 
 type Block = Record<string, unknown>;
 
@@ -51,24 +52,87 @@ function idOf(block: unknown): string | null {
 
 const Ids = z.record(z.string(), z.string().nullable());
 type Ids = z.output<typeof Ids>;
+/** Kept in the state folder, so that closing the sandbox forgets nothing: hashes and account ids only. */
 const RecordSchema = z.object({
   refresh: z.string(),
   /** What each config said at the last round before this token. */
   before: Ids,
   /** Whose the token before this one was. */
-  prior: z.looseObject({}).nullable(),
+  prior: z.string().nullable(),
+  /** What each config said at the last round; a view that is gone or blank still counts as saying it. */
+  last: Ids,
   /** The last observation, and since when it has been the same. */
   seen: z.string(),
   since: z.number(),
   /** Set once this token was decided: its owner, or null for held. */
-  owner: z.looseObject({}).nullable().optional(),
+  owner: z.string().nullable().optional(),
   settled: Ids,
   /** The identity each config had before it was corrected to the owner: going back to it proves no /login. */
   replaced: Ids,
   /** The token hash of the account.json written from here. */
   wrote: z.string().nullable(),
+  /** The sandbox run that made the last observation. */
+  boot: z.string(),
+  /** A tab's view shared the file in that run, so a /login could have happened unseen. */
+  tabbed: z.boolean(),
+  /** This token appeared while a view shared the file: it is not the one the PC put there. */
+  foreign: z.boolean(),
 });
-type TokenRecord = z.output<typeof RecordSchema>;
+export type TokenRecord = z.output<typeof RecordSchema>;
+
+/** The record; `broken` when something is there that is not one (a write cut off). */
+export async function readRecord(file: string): Promise<{ record: TokenRecord | null; broken: boolean }> {
+  try {
+    const parsed = RecordSchema.safeParse(await readJson(file, MAX_LOGIN_BYTES));
+    if (parsed.success) return { record: parsed.data, broken: false };
+  } catch {
+    return { record: null, broken: true };
+  }
+  return { record: null, broken: await exists(file) };
+}
+
+/** Written in place: the state folder is on the share, and a half-written record counts as none. */
+async function writeRecord(file: string, record: TokenRecord): Promise<void> {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(file, JSON.stringify(record));
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await fs.promises.lstat(file);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+/** The same for as long as this sandbox runs: its file is on the sandbox disk. */
+async function bootId(file: string): Promise<string> {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  try {
+    await fs.promises.writeFile(file, randomUUID(), { flag: 'wx' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+  }
+  return fs.promises.readFile(file, 'utf8');
+}
+
+/** How often a config file was opened; an unchanged one is not (the main one is large and on the share). */
+export const configReads = { count: 0 };
+const blocks = new Map<string, { readonly stamp: Stamp; readonly block: Block | undefined }>();
+
+async function blockOf(file: string, stamp: Stamp | null): Promise<Block | undefined> {
+  const known = blocks.get(file);
+  if (known && isDeepStrictEqual(known.stamp, stamp)) return known.block;
+  configReads.count++;
+  const state = (await readJson(file, MAX_CONFIG_BYTES)) as { oauthAccount?: unknown } | undefined;
+  const block = idOf(state?.oauthAccount) === null ? undefined : (state!.oauthAccount as Block);
+  // A file just written is read once more, rather than trusted by a stamp another write may share.
+  if (stamp && Date.now() - stamp.mtimeMs >= STAMP_SETTLED_MS) blocks.set(file, { stamp, block });
+  else blocks.delete(file);
+  return block;
+}
 
 export interface TrackedToken {
   readonly recordFile: string;
@@ -80,6 +144,10 @@ export interface TrackedToken {
   readonly knownFiles: readonly string[];
   /** account.json files to write. */
   readonly outFiles: readonly string[];
+  /** A file on the sandbox disk that tells one run of the sandbox from the next. */
+  readonly bootFile: string;
+  /** The file's link was just moved here: what the configs say now was learnt from another token. */
+  readonly repointed?: boolean;
   readonly settleMs: number;
   readonly warn: (message: string) => void;
 }
@@ -92,17 +160,32 @@ interface Config {
 
 const agreed = (ids: Ids): boolean => new Set(Object.values(ids).filter((id) => id !== null)).size <= 1;
 
-/** The rule, for a token whose observation has stayed the same: its owner, or null to hold it. */
-function judge(record: TokenRecord, ids: Ids, blocks: ReadonlyMap<string, Config>): Block | null {
+/** The rule, for a token whose observation has stayed the same: its owner's id, or null to hold it. */
+function judge(record: TokenRecord, ids: Ids): string | null {
   const present = Object.keys(ids).filter((k) => ids[k] !== null);
   const back = present.filter((k) => ids[k] === record.replaced[k]);
   const changed = present.filter((k) => k in record.before && ids[k] !== record.before[k] && !back.includes(k));
   const named = new Set(changed.map((k) => ids[k]));
-  const login = named.size === 1 ? (blocks.get(changed[0]!)?.block ?? null) : null;
+  const login = named.size === 1 ? ([...named][0] ?? null) : null;
   if (record.owner !== undefined) return changed.length ? login : record.owner;
   // Configs that disagreed, or one that went back, make a change of token ambiguous: only agreement resolves it.
   if (!agreed(record.before) || back.length) return changed.length && agreed(ids) ? login : null;
   return changed.length ? login : record.prior;
+}
+
+interface Note {
+  readonly file: string;
+  readonly refresh: string;
+  readonly block: Block;
+}
+
+async function readNotes(files: readonly string[]): Promise<Note[]> {
+  const notes: Note[] = [];
+  for (const file of new Set(files)) {
+    const owner = await readGuestValidAsync(ClaudeLoginOwnerSchema, file, MAX_LOGIN_BYTES);
+    if (owner) notes.push({ file, refresh: owner.refresh, block: owner.oauthAccount });
+  }
+  return notes;
 }
 
 /**
@@ -110,7 +193,8 @@ function judge(record: TokenRecord, ids: Ids, blocks: ReadonlyMap<string, Config
  * into every config that names another account, so that the next /login in any of them shows.
  */
 export async function trackOwner(t: TrackedToken): Promise<boolean> {
-  const record = await readGuestValidAsync(RecordSchema, t.recordFile, MAX_LOGIN_BYTES);
+  const boot = await bootId(t.bootFile);
+  const { record, broken } = await readRecord(t.recordFile);
   let refresh: string;
   let organization: string | undefined;
   const configs = new Map<string, Config>();
@@ -122,62 +206,83 @@ export async function trackOwner(t: TrackedToken): Promise<boolean> {
     organization = textOf((credentials as { organizationUuid?: unknown }).organizationUuid);
     for (const [name, file] of t.configs) {
       const stamp = await stampOf(file);
-      const state = (await readJson(file, MAX_CONFIG_BYTES)) as { oauthAccount?: unknown } | undefined;
-      const block = state?.oauthAccount;
-      configs.set(name, { file, stamp, block: idOf(block) === null ? undefined : (block as Block) });
+      configs.set(name, { file, stamp, block: await blockOf(file, stamp) });
     }
   } catch (e) {
     // Nothing is named from a half-read picture.
     t.warn('Whose a Claude login is cannot be read just now: ' + (e as Error).message);
     return true;
   }
-  const ids: Ids = Object.fromEntries([...configs].map(([name, c]) => [name, idOf(c.block)]));
+  const isView = (name: string): boolean => name.startsWith('view');
+  // Views are on the sandbox disk: what one said is remembered after it is gone, or made anew without an account.
+  const ids: Ids = Object.fromEntries(
+    [...configs].map(([name, c]) => [name, idOf(c.block) ?? (isView(name) ? (record?.last[name] ?? null) : null)]),
+  );
+  const viewThere = [...configs].some(([name, c]) => isView(name) && c.stamp !== null);
+  const tabbed = viewThere || (record?.boot === boot && record.tabbed);
   const seen = JSON.stringify([refresh, ids]);
+  const notes = await readNotes([...t.knownFiles, ...t.outFiles]);
+  const said = notes.filter((n) => n.refresh === refresh && t.knownFiles.includes(n.file));
+  // What was written from here proves nothing anew: only the PC's own note is taken at its word.
+  const known = record?.wrote === refresh && !t.repointed ? undefined : said[0]?.block;
   const retract = async (): Promise<void> => {
     if (record?.wrote !== refresh) return;
-    for (const file of t.outFiles) {
-      const owner = await readGuestValidAsync(ClaudeLoginOwnerSchema, file, MAX_LOGIN_BYTES);
-      if (owner?.refresh === refresh) await fs.promises.rm(file, { force: true });
+    for (const note of notes) {
+      if (note.refresh === refresh && t.outFiles.includes(note.file)) await fs.promises.rm(note.file, { force: true });
     }
   };
-  let known: Block | undefined;
-  for (const file of record?.wrote === refresh ? [] : t.knownFiles) {
-    const owner = await readGuestValidAsync(ClaudeLoginOwnerSchema, file, MAX_LOGIN_BYTES);
-    if (owner?.refresh === refresh) known ??= owner.oauthAccount;
-  }
+  const fresh = { refresh, before: ids, last: ids, seen, since: Date.now(), settled: ids, boot, tabbed };
 
-  if (!record) {
-    // Nothing has been seen change yet: the first config is the one the token was made in.
-    const first = [...configs.values()][0]?.block;
-    const prior = known ?? first ?? null;
-    const start = { refresh, before: ids, prior, seen, since: Date.now(), settled: ids, replaced: {}, wrote: null };
-    await writeJsonAtomicAsync(t.recordFile, start);
-    return true;
-  }
-  if (record.seen !== seen) {
+  let current: TokenRecord;
+  if (t.repointed) {
+    // The tab read another token until now, so what its view says is no news about this one.
+    const prior = idOf(known);
+    current = { ...fresh, prior, owner: prior, replaced: record?.replaced ?? {}, wrote: null, foreign: false };
+  } else if (!record) {
+    // Main's own identity is taken at its word only on the first start: no record, and never a note.
+    const first = !broken && !(await exists(t.outFiles[0]!));
+    const prior = idOf(known) ?? (first ? (Object.values(ids)[0] ?? null) : null);
+    current = { ...fresh, prior, replaced: {}, wrote: null, foreign: false };
+    if (!known) {
+      await writeRecord(t.recordFile, current);
+      return true;
+    }
+  } else if (record.seen !== seen) {
     await retract();
-    let next: TokenRecord = { ...record, seen, since: Date.now(), wrote: null };
-    if (record.refresh !== refresh) {
+    current = { ...record, last: ids, seen, since: Date.now(), boot, tabbed, wrote: null };
+    if (record.refresh === refresh) {
+      current.wrote = record.wrote;
+    } else if (record.boot !== boot && record.tabbed) {
+      // Another token than the last run saw, and a tab of that run could have signed in unseen.
+      current = { ...current, refresh, before: ids, prior: null, owner: null, settled: ids, foreign: true };
+    } else {
       // A token nobody decided about leaves the baseline and the owner before it as they were.
       const decided = record.owner !== undefined;
       const before = decided ? record.settled : record.before;
       const prior = decided ? (record.owner ?? null) : record.prior;
-      next = { ...next, refresh, before, prior, owner: undefined };
-    } else next.wrote = record.wrote;
-    await writeJsonAtomicAsync(t.recordFile, next);
-    return true;
+      current = { ...current, refresh, before, prior, owner: undefined, foreign: tabbed };
+    }
+    if (!known) {
+      await writeRecord(t.recordFile, current);
+      return true;
+    }
+  } else {
+    if (!known && Date.now() - record.since < t.settleMs) return true;
+    current = { ...record, boot, tabbed };
   }
-  if (Date.now() - record.since < t.settleMs) return true;
 
-  let owner = known ?? judge(record, ids, configs);
-  const named = textOf(owner?.organizationUuid);
-  if (organization && named && organization !== named) owner = null;
-  const next: TokenRecord = { ...record, owner, settled: ids, replaced: known ? {} : { ...record.replaced } };
+  let owner = known ? idOf(known) : t.repointed ? (current.owner ?? null) : judge(current, ids);
+  const blockFor = (id: string): Block | undefined =>
+    [known, ...[...configs.values()].map((c) => c.block), ...notes.map((n) => n.block)].find((b) => idOf(b) === id);
+  const block = owner ? blockFor(owner) : undefined;
+  const named = textOf(block?.organizationUuid);
+  if (!block || (organization && named && organization !== named)) owner = null;
+  const next: TokenRecord = { ...current, owner, settled: ids, replaced: known ? {} : { ...current.replaced } };
   if (!owner) {
     await retract();
     next.wrote = null;
   } else {
-    const value = { refresh, oauthAccount: owner };
+    const value = { refresh, oauthAccount: block! };
     for (const file of t.outFiles) {
       const before = await readGuestValidAsync(ClaudeLoginOwnerSchema, file, MAX_LOGIN_BYTES);
       if (!isDeepStrictEqual(before, value)) await writeJsonAtomicAsync(file, value);
@@ -185,15 +290,16 @@ export async function trackOwner(t: TrackedToken): Promise<boolean> {
     next.wrote = refresh;
     for (const [name, c] of configs) {
       const id = idOf(c.block);
-      if (id === null || id === idOf(owner)) continue;
-      if (await replaceAccount(c.file, c.stamp, owner)) {
+      if (id === null || id === owner) continue;
+      if (await replaceAccount(c.file, c.stamp, block!)) {
         next.replaced[name] = id;
-        next.settled = { ...next.settled, [name]: idOf(owner) };
+        next.settled = { ...next.settled, [name]: owner };
       }
     }
     // What this round wrote is not news to the next one.
+    next.last = next.settled;
     next.seen = JSON.stringify([refresh, next.settled]);
   }
-  if (!isDeepStrictEqual(next, record)) await writeJsonAtomicAsync(t.recordFile, next);
+  if (!isDeepStrictEqual(next, record)) await writeRecord(t.recordFile, next);
   return false;
 }

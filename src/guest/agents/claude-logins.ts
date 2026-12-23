@@ -17,7 +17,7 @@ import {
 import { errMsg } from '../../core/util/errors.js';
 import { readGuestValidAsync } from '../../shared/io/bounded.js';
 import { writeJsonAtomicAsync } from '../../shared/io/json.js';
-import { readJson, SETTLE_MS, sha256, textOf, trackOwner } from './claude-owner.js';
+import { readJson, readRecord, SETTLE_MS, sha256, textOf, trackOwner } from './claude-owner.js';
 import { dropView, type ViewPlaces } from './claude-view.js';
 
 export interface LoginPlaces {
@@ -73,12 +73,12 @@ async function unlinkLink(entry: string): Promise<void> {
   if ((await lstatOrNull(entry))?.isSymbolicLink()) await fs.promises.unlink(entry);
 }
 
-/** Makes the junction `link` lead to `target`. */
-async function point(link: string, target: string): Promise<void> {
+/** Makes the junction `link` lead to `target`; true when it led elsewhere before. */
+async function point(link: string, target: string): Promise<boolean> {
   const stat = await lstatOrNull(link);
   if (stat?.isSymbolicLink()) {
     const to = (await fs.promises.readlink(link)).replace(/^\\\\\?\\/, '');
-    if (path.resolve(to).toLowerCase() === path.resolve(target).toLowerCase()) return;
+    if (path.resolve(to).toLowerCase() === path.resolve(target).toLowerCase()) return false;
     await fs.promises.unlink(link);
   } else if (stat) {
     // A real folder here may hold a login: it is put aside (a folder name has no dot), never deleted.
@@ -86,6 +86,7 @@ async function point(link: string, target: string): Promise<void> {
   }
   await fs.promises.mkdir(path.dirname(link), { recursive: true });
   await fs.promises.symlink(path.resolve(target), link, 'junction');
+  return stat?.isSymbolicLink() === true;
 }
 
 type AccountIds = NonNullable<ClaudeLogin['account']>;
@@ -132,9 +133,35 @@ async function ownerOf(file: string, refreshToken: string | null): Promise<unkno
   return owner && refreshToken && owner.refresh === sha256(refreshToken) ? owner.oauthAccount : undefined;
 }
 
+/** The record of a login's token: the main one's while it is the main login, else its own folder's. */
+const recordFile = (p: LoginPlaces, folder: string, active: boolean): string =>
+  active ? path.join(p.stateRoot, 'main-record.json') : path.join(ownFolder(p, folder), 'record.json');
+
+const deliveredFile = (p: LoginPlaces, folder: string): string => path.join(p.localRoot, 'delivered', folder + '.json');
+const DeliveredSchema = z.object({ refresh: z.string() });
+
+/**
+ * Remembers the token the PC delivered for a login it could give no account ids for: there is nothing to compare, so
+ * that token is what such a login is. A token a tab could have made is not taken for it.
+ */
+async function noteDelivered(p: LoginPlaces, login: ClaudeLogin, active: boolean): Promise<void> {
+  if (login.kind !== 'subscription' || login.account) return;
+  const live = await liveLogin(linkOf(p, login.folder));
+  if (!live?.refreshToken) return;
+  const refresh = sha256(live.refreshToken);
+  const { record, broken } = await readRecord(recordFile(p, login.folder, active));
+  if (broken || (record && (record.refresh === refresh ? record.foreign : record.tabbed))) return;
+  await writeJsonAtomicAsync(deliveredFile(p, login.folder), { refresh });
+}
+
 /** Whether the token a tab of this login would use is proven to be the login's account. */
 export async function tabAccount(login: ClaudeLogin, p: LoginPlaces): Promise<Match> {
   const live = await liveLogin(linkOf(p, login.folder));
+  if (!login.account && live?.refreshToken) {
+    const file = deliveredFile(p, login.folder);
+    const delivered = await readGuestValidAsync(DeliveredSchema, file, MAX_LOGIN_BYTES);
+    if (delivered?.refresh === sha256(live.refreshToken)) return 'same';
+  }
   const active = (await readClaudeLogins(p)).active === login.folder;
   const file = active ? mainAccountFile(p) : accountFile(p, login.folder);
   return compareAccount(await ownerOf(file, live?.refreshToken ?? null), login.account);
@@ -242,8 +269,10 @@ async function apply(logins: ClaudeLogins, p: LoginPlaces): Promise<void> {
   await writeJsonAtomicAsync(listFile(p), logins);
   const folders = new Set(logins.logins.map((l) => l.folder));
   for (const folder of folders) await fs.promises.mkdir(ownFolder(p, folder), { recursive: true });
+  const moved = new Set<string>();
   for (const folder of folders) {
-    await point(linkOf(p, folder), folder === logins.active ? p.mainDir : ownFolder(p, folder));
+    const target = folder === logins.active ? p.mainDir : ownFolder(p, folder);
+    if (await point(linkOf(p, folder), target)) moved.add(folder);
   }
   const active = logins.logins.find((l) => l.folder === logins.active);
   if (active) {
@@ -252,6 +281,15 @@ async function apply(logins: ClaudeLogins, p: LoginPlaces): Promise<void> {
     } catch (e) {
       // The copy stays where it is; the rest of the list is still taken over.
       p.warn('Could not move the main Claude login into the main folder: ' + errMsg(e));
+    }
+  }
+  for (const login of logins.logins) {
+    try {
+      await noteDelivered(p, login, login.folder === logins.active);
+      // Moved off the main login: what its view learnt there says nothing about the login's own token.
+      if (moved.has(login.folder) && login.folder !== logins.active) await noteOwner(login, p, true);
+    } catch (e) {
+      p.warn('Saved Claude login "' + login.name + '": ' + errMsg(e));
     }
   }
   // The first round: what is there now is what later changes are compared with.
@@ -315,10 +353,12 @@ export async function noteMain(p: LoginPlaces): Promise<boolean> {
   }
   const folders = list.logins.filter((login) => login.kind === 'subscription').map((login) => login.folder);
   return trackOwner({
-    recordFile: path.join(p.localRoot, 'owners', 'main.json'),
+    recordFile: recordFile(p, '', true),
+    bootFile: path.join(p.localRoot, 'boot'),
     tokenDir: p.mainDir,
     configs,
-    knownFiles: [...new Set(folders)].map((folder) => accountFile(p, folder)),
+    // main-account.json too: what the PC writes there with a token it puts into the main folder is its tie.
+    knownFiles: [mainAccountFile(p), ...new Set(folders.map((folder) => accountFile(p, folder)))],
     outFiles,
     settleMs: p.settleMs ?? SETTLE_MS,
     warn: p.warn,
@@ -329,13 +369,15 @@ export async function noteMain(p: LoginPlaces): Promise<boolean> {
  * One round of naming whose the login's live token is, in account.json: the only way the PC learns that a renewed
  * token is still this account's. True while it is not decided yet.
  */
-export async function noteOwner(login: ClaudeLogin, p: LoginPlaces): Promise<boolean> {
+export async function noteOwner(login: ClaudeLogin, p: LoginPlaces, repointed = false): Promise<boolean> {
   if (login.kind !== 'subscription') return false;
   if ((await readClaudeLogins(p)).active === login.folder) return noteMain(p);
   const folder = ownFolder(p, login.folder);
   if (!(await lstatOrNull(folder))) return false;
   return trackOwner({
-    recordFile: path.join(p.localRoot, 'owners', 'login-' + login.folder + '.json'),
+    recordFile: recordFile(p, login.folder, false),
+    bootFile: path.join(p.localRoot, 'boot'),
+    repointed,
     tokenDir: folder,
     configs: new Map([['view', path.join(viewOf(p, login.folder).viewDir, '.claude.json')]]),
     knownFiles: [accountFile(p, login.folder)],

@@ -274,7 +274,9 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   the freezes in `<storage>\logs\freezes\<data>`: the newest 20 of each data folder, and apart from those the newest 5
   stalls that were over within a minute. Each has a record and a log of its own with the 10 minutes before, the start and
   what came after (about 1 MB at most), which later lines cannot push out. Of a command line only its length and form are
-  kept (`-c ...; 412 lines; heredoc`), never its text. A freeze needs `attach.enabled` and `sandbox.networking` to be
+  kept (`-c ...; 412 lines; heredoc`), never its text. A process that the sandbox's Git Bash forks gets at most 8,190
+  characters of its parent's line; it is listed with those and with the whole length ("fork of a line of 26,600
+  characters"). A freeze needs `attach.enabled` and `sandbox.networking` to be
   recorded. A sandbox that crashed, hung or lost its network leaves a record too. One that vanished while its heartbeat
   was fresh and Windows logged nothing leaves none, because a closed window looks the same: the crash report, when there
   is one, has the suspects.

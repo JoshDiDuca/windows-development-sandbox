@@ -107,8 +107,7 @@ sealed class CommandReader
             {
                 if (text != null)
                 {
-                    entry.Characters = text.Length;
-                    entry.Text = form;
+                    entry.Read(text.Length, form);
                 }
                 reader.Reading = null;
                 if (reader.Replaced)

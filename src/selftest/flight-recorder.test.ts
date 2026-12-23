@@ -79,6 +79,17 @@ export const flightRecorderSuite: Suite = {
       ['long', 'a b c d e same same same long'],
       'eight reads that hang do not keep the next from being read, and count once they return',
     );
+    await runProcess(exe, ['forks', t.at('forks.txt')]);
+    t.equal(
+      read(t.at('forks.txt')).trim().split(/\r?\n/),
+      [
+        '[26600 characters] -c ...',
+        '[8190 characters] fork of a line of 26,600 characters; -c ...',
+        '[8190 characters] fork of a line of 26,600 characters; -c ...',
+        '[8190 characters] -c ...',
+      ],
+      'a fork of the repaired Git Bash, whose line is cut, names the length of the whole one',
+    );
     await runProcess(exe, ['answer', t.at('answer.json')]);
     const worst = read(t.at('answer.json'));
     const parsed = JSON.parse(worst || '{}') as { lines?: { n: number }[]; snapshot?: { lines: string[] } };

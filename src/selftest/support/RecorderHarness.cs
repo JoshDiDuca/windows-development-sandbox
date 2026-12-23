@@ -25,6 +25,12 @@ static class RecorderHarness
             File.WriteAllLines(args[1], HangingReads());
             return 0;
         }
+        if (args.Length == 2 && args[0] == "forks")
+        {
+            File.WriteAllLines(args[1], Forks());
+            return 0;
+        }
+
         if (args.Length == 2 && args[0] == "answer")
         {
             File.WriteAllText(args[1], WorstAnswer());
@@ -145,6 +151,23 @@ static class RecorderHarness
         release.Set();
         until("a b c d e same same same long");
         return new[] { during, read() };
+    }
+
+    /// <summary>A bash with a long line, its fork, the fork of that, and another program with a line of that length.</summary>
+    private static string[] Forks()
+    {
+        ProgramEntry bash = Named("bash.exe");
+        ProgramEntry fork = Named("bash.exe");
+        ProgramEntry second = Named("bash.exe");
+        ProgramEntry other = Named("node.exe");
+        fork.Starter = other.Starter = bash;
+        second.Starter = fork;
+        bash.Read(26600, "-c ...");
+        foreach (ProgramEntry entry in new[] { fork, second, other })
+        {
+            entry.Read(8190, "-c ...");
+        }
+        return new[] { bash.Command(), fork.Command(), second.Command(), other.Command() };
     }
 
     /// <summary>Every list as long as it can be, of characters that take six bytes each in JSON.</summary>

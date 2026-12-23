@@ -12,6 +12,7 @@ using System.Threading;
 sealed class ProgramEntry
 {
     public const int NotRead = -1;
+    private const int ForkCharacters = 8190;
 
     public long Number;
     public int Id;
@@ -28,11 +29,32 @@ sealed class ProgramEntry
     public int Characters = NotRead;
     /// <summary>What it looks like, never what it says (CommandForm.cs).</summary>
     public string Text = "";
+    /// <summary>The program that started it, until its command line was read.</summary>
+    public ProgramEntry Starter;
+    /// <summary>Its own length, or for a fork the length of the line it is a shortened copy of.</summary>
+    private int whole = NotRead;
     public string Waits = "";
     public DateTime? Ended;
     public int? ExitCode;
     public long ChangedMs;
     public IntPtr Handle;
+
+    /// <summary>
+    /// The repaired Git Bash (sandbox/git-runtime) gives a fork the first 8,190 characters of its parent's line. The
+    /// parent can have started too long ago to be a suspect itself, so its fork tells the whole length.
+    /// </summary>
+    public void Read(int characters, string form)
+    {
+        Characters = whole = characters;
+        Text = form;
+        if (characters == ForkCharacters && Starter != null && Starter.whole > characters
+            && string.Equals(Name, Starter.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            whole = Starter.whole;
+            Text = "fork of a line of " + whole.ToString("N0", CultureInfo.InvariantCulture) + " characters; " + form;
+        }
+        Starter = null;
+    }
 
     /// <summary>"[26600 characters] -c ...; 412 lines", as the record and the snapshot show it.</summary>
     public string Command()
@@ -287,6 +309,7 @@ sealed class ProgramTable
             if (known.TryGetValue(entry.Parent, out parent) && parent.Started <= entry.Started)
             {
                 entry.ParentName = parent.Name;
+                entry.Starter = readable ? parent : null;
             }
             entry.Number = ++numbers;
             entry.ChangedMs = Recorder.Clock.ElapsedMilliseconds;

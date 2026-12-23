@@ -34,6 +34,9 @@ None of these is a proven fix for the freezes.
 ### Agents
 - Headroom now runs lossless (`--lossless`), so Claude Code's answers stream again. By default it cut rows out of long tool output and, for every request that carried such a cut, held the whole answer back until the model had finished (1,419 of 5,135 requests in one evening). Under a test load of 24 requests from 6 clients: first byte at the 90th percentile 2.68 s before, 0.64 s now; answers held back 11 before, 0 now. It also saves less: 1.21 % of request size in that test instead of 3.75 %.
 
+### Sessions
+- What you type right after a session restarts reaches the new agent. Before, the new screen could show a moment before input was switched over, and keys typed then were lost.
+
 ### Launch
 - A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
 

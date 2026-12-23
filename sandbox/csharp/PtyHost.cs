@@ -202,9 +202,8 @@ sealed class SessionHost
         log.Write("starting: " + command);
         while (true)
         {
-            using (PseudoConsole console = PseudoConsole.Start(command, hub.Cols, hub.Rows, hub.Broadcast, log))
+            using (PseudoConsole console = PseudoConsole.Start(command, hub.Cols, hub.Rows, hub.Broadcast, hub.Attach, log))
             {
-                hub.Attach(console);
                 log.Write("pseudo console: " + Native.ConsoleKind);
                 int exitCode = console.WaitForExit();
                 if (!restartRequested)
@@ -1926,7 +1925,12 @@ sealed class PseudoConsole : IDisposable
         tree = new ProcessTree(process, log);
     }
 
-    public static PseudoConsole Start(string commandLine, short cols, short rows, Action<byte[]> onOutput, Log log)
+    /// <summary>
+    /// attach gets the console before any of its output is passed on: a viewer may answer the first screen at once, and
+    /// what it types has to reach this program, not the one before a restart.
+    /// </summary>
+    public static PseudoConsole Start(
+        string commandLine, short cols, short rows, Action<byte[]> onOutput, Action<PseudoConsole> attach, Log log)
     {
         SafeFileHandle inRead;
         SafeFileHandle inWrite;
@@ -1947,8 +1951,10 @@ sealed class PseudoConsole : IDisposable
         FileStream output = new FileStream(outRead, FileAccess.Read);
         Thread pump = new Thread(() => Pump(output, onOutput, log));
         pump.IsBackground = true;
+        PseudoConsole console = new PseudoConsole(handle, process, session, new FileStream(inWrite, FileAccess.Write), pump, log);
+        attach(console);
         pump.Start();
-        return new PseudoConsole(handle, process, session, new FileStream(inWrite, FileAccess.Write), pump, log);
+        return console;
     }
 
     public int WaitForExit()

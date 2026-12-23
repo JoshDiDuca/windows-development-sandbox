@@ -8,44 +8,40 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ## Unreleased
 
-### Agents
-- Headroom now runs lossless (`--lossless`), so Claude Code's answers stream again. By default it cut rows out of long tool output and, for every request that carried such a cut, held the whole answer back until the model had finished (1,419 of 5,135 requests in one evening). Under a test load of 24 requests from 6 clients: first byte at the 90th percentile 2.68 s before, 0.64 s now; answers held back 11 before, 0 now. It also saves less: 1.21 % of request size in that test instead of 3.75 %.
-
-### Git
-- Git commands in the sandbox start fewer programs. The hook that removes AI attribution is started for the commit message only. Before, Git started two programs for every kind of hook, several times per commit, just to look for a hook of the repo. The hook also works in repos with husky now. This is less load, not a fix for the freezes.
-
-### Launch
-- A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
-
-### Fixes
-- The sandbox no longer starts a program every few seconds to look for new events (process audit, crash and error
-  log): one watcher is told of them by Windows.
-- The sandbox daemon reads the data share on its timers without blocking (the conversation of a new session, project
-  status, service sign-ins), and so does starting a session.
-- A program that is slow to start no longer holds up the sandbox daemon (sessions, requests, heartbeat): the programs
-  it runs to their end start on a thread of their own.
-- The daemon's log now says which work blocked it, and how much of that time was its own CPU.
-
-### Web UI
-- It opens on an **Overview**: what needs you first (a crash or a freeze, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a full build disk or full memory, health problems, a newer version), each with its next step; then the sandbox's state with memory and processor use, its sessions with **Open**, and its projects. It was System > Overview, and `sandbox status` shows the same.
+### Overview and open problems
+- The web UI opens on an **Overview**: what needs you first (a crash or a freeze, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a full build disk or full memory, health problems, a newer version), each with its next step; then your sessions with **Open**, the sandbox's state with memory and processor use, and its projects. It was System > Overview. `sandbox status` shows the same, in the same order.
 - The sidebar counts what needs you beside Overview.
-
-### Sandbox
 - Background work that fails 3 times in a row (saving claude-mem, saving an agent's databases, keeping a sign-in) is one open problem in `sandbox status`, the web UI and `sandbox doctor` until it works again, instead of a log line every time.
 - A failed snapshot of a running agent's databases is no longer counted as done.
 
 ### Crashes
-- A blue screen inside the sandbox now leaves its cause in the crash report. Windows writes a dump for it on your PC and deletes it within seconds; the background helper opens it while it is written and keeps the stop code, the loaded drivers and the calls that led to the stop. Nothing else of the sandbox's memory is kept or copied. Not yet seen with a real crash of a sandbox: whether Windows lets the helper read the file without administrator rights is not known. If not, the report says so.
-- Without the dump there is still a name in many cases: the sandbox tells your PC which drivers it has loaded, where and in which version, and the report names each one that the stop code's parameters point into.
+- For a blue screen inside the sandbox, the crash report can now name its cause. Windows writes a dump for it on your PC and deletes it within seconds; the background helper opens it while it is written and keeps the stop code, the loaded drivers and the calls that led to the stop. Nothing else of the sandbox's memory is kept or copied. Not yet seen with a real crash of a sandbox: whether Windows lets the helper read the file without administrator rights is not known. If not, the report says so.
+- Without the dump, the report can still name a driver: the sandbox tells your PC which drivers it has loaded, where and in which version, and the report names each one that the stop code's parameters point into.
 - The report has a new part "Right before it": when the sandbox was last heard, its memory, whether its folders answered, and the programs that started and ended in the last minute.
-- Corrected in the report: free memory of your PC came from after the crash, when the sandbox's memory was free again; it now comes from before. vGPU is no longer advised against when nothing points at graphics. A blue screen in the sandbox is no longer followed by "no blue screen was logged". After a blue screen in the sandbox, a heartbeat older than two minutes is left out.
+- Corrected in the report: the free memory of your PC was read after the crash, when the sandbox's memory was free again; it is now from before. vGPU is no longer advised against when nothing points at graphics. A blue screen in the sandbox is no longer followed by "no blue screen was logged". After a blue screen in the sandbox, a heartbeat older than two minutes is left out.
+
+### Long commands
+- An agent's command line (a long first prompt) reaches the sandbox's session host by standard input, no longer as an argument that was quoted a second time. Before, a prompt that was fine by itself could make the host's own command line longer than Windows allows, and the session did not start.
+- `sandbox exec` works with commands longer than cmd.exe accepts (8,191 characters): a program (`.exe`, `.com`) is then started without cmd.exe and gets its arguments whole. Git's `bash` and `sh` get theirs through the launcher. A batch file, a cmd builtin or another Git Bash tool (`grep`, `sed`) still goes to cmd.exe, which answers "The command line is too long." as it does on any Windows.
+- A name in a project's `.vscode/extensions.json` with a publisher or extension part over 100 characters is left out. Before, a project file could put a name of any length on VS Code's command line.
+
+### Less load and fewer stalls
+None of these is a proven fix for the freezes.
+- The sandbox no longer starts a program every few seconds to look for new events (process audit, crash and error log): one watcher is told of them by Windows.
+- The sandbox daemon no longer waits on the data folder for what its timers read and write (the conversation of a new session, project status, service sign-ins), or when it starts a session.
+- A program that is slow to start no longer holds up the sandbox daemon (sessions, requests, heartbeat): the programs it runs to their end start on a thread of their own.
+- The daemon's log now says which work blocked it, and how much of that time was its own CPU.
+- Git commands in the sandbox start fewer programs: the hook that removes AI attribution is started for the commit message only. Before, Git started two programs for every kind of hook, several times per commit, just to look for a hook of the repo. In one measurement a commit took 881 ms before and 285 ms after. The hook also works in repos with husky now.
+
+### Agents
+- Headroom now runs lossless (`--lossless`), so Claude Code's answers stream again. By default it cut rows out of long tool output and, for every request that carried such a cut, held the whole answer back until the model had finished (1,419 of 5,135 requests in one evening). Under a test load of 24 requests from 6 clients: first byte at the 90th percentile 2.68 s before, 0.64 s now; answers held back 11 before, 0 now. It also saves less: 1.21 % of request size in that test instead of 3.75 %.
+
+### Launch
+- A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
 
 ## 1.43.0 (2026-12-23)
 
 ### Freezes
-- An agent's command line (a long first prompt) reaches the sandbox's session host by standard input, no longer as an argument that was quoted a second time. Before, a prompt that was fine by itself could make the host's own command line longer than Windows allows, and the session did not start.
-- `sandbox exec` works with commands longer than cmd.exe accepts (8,191 characters): a program (`.exe`, `.com`) is then started without cmd.exe and gets its arguments whole. Git's `bash` and `sh` get theirs through the launcher. A batch file, a cmd builtin or another Git Bash tool (`grep`, `sed`) still goes to cmd.exe, which answers "The command line is too long." as it does on any Windows.
-- A name in a project's `.vscode/extensions.json` with a publisher or extension part over 100 characters is left out. Before, a project file could put a name of any length on VS Code's command line.
 - Git Bash in the sandbox gets a repaired runtime (`msys-2.0.dll`, built from Git for Windows' own source with a small patch). With Git's own one, every process that bash forks was given the whole command line of its parent again, up to 32,767 characters, although it never reads it; now it gets at most 8,190. This is the likely step at which long commands hang: in the one test with 29,500 characters, Git's own runtime froze the sandbox and a first build of the repair did not. Why Windows hangs there is still not known.
 - That also helps where the launcher of 1.42.5 does not see the command: `bash` or `sh` started inside Git Bash, git aliases, VS Code's terminal. Only the forks are shorter there: the first start of each program from inside Git Bash still gets its whole line, up to about 30,000 characters, and whether that can hang is not known.
 - Each boot puts the repaired runtime into its own copy of Git and starts bash with it once; when that fails, Git's own is used. The kept Git and your PC's Git are never changed. It is only for Git 2.56.1 (both releases): another version keeps its own runtime, and the boot log says so. `uname -r` ends in other characters than before.

@@ -342,7 +342,10 @@ function guardSection(o: SandboxStatus): Section {
   };
 }
 
-/** The status page: what needs you, the facts, the window and stop actions, sessions, projects and the repo guard. */
+/**
+ * The status page: what needs you, then the sessions (what the page is opened for, so they stay above the fold), the
+ * facts with the window and stop actions, projects and the repo guard.
+ */
 export function sandboxPage(o: SandboxStatus): Page {
   const problem = syncProblem(o.sandbox);
   const notice = o.shared
@@ -380,8 +383,8 @@ export function sandboxPage(o: SandboxStatus): Page {
     notice,
     sections: [
       ...(attention ? [attention] : []),
-      status,
       ...(sessions ? [sessions] : []),
+      status,
       ...(running ? [projectsSection(o)] : []),
       guardSection(o),
     ],

@@ -32,7 +32,7 @@ export const testGuardSuite: Suite = {
       guestWorkspace: 'C:\\Workspace\\my-app',
     };
     const guardData = t.at('guard-data', 'data', 'd');
-    const login = t.write(t.at('guard-login', '.credentials.json'), '{"claudeAiOauth":{}}');
+    const login = t.write(t.at('guard-login', '.credentials.json'), '{"claudeAiOauth":{"refreshToken":"guard-1"}}');
     const blocked: [string, () => unknown][] = [
       ['start Windows Sandbox', () => startSandbox(t.at('storage', 'agent.wsb'))],
       [

@@ -5,15 +5,18 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { redactCommandLine } from '../host/audit/index.js';
 import {
   askRecorder,
   FlightWatch,
   flightLogFile,
   flightVerdict,
   HostLog,
+  Pace,
+  programLogFile,
+  readFreezes,
   type RecorderReply,
 } from '../host/life/index.js';
+import type { ProgramChange } from '../host/life/index.js';
 import { RunDir, type RecorderEndpoint } from '../shared/channel/index.js';
 import type { Suite } from './support/suite.js';
 import { runProcess } from './support/spawn.js';
@@ -53,25 +56,76 @@ export const flightRecorderSuite: Suite = {
     t.check(built.status === 0, 'the recorder and its harness compile (C# 5)', built.out + built.err);
     if (built.status !== 0) return;
 
-    t.section('credentials are blanked as the audit log blanks them');
-    const cases = [
-      'git push https://user:hunter2hunter2@example.com/a.git',
-      'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwx" https://x.test/?token=abcdefgh12345678',
-      'tool --password hunter2 --port 80 API_KEY=abc123 $env:GH_TOKEN="ghp_abcdefghijklmnopqrstuvwxyz012345"',
-      'mysql -psecretpw -u root:pw123 app',
-      'docker login -u me -p s3cr3tvalue registry.test',
-      'node build.js --out dist',
+    t.section('what the records keep of a command line');
+    const cases: readonly (readonly [string, string])[] = [
+      ['"C:\\Program Files\\Git\\bin\\bash.exe" -l -c "curl -H hunter2 https://x.test"', '-l -c ...'],
+      ['mysql -psecretpw -u root app', '...'],
+      ['hunter2.exe', ''],
+      ['node --token=hunter2 -c x', '...'],
+      ['bash -c cat <<EOF hunter2', '-c ...; heredoc'],
     ];
-    const input = t.write(t.at('cases.txt'), cases.join('\n') + '\n');
-    await runProcess(exe, ['redact', input, t.at('redacted.txt')]);
+    const input = t.write(t.at('cases.txt'), cases.map(([command]) => command).join('\n') + '\n');
+    await runProcess(exe, ['form', input, t.at('forms.txt')]);
     t.equal(
-      read(t.at('redacted.txt')).trim().split(/\r?\n/),
-      cases.map(redactCommandLine),
-      'the same text as redact.ts',
+      read(t.at('forms.txt')).split(/\r?\n/).slice(0, cases.length),
+      cases.map(([, form]) => form),
+      'its form, never a word of what it says',
     );
+
+    t.section('when reads, answers and folders go wrong');
+    await runProcess(exe, ['reader', t.at('reader.txt')]);
+    t.equal(
+      read(t.at('reader.txt')).trim().split(/\r?\n/),
+      ['long', 'a b c d e same same same long'],
+      'eight reads that hang do not keep the next from being read, and count once they return',
+    );
+    await runProcess(exe, ['forks', t.at('forks.txt')]);
+    t.equal(
+      read(t.at('forks.txt')).trim().split(/\r?\n/),
+      [
+        '[26600 characters] -c ...',
+        '[8190 characters] fork of a line of 26,600 characters; -c ...',
+        '[8190 characters] fork of a line of 26,600 characters; -c ...',
+        '[8190 characters] -c ...',
+      ],
+      'a fork of the repaired Git Bash, whose line is cut, names the length of the whole one',
+    );
+    await runProcess(exe, ['answer', t.at('answer.json')]);
+    const worst = read(t.at('answer.json'));
+    const parsed = JSON.parse(worst || '{}') as { lines?: { n: number }[]; snapshot?: { lines: string[] } };
+    t.check(
+      Buffer.byteLength(worst) < 1024 * 1024 &&
+        parsed.lines?.at(-1)?.n === 300 &&
+        parsed.snapshot?.lines[0]?.startsWith('0') === true,
+      'the longest possible answer fits in what the PC reads, with the newest lines',
+      worst.length + ' ' + parsed.lines?.length,
+    );
+    await runProcess(exe, ['bad-answer', t.at('bad.txt')]);
+    t.equal(read(t.at('bad.txt')).split(/\r?\n/).slice(0, 2), ['', 'fine'], 'an answer that fails is not the last one');
+    await runProcess(exe, ['mirror', t.dir('mirror')]);
+    const queued = read(t.at('mirror', 'memory-1.log')).trim().split(/\r?\n/).slice(1);
+    t.check(
+      queued.length === 4002 &&
+        queued.includes('line 2000') &&
+        queued.at(-1) === 'line 10000' &&
+        queued.includes('6000 lines were dropped while this folder did not answer'),
+      'a queue that is full keeps its first and its newest lines and says how many went',
+      queued.length + ': ' + queued.slice(0, 3).join(', '),
+    );
+
+    t.section('a state that lasts');
+    await runProcess(exe, ['pace', t.at('pace.txt')]);
+    const pace = new Pace();
+    const seconds = Array.from({ length: 7200 }, (_, i) => i);
+    const told = seconds.filter((s) => pace.due(s < 100 ? 'in create' : 'in delete', s * 1000));
+    t.equal(read(t.at('pace.txt')).trim().split(/\r?\n/).map(Number), told, 'both sides write at the same moments');
+    t.check(told.includes(100) && told.length < 30, 'at a change at once, else rarely', told.join());
 
     const root = t.dir('recorder');
     fs.mkdirSync(path.join(root, 'project'));
+    const helpers = ['hang-command.exe', 'long-command.exe'].map((name) => path.join(t.dir('bin'), name));
+    for (const helper of helpers) fs.copyFileSync(exe, helper);
+    const started: ReturnType<typeof spawn>[] = [];
     const child = spawn(exe, [root], { stdio: 'ignore', windowsHide: true });
     try {
       const endpoint = await t.waitFor<RecorderEndpoint>(() => {
@@ -106,6 +160,25 @@ export const flightRecorderSuite: Suite = {
       const wrong = await askRecorder({ ...endpoint, token: 'x'.repeat(32) }, loopback);
       t.equal(wrong.kind, 'silent', 'a wrong token: the connection opens and nothing is said');
 
+      t.section('programs that start, with the real length of their command line');
+      const program = (name: string): Promise<ProgramChange | null> =>
+        t.waitFor(async () => {
+          const reply = await askRecorder(endpoint, loopback);
+          const found = reply.kind === 'answer' ? reply.answer.changes.find((p) => p.name === name) : undefined;
+          return found && (name === 'hang-command.exe' || found.characters >= 0) ? found : null;
+        });
+      started.push(spawn(helpers[0]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
+      const unread = await program('hang-command.exe');
+      t.equal(unread?.characters, -1, 'a program whose command line cannot be read is on record without a length');
+      started.push(spawn(helpers[1]!, ['wait'], { stdio: 'ignore', windowsHide: true }));
+      const long = await program('long-command.exe');
+      t.check(
+        long?.characters === 26_600 && long.text === '...',
+        'the next one is still read: real length, and nothing of its text',
+        JSON.stringify(long),
+      );
+      t.equal(long?.parent, process.pid, 'and who started it');
+
       t.section('a heartbeat and a folder writer that stop answering');
       const stall = t.write(path.join(root, 'stall'), '');
       const stuck = await t.waitFor<RecorderReply>(async () => {
@@ -118,6 +191,11 @@ export const flightRecorderSuite: Suite = {
         !!project && project.pendingMs > 5000 && project.step === 'rename',
         'the answer still comes, with the stuck heartbeat pending, its age and its step',
         JSON.stringify(answer?.beats),
+      );
+      t.equal(
+        answer?.beats.find((b) => b.name === 'folder second')?.step,
+        'start',
+        'a round that hangs before its first step does not show the last step of the round before',
       );
       const local = (): string =>
         fs
@@ -145,6 +223,25 @@ export const flightRecorderSuite: Suite = {
         'the PC writes the verdict and what is pending',
       );
 
+      t.matches(flight(), /SUSPECTS: long-command\.exe .* 26,600 characters/, 'the verdict names the suspect');
+      // The waits come with the snapshot, which can be a moment later than the first verdict.
+      const freeze = await t.waitFor(async () => {
+        await watch.ask();
+        const [kept] = readFreezes(storageRoot);
+        return kept && kept.suspects.length > 0 && kept.suspects[0]!.kernelWaits !== null ? kept : null;
+      });
+      t.check(
+        freeze?.suspects[0]?.pid === started[1]!.pid && freeze?.suspects[0]?.kernelWaits !== null,
+        'the freeze is kept, the longest command line first, with what its threads wait for',
+        JSON.stringify(freeze),
+      );
+      started[1]!.kill();
+      const ended = await t.waitFor(async () => {
+        await watch.ask();
+        return /- \S+ \d+ long-command\.exe exit /.test(read(programLogFile(storageRoot, dataPath)));
+      });
+      t.check(!!ended, 'its end reaches the PC with an exit code');
+
       fs.rmSync(stall);
       const caughtUp = await t.waitFor(() => data().includes('everything answers again'));
       t.check(!!caughtUp && data().includes('STUCK: '), 'after the release the folder gets every line', data());
@@ -157,8 +254,8 @@ export const flightRecorderSuite: Suite = {
       t.includes(flight(), 'VERDICT: the sandbox does not answer at all (no connection', 'is its own verdict');
       const verdicts = flightVerdict(flight());
       t.check(
-        verdicts.length === 2 && verdicts[0]!.includes('shared folders do not') && verdicts[1]!.includes('at all'),
-        'the crash report gets both: the shares hung while it answered, then it stopped',
+        verdicts.length === 3 && verdicts[0]!.includes('shared folders do not') && verdicts[1]!.includes('at all'),
+        'the crash report gets both (the shares hung while it answered, then it stopped) and the suspects',
         verdicts.join(' | '),
       );
       t.includes(flight(), 'last answer ', 'the stop time is known');
@@ -170,6 +267,7 @@ export const flightRecorderSuite: Suite = {
       t.includes(read(flightLogFile(storageRoot, never)), 'never reached', 'is not read as a stopped VM');
     } finally {
       child.kill();
+      for (const helper of started) helper.kill();
     }
   },
 };

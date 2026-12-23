@@ -7,6 +7,7 @@ import { writeFileAtomic } from '../../shared/io/index.js';
 import { vgpuWarning } from '../launch/risk-notes.js';
 import { isStartMemoryFailure } from '../launch/start-retry.js';
 import { flightLogFile, flightVerdict } from './flight-watch.js';
+import { logTail } from './host-log.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { LastStartRecord, type LastStart } from './last-start.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
@@ -45,6 +46,8 @@ export interface DumpFile {
 
 /** Extra evidence for the report (all optional): this PC's own memory log lines and the dumps found. */
 export interface CrashExtra {
+  /** The name of the sandbox's data folder: whose report this is. */
+  readonly data?: string;
   readonly hostMemoryLog?: string;
   /** The last lines this PC's watcher noted about the sandbox's flight recorder (host-flight log). */
   readonly flightLog?: string;
@@ -244,25 +247,6 @@ export function launchHadVgpu(storageRoot: string, lastSeen: string): boolean {
   }
 }
 
-/** A tail of one of this PC's own logs (written by the watcher), without following links. */
-function hostLogTail(file: string, max: number = MEMORY_TAIL_BYTES): string {
-  try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile()) return '';
-    const length = Math.min(stat.size, max);
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buffer = Buffer.alloc(length);
-      fs.readSync(fd, buffer, 0, length, stat.size - length);
-      return buffer.toString('utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return '';
-  }
-}
-
 /**
  * "This PC still had ..." from the last line of its memory log, when RAM and commit were both 4 GB or more free (pure).
  */
@@ -285,6 +269,14 @@ export function memoryWasFineLine(hostMemoryLog: string): string | null {
     Math.floor(freeCommit / 1024) +
     ' GB of memory (RAM plus paging file) free just before, so it did not run out of memory.'
   );
+}
+
+const reportHead = (data?: string): string =>
+  'Sandbox crash report' + (data === undefined ? '' : ' (data folder ' + data + ')') + ', written ';
+
+/** Whether a report is about the sandbox of this data folder; one from before reports said so is not known to be. */
+export function isReportOf(report: string, data: string): boolean {
+  return report.startsWith(reportHead(data));
 }
 
 /**
@@ -338,7 +330,7 @@ export function crashReportText(
   const servicing =
     extra.windows && isVmwpCrash(cause) ? windowsServicing(extra.windows.build, extra.windows.edition) : null;
   return [
-    'Sandbox crash report, written ' + new Date().toISOString(),
+    reportHead(extra.data) + new Date().toISOString(),
     refused
       ? 'What happened: ' + didNotStartText(extra.start, cause.at) + '.'
       : 'What happened: ' +
@@ -520,10 +512,14 @@ export function saveCrashReportFull(
   const info = vmwpDump ? readMiniDump(storageRoot, vmwpDump) : null;
   const dumpShows = info ? dumpLines(info) : [];
   const text = crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
-    hostMemoryLog: hostLogTail(path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log')),
-    flightLog: hostLogTail(flightLogFile(storageRoot, dataPath)),
+    data: path.basename(dataPath),
+    hostMemoryLog: logTail(
+      path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log'),
+      MEMORY_TAIL_BYTES,
+    ),
+    flightLog: logTail(flightLogFile(storageRoot, dataPath), MEMORY_TAIL_BYTES),
     // A snapshot can follow the verdict by hundreds of lines.
-    flightVerdict: flightVerdict(hostLogTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES)),
+    flightVerdict: flightVerdict(logTail(flightLogFile(storageRoot, dataPath), FLIGHT_TAIL_BYTES)),
     vgpu,
     ...(heartbeat ? { lastInside: heartbeatLine(heartbeat) } : {}),
     dumps,

@@ -3,8 +3,10 @@
 // shows at once, a held key is drawn once, Esc is a key at once, an idle menu writes nothing, and the terminal writes
 // only the rows that changed (the screen after the diffs is the same as a full draw, also after a resize). The process
 // list is fetched only when it may have changed, and the settings file is read once for a whole list.
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import { ConfigFile } from '../app/features/settings/index.js';
 import { DEFAULTS } from '../core/config/index.js';
@@ -71,6 +73,23 @@ function replay(writes: readonly string[], height: number): string[] {
     }
   }
   return rows;
+}
+
+/** Notes every program started in a way that holds up the event loop (and so the keys), until `stop`. */
+function watchBlockingStarts(): { readonly started: string[]; stop: () => void } {
+  const real = { spawnSync: childProcess.spawnSync, execFileSync: childProcess.execFileSync };
+  const started: string[] = [];
+  const noted = <F extends (...args: never[]) => unknown>(run: F): F =>
+    ((...args: Parameters<F>) => {
+      started.push(String(args[0]));
+      return run(...args);
+    }) as F;
+  const use = (runners: typeof real): void => {
+    Object.assign(childProcess, runners);
+    syncBuiltinESMExports(); // the named imports follow
+  };
+  use({ spawnSync: noted(real.spawnSync), execFileSync: noted(real.execFileSync) });
+  return { started, stop: () => use(real) };
 }
 
 function context(t: Harness): Context {
@@ -298,10 +317,13 @@ export const menuPerfSuite: Suite = {
       // The pages have their data (the first process list came after 1.5 s).
       await sleep(1700);
       const syncBefore = calls.sync;
+      const blocking = watchBlockingStarts();
       for (const section of ['2', '3', '4', '5', '6', '7', '1']) await press('section ' + section, section);
       for (const k of ['down', 'down', 'up', 'left', 'down', 'down', 'right', 'down', 'down', 'tab'] as const)
         await press(k, KEYS[k]);
       for (const section of ['5', '4', '2', '1']) await press('section ' + section, section);
+      blocking.stop();
+      t.equal(blocking.started, [], 'and no key waited for any other program');
       t.check(
         calls.sync === syncBefore,
         'no key or draw ran tasklist (' + (calls.sync - syncBefore) + ' calls in 21 keys and every draw)',

@@ -3,6 +3,8 @@
 // stop a planted file from running on a double-click or a habit. Runs in the watcher; only the mark is written.
 import fs from 'node:fs';
 import path from 'node:path';
+import { MissedChanges } from './missed-changes.js';
+import { watchProject } from './project-watch.js';
 
 /**
  * What Windows runs when you open it (not source files such as .js or .py: those need a program you choose). Not .dll:
@@ -40,20 +42,68 @@ export function isMarked(file: string): boolean {
   }
 }
 
-/** Watches the projects while the sandbox runs and marks what appears or changes; returns a function that stops it. */
+/** Gone since it was listed: nothing there can run. */
+function isGone(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+/**
+ * The programs and scripts below `folder` that were made or changed since `since` (ms): what a watch that lost names
+ * has to look at again. Only lists folders and reads file times, and never follows a link. `complete` is false when
+ * something could not be looked at.
+ */
+async function programsChangedSince(folder: string, since: number): Promise<{ files: string[]; complete: boolean }> {
+  const files: string[] = [];
+  let complete = true;
+  const folders = [folder];
+  for (let dir = folders.pop(); dir !== undefined; dir = folders.pop()) {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch (e) {
+      complete &&= isGone(e);
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP.test(entry.name)) folders.push(full);
+      } else if (entry.isFile() && RISKY.test(entry.name)) {
+        try {
+          const stat = await fs.promises.lstat(full);
+          // The time of the last change to the file or its details: a copied or unpacked file keeps its older mtime.
+          if (Math.max(stat.ctimeMs, stat.birthtimeMs, stat.mtimeMs) >= since) files.push(full);
+        } catch (e) {
+          complete &&= isGone(e);
+        }
+      }
+    }
+  }
+  return { files, complete };
+}
+
+export interface Marking {
+  /** Ends the watches; resolves when a search that was still needed is done. */
+  readonly stop: () => Promise<void>;
+  /** Whether programs may still be unmarked because Windows dropped names. */
+  readonly owed: () => boolean;
+}
+
+/**
+ * Watches the projects while the sandbox runs and marks what appears or changes. When Windows drops names because too
+ * much changed at once, the project is searched for them (missed-changes.ts says when). A file that has the mark is
+ * never written again: written over in place it keeps the mark, and one put in its place comes without and is marked.
+ */
 export function watchAndMark(
   projects: readonly string[],
   note: (message: string) => void = () => undefined,
   /** Runs a marking round (the watcher times it). */
   round: (work: () => void) => void = (work) => work(),
-): () => void {
+): Marking {
   const pending = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
-  const flush = (): void => round(markPending);
-  const markPending = (): void => {
-    timer = undefined;
-    const marked = [...pending].filter(markFromSandbox);
-    pending.clear();
+  const mark = (files: readonly string[]): void => {
+    const marked = files.filter(markFromSandbox);
     if (marked.length)
       note(
         'marked as from the sandbox (SmartScreen asks before they run here): ' +
@@ -64,23 +114,44 @@ export function watchAndMark(
           (marked.length > MAX_NAMED ? ' and ' + (marked.length - MAX_NAMED) + ' more' : ''),
       );
   };
-  const watchers = projects.flatMap((project) => {
+  const flush = (): void => {
+    timer = undefined;
+    const files = [...pending];
+    pending.clear();
+    round(() => mark(files));
+  };
+  const missed = new MissedChanges(async (project, since) => {
+    const { files, complete } = await programsChangedSince(project, since);
+    round(() => mark(files));
+    const unmarked = files.filter((f) => !isMarked(f) && fs.existsSync(f)).length;
+    if (unmarked) note(unmarked + ' programs from the sandbox could not be marked in ' + project);
+    return complete && !unmarked;
+  });
+  const stops = projects.flatMap((project) => {
     try {
+      missed.follow(project);
       return [
-        fs.watch(project, { recursive: true }, (_event, file) => {
-          const rel = file ? String(file) : '';
-          if (!rel || !RISKY.test(rel) || SKIP.test(rel)) return;
-          pending.add(path.join(project, rel));
-          timer ??= setTimeout(flush, 1000);
+        watchProject(project, {
+          changed: (_event, rel) => {
+            missed.changed(project);
+            if (!RISKY.test(rel) || SKIP.test(rel)) return;
+            pending.add(path.join(project, rel));
+            timer ??= setTimeout(flush, 1000);
+          },
+          missed: () => missed.lost(project),
         }),
       ];
     } catch {
       return [];
     }
   });
-  return () => {
-    watchers.forEach((w) => w.close());
-    clearTimeout(timer);
-    if (pending.size) flush();
+  return {
+    stop: async () => {
+      stops.forEach((stopWatching) => stopWatching());
+      clearTimeout(timer);
+      if (pending.size) flush();
+      await missed.close();
+    },
+    owed: () => missed.owed(),
   };
 }

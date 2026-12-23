@@ -14,6 +14,9 @@ import { LaneJobs } from './runner/lane-job.js';
 import { logLines, runChild } from './runner/lanes-run.js';
 import { planLanes, workerCount } from './runner/lanes.js';
 import { doneMarker, parseLaneJobLine, parseMarkers, suiteMarker } from './runner/markers.js';
+import { createFixtures } from './support/fixtures.js';
+import { createHarness, SuiteStopped } from './support/harness.js';
+import { runSuiteWork } from './runner/suite-run.js';
 import { inParallel, runProcess } from './support/spawn.js';
 import { findOnPath } from '../core/util/index.js';
 import { SYSTEM } from '../shared/system.js';
@@ -194,6 +197,58 @@ export const testRunnerSuite: Suite = {
     );
     const clean = await crashLane(0);
     t.check(clean.length === 1 && clean[0].failed === 0, 'a lane that exits cleanly adds nothing');
+
+    t.section('a suite stopped at its time limit');
+    const printed: string[] = [];
+    const inner = createHarness(t.packageRoot, (line) => printed.push(line));
+    try {
+      const file = inner.write(inner.at('wanted.json'), '{}');
+      const fixtures = createFixtures(inner);
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const ends: unknown[] = [];
+      const after = async (work: (h: typeof t) => unknown, h: typeof t): Promise<void> => {
+        await held;
+        try {
+          await work(h);
+        } catch (e) {
+          ends.push(e);
+        }
+      };
+      const slow = fake('slow', {
+        timeoutMs: 50,
+        run: async (h) => {
+          h.check(true, 'before the limit');
+          const waiting = h.waitFor(() => null, 60000, 10).catch((e: unknown) => ends.push(e));
+          await Promise.all([
+            waiting,
+            after((x) => x.check(fs.existsSync(file), 'the file is there'), h),
+            after((x) => x.throws(() => fs.readFileSync(file), 'something else', 'an expected error'), h),
+            after((x) => x.dir('made again'), h),
+          ]);
+        },
+      });
+      const running = runSuiteWork(slow, inner, fixtures);
+      await t.waitFor(() => printed.some((l) => l.includes('did not finish')), 10000, 5);
+      fs.rmSync(file);
+      release();
+      const run = await running;
+      t.equal([run.checks, run.failed], [2, 1], 'the limit is its only failure');
+      t.check(
+        printed.filter((l) => l.includes('FAIL')).length === 1 && !printed.join().includes('the file is there'),
+        'what its work finds afterwards is not reported',
+        printed.join('\n'),
+      );
+      t.check(
+        ends.length === 4 && ends.every((e) => e instanceof SuiteStopped),
+        'its checks, waits and new folders end its work',
+        ends.map(String).join('\n'),
+      );
+      const next = await runSuiteWork(fake('next', { run: (h) => h.check(true, 'as usual') }), inner, fixtures);
+      t.equal([next.checks, next.failed], [1, 0], 'the next suite in the same process is not touched by it');
+    } finally {
+      inner.dispose();
+    }
 
     t.section('the lane helper');
     // A fake helper (a script in place of the exe): it runs what follows `--`, or says it cannot.

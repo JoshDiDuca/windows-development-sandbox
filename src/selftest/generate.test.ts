@@ -66,7 +66,8 @@ export const generateSuite: Suite = {
       'sandbox/csharp/SandboxTools/Recorder.cs',
       'sandbox/csharp/SandboxTools/Resident.cs',
       'sandbox/csharp/SandboxTools/RecorderSession.cs',
-      'sandbox/csharp/SandboxTools/Redact.cs',
+      'sandbox/csharp/SandboxTools/CommandForm.cs',
+      'sandbox/csharp/SandboxTools/CommandReader.cs',
       'sandbox/csharp/LinkGate.cs',
       'sandbox/csharp/LinkShim.cs',
     ];
@@ -278,7 +279,15 @@ export const generateSuite: Suite = {
     const storage = path.join(root, 'storage');
     const dataPath = path.join(root, 'data-x');
     for (let i = 0; i < 12; i++)
-      t.write(path.join(storage, 'logs', 'crashes', 'crash-2026-01-' + String(10 + i) + '.txt'), 'report ' + i);
+      t.write(
+        path.join(storage, 'logs', 'crashes', 'crash-2026-01-' + String(10 + i) + '.txt'),
+        'Sandbox crash report (data folder data-x), written ' + i,
+      );
+    for (const [day, head] of [
+      ['30', 'Sandbox crash report (data folder other), written x'],
+      ['31', 'Sandbox crash report, written x'],
+    ])
+      t.write(path.join(storage, 'logs', 'crashes', 'crash-2026-01-' + day + '.txt'), head + ' SECRET');
     t.write(path.join(storage, 'logs', 'host-memory-data-x.log'), 'start\n' + 'm'.repeat(600 * 1024) + 'END');
     t.write(path.join(storage, 'logs', 'host-sync-data-x.log'), 'small');
     t.write(path.join(storage, 'state', 'live-folders.log'), 'live');
@@ -298,11 +307,11 @@ export const generateSuite: Suite = {
     t.check(
       reports.length === 10 &&
         reports.includes('crashes/crash-2026-01-21.txt') &&
-        !reports.includes('crashes/crash-2026-01-11.txt') &&
+        !reports.some((r) => /-(11|30|31)\.txt$/.test(r)) &&
         fs.statSync(path.join(out, 'host-memory.log')).size <= 256 * 1024 &&
         memory.endsWith('END') &&
         fs.readFileSync(path.join(out, 'README.txt'), 'utf8').includes('never commit'),
-      'the newest 10 crash reports, the last 256 KB of the memory log and a README are copied',
+      'the newest 10 crash reports of this data folder alone, the last 256 KB of the memory log and a README are copied',
       copied.join(', '),
     );
     t.equal(

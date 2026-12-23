@@ -15,6 +15,7 @@ import { JsonFile } from '../../shared/io/index.js';
 import { hubName } from '../../shared/paths/index.js';
 // The file itself, not the barrel: the barrel leads back to the watcher, which imports this file.
 import { ProjectRegistry } from '../projects/registry.js';
+import { watchProject } from '../guard/project-watch.js';
 import { hostStateFile } from '../storage/index.js';
 import { makesCommits, SessionBook, type GitRun, type Link } from './attribute.js';
 import { CommitWatcher, type CommitSeen } from './git-commits.js';
@@ -116,7 +117,7 @@ export class AuditCollector {
   private held: { commit: CommitSeen; seenAt: number }[] = [];
   private readonly commitWatcher = new CommitWatcher();
   private readonly watched = new Set<string>();
-  private watchers: fs.FSWatcher[] = [];
+  private stopWatching: (() => void)[] = [];
   private maintainedOn = '';
 
   constructor(
@@ -164,17 +165,23 @@ export class AuditCollector {
 
   private watchFiles(project: AuditProject): void {
     try {
-      this.watchers.push(
-        fs.watch(project.host, { recursive: true }, (event, file) => {
-          const rel = file ? String(file) : '';
-          if (!rel || QUIET.test(rel)) return;
-          this.add({
-            k: 'file',
-            a: event === 'rename' ? 'rename' : 'change',
-            p: rel.replace(/\\/g, '/').slice(0, 1024),
-            w: project.host,
-            pj: project.name,
-          });
+      this.stopWatching.push(
+        watchProject(project.host, {
+          changed: (event, rel) => {
+            if (QUIET.test(rel)) return;
+            this.add({
+              k: 'file',
+              a: event === 'rename' ? 'rename' : 'change',
+              p: rel.replace(/\\/g, '/').slice(0, 1024),
+              w: project.host,
+              pj: project.name,
+            });
+          },
+          missed: () =>
+            this.add({
+              k: 'note',
+              p: 'more files changed at once in ' + project.name + ' than Windows could name: some are not listed',
+            }),
         }),
       );
     } catch {
@@ -361,7 +368,7 @@ export class AuditCollector {
   }
 
   stop(): void {
-    this.watchers.forEach((w) => w.close());
+    this.stopWatching.forEach((stop) => stop());
     this.add({ k: 'note', p: 'sandbox closed' });
     this.flush(true);
     this.log.maintain();
@@ -372,7 +379,7 @@ export class AuditCollector {
    * reports in run\audit are the new sandbox's).
    */
   release(): void {
-    this.watchers.forEach((w) => w.close());
+    this.stopWatching.forEach((stop) => stop());
     this.takeCommits(Date.now(), true, false);
     this.linkFiles();
     this.log.append(fold(this.pending.sort((a, b) => a.t.localeCompare(b.t))));

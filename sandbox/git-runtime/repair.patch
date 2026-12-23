@@ -1,0 +1,114 @@
+diff --git a/winsup/cygwin/dcrt0.cc b/winsup/cygwin/dcrt0.cc
+index 61ecb75..8548ff0 100644
+--- a/winsup/cygwin/dcrt0.cc
++++ b/winsup/cygwin/dcrt0.cc
+@@ -270,12 +270,48 @@ globify (char *word, char **&argv, int &argc, int &argvlen)
+ 
+   *p = '\0';
+ 
++  /* Create the word without the quoting, and check if there's anything to
++     expand outside of quotes. */
++  char *literal = (char *) malloc (p - pattern + 1);
++  if (!literal)
++    return 0;
++  bool magic = *pattern == '~';
++  char *l = literal;
++  for (p = pattern; *p; )
++    {
++      if (*p == '\\' && p[1])
++	++p;
++      else if (strchr ("?*[{", *p))
++	magic = true;
++      mbstate_t mbs = { 0 };
++      size_t cnt = isascii (*p) ? 1 : mbrtowi (NULL, p, MB_CUR_MAX, &mbs);
++      if (cnt == (size_t) -1 || cnt == (size_t) -2)
++	{
++	  /* Invalid multibyte sequence, glob refuses it, too. */
++	  free (literal);
++	  return 0;
++	}
++      while (cnt-- > 0)
++	*l++ = *p++;
++    }
++  *l = '\0';
++
++  /* Without anything to expand, the result is always the word itself.  Don't
++     call glob then: it would try to open a file of that name first, and the
++     word may just as well be an entire script.  Also use the word as is if
++     glob can't handle it, e.g., because it's longer than any path. */
+   glob_t gl;
+   gl.gl_offs = 0;
+-
+-  /* Attempt to match the argument.  Return just word (minus quoting) if no match. */
+-  if (glob (pattern, GLOB_TILDE | GLOB_NOCHECK | GLOB_BRACE | GLOB_QUOTE, NULL, &gl) || !gl.gl_pathc)
+-    return 0;
++  if (!magic
++      || glob (pattern, GLOB_TILDE | GLOB_NOCHECK | GLOB_BRACE | GLOB_QUOTE,
++	       NULL, &gl)
++      || !gl.gl_pathc)
++    {
++      /* build_argv made sure there's room for one more argument. */
++      argv[argc++] = literal;
++      return 1;
++    }
++  free (literal);
+ 
+   /* Allocate enough space in argv for the matched filenames. */
+   n = argc;
+diff --git a/winsup/cygwin/fork.cc b/winsup/cygwin/fork.cc
+index 2aa5273..3aaaf46 100644
+--- a/winsup/cygwin/fork.cc
++++ b/winsup/cygwin/fork.cc
+@@ -348,6 +348,25 @@ frok::parent (volatile char * volatile stack_here)
+ 		     PROCESS_QUERY_LIMITED_INFORMATION))
+     sa = &sec_none_nih;
+ 
++  /* The child never parses its Windows command line: argc and argv are copied
++     with the rest of the parent's memory.  It's only there for other Windows
++     processes to look at, so don't hand down more of it than cmd.exe allows.
++
++     The full line used to be required to get the child's stack allocated in
++     the same memory location as in the parent.  These days the main thread
++     runs on a stack in the area reserved for pthread stacks (see _dll_crt0),
++     which child_info_fork::alloc_stack recreates in the child at the parent's
++     address.  Only if the DLL has been loaded dynamically, the main thread
++     still runs on the stack created by the OS. */
++  const size_t max_cmdline = 8191;
++  PWCHAR cmdline = GetCommandLineW ();
++  if (!dynamically_loaded && wcslen (cmdline) >= max_cmdline)
++    {
++      PWCHAR shortened = (PWCHAR) alloca (max_cmdline * sizeof (WCHAR));
++      *wcpncpy (shortened, cmdline, max_cmdline - 1) = L'\0';
++      cmdline = shortened;
++    }
++
+   while (1)
+     {
+       PCWCHAR forking_progname = NULL;
+@@ -364,11 +383,7 @@ frok::parent (volatile char * volatile stack_here)
+       /* cygwin1.dll may reuse the forking_progname buffer, even
+ 	 in case of failure: don't reuse forking_progname later */
+       rc = CreateProcessW (forking_progname,	/* image to run */
+-			   GetCommandLineW (),	/* Take same space for command
+-						   line as in parent to make
+-						   sure child stack is allocated
+-						   in the same memory location
+-						   as in parent. */
++			   cmdline,		/* see above */
+ 			   sa,
+ 			   sa,
+ 			   TRUE,		/* inherit handles */
+diff --git a/winsup/cygwin/glob.cc b/winsup/cygwin/glob.cc
+index 90ec473..2a5b05b 100644
+--- a/winsup/cygwin/glob.cc
++++ b/winsup/cygwin/glob.cc
+@@ -272,6 +272,9 @@ glob(const char *__restrict pattern, int flags, int (*errfunc)(const char *, int
+ 			patnext += clen;
+ 		}
+ 	}
++	/* Pattern too long for the buffer.  Don't silently cut it short. */
++	if (*patnext != EOS)
++		return (GLOB_NOSPACE);
+ 	*bufnext = EOS;
+ 
+ 	if (flags & GLOB_BRACE)

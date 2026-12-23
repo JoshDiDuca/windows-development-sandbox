@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnAsync } from '../../shared/download/index.js';
-import { dryRun, launchDir, toolsDir } from '../runtime/paths.js';
+import { dryRun, gitRoot, gitStore, launchDir } from '../runtime/paths.js';
 import { exists } from '../runtime/fs.js';
 import { execOutputAsync } from '../runtime/process.js';
 import { session } from '../runtime/session.js';
 import { sandboxScriptsDir } from '../../shared/scripts.js';
+import { gitPlatformFile } from '../toolchains/tools/git-local.js';
 import { hasConfigHooks, writeGitHooks } from './attribution.js';
 
 /**
@@ -19,7 +20,7 @@ export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
   if (dryRun) return;
   const source = path.join(launchDir, 'home', '.gitconfig');
   if (exists(source)) fs.copyFileSync(source, path.join(os.homedir(), '.gitconfig'));
-  const git = path.join(toolsDir, 'git', 'cmd', 'git.exe');
+  const git = path.join(gitRoot(), 'cmd', 'git.exe');
   if (!exists(git)) return;
   const { GIT_DIR: _gitDir, ...rest } = env;
   // In series: git locks .gitconfig, so parallel writes fail. A git that cannot start is ignored, as before.
@@ -37,6 +38,10 @@ export async function setupGitConfig(env: NodeJS.ProcessEnv): Promise<void> {
   // tools that want LF (rustfmt, shellcheck, prettier) failed on every file. "input" keeps the line endings the repo
   // has, and a checkout from your PC (CRLF in the folder) still shows as unchanged.
   await config(['config', '--global', 'core.autocrlf', 'input']);
+  // The local copy of Git leaves the manual out: `git help <command>` opens the store's.
+  const manual = gitPlatformFile(gitStore, path.join('share', 'doc', 'git-doc'));
+  if (manual && gitRoot() !== gitStore)
+    await config(['config', '--global', 'help.htmlPath', manual.replace(/\\/g, '/')]);
   await installAttributionHooks(git, config);
 }
 

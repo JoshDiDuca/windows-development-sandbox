@@ -42,6 +42,9 @@ designs in docs/design/; user docs in docs/README.md. What to improve next: docs
   a revert is not a fix. If the root cause is out of reach (a Windows bug), design it out of the way. Telling agents
   to avoid something is a mitigation, not a fix: the owner does not want those. Not proven yet? Say "likely", never
   "fixed".
+- **Before calling any fix done, answer three questions, and put the answers in your report:** Am I fixing this properly?
+  Is it at the root cause? Does the result differ from a normal Windows environment? What works on normal Windows must
+  work the same in the sandbox: refusing, limiting or warning is not a fix. Any difference left is named to the owner.
 - **Crashes, freezes, lost work and broken basics are P0**: top of docs/backlog.md at once, and the next thing picked
   up. They stay P0 until the root cause is fixed.
 - **The guest is hostile.** Host code never executes guest data, never follows links under the data folder

@@ -86,7 +86,7 @@ export type SandboxStatus = z.output<typeof SandboxStatusSchema>;
 
 const MessageSchema = z.object({ message: z.string().describe('What happened') });
 
-/** "pong (2 session(s) running)" from the helper in the sandbox, in plain words. */
+/** "pong (2 session(s) running)": the helper in the sandbox gave a sign of life lately. In plain words. */
 export function helperText(answer: string): string {
   const sessions = /^pong \((\d+) session/.exec(answer);
   if (!sessions) return answer;
@@ -289,9 +289,14 @@ function facts(o: SandboxStatus): Fact[] {
           fact('window', 'Window', s.headless ? 'hidden' : 'shown'),
           fact('uptime', 'Uptime', uptime(s) ?? '-'),
           // The session count is its own fact: the helper only says whether it answers.
-          fact('helper', 'Helper', s.daemon === '-' ? '-' : s.daemon.startsWith('pong') ? 'Responding' : s.daemon, {
-            valueKind: 'sentence',
-          }),
+          fact(
+            'helper',
+            'Helper',
+            s.daemon === '-' ? '-' : s.daemon.startsWith('pong') ? 'Responding (within the last 30 s)' : s.daemon,
+            {
+              valueKind: 'sentence',
+            },
+          ),
           fact('sessions', 'Sessions', String(sessions)),
         ]
       : []),

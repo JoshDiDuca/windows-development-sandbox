@@ -13,6 +13,35 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ### Launch
 - A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
+## 1.43.0 (2026-12-23)
+
+### Freezes
+- Git Bash in the sandbox gets a repaired runtime (`msys-2.0.dll`, built from Git for Windows' own source with a small patch). With Git's own one, every process that bash forks was given the whole command line of its parent again, up to 32,767 characters, although it never reads it; now it gets at most 8,190. This is the likely step at which long commands hang: in the one test with 29,500 characters, Git's own runtime froze the sandbox and a first build of the repair did not. Why Windows hangs there is still not known.
+- That also helps where the launcher of 1.42.5 does not see the command: `bash` or `sh` started inside Git Bash, git aliases, VS Code's terminal. Only the forks are shorter there: the first start of each program from inside Git Bash still gets its whole line, up to about 30,000 characters, and whether that can hang is not known.
+- Each boot puts the repaired runtime into its own copy of Git and starts bash with it once; when that fails, Git's own is used. The kept Git and your PC's Git are never changed. It is only for Git 2.56.1 (both releases): another version keeps its own runtime, and the boot log says so. `uname -r` ends in other characters than before.
+- Separately, not known to have a part in the freezes: a word of more than about 8,186 characters given to a Git Bash program by a Windows program is no longer cut off without a word, and a quoted word is no longer looked up as a file name first.
+- A freeze now names its suspects. The sandbox's recorder notes every program it sees start: when, by which program, the real length and the form of its command line (`-c ...; 412 lines; heredoc`, never its text), and when and how it ended. Your PC gets this over TCP every 10 seconds, so before shared folders stop. When they stop, the verdict lists the programs that started in the 3 minutes before and had not ended, the longest command line first. This does not stop freezes: it shows what to look at.
+- A long freeze no longer pushes out how it began. While nothing changes, the sandbox and your PC write one line a minute, later one every 10 minutes, instead of one every second. Each freeze also gets a log of its own on your PC with the minutes before it, its start and what came after (about 1 MB at most). The newest 20 of each project stay, and short stalls cannot push them out. A sandbox that develops this tool finds the last 3 in `C:\AgentLaunch\pc-logs\freezes`.
+- The recorder names the right step of a file operation that hangs. It could show the last step of the one before.
+- A sandbox that crashed, hung or lost its network leaves a freeze record too; one you close does not. A clock that is set, or a restart of the background sync, no longer splits or hides a freeze.
+- A sandbox that develops this tool gets the crash reports and freezes of its own data folder only. It used to get the crash reports of every project.
+- New command `sandbox freeze-report` (also on the Logs page): the last freeze with its suspects, and all recorded freezes compared. It also reads logs from before this version, which have no lengths.
+
+### Fixes
+- The menu's Sandbox section opens at once: it no longer waits for a registry look-up, which could hold up the keys for seconds.
+- Programs a sandbox made while very many files changed at once now get the "from the internet" mark too. Windows drops file names then, and such programs stayed unmarked; the project is now searched for them once it has gone quiet (after 10 minutes at the latest) and when the sandbox closes.
+- The PC and a running sandbox touch fewer of each other's files: one folder watch per project instead of two, the Sandbox page reads the time of the sandbox's last heartbeat instead of sending a request every few seconds (it shows how old an old one is), and forwarded ports look the sandbox's address up once.
+
+### Git on the sandbox's own disk
+- Git, its bash and its Unix tools run from the sandbox's own disk (`C:\nvm\tools\git`), so fewer programs run over the shared folder. `C:\AgentData\tools\git` stays the kept Git: each boot copies Git's own folders from it (about 8 seconds, beside the other steps) and uses the copy only when every file matches. Otherwise Git runs from the kept folder as before, and the boot summary says why.
+- `git config --system` still writes to the kept Git, so the setting lasts. Other files put into Git's folders (`/`, `/etc`, `/usr/bin` in Git Bash) now go with the sandbox.
+- HTTPS clone, fetch and push work again with a recent Git copied from your PC: its certificate path (`ucrt64`) was not corrected, only the older `mingw64` one. The `openssl` command is back for the same reason.
+
+## 1.42.5 (2026-12-22)
+
+### Freezes
+- Git Bash no longer gets a command line of more than 8,000 characters from the programs that start it: Claude Code, and every program that finds `bash` or `sh` on PATH outside Git Bash. A line of 26,600 characters made Git Bash hang, also in a plain Windows Sandbox, and here all shared folders then stopped. A small program in front of Git Bash takes the long line and hands the command over in a private file. This goes around the hang; its cause inside Git Bash is not found yet, and it is not yet confirmed with a real long command. Still open: a very long command that Git Bash itself, or a program started from it, hands to another Git Bash.
+- A long argument now reaches Git Bash whole. Before, everything behind about 8,186 characters was cut off without a word.
 
 ## 1.42.4 (2026-12-22)
 

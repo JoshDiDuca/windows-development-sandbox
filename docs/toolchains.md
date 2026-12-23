@@ -235,8 +235,22 @@ project's own toolchains still win). Nothing is installed or changed for that: a
 toolchain that is not installed yet, still gets it from its own settings and detection. A `python` or `python.cmd`
 file you put in `C:\AgentData\tools\bin` as a workaround is no longer needed and can be deleted.
 
+Claude Code and other Windows programs start Git Bash through a small launcher (`C:\nvm\git-bash`, source in
+`sandbox/bash-launcher`). Git Bash hangs on very long command lines, so a line over 8,000 characters is handed to it in
+a private file, which Windows deletes when the command ends. Shorter lines are passed on untouched.
+
+Git Bash in the sandbox runs with a repaired build of its runtime (`msys-2.0.dll`; `sandbox/git-runtime`, `NOTICE.md`
+there): a long line that reaches Git Bash past the launcher is no longer handed on in full to every process it forks. Each
+boot puts it into the new copy on the sandbox's own disk (`C:\nvm\tools\git`), checks it, and starts bash with it once.
+If that fails, Git's own runtime goes back into the copy. The kept Git and your PC's Git are never changed.
+
+- Only Git 2.56.1 (both releases) has a repaired build. Another version runs with its own, and the boot log says so.
+- When Git has to run from the kept folder (its copy failed; the boot summary says why), it runs with its own runtime.
+- The first start of a program from inside Git Bash still gets its whole command line, as before.
+- `uname -r` ends in other characters than with Git's own runtime.
+
 Git's `usr\bin` (coreutils) is last on PATH, after MSVC's folder, and its `link.exe` is renamed to
-`link-coreutils.exe` in the sandbox's copy of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
+`link-coreutils.exe` in the sandbox's copies of Git. Otherwise `link` was the coreutils program, which made MSVC Rust
 builds fail with os error 1392.
 
 ## Databases
@@ -396,7 +410,12 @@ With `storage.buildDisk.enabled`, build outputs of Unreal projects (and any fold
 - Agent sessions in Microsoft's current pseudo console (downloaded once; `provisioning.conpty`), so the screen stays
   clean when you resize and the mouse wheel scrolls back
 - Git for Windows with Git Bash, with only your name and email
-  (the MSYS runtime must be 3.6 or newer, or Git Bash's `rm`, `mv`, `rmdir` and `sed -i` fail on mapped folders; a Git with an older runtime is replaced at boot, never while sessions run, by this PC's copy if that is new enough, else a fixed PortableGit 2.x release from GitHub (`src/shared/git/portable.ts`, checksummed; a Git that cannot report its runtime is kept, and the answer is remembered per Git build), kept in `C:\AgentData\tools\git`; a failed replacement keeps the old Git and warns)
+  (the MSYS runtime must be 3.6 or newer, or Git Bash's `rm`, `mv`, `rmdir` and `sed -i` fail on mapped folders; a Git with an older runtime is replaced at boot, never while sessions run, by this PC's copy if that is new enough, else a fixed PortableGit 2.x release from GitHub (`src/shared/git/portable.ts`, checksummed; a Git that cannot report its runtime is kept, and the answer is remembered per Git build), kept in `C:\AgentData\tools\git`; a failed replacement keeps the old Git and warns).
+  Git and its Unix tools run from the sandbox's own disk: each boot copies Git's own folders to `C:\nvm\tools\git`
+  (about 360 MB, some 8 seconds beside the other steps) and compares every file's size and time with the kept Git.
+  When that fails or the disk is short, Git runs from `C:\AgentData\tools\git` and the boot summary says why.
+  `git config --system` writes to the kept Git and lasts; other files put into Git's folders (Git Bash's `/`,
+  `/etc`, `/usr/bin`) go with the sandbox, so put programs in `C:\AgentData\tools\bin`
 - Your Claude settings, CLAUDE.md, commands, agents, skills, plugins and MCP servers, with credentials stripped
 - Conversation history and claude-mem, synced both ways ([what comes back](security.md#coming-back))
 - For games: Mesa, or `sandbox.vGpu: true` for the GPU; audio; game data from a mapped folder; Unreal Engine tools

@@ -11,7 +11,7 @@ import { sessions } from '../daemon/sessions.js';
 import { takeHeavySlot } from '../runtime/heavy-slot.js';
 import { ensureCompiledAsync } from '../runtime/csc.js';
 import { record, warn } from '../runtime/log.js';
-import { localDir, toolsDir } from '../runtime/paths.js';
+import { gitRoot, localDir } from '../runtime/paths.js';
 import { SYSTEM } from '../../shared/system.js';
 import { scriptArgs } from '../../shared/scripts.js';
 import { session } from '../runtime/session.js';
@@ -60,7 +60,7 @@ async function listPrograms(): Promise<string[] | null> {
 /** The daemon's side: sessions and execs, running programs, local binds, the build disk, the heavy slot. */
 function daemonDeps(): TidyDeps {
   return {
-    git: path.join(toolsDir, 'git', 'cmd', 'git.exe'),
+    git: path.join(gitRoot(), 'cmd', 'git.exe'),
     inUse: (folder) => sessions.busyIn(folder),
     subst: session.substDrives ?? [],
     places: [...(session.mappedProjects ?? []), { host: session.workspaceHost, guest: session.workspace }],

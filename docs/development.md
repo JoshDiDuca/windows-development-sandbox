@@ -33,7 +33,8 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
 
 - One file per area in `src/selftest/`, named `<area>.test.ts`, exporting a `Suite` (`support/suite.ts`). `index.ts`
   lists the suites in run order. A suite that throws or hangs (default 2 minutes, `timeoutMs`) fails alone; the rest
-  still run.
+  still run. At its limit a suite's harness closes (`runner/suite-run.ts`): its work ends at its next check, and the limit
+  is the only failure shown.
 - `support/harness.ts`: `t.equal(actual, expected, name)` (failures show both), `t.includes`, `t.excludes`, `t.matches`,
   `t.throws(fn, 'text' | /regex/, name)` (message and fix hint), `t.check(ok, name, detail)`, `t.waitFor(read, ms)`,
   `t.touch(file)` (make a change clearly newer instead of sleeping), temp helpers `t.at`, `t.dir`, `t.write`,
@@ -50,9 +51,10 @@ node dist/bin/sandbox.js self-test nope         # prints the list of suite names
   `log.js` read session.json and create the log folder on import), the pure guest files tests rely on (`PURE_GUEST`)
   stay that way, nothing imports an entry point, and there are no import cycles. It also checks that the commands in
   `dist/bin` are bundled. A new guest file that host-side tests import goes in `PURE_GUEST`.
-- The `menu-perf` suite keeps the menu quick: no key or draw runs a program, the first screen does not wait for the
+- The `menu-perf` suite keeps the menu quick: no key or draw runs a program or waits for one, the first screen does not wait for the
   process list, a key is drawn at once, Esc is not held back, and an idle menu writes nothing.
-- **Cost rule:** a process start is 1-2 s (PowerShell), so a check that starts one is expensive. Start processes
+- **Cost rule:** a process start is 1-2 s (PowerShell, or Node with compiled modules from the mapped share; a bundle
+  takes 0.3 s), and on a busy sandbox any single start can take 10-50 s, so a check that starts one is expensive. Start processes
   through `support/spawn.ts` (`runProcess`, `runPowerShellFile`, `inParallel`, at most `PS_AT_ONCE` = 6 at a time),
   never `spawnSync` in a loop and never a fixed sleep.
 - **What not to test:** wording or help text, plain wiring (a flag reaching a function), constants, what TypeScript, zod
@@ -131,7 +133,7 @@ import siblings directly, never your own barrel. Guest code imports files direct
 | `src/host/` | On the PC: `launch/` (`generateSandbox`, .wsb, mappings), `channel/` (`SandboxChannel`), `projects/`, `guard/` (`RepoGuard`), `profile/`, `sandbox/`, `life/` (stop events, `SessionLedger`), `install/` and `update/`, `secrets/` (`SecretStore`, the one-shot secrets files), `vpn/`, `sharing/`, `migrate/`, `storage/`, `tools/`, `native.ts`. |
 | `src/sync/` | History and claude-mem sync, the background `Watcher`; `ownership.ts` decides which one serves which launch and when it ends. |
 | `src/guest/` | In the sandbox, bundled by esbuild from `entries/` into `dist/runtime/*.js`: `boot/` (the boot task graph), `daemon/` (sessions, provisioning, idle shutdown), `sessions/` (ptyhost, viewer), `agents/`, `toolchains/` (steps from `plan.ts`), `databases/` (`sbx-db`), `apps/`, `setup/`, `git/`, `network/`, `audit/`, `vpn/`. |
-| `sandbox/` | Copied into every launch folder: `boot/` (`logon.cmd` -> `trust.cmd` -> `bootstrap.ps1` -> `runtime\main.js`), `scripts/` (verb-noun `.ps1`), `csharp/` (csc helpers such as `PtyHost.cs` and `GitShim.cs`, and Add-Type files). |
+| `sandbox/` | Copied into every launch folder: `bash-launcher/` (C, committed with its `bash.exe`: run `node scripts/build-bash-launcher.mjs` after every change), `git-runtime/` (the repaired MSYS runtimes of Git Bash, committed: `repair.patch`, `repairs.json` and the DLLs `node scripts/build-git-runtime.mjs <work folder>` builds from them; a new pinned or common Git version needs its entry there), `boot/` (`logon.cmd` -> `trust.cmd` -> `bootstrap.ps1` -> `runtime\main.js`), `scripts/` (verb-noun `.ps1`), `csharp/` (csc helpers such as `PtyHost.cs` and `GitShim.cs`, and Add-Type files). |
 | `native/` | Shipped, runs on the PC: `csharp/HostTools/` (built on first use into `<storage>\bin`), other `csharp/` helpers, `scripts/` (PowerShell fallbacks and helpers). |
 | `web/` | The web UI (React, Mantine, TanStack Query, xterm.js), bundled into `dist/web` by `scripts/bundle-web.mjs`: `src/rpc/`, `src/render/` (Page and Fields as Mantine), `src/shell/`, `src/pages/`. Imports only `src/shared/web`, `src/app/kernel` and `src/app/features/defs`. See [web-ui-standard.md](design/web-ui-standard.md). |
 | `scripts/` | `install.ps1` (the `irm \| iex` installer, PowerShell 5.1, keeps its inline C#), bundling, schemas, publishing. |
@@ -186,6 +188,10 @@ Keep these the way they are:
   pnpm runs hoisted (mapped folders refuse links) and Bun's cache is on local disk. Downloads fall back to the GitHub
   page when the API rate limit hits. nvm's TEMP is on the data disk (it unpacks to TEMP and moves, which fails onto a
   mapped folder). `.gitattributes` fixes line endings.
+- Git is kept in `C:\AgentData\tools\git` and runs from `C:\nvm\tools\git`: take the folder from `gitRoot()`
+  (`guest/runtime/paths.ts`) when it is needed, never a fixed path and never before the toolchains are done (until the
+  copy has its stamp it answers with the store). The store's root also holds agents' files (it was `/` in their Git
+  Bash): never list, copy or delete them.
 - Under an all-users install, `Set-Acl` on a storage folder re-propagates over the whole subtree (minutes): change only
   what differs and write a folder's own DACL without walking it (`native/csharp/FolderSecurity.cs`).
 - In `ci.yml` and `release.yml` a `pwsh` step ends with the exit code of its last native command: end with `exit 0`
@@ -246,7 +252,8 @@ project's path there (for example to skip installers or GPU checks).
 
 When a launch includes this source repo (the folder's `package.json` has the package name and the same repository url
 as the installed copy; git worktrees count), the PC's recent crash reports and logs are copied into the launch folder,
-so they show up read-only at `C:\AgentLaunch\pc-logs`: the newest 10 `crash-*.txt` reports and the last 256 KB of the
+so they show up read-only at `C:\AgentLaunch\pc-logs`: the newest 10 `crash-*.txt` reports and the freezes of this data
+folder (reports from before they named it are left out; `<data>\logs\crashes` has copies), and the last 256 KB of the
 PC memory log, the host watcher log, the flight log and the live-folders log, with a `README.txt`. They live only in that launch's
 folder (gone when the sandbox closes), are never copied into a workspace, and so never enter git. Launches of other
 projects get nothing, and the sandbox guide mentions the folder only when it exists.

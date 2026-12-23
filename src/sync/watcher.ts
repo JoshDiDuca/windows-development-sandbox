@@ -10,7 +10,7 @@ import { realContainedDeps, spawnDetached } from '../host/sandbox/index.js';
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
 import { AuditCollector, AuditLog, readAuditSettings } from '../host/audit/index.js';
-import { readMarkedProjects, saveDataSize, watchAndMark } from '../host/guard/index.js';
+import { readMarkedProjects, saveDataSize, watchAndMark, type Marking } from '../host/guard/index.js';
 import { sizeWithin } from '../core/disk.js';
 import {
   autoRestartAllowed,
@@ -95,6 +95,9 @@ export class Watcher {
   private awake: KeepAwake | null = null;
   private views: ViewOptions[] = [];
   private stops: ((abandon?: boolean) => void)[] = [];
+  private marking: Marking | null = null;
+  /** The last search for programs to mark, once stop() began it. */
+  private marked: Promise<void> = Promise.resolve();
   private watchdogTimer: NodeJS.Timeout | null = null;
   /** This PC's memory, read by one long-running HostTools instead of a program per sample. */
   private memoryStream: HostMemoryStream | null = null;
@@ -141,12 +144,15 @@ export class Watcher {
     this.holdContained();
     await tenure.pause(FIRST_SYNC_MS);
     while (!(await tenure.look())) {
+      if (tenure.running) this.flight.running();
       await this.round(tenure);
       await tenure.pause(WATCH_INTERVAL_MS);
     }
     await this.finish(tenure, tenure.gone);
     // The sandbox started again gets a watcher of its own: this one only holds its own launch.
     this.restartAfterCrash();
+    // Last, so a long search holds up nothing above. The end deadline may cut it off.
+    await this.marked;
   }
 
   /** One minute's work. A failure is noted: it never ends the watcher while the sandbox runs. */
@@ -250,7 +256,7 @@ export class Watcher {
         }, AUDIT_FLUSH_MS)
       : null;
     // storage.markSandboxFiles: programs and scripts that appear in the projects get the "from the internet" mark.
-    const stopMarking = watchAndMark(
+    this.marking = watchAndMark(
       readMarkedProjects(storageRoot, dataPath),
       (m) => this.note(m),
       (work) => void this.flight.round('marking files', work),
@@ -271,7 +277,7 @@ export class Watcher {
         return [];
       }
     });
-    this.stops = [...viewStops, stopForwards, stopMarking];
+    this.stops = [...viewStops, stopForwards];
     // sandbox.clipboard "text": copies between this PC and the sandbox, only while its window is in front
     // (host/clipboard).
     const clip = readClipboardSettings(storageRoot, dataPath);
@@ -413,6 +419,7 @@ export class Watcher {
     try {
       const last = this.life.read();
       const endedAt = new Date();
+      const sinceAnswerMs = this.flight.sinceAnswerMs();
       const heartbeat = readHeartbeat(this.dataPath);
       // Only a heartbeat written during this run says anything about how it ended.
       const mine = last && heartbeat && Date.parse(heartbeat.at) >= Date.parse(last.started) - 60000 ? heartbeat : null;
@@ -438,6 +445,9 @@ export class Watcher {
             : last
               ? vanishedCause(mine, last.started, orderly, endedAt.getTime())
               : null;
+      // This looks once a minute, so a closed window can be found late: its age when the sandbox last answered counts.
+      const beatAgeMs = heartbeatAgeS !== null && sinceAnswerMs !== null ? heartbeatAgeS * 1000 - sinceAnswerMs : null;
+      this.flight.ended({ cause, orderly, beatAgeMs });
       const saved =
         last && cause
           ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId)
@@ -473,6 +483,15 @@ export class Watcher {
     this.flight.stop();
     this.hostLog.flush();
     this.stops.forEach((stop) => stop(abandon));
+    // Also when a newer launch began: its own watch knows nothing of what this one missed.
+    const { marking } = this;
+    if (marking) {
+      process.once('exit', () => {
+        if (marking.owed())
+          this.note('the search for programs to mark was cut off or did not see everything: some may be unmarked');
+      });
+      this.marked = marking.stop().catch((e: unknown) => this.note('marking files: ' + errMsg(e)));
+    }
     if (this.auditTimer) clearInterval(this.auditTimer);
   }
 

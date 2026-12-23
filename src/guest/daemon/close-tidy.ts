@@ -3,7 +3,7 @@
 // close (idle shutdown, `sandbox stop`). Closing the sandbox window gives no notice, so quiet is the main trigger.
 import path from 'node:path';
 import { errMsg } from '../../core/util/errors.js';
-import { toolsDir } from '../runtime/paths.js';
+import { gitRoot } from '../runtime/paths.js';
 import { gcAuto } from './git-gc.js';
 import { record, warn } from '../runtime/log.js';
 import { session, workspace } from '../runtime/session.js';
@@ -49,7 +49,7 @@ function enabled(): boolean {
     : false;
 }
 
-const realGit = (): string => path.join(toolsDir, 'git', 'cmd', 'git.exe');
+const realGit = (): string => path.join(gitRoot(), 'cmd', 'git.exe');
 
 /** One repo: the gc, and its log line. */
 async function tidyRepo(repo: string, budgetMs: number, slotWaitMs: number): Promise<void> {

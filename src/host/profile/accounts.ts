@@ -26,6 +26,7 @@ import {
   LOGIN_KINDS,
   maskApiKey,
   MAX_STATE_BYTES,
+  readLive,
   readLogin,
   sandboxClaudeDir,
   readUntrusted,
@@ -381,10 +382,13 @@ export class AccountStore {
     return { owner: owner.name };
   }
 
-  /** The saved login the main file holds; a renewed copy is saved, an unsaved login is kept under a new name. */
-  settleMain(dataPath: string): string | null {
+  /**
+   * The saved login the main file holds; a renewed copy is saved, an unsaved login is kept under a new name. Throws
+   * while the file is half written (`running`), so that it is looked at again and never taken for another or none.
+   */
+  settleMain(dataPath: string, running: () => boolean = () => false): string | null {
     const { claudeDir, globalStateFile } = sandboxLogin(dataPath);
-    const credentials = readUntrusted(path.join(claudeDir, '.credentials.json'), MAX_LOGIN_BYTES);
+    const credentials = readLive(path.join(claudeDir, '.credentials.json'), running);
     const active = this.activeFor(dataPath);
     const activeKind = active === null ? null : (this.meta(active)?.kind ?? null);
     if (!hasSubscription(credentials)) return activeKind !== null && activeKind !== 'subscription' ? active : null;
@@ -412,14 +416,40 @@ export class AccountStore {
     return [...a.secrets].some((s) => b.secrets.has(s)) || compareClaude(a, b) === 'same';
   }
 
-  /** Saves a renewed copy of a subscription. False when nothing was saved. */
+  /**
+   * The copy about to be replaced by one that cannot be shown to be the same login, kept as a login of its own (once).
+   */
+  private keepPrevious(previous: Account): void {
+    const token = usableLogin(previous.credentials)?.refreshToken;
+    if (!token) return;
+    const kept = this.saved().some(
+      (a) =>
+        a.name !== previous.name &&
+        a.name.startsWith(KEPT_PREFIX) &&
+        usableLogin(a.credentials)?.refreshToken === token,
+    );
+    if (kept) return;
+    const { credentials, oauthAccount } = previous;
+    const name = keptName((n) => fs.existsSync(this.file(n).file));
+    this.store(name, { kind: 'subscription', credentials, oauthAccount });
+  }
+
+  /**
+   * Saves a renewed copy of a subscription. When nothing shows it is the same login (no identity for it), the copy it
+   * replaces is kept first: a foreign login then costs a spare entry, never a login. False when nothing was saved.
+   */
   renewed(name: string, credentials: unknown, oauthAccount: unknown): boolean {
     const saved = this.read(name);
     if (!saved || saved.kind !== 'subscription' || !replaces(credentials, saved.credentials)) return false;
     const now = usableLogin(credentials);
     const kept = usableLogin(saved.credentials);
     if (now?.refreshToken === kept?.refreshToken && now?.expiresAt === kept?.expiresAt) return false;
-    const whose = claudeMarks(credentials, oauthAccount).ids.size ? oauthAccount : saved.oauthAccount;
+    const marks = claudeMarks(credentials, oauthAccount);
+    const shown =
+      now?.refreshToken === kept?.refreshToken ||
+      compareClaude(marks, claudeMarks(saved.credentials, saved.oauthAccount)) === 'same';
+    if (!shown) this.keepPrevious(saved);
+    const whose = marks.ids.size ? oauthAccount : saved.oauthAccount;
     this.store(name, { kind: 'subscription', credentials, oauthAccount: whose });
     return true;
   }

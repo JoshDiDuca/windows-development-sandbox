@@ -30,7 +30,7 @@ import {
   AccountStore,
   claudeMarks,
   compareClaude,
-  MAX_LOGIN_BYTES,
+  readLive,
   writeSandboxJson,
   type Account,
 } from '../profile/index.js';
@@ -73,29 +73,6 @@ interface Held {
   /** The main file's login could not be saved. */
   main: boolean;
   readonly folders: Set<string>;
-}
-
-/**
- * The login in a file the sandbox writes: null when there is none (missing, a link, oversized, or not JSON while
- * nothing can be writing it). Throws when it is there and cannot be read now, so it is not taken for "none".
- */
-function readLive(file: string, running: () => boolean): unknown {
-  let text: string;
-  try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > MAX_LOGIN_BYTES) return null;
-    text = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw e;
-  }
-  try {
-    return JSON.parse(text.replace(/^\uFEFF/, '')) as unknown;
-  } catch {
-    // Half written by a running Claude, or damaged: only the second may be written over.
-    if (running()) throw new Error('A login file in the sandbox cannot be read yet.');
-    return null;
-  }
 }
 
 const tokenHash = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
@@ -366,7 +343,7 @@ export class ClaudeLoginShare {
     if (!fs.existsSync(dataPath)) return held;
     if (main)
       try {
-        this.store.settleMain(dataPath);
+        this.store.settleMain(dataPath, () => this.running());
       } catch {
         held.main = true; // whatever it is, it is not written over
       }

@@ -26,7 +26,7 @@ export {
   maskApiKey,
   sandboxClaudeDir,
   writeSandboxJson,
-  MAX_LOGIN_BYTES,
+  readLive,
   type LoginKind,
 } from './claude-login.js';
 export { claudeMarks, compareClaude } from './login-identity.js';

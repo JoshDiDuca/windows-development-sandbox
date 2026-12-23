@@ -3,6 +3,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { AccountsService } from '../cli/services/index.js';
+import { DEFAULTS } from '../core/config/index.js';
 import { ClaudeLoginShare, shareClaudeLogins } from '../host/accounts/index.js';
 import { AccountStore } from '../host/profile/index.js';
 import { SecretStore } from '../host/secrets/index.js';
@@ -152,13 +154,22 @@ export const claudeLoginsHostSuite: Suite = {
       ['alt-2', 'alt-3'],
       'while the sandbox runs, a login nobody has named waits: not saved, not written over',
     );
+    t.equal(pc.store().meta('kept-1'), null, 'and waiting adds no spare login');
     pc.renew('alt', 'alt', 3);
     pc.share().takeBack(pc.data());
-    t.equal(pc.saved('alt'), 'alt-3', 'once named it is taken');
+    t.equal(
+      [pc.saved('alt'), pc.store().meta('kept-1')],
+      ['alt-3', null],
+      'once named it is taken, and an ordinary renewal adds no spare login',
+    );
     pc.renew('alt', 'alt', 4, false);
     pc.state = 'stopped';
     pc.share().takeBack(pc.data());
-    t.equal(pc.saved('alt'), 'alt-4', 'after the sandbox stopped a renewal nobody named is taken as one');
+    t.equal(
+      [pc.saved('alt'), pc.saved('kept-1')],
+      ['alt-4', 'alt-3'],
+      'after the sandbox stopped a login nobody named is taken, and the copy it replaces is kept',
+    );
 
     // /login as someone else in the claude-alt tab.
     pc.renew('alt', 'third', 9);
@@ -169,14 +180,14 @@ export const claudeLoginsHostSuite: Suite = {
     fs.writeFileSync(record, before);
     pc.share().takeBack(pc.data());
     t.equal(
-      [pc.saved('alt'), pc.saved('kept-1'), pc.store().meta('kept-2')],
+      [pc.saved('alt'), pc.saved('kept-2'), pc.store().meta('kept-3')],
       ['alt-4', 'third-9', null],
       'a foreign login is kept under its own name, once, and the old one stays',
     );
     const split = pc.prepare();
     t.equal(
       [folders(split), pc.live('alt-2'), pc.live('alt')],
-      [['alt>alt-2', 'kept-1>alt', 'main>main'], 'alt-4', 'third-9'],
+      [['alt>alt-2', 'kept-1>kept-1', 'kept-2>alt', 'main>main'], 'alt-4', 'third-9'],
       'the folder is now its, and the old name gets a new one',
     );
 
@@ -316,9 +327,50 @@ export const claudeLoginsHostSuite: Suite = {
     crash.state = 'stopped';
     const next = crash.prepare();
     t.equal(
-      [waiting, crash.saved('alt'), crash.live('alt'), folders(next)],
-      ['alt-1', 'alt-2', 'alt-2', ['alt>alt', 'main>main']],
-      'the next launch takes it from the folder on this PC',
+      [waiting, crash.saved('alt'), crash.saved('kept-1'), crash.live('alt'), folders(next)],
+      ['alt-1', 'alt-2', 'alt-1', 'alt-2', ['alt>alt', 'kept-1>kept-1', 'main>main']],
+      'the next launch takes it from the folder on this PC and keeps what it replaces',
+    );
+
+    t.section('a main login that is half written');
+    const half = new Pc(t, 'cl-half').two();
+    half.prepare();
+    half.state = 'running';
+    const mainFile = path.join(half.claude(), '.credentials.json');
+    t.write(mainFile, '{"claudeAiOauth":{"refreshTo');
+    half.share().refresh(half.data());
+    t.equal(
+      [half.saved('main'), half.store().activeFor(half.data()), half.store().meta('kept-1')],
+      ['main-1', 'main', null],
+      'it is neither a new login nor a blank one',
+    );
+    t.equal(fs.readFileSync(mainFile, 'utf8'), '{"claudeAiOauth":{"refreshTo', 'and is left as it is');
+    half.login('main', 2);
+    half.share().takeBack(half.data());
+    t.equal(half.saved('main'), 'main-2', 'the next round reads it');
+
+    t.section('saving a name again');
+    const again = new Pc(t, 'cl-again').two();
+    again.prepare();
+    const service = new AccountsService({
+      storageRoot: again.storage,
+      dataPath: again.data(),
+      loaded: { config: structuredClone(DEFAULTS), configPath: null, base: t.temp },
+    });
+    again.renew('alt', 'alt', 5);
+    again.login('alt', 2);
+    service.save('alt', false);
+    t.equal(
+      [again.live('alt'), again.saved('alt')],
+      ['alt-5', 'alt-5'],
+      'the same account: a newer renewal in its folder stays and comes back',
+    );
+    again.login('other', 3);
+    service.save('alt', false);
+    t.equal(
+      [again.live('alt'), again.saved('alt')],
+      [null, 'other-3'],
+      'another account: the folder no longer holds the old one',
     );
 
     t.section('telling a running sandbox');

@@ -80,6 +80,29 @@ export function readUntrusted(file: string, max: number): unknown {
 }
 
 /**
+ * The login in a file the sandbox writes: null when there is none (missing, a link, oversized, or not JSON while
+ * nothing can be writing it). Throws when it is there and cannot be read now, so it is not taken for "none".
+ */
+export function readLive(file: string, running: () => boolean): unknown {
+  let text: string;
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > MAX_LOGIN_BYTES) return null;
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, '')) as unknown;
+  } catch {
+    // Half written by a running Claude, or damaged: only the second may be written over.
+    if (running()) throw new Error('A login file in the sandbox cannot be read yet.');
+    return null;
+  }
+}
+
+/**
  * The login currently in a Claude config folder (+ its global state file), whichever kind it is: a subscription first
  * (Claude uses it over a key), then a Console or API key in `primaryApiKey`, then `envKey`.
  */

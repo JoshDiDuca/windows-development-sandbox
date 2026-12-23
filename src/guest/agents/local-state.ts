@@ -9,6 +9,7 @@ import { exists, mkdirp } from '../runtime/fs.js';
 import { execOutputAsync } from '../runtime/process.js';
 import { snapshotDatabase } from '../setup/sqlite-snapshot.js';
 import { log, warn } from '../runtime/log.js';
+import { problems } from '../runtime/problems.js';
 import { session, stateDir } from '../runtime/session.js';
 import { errMsg } from '../../core/util/errors.js';
 import {
@@ -299,28 +300,32 @@ let saidNoBackup = false;
 /**
  * While the agent runs its databases are never copied as files (the -wal and the database would not match): SQLite's
  * online backup writes a consistent snapshot into the staging folder, which is then swapped in. Needs node:sqlite
- * (newer Node); without it the save waits until the agent has exited.
+ * (newer Node); without it the save waits until the agent has exited. False: nothing was saved, for that reason.
  */
-async function snapshotWhileRunning(s: LocalState, print: string): Promise<void> {
+async function snapshotWhileRunning(s: LocalState, print: string): Promise<boolean> {
   const incoming = s.store + '.incoming';
-  try {
-    await fs.promises.rm(incoming, { recursive: true, force: true });
-    await fs.promises.mkdir(incoming, { recursive: true });
-    const names = await databaseFilesAsync(s.local, (n) => isCopyableDatabaseFile(n) && !/-wal$/i.test(n));
-    for (const name of names) {
-      if ((await snapshotDatabase(path.join(s.local, name), path.join(incoming, name))) === 'unavailable') {
-        if (!saidNoBackup)
-          log(s.agent + ': this Node has no SQLite online backup; its databases are saved when it exits.');
-        saidNoBackup = true;
-        await fs.promises.rm(incoming, { recursive: true, force: true });
-        return;
-      }
+  await fs.promises.rm(incoming, { recursive: true, force: true });
+  await fs.promises.mkdir(incoming, { recursive: true });
+  const names = await databaseFilesAsync(s.local, (n) => isCopyableDatabaseFile(n) && !/-wal$/i.test(n));
+  for (const name of names) {
+    if ((await snapshotDatabase(path.join(s.local, name), path.join(incoming, name))) === 'unavailable') {
+      if (!saidNoBackup)
+        log(s.agent + ': this Node has no SQLite online backup; its databases are saved when it exits.');
+      saidNoBackup = true;
+      await fs.promises.rm(incoming, { recursive: true, force: true });
+      return false;
     }
-    await swapInAsync(incoming, s.store);
-    saved.set(s.local, print);
-  } catch (e) {
-    warn(s.agent + ': could not snapshot its running databases: ' + errMsg(e));
   }
+  await swapInAsync(incoming, s.store);
+  saved.set(s.local, print);
+  return true;
+}
+
+/** An agent's entry in the problem list. */
+const problemId = (agent: string): string => 'databases:' + agent;
+
+function saveFailed(agent: string, why: string): void {
+  problems.failed(problemId(agent), 'Saving the databases of ' + agent, why);
 }
 
 async function saveNow(): Promise<void> {
@@ -334,22 +339,23 @@ async function saveNow(): Promise<void> {
       if (!print || (saved.get(s.local) === print && (await existsAsync(s.store)))) continue;
       running ??= await heldBy([...new Set(states.flatMap((state) => state.processes))]);
       if (s.processes.some((image) => running?.has(image.toLowerCase()))) {
-        await snapshotWhileRunning(s, print);
+        if (await snapshotWhileRunning(s, print)) problems.succeeded(problemId(s.agent));
         continue;
       }
       const names = await databaseFilesAsync(s.local, isCopyableDatabaseFile);
       const bad: string[] = [];
       for (const n of names) if (!/-wal$/i.test(n) && !(await looksLikeSqlite(path.join(s.local, n)))) bad.push(n);
       if (bad.length) {
-        warn(s.agent + ': ' + bad.join(', ') + ' do not look like SQLite databases, so they were not saved.');
+        saveFailed(s.agent, bad.join(', ') + ' do not look like SQLite databases, so they were not saved.');
         continue;
       }
       const incoming = s.store + '.incoming';
       await copyFilesAsync(s.local, incoming, names);
       await swapInAsync(incoming, s.store);
       saved.set(s.local, print);
+      problems.succeeded(problemId(s.agent));
     } catch (e) {
-      warn(s.agent + ': could not save its databases: ' + errMsg(e));
+      saveFailed(s.agent, errMsg(e));
     }
   }
 }

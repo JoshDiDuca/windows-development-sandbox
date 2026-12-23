@@ -11,6 +11,7 @@ import {
   IdSchema,
   RecorderEndpointSchema,
   PressureStatusSchema,
+  ProblemsSchema,
   ProjectStatusSchema,
   BuildDiskStatusSchema,
   SandboxStatusSchema,
@@ -23,6 +24,7 @@ import type {
   GuestResponse,
   Heartbeat,
   PressureStatus,
+  Problem,
   ProjectStatus,
   RecorderEndpoint,
   SandboxStatus,
@@ -90,6 +92,8 @@ export class RunDir {
   readonly buildDiskFile: string;
   /** What the memory governor in the sandbox is doing (pressure.json). */
   readonly pressureFile: string;
+  /** Background work that keeps failing (problems.json). */
+  readonly problemsFile: string;
   /** The line the memory governor wants shown in the agents' terminals (ptyhost prints it when the file changes). */
   readonly noticeFile: string;
   /** The daemon's heartbeat every 10 seconds (heartbeat.json): what the sandbox did last. */
@@ -123,6 +127,7 @@ export class RunDir {
     this.vpnFile = path.join(this.root, 'vpn.json');
     this.buildDiskFile = path.join(this.root, 'build-disk.json');
     this.pressureFile = path.join(this.root, 'pressure.json');
+    this.problemsFile = path.join(this.root, 'problems.json');
     this.noticeFile = path.join(this.root, 'terminal-notice.txt');
     this.heartbeatFile = path.join(this.root, 'heartbeat.json');
     this.budgetFile = path.join(this.root, 'budget.json');
@@ -180,6 +185,9 @@ export class RunDir {
   }
   readPressure(): PressureStatus | null {
     return readGuestValid(PressureStatusSchema, this.pressureFile);
+  }
+  readProblems(): Problem[] {
+    return readGuestValid(ProblemsSchema, this.problemsFile) ?? [];
   }
   readRecorder(): RecorderEndpoint | null {
     return readGuestValid(RecorderEndpointSchema, this.recorderFile);

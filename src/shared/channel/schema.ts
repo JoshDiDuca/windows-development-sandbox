@@ -189,6 +189,8 @@ export const HeartbeatSchema = z.object({
   uptimeS: z.number().int().min(0).max(1e9),
   ramFreePct: z.number().min(0).max(100),
   commitPct: z.number().min(0).max(100),
+  /** How busy the sandbox's processors were since the last beat (absent: the first beat). */
+  cpuPct: z.number().min(0).max(100).optional(),
   /** The governor's dial now, and the step this PC asked for. */
   step: z.number().int().min(0).max(4),
   hostStep: z.number().int().min(0).max(4),
@@ -202,6 +204,20 @@ export const HeartbeatSchema = z.object({
   phase: z.enum(['ready', 'working', 'ending']),
 });
 export type Heartbeat = z.output<typeof HeartbeatSchema>;
+
+/** Background work of the sandbox that keeps failing (guest-written, capped). */
+export const ProblemSchema = z.object({
+  /** One per kind of work ("claude-mem"), so a repeat updates the same problem. */
+  id: Text(64),
+  what: Text(120),
+  /** The last attempt's error. */
+  why: Text(400),
+  since: TimeSchema,
+});
+export type Problem = z.output<typeof ProblemSchema>;
+
+/** C:\AgentData\run\problems.json: what is open now (empty: all is well). */
+export const ProblemsSchema = z.array(ProblemSchema).max(16);
 
 /** C:\AgentData\run\responses\<id>.json: the guest's reply. */
 export const GuestResponseSchema = z.object({

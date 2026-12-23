@@ -3,6 +3,7 @@
 import { AccountWatch } from '../accounts/watch.js';
 import { dataDir } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
+import { problems } from '../runtime/problems.js';
 import { session } from '../runtime/session.js';
 
 let watch: AccountWatch | null = null;
@@ -10,7 +11,12 @@ let watch: AccountWatch | null = null;
 export function startAccountWatch(): void {
   const kinds = session.accountLeases ?? [];
   if (!kinds.length) return;
-  watch = new AccountWatch(kinds, { dataDir, launchId: session.launchId, warn });
+  watch = new AccountWatch(kinds, {
+    dataDir,
+    launchId: session.launchId,
+    warn,
+    outcome: (id, what, why) => (why === null ? problems.succeeded(id) : problems.failed(id, what, why)),
+  });
   watch.start();
   if (watch.watched().length) log('Service sign-ins kept for the next sandbox: ' + watch.watched().join(', '));
 }

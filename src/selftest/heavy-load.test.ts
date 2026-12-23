@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DEFAULTS } from '../core/config/index.js';
+import { cpuPercentBetween } from '../shared/cpu.js';
 import { isWin } from '../core/util/index.js';
 import { robocopyAsync } from '../guest/runtime/process.js';
 import { MAX_UNSAVED_MS, shouldSave } from '../guest/setup/save-schedule.js';
@@ -57,7 +58,6 @@ import { cleanUpLeftovers, cleanupQuestion, killArgs, type CleanupDeps } from '.
 import { parseTasklist } from '../host/sharing/index.js';
 import {
   bugcheckCode,
-  cpuPercentBetween,
   explainStop,
   findDumps,
   findingLines,

@@ -5,6 +5,7 @@ import { session, stateDir } from '../runtime/session.js';
 import { dryRun, localDir } from '../runtime/paths.js';
 import { log, notice, warn } from '../runtime/log.js';
 import { robocopyAsync } from '../runtime/process.js';
+import { problems } from '../runtime/problems.js';
 import { heavy } from '../runtime/pools.js';
 import { z } from 'zod';
 import { errMsg } from '../../core/util/errors.js';
@@ -395,6 +396,9 @@ async function storeDatabases(snap: string, store: string, withWal: ReadonlySet<
   }
 }
 
+/** Its entry in the problem list. */
+const PROBLEM_ID = 'claude-mem';
+
 async function saveNow(force: boolean): Promise<void> {
   const { store, local } = claudeMemPaths;
   if (!claudeMemEnabled() || !(await existsAsync(local))) return;
@@ -446,6 +450,8 @@ async function saveNow(force: boolean): Promise<void> {
   await backUpDatabases(store);
   await storeDatabases(snap, store, withWal);
   state = { saved: fingerprint, seen: fingerprint, savedAt: Date.now() };
+  // Only a save that reached the store solves it: a pass with nothing to save says nothing about saving.
+  problems.succeeded(PROBLEM_ID);
 }
 
 async function isRestoredDatabase(file: string, restored: Restored): Promise<boolean> {
@@ -469,7 +475,7 @@ function startSave(force: boolean): Promise<void> {
       try {
         await saveNow(forced);
       } catch (e) {
-        warn('claude-mem save failed: ' + errMsg(e));
+        problems.failed(PROBLEM_ID, 'Saving claude-mem', errMsg(e));
       }
       forced = false;
     } while (again);

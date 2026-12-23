@@ -325,24 +325,23 @@ export type Stamp = z.output<typeof StampSchema>;
 const BaseSchema = z.object({
   units: z.record(z.string(), z.unknown()),
   /** identityOf the view's file, to know it again. */
-  identity: z.string(),
+  identity: z.array(z.unknown()),
   main: StampSchema.nullable(),
   view: StampSchema.nullable(),
 });
 type Base = z.output<typeof BaseSchema>;
 
 /** What Claude writes once into a config file and keeps: another value means the file was made anew. */
-const identityOf = (view: Json): string => JSON.stringify([view.firstStartTime ?? null, view.machineID ?? null]);
+const identityOf = (view: Json): unknown[] => [view.firstStartTime ?? null, view.machineID ?? null];
 
 /**
  * Whether the view's file is not the one the base describes (Claude recreated it, empty or fresh): what it lacks was
  * then never removed by anyone.
  */
 function madeAnew(view: Json, base: Base): boolean {
-  const was = JSON.parse(base.identity) as readonly unknown[];
-  const now = JSON.parse(identityOf(view)) as readonly unknown[];
+  const now = identityOf(view);
   // Only a value the file had before counts: Claude adds the missing one on a first run.
-  if (was.some((v, i) => v !== null && v !== now[i])) return true;
+  if (base.identity.some((v, i) => v !== null && !isDeepStrictEqual(v, now[i]))) return true;
   // Claude's own removals leave the key behind, empty; a file made anew does not have it.
   return ['mcpServers', 'projects'].some((key) => Object.hasOwn(base.units, key) && !Object.hasOwn(view, key));
 }

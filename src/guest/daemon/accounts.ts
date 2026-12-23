@@ -59,23 +59,40 @@ async function syncLogins(): Promise<boolean> {
   return pending;
 }
 
-let syncing: Promise<void> | null = null;
+let syncing: Promise<boolean> | null = null;
+let followUp: NodeJS.Timeout | null = null;
 
-/** A change is decided one round after it is first seen: that round comes soon, not with the timer. */
-async function syncRound(final: boolean): Promise<void> {
-  if (!(await syncLogins())) return;
-  if (!final) return void setTimeout(() => void flushAccounts(), SETTLE_MS + 1000).unref();
-  await delay(SETTLE_MS + 100);
-  await syncLogins();
+/** One round at a time: the timer and a session's end can ask at once, and one serves both. */
+function syncRound(): Promise<boolean> {
+  syncing ??= syncLogins()
+    .catch((e: unknown) => {
+      warn('saved Claude logins: ' + errMsg(e));
+      return false;
+    })
+    .finally(() => (syncing = null));
+  return syncing;
+}
+
+/**
+ * A change is decided one round after it is first seen: that round comes soon, not with the timer. There is one of it,
+ * and it asks for no other: a file that stays unreadable is looked at with the timer again.
+ */
+async function settleLogins(final: boolean): Promise<void> {
+  if (!(await syncRound())) return;
+  if (final) {
+    await delay(SETTLE_MS + 100);
+    await syncRound();
+    return;
+  }
+  followUp ??= setTimeout(() => {
+    followUp = null;
+    void syncRound();
+  }, SETTLE_MS + 1000).unref();
 }
 
 /** Looks once more now; `final` (the sandbox stops) also lets go of what must not stay taken. Never throws. */
 export async function flushAccounts(final = false): Promise<void> {
-  // The timer and a session's end can ask at once: one round serves both.
-  syncing ??= syncRound(final)
-    .catch((e: unknown) => warn('saved Claude logins: ' + errMsg(e)))
-    .finally(() => (syncing = null));
-  await syncing;
+  await settleLogins(final);
   try {
     await watch?.flush(final);
   } catch (e) {

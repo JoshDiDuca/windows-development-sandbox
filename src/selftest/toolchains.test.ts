@@ -746,6 +746,10 @@ export const toolchainsSuite: Suite = {
         headroomUrl() === 'http://127.0.0.1:8787',
       'headroom: the proxy listens on 127.0.0.1 only and forwards only to api.anthropic.com, telemetry off',
     );
+    t.check(
+      args.includes('--lossless'),
+      'headroom: nothing is cut from requests, so no answer is held back until the model has finished',
+    );
     const proxyEnv = headroomEnv({
       PATH: 'C:\\Windows',
       ANTHROPIC_API_KEY: 'sk-ant-x',

@@ -6,6 +6,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Agents
+- Headroom now runs lossless (`--lossless`), so Claude Code's answers stream again. By default it cut rows out of long tool output and, for every request that carried such a cut, held the whole answer back until the model had finished (1,419 of 5,135 requests in one evening). Under a test load of 24 requests from 6 clients: first byte at the 90th percentile 2.68 s before, 0.64 s now; answers held back 11 before, 0 now. It also saves less: 1.21 % of request size in that test instead of 3.75 %.
+
 ## 1.43.0 (2026-12-23)
 
 ### Freezes

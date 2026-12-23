@@ -128,7 +128,7 @@ export function guestCrashLines({ stop, dump, drivers }: GuestCrashEvidence): st
 const isGraphics = (name: string | undefined): boolean => name !== undefined && GRAPHICS_DRIVER.test(name);
 
 const NO_DRIVERS =
-  'Addresses have no names here: the sandbox tells its drivers to this PC only once its start-up is over, and it had not.';
+  'Addresses have no names here: the sandbox names its drivers to this PC once its start-up is over, and no list came.';
 
 function noCalls(dump: GuestDump | undefined): string {
   const why = dump?.problem ?? dump?.crash?.missing;

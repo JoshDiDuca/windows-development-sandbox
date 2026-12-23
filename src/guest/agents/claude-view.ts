@@ -1,5 +1,6 @@
 // The config folder of one saved Claude login (its "view"): links to everything in the main Claude folder, with its own
-// .claude.json, merged both ways, so that running logins never see each other's account
+// .claude.json (a subscription's: a link to the one kept beside its token), merged with the main one both ways, so that
+// running logins never see each other's account
 // (docs/design/claude-saved-logins-2026-12.md, 4.4). The links lead to the owner's real settings, plugins and
 // conversations: nothing here deletes through a link, deletes recursively, or deletes an entry of the main folder.
 import fs from 'node:fs';
@@ -16,6 +17,11 @@ export interface ViewPlaces {
   readonly mainDir: string; // state\claude
   readonly viewDir: string; // C:\nvm\claude-logins\views\<folder>
   readonly baseFile: string; // C:\nvm\claude-logins\base\<folder>.json
+  /**
+   * The login's real .claude.json: state\claude-logins\<folder>\.claude.json for a subscription (kept, the view has a
+   * link to it), the view's own for a key. Nothing here writes through the link: a rename there would replace it.
+   */
+  readonly stateFile: string;
   readonly warn: (message: string) => void;
 }
 
@@ -130,6 +136,37 @@ async function linkAll(p: ViewPlaces): Promise<void> {
   }
 }
 
+/**
+ * Makes the view's .claude.json a link to the login's kept state file. A real file there (Claude replaced the link) is
+ * written to the state file first.
+ */
+async function linkState(p: ViewPlaces): Promise<void> {
+  const entry = path.join(p.viewDir, CONFIG);
+  if (samePath(entry, p.stateFile)) return;
+  const there = await lstatOrNull(entry);
+  if (there?.isSymbolicLink()) {
+    if (samePath(await fs.promises.readlink(entry), p.stateFile)) return;
+    await fs.promises.unlink(entry);
+  } else if (there) {
+    let kept = false;
+    await withConfigLock(entry, async () => {
+      const state = await readObject(entry);
+      if (state === 'broken') return p.warn('Not kept, because it cannot be read: ' + entry);
+      if (state !== 'absent') await writeJsonAtomicAsync(p.stateFile, state);
+      await fs.promises.rm(entry, { force: true });
+      kept = true;
+    });
+    if (!kept) return;
+  }
+  await fs.promises.mkdir(path.dirname(p.stateFile), { recursive: true });
+  try {
+    await fs.promises.symlink(path.resolve(p.stateFile), entry, 'file');
+  } catch (e) {
+    // EEXIST: another start of the same login made it first.
+    if (codeOf(e) !== 'EEXIST') throw e;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------------------ adoption
 
 /** 'quiet' when nothing in it changed lately, 'busy' when something did, 'linked' when there is a link inside. */
@@ -175,8 +212,32 @@ async function replaceWithCopy(from: string, to: string, before: fs.Stats): Prom
   }
 }
 
+const CHUNK_BYTES = 1024 * 1024;
+
+/** Whether `file` starts with everything `start` holds. */
+async function startsWith(file: string, start: string): Promise<boolean> {
+  const handles: fs.promises.FileHandle[] = [];
+  try {
+    for (const name of [file, start]) handles.push(await fs.promises.open(name, 'r'));
+    const [whole, part] = handles as [fs.promises.FileHandle, fs.promises.FileHandle];
+    const size = (await part.stat()).size;
+    const buffers = [Buffer.alloc(CHUNK_BYTES), Buffer.alloc(CHUNK_BYTES)] as const;
+    for (let at = 0; at < size; at += CHUNK_BYTES) {
+      const length = Math.min(CHUNK_BYTES, size - at);
+      const a = await whole.read(buffers[0], 0, length, at);
+      const b = await part.read(buffers[1], 0, length, at);
+      if (a.bytesRead !== length || b.bytesRead !== length) return false;
+      if (!buffers[0].subarray(0, length).equals(buffers[1].subarray(0, length))) return false;
+    }
+    return true;
+  } finally {
+    for (const handle of handles) await handle.close();
+  }
+}
+
 /**
- * Moves a real entry of the view into the main folder, file by file; where both have a file, the newer one is kept.
+ * Moves a real entry of the view into the main folder, file by file; where both have a file, the newer one is kept,
+ * but a transcript (.jsonl, which only grows) only when it goes on from main's: else both stay.
  * Only files that arrived are removed from the view, and only folders that are empty by then.
  */
 async function moveToMain(from: string, to: string, warn: ViewPlaces['warn']): Promise<void> {
@@ -200,7 +261,12 @@ async function moveToMain(from: string, to: string, warn: ViewPlaces['warn']): P
     }
     return;
   }
-  if ((!target || source.mtimeMs > target.mtimeMs) && !(await replaceWithCopy(from, to, source))) return;
+  const transcript = target !== null && to.toLowerCase().endsWith('.jsonl');
+  if (transcript && !(await startsWith(from, to))) {
+    warn('Not moved, the main folder has lines this file has not: ' + from);
+    return;
+  }
+  if ((!target || transcript || source.mtimeMs > target.mtimeMs) && !(await replaceWithCopy(from, to, source))) return;
   if (await unchanged(from, source)) await fs.promises.unlink(from);
 }
 
@@ -320,7 +386,7 @@ export function mergeState(main: Json, view: Json, base: Json): { main: Json; vi
 }
 
 const StampSchema = z.object({ size: z.number(), mtimeMs: z.number(), ctimeMs: z.number() });
-export type Stamp = z.output<typeof StampSchema>;
+type Stamp = z.output<typeof StampSchema>;
 /** The base file: the shared parts at the last merge, and both files as they were then (null: read it again). */
 const BaseSchema = z.object({
   units: z.record(z.string(), z.unknown()),
@@ -346,7 +412,7 @@ function madeAnew(view: Json, base: Base): boolean {
   return ['mcpServers', 'projects'].some((key) => Object.hasOwn(base.units, key) && !Object.hasOwn(view, key));
 }
 
-export async function stampOf(file: string): Promise<Stamp | null> {
+async function stampOf(file: string): Promise<Stamp | null> {
   const stat = await statOrNull(file);
   return stat && { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
 }
@@ -422,7 +488,22 @@ async function readBase(file: string): Promise<Base | null> {
   return parsed.success ? parsed.data : null;
 }
 
-/** Both .claude.json files held and read: seeds the view's, or merges the two, and remembers the result. */
+/**
+ * What a login's .claude.json starts from: main's without its account, and `oauthAccount`, the login's own. An owner of
+ * main is never copied.
+ */
+export function seedState(main: Json, oauthAccount?: unknown): Json {
+  // A main login that is signed out right now says nothing about this one, which went through onboarding with it.
+  const own = main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
+  // Its first start, so that there is always a value a file made anew would not have (identityOf).
+  return {
+    firstStartTime: new Date().toISOString(),
+    ...own,
+    ...(oauthAccount === undefined ? {} : { oauthAccount }),
+  };
+}
+
+/** Both .claude.json files held and read: seeds the login's, or merges the two, and remembers the result. */
 async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, base: Base | null): Promise<void> {
   const mainStamp = await stampOf(mainFile);
   const viewStamp = await stampOf(viewFile);
@@ -433,24 +514,16 @@ async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, ba
     return;
   }
   if (main === 'absent') return;
-  if (view === 'absent') {
-    // A main login that is signed out right now says nothing about this one, which went through onboarding with it.
-    const own = main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
-    // Its first start, so that there is always a value a file made anew would not have (identityOf).
-    const seed = { firstStartTime: new Date().toISOString(), ...own };
+  // No base (first use in this sandbox), or a file made anew: seeded, never merged. The state file outlives the base,
+  // so what it has and main has not may be what was removed in main since.
+  if (view === 'absent' || !base || madeAnew(view, base)) {
+    const seed = seedState(main, view === 'absent' ? undefined : view.oauthAccount);
     if (!(await writeIfUnchanged(viewFile, seed, viewStamp))) return;
     const first: Base = { units: sharedParts(seed), identity: identityOf(seed), main: settled(mainStamp), view: null };
     await writeJsonAtomicAsync(p.baseFile, first);
     return;
   }
-  // With no base yet, what both have counts as unchanged in the view, so main wins; what only the view has is added.
-  const known =
-    (base && !madeAnew(view, base) ? base.units : null) ??
-    unitsIn(view).reduce<Json>(
-      (out, keys) => (valueAt(main, keys) === undefined ? out : withValue(out, keys, valueAt(view, keys))),
-      {},
-    );
-  const merged = mergeState(main, view, known);
+  const merged = mergeState(main, view, base.units);
   if (merged.mainChanged && !(await writeIfUnchanged(mainFile, merged.main, mainStamp))) return;
   const viewChanged = !isDeepStrictEqual(merged.view, view);
   if (viewChanged && !(await writeIfUnchanged(viewFile, merged.view, viewStamp))) return;
@@ -467,24 +540,11 @@ async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, ba
   if (!isDeepStrictEqual(next, base)) await writeJsonAtomicAsync(p.baseFile, next);
 }
 
-/**
- * Puts another oauthAccount block into a config file, and nothing else: under Claude's lock, only into a file read
- * whole, and only when it is still the file `stamp` was taken of. False: nothing was written.
- */
-export async function replaceAccount(file: string, stamp: Stamp | null, block: Json): Promise<boolean> {
-  let written = false;
-  await withConfigLock(file, async () => {
-    if (!isDeepStrictEqual(await stampOf(file), stamp)) return;
-    const state = await readObject(file);
-    if (state === 'absent' || state === 'broken') return;
-    written = await writeIfUnchanged(file, { ...state, oauthAccount: block }, stamp);
-  });
-  return written;
-}
-
 async function mergeConfig(p: ViewPlaces): Promise<void> {
   const mainFile = path.join(p.mainDir, CONFIG);
-  const viewFile = path.join(p.viewDir, CONFIG);
+  const viewFile = p.stateFile;
+  // Claude's lock is beside the path it opens: the one in the view.
+  const viewLock = path.join(p.viewDir, CONFIG);
   try {
     const mainStamp = await stampOf(mainFile);
     const viewStamp = await stampOf(viewFile);
@@ -496,7 +556,7 @@ async function mergeConfig(p: ViewPlaces): Promise<void> {
     if (base?.main && isDeepStrictEqual(base.main, mainStamp) && isDeepStrictEqual(base.view, viewStamp)) return;
     let locked = false;
     const free = await withConfigLock(mainFile, async () => {
-      locked = await withConfigLock(viewFile, () => mergeLocked(p, mainFile, viewFile, base));
+      locked = await withConfigLock(viewLock, () => mergeLocked(p, mainFile, viewFile, base));
     });
     if (!free || !locked) p.warn('Not merged this time, another Claude is writing: ' + (free ? viewFile : mainFile));
   } catch (e) {
@@ -512,6 +572,7 @@ export async function prepareView(p: ViewPlaces): Promise<void> {
   await fs.promises.mkdir(p.viewDir, { recursive: true });
   await adopt(p);
   await linkAll(p);
+  await linkState(p);
   await mergeConfig(p);
 }
 
@@ -520,33 +581,12 @@ export async function syncView(p: ViewPlaces): Promise<void> {
   try {
     if (!(await statOrNull(p.viewDir))) return;
     await adopt(p);
+    await linkState(p);
   } catch (e) {
     p.warn('Could not look through ' + p.viewDir + ': ' + errMsg(e));
     return;
   }
   await mergeConfig(p);
-}
-
-/**
- * Takes a view away: what it has to give to the main folder first, then its links (themselves, never what they lead
- * to), its own files and its base. Anything else still in it stays for a later round.
- */
-export async function dropView(p: ViewPlaces): Promise<void> {
-  if (await statOrNull(p.viewDir)) {
-    await syncView(p);
-    const names = await fs.promises.readdir(p.viewDir);
-    for (const name of names) {
-      const entry = path.join(p.viewDir, name);
-      if ((await lstatOrNull(entry))?.isSymbolicLink()) await fs.promises.unlink(entry);
-    }
-    for (const name of names) {
-      if (isOwn(name)) await fs.promises.rm(path.join(p.viewDir, name), { recursive: true, force: true });
-    }
-    await fs.promises.rmdir(p.viewDir).catch((e: unknown) => {
-      if (codeOf(e) !== 'ENOTEMPTY') throw e;
-    });
-  }
-  await fs.promises.rm(p.baseFile, { force: true });
 }
 
 /** Approves a key in the view's .claude.json (its last 20 characters; also taken off `rejected`). */

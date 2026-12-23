@@ -52,7 +52,6 @@ const PURE_GUEST = [
   'guest/agents/checked-marker.js',
   'guest/agents/claude-view.js',
   'guest/agents/claude-logins.js',
-  'guest/agents/claude-owner.js',
   'guest/agents/pending-update.js',
   'guest/boot/guide-lines.js',
   'guest/boot/project-env.js',

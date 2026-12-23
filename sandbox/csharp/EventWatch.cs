@@ -4,9 +4,11 @@
 //   eventwatch.exe <name> <log> <predicate> <from> [the same four again ...]
 //     predicate  XPath inside System[...], e.g. (EventID=4688)
 //     from       a record id to go on after, "new" (only what comes now) or "recent" (the newest 20, then new ones)
+// A subscription's position is how far its whole log has been read, not its last matching event: unrelated records
+// that are overwritten later must not count as lost.
 //
 // Standard output, one line each:
-//   S <name> <last id>                   where this subscription starts
+//   S <name> <last id>                   its position: at the start, and when only unrelated records came
 //   ready                                every subscription is live
 //   B <name> <last id> <lost> <base64>   up to 500 events as their XML (UTF-8), oldest first; lost: records Windows
 //                                        overwrote before they were read
@@ -98,7 +100,7 @@ internal static class EventWatch
             };
             s.Watcher.Enabled = true;
             s.Last = StartOf(s, args[i + 3]);
-            Say("S " + s.Name + " " + s.Last.ToString(CultureInfo.InvariantCulture));
+            SayPosition(s);
             all.Add(s);
         }
         Say("ready");
@@ -114,22 +116,31 @@ internal static class EventWatch
     {
         long after;
         if (long.TryParse(from, NumberStyles.None, CultureInfo.InvariantCulture, out after)) return after;
-        int back = from == "recent" ? Recent : 0;
+        if (from != "recent") return NewestIn(s.Log);
+        // The record before the newest 20 matches; 0 (all of them) when the log has no more than those.
         using (EventLogReader reader = new EventLogReader(s.Query(0, true)))
         {
-            long newest = 0;
-            long before = 0;
-            for (int i = 0; i <= back; i++)
+            for (int i = 0; i <= Recent; i++)
             {
                 using (EventRecord record = reader.ReadEvent())
                 {
                     if (record == null) break;
-                    long id = record.RecordId ?? 0;
-                    if (i == 0) newest = id;
-                    if (i == back) before = id;
+                    if (i == Recent) return record.RecordId ?? 0;
                 }
             }
-            return back == 0 ? newest : before;
+        }
+        return 0;
+    }
+
+    /// <summary>The newest record of the whole log, matching or not; 0 in an empty one.</summary>
+    private static long NewestIn(string log)
+    {
+        EventLogQuery query = new EventLogQuery(log, PathType.LogName, "*");
+        query.ReverseDirection = true;
+        using (EventLogReader reader = new EventLogReader(query))
+        using (EventRecord record = reader.ReadEvent())
+        {
+            return record == null ? 0 : record.RecordId ?? 0;
         }
     }
 
@@ -143,6 +154,8 @@ internal static class EventWatch
     private static void Drain(Subscription s)
     {
         long lost = Lost(s);
+        // Taken before the matches are read, so the query below sees everything up to here.
+        long newest = NewestIn(s.Log);
         int count;
         do
         {
@@ -161,7 +174,7 @@ internal static class EventWatch
                     }
                 }
             }
-            if (count == 0 && lost == 0) return;
+            if (count == 0 && lost == 0) break;
             // Blocks while the daemon is behind: the events wait in the log, not in memory.
             Say("B " + s.Name + " " + s.Last.ToString(CultureInfo.InvariantCulture) + " "
                 + lost.ToString(CultureInfo.InvariantCulture) + " "
@@ -169,6 +182,16 @@ internal static class EventWatch
             lost = 0;
         }
         while (count == BatchMax);
+        if (newest > s.Last)
+        {
+            s.Last = newest;
+            SayPosition(s);
+        }
+    }
+
+    private static void SayPosition(Subscription s)
+    {
+        Say("S " + s.Name + " " + s.Last.ToString(CultureInfo.InvariantCulture));
     }
 
     private static void Say(string line)

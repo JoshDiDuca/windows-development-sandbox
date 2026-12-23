@@ -318,11 +318,13 @@ export class ClaudeLoginShare {
       const account = this.store.read(name);
       return account?.kind === 'subscription' ? [account] : [];
     });
-    const unchanged = saved.every((a) => {
+    // Nothing to take from the saved copy itself, or from one older than it: fill() may write over that.
+    const news = saved.some((a) => {
       const kept = usableLogin(a.credentials);
-      return kept?.refreshToken === live.refreshToken && kept.expiresAt === live.expiresAt;
+      if (kept?.refreshToken === live.refreshToken && kept?.expiresAt === live.expiresAt) return false;
+      return live.expiresAt === null || (kept?.expiresAt ?? 0) <= live.expiresAt;
     });
-    if (unchanged) return false;
+    if (!news) return false;
     const oauthAccount = this.ownerOf(dataPath, entry.folder, live.refreshToken);
     // A renewal and a /login as someone else look alike until the sandbox says whose it is, which it does while it
     // runs. Once it has stopped nothing more will be said, and a renewal is by far the likelier.

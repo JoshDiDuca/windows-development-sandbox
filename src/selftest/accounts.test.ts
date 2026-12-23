@@ -10,6 +10,8 @@ import {
   accountsText,
   agentPage,
   defaultAccount,
+  type AccountRow,
+  type AccountsList,
   type AgentAccounts,
 } from '../app/features/accounts/index.js';
 import { fakeIO } from '../app/kernel/index.js';
@@ -579,7 +581,7 @@ async function apiKeyAccounts(t: Harness, f: Fixtures): Promise<void> {
     asked.seen.questions.length === 2 &&
       asked.seen.questions.every((q) => q.kind === 'secret') &&
       (asked.seen.questions[1] as { problem?: string }).problem?.includes('does not look like an API key') === true &&
-      out.message === 'Saved account "typed" (API key sk-ant-...Type).' &&
+      out.message === 'Saved account "typed" (API key sk-ant-...Type). In a sandbox terminal: claude-typed.' &&
       !said.includes(TYPED_KEY.slice(13)),
     'save --api-key asks for the key hidden, asks again on a bad one, and says only sk-ant-...last4',
     said,
@@ -609,6 +611,30 @@ async function apiKeyAccounts(t: Harness, f: Fixtures): Promise<void> {
     'use switches the sandbox to the key and says which kind it is',
     used.lines.join('\n'),
   );
+
+  t.section('the command of each saved login');
+  new AccountStore(ctx.storageRoot).saveApiKey(ctx.dataPath, 'mem', TYPED_KEY);
+  const listed = async (): Promise<AccountsList> =>
+    (await runDefinition('accounts.list', ctx, { agent: 'claude' }, fakeIO([]).io)) as AccountsList;
+  const on = await listed();
+  const rowOf = (name: string): AccountRow => on.agents[0].accounts.find((r) => r.name === name)!;
+  t.check(
+    rowOf('typed').command === 'claude-typed' &&
+      rowOf('mem').command === undefined &&
+      rowOf('mem').commandProblem?.includes('rename the login') === true &&
+      accountsText(on).includes('claude-typed') &&
+      accountsText(on).includes('mem: claude-mem is reserved'),
+    'each login is listed with its command, or with why it has none',
+    accountsText(on),
+  );
+  ctx.loaded.config.claudeProfile.loginCommands = false;
+  const off = await listed();
+  t.check(
+    off.agents[0].accounts.every((r) => !r.command && !r.commandProblem) && !accountsText(off).includes('COMMAND'),
+    'with claudeProfile.loginCommands off no command is shown',
+    accountsText(off),
+  );
+  ctx.loaded.config.claudeProfile.loginCommands = true;
 
   const save = definitionFor('account', ['save'])!;
   const help = buildProgram(() => undefined)

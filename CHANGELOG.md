@@ -9,6 +9,9 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 ## 1.44.0 (2026-12-23)
 
 ### Claude accounts
+- **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: several accounts side by side, with
+  no second sign-in. Accounts > claude, the web UI and `sandbox account list` show each command. The sandbox's agent can
+  read all saved logins; `claudeProfile.loginCommands: false` turns it off.
 - A Claude login that the server ended (its tokens are blank) is no longer saved over your good saved copy
   when you switch accounts.
 - A Claude login can no longer be saved or renamed to a name a service sign-in uses (`epic`, `steam`, `leases`,

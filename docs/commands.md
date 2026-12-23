@@ -216,7 +216,7 @@ same on its Activity page.
 
 |                                                                      |                                                                                                                                     |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox account list`                                               | saved logins, with their kind (subscription, Console, API key)                                                                      |
+| `sandbox account list`                                               | saved logins, with their kind and, for Claude, the `claude-<name>` command                                                                          |
 | `sandbox account save <name> [--from-host]`                          | save the sandbox's login (or this PC's), whichever kind it is                                                                       |
 | `sandbox account save <name> --api-key [--from-host]`                | save an Anthropic API key: typed in (hidden), or this PC's Console key or `ANTHROPIC_API_KEY`                                       |
 | `sandbox account use [name]`                                         | switch now (the agent restarts and continues)                                                                                       |

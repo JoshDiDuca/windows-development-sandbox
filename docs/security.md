@@ -45,9 +45,22 @@ files like `.env` or `*.pem` that the agent can read because they are in the pro
   them, even with a copy of the files.
 - **Every saved Claude login goes to the sandbox,** so that `claude-<name>` can start it
   ([agent accounts](agent-accounts.md#your-saved-logins)). The agent in every sandbox can read all of them, API keys
-  included. Subscription logins are kept in `<data>\state\claude-logins`, between sandboxes. API keys are only on the
-  sandbox's own disk, which is wiped when it closes. `claudeProfile.loginCommands: false` (yours, or one project's)
-  hands over only the login in use.
+  included. `claudeProfile.loginCommands: false` (yours, or one project's) hands over only the login in use.
+- **Where they rest.** A subscription login is two files Claude writes: the tokens (`.credentials.json`) and its state
+  file (`.claude.json`), which holds the account's details (e-mail address, account and organization IDs) in the clear.
+  The pair of the login in use is in `<data>\state\claude`; every other one is in `<data>\state\claude-logins`. Both
+  are on your PC, not sealed, and kept between sandboxes. API keys of logins not in use are only on the sandbox's own
+  disk, which is wiped when it closes. Removing a login that is not in use deletes its tokens at once and its state file at a
+  later launch.
+  Your PC's note of what it handed over (`<storage>\accounts\claude-logins`) holds hashes of tokens, no tokens.
+- **What a hostile sandbox can do with them.** Read and use every login it was given. Hand back a new token and say it
+  belongs to any account: your PC knows whose a new token is only from the state file beside it, so the sandbox can
+  replace the saved copy of a Claude login with a token that does not work or is another account's, or add a `kept-N`
+  login. A login saved without account details takes those the sandbox names for it. Sign in again and save the login to
+  repair it. It can also make a switch of the main login fail, by not answering.
+- **What it cannot do with them.** It cannot read your PC's sealed store, or name a file or folder for your PC to use:
+  what it hands back is read without following links, with a size cap, and checked for its shape. A key login is never
+  overwritten with what the sandbox holds.
 - **The login in use is in the sandbox's Claude state.** Switching writes it where Claude Code keeps it, in
   `<data>\state\claude`: a subscription's tokens in `.credentials.json`, an API key (Console or your own) as
   `primaryApiKey` in `.claude.json`. That folder is kept between sandboxes, so the agent can read the key, as it can any

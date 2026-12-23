@@ -86,3 +86,12 @@ Where time or trouble keeps showing up. Measure first, then add a numbered item.
 - Build one real project per language on 1.41 or later (.NET and npm/pnpm first).
 - Update, `sandbox --version`, and going back a version from the web UI.
 - Ctrl+C in Claude: twice shows the y/n question, and again exits.
+
+## 7. Saved Claude logins
+
+| # | Size | Do | Why | Done when |
+|---|---|---|---|---|
+| L1 | M | The guest notices a `/login` in the main Claude by itself and moves an open `claude-<main login>` tab back to its own login | That tab runs on the new account until the next PC pass, up to about 1 minute | A `/login` in the main Claude never changes the account of a `claude-<name>` tab |
+| L2 | M | At a launch, the other data sets' logins are handled right from the first one | As in 1.44.0; it heals only when that data set is launched | A first launch with several data sets leaves every one's main login right |
+| L3 | S | A failed take-over of the logins at boot is reported to the PC and sent again, not only logged | The PC counts it as sent, so the `claude-<name>` commands are missing until the next change | After a failed boot take-over the commands appear without a change on the PC |
+| L4 | S | Saving `home` after `/login` renames the `kept-N` the PC already made for it | The login is left under two names (works, clutter only) | After `/login` and `save home` the list has no `kept-N` for that account |

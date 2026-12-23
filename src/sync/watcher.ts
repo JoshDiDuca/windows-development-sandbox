@@ -35,7 +35,9 @@ import {
   type WatchdogState,
   readGuestDrivers,
   saveCrashReportFull,
-  withoutOtherVms,
+  LastStartRecord,
+  type Life,
+  type SavedReport,
   SessionLedger,
   type SeenVm,
   type StopCause,
@@ -117,6 +119,11 @@ export class Watcher {
   private readonly flight: FlightWatch;
   /** Reads the dump of a blue screen in the sandbox before Windows deletes it. */
   private readonly guestDumps: GuestDumpWatch;
+  /** This launch's record as last read: a newer launch writes its own over it. */
+  private lastLife: Life | null = null;
+  private report: SavedReport | null = null;
+  /** The findings of the dump on their way into the report. */
+  private dumpAdded: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly dataPath: string,
@@ -132,13 +139,17 @@ export class Watcher {
       vm: () => this.memoryStream?.latest()?.vm,
     });
     this.guestDumps = new GuestDumpWatch({
-      launchedMs: () => {
-        const life = this.life.read();
-        return life ? Date.parse(life.started) : null;
+      launch: () => {
+        const life = this.lastLife ?? this.life.read();
+        const asked = new LastStartRecord(this.storageRoot).read();
+        return life?.launchId && asked?.launchId === life.launchId && this.serves(life)
+          ? { beganMs: Date.parse(life.started), askedMs: asked.at }
+          : null;
       },
       processes: () => this.memoryStream?.latest(),
-      proven: (vmId) => this.life.vm(vmId, this.life.read()?.launchId),
-      drivers: () => readGuestDrivers(this.storageRoot, dataPath, this.life.read()?.launchId),
+      proven: (vmId) => this.life.vm(vmId, this.lastLife?.launchId ?? this.life.read()?.launchId),
+      drivers: () =>
+        readGuestDrivers(this.storageRoot, dataPath, this.lastLife?.launchId ?? this.life.read()?.launchId),
       note: (m) => this.note(m),
     });
   }
@@ -157,6 +168,7 @@ export class Watcher {
       // What did start keeps running: history and the guards are worth more than none of it.
       this.note('could not start everything: ' + errMsg(e));
     }
+    this.keepLife();
     this.holdContained();
     await tenure.pause(FIRST_SYNC_MS);
     while (!(await tenure.look())) {
@@ -168,7 +180,17 @@ export class Watcher {
     // The sandbox started again gets a watcher of its own: this one only holds its own launch.
     this.restartAfterCrash();
     // Last, so a long search holds up nothing above. The end deadline may cut it off.
-    await this.marked;
+    await Promise.all([this.marked, this.dumpAdded]);
+  }
+
+  /** Whether this record is of the launch that this watcher serves. */
+  private serves(life: Life | null): boolean {
+    return !this.resume.launchId || life?.launchId === this.resume.launchId;
+  }
+
+  private keepLife(): void {
+    const life = this.life.read();
+    if (this.serves(life)) this.lastLife = life;
   }
 
   /** One minute's work. A failure is noted: it never ends the watcher while the sandbox runs. */
@@ -176,6 +198,7 @@ export class Watcher {
     try {
       if (tenure.replaced()) return;
       this.life.beat(new Date(), tenure.launchId || undefined);
+      this.keepLife();
       this.noteSessions();
       await this.syncAsync(false);
     } catch (e) {
@@ -192,6 +215,8 @@ export class Watcher {
       this.stop(tenure.replaced());
       const vm = await this.guestDumps.finish();
       let ours = await tenure.whileOurs(() => this.recordEnd(tenure.launchId || undefined, vm));
+      if (!ours && vm.vmId) this.reportReplaced(vm);
+      if (vm.writing) this.dumpAdded = this.addDump(tenure);
       if (ours) {
         if (gone?.kind === 'closed') await sleep(SETTLE_MS);
         await this.syncAsync(true, tenure);
@@ -203,6 +228,33 @@ export class Watcher {
       this.note('the last work failed: ' + errMsg(e));
     }
     await this.releaseContained();
+  }
+
+  /** A newer launch took the record before this one's end was in it: a proven blue screen still gets a report. */
+  private reportReplaced(vm: SeenVm): void {
+    const life = this.lastLife;
+    if (!life || !(vm.dump || vm.writing)) return;
+    try {
+      const { storageRoot, dataPath } = this;
+      this.report = saveCrashReportFull(storageRoot, dataPath, life.lastSeen, null, life.launchId, vm, true);
+      if (this.report) this.note('crash report: ' + this.report.file);
+    } catch (e) {
+      this.note('could not write the crash report: ' + errMsg(e));
+    }
+  }
+
+  /** Windows still wrote the dump when the report was made: its findings are added when it is complete. */
+  private async addDump(tenure: Tenure): Promise<void> {
+    try {
+      const dump = await this.guestDumps.written();
+      const { report } = this;
+      if (!dump || !report) return;
+      report.addDump(dump, 'pc');
+      this.note('the findings of the dump are in the crash report: ' + report.file);
+      await tenure.whileOurs(() => report.addDump(dump, 'data'));
+    } catch (e) {
+      this.note("could not add the dump's findings to the crash report: " + errMsg(e));
+    }
   }
 
   /** Contained storage of this data set (only when a mounted image is on record), else null. */
@@ -447,10 +499,8 @@ export class Watcher {
       // of leaving (a heartbeat 30-60 s old) "vanished".
       const explained = last
         ? explainEnd({
-            events: withoutOtherVms(
-              readStopEvents(new Date(Date.parse(last.lastSeen) - 2 * 60 * 1000), this.storageRoot),
-              vm.vmId,
-            ),
+            events: readStopEvents(new Date(Date.parse(last.lastSeen) - 2 * 60 * 1000), this.storageRoot),
+            ...(vm.vmId ? { vmId: vm.vmId } : {}),
             heartbeatAgeS,
             pcBootAt: null, // this watcher kept running: this PC did not restart
             lastBeatAt: last.lastSeen,
@@ -473,6 +523,7 @@ export class Watcher {
         last && cause
           ? saveCrashReportFull(this.storageRoot, this.dataPath, last.lastSeen, cause, last.launchId, vm)
           : null;
+      this.report = saved;
       const closed =
         explained?.kind === 'closed'
           ? orderly

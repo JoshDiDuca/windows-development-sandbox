@@ -17,7 +17,7 @@ import {
   type GuestCrashEvidence,
 } from './guest-crash.js';
 import { readGuestDrivers } from './guest-drivers.js';
-import type { SeenVm } from './guest-dump.js';
+import type { GuestDump, SeenVm } from './guest-dump.js';
 import { logTail } from './host-log.js';
 import { hostMemoryLine, readHostMemory } from './host-memory.js';
 import { LastStartRecord, type LastStart } from './last-start.js';
@@ -42,6 +42,8 @@ import {
   bugcheckCode,
   explainStop,
   readStopEvents,
+  isHyperV,
+  namesVm,
   withoutOtherVms,
   type StopCause,
   type StopEvent,
@@ -83,6 +85,8 @@ export interface CrashExtra {
   readonly before?: readonly string[];
   /** A blue screen inside the sandbox: its stop code, dump and drivers. */
   readonly guest?: GuestCrashEvidence;
+  /** The sandbox's VM, when it is proven which one that is: only its Hyper-V events are shown in full. */
+  readonly vmId?: string;
   /** Instead of `guest`: a blue screen of a VM that is not proven to be the sandbox (unprovenStopLines). */
   readonly unproven?: readonly string[];
   /** The sandbox's last heartbeat as a line (see heartbeatLine): what it was doing inside. */
@@ -334,9 +338,7 @@ export function crashReportText(
     return true;
   });
   const eventLines = unique.length
-    ? unique.map(
-        (e) => '  ' + e.at + '  ' + e.provider + ' ' + e.id + (e.process ? ': ' + e.process.replace(/\s+/g, ' ') : ''),
-      )
+    ? unique.map((e) => '  ' + e.at + '  ' + e.provider + ' ' + e.id + eventText(e, extra.vmId))
     : ['  (none)'];
   const memoryLines = memoryLog
     ? memoryLog
@@ -435,6 +437,12 @@ export function crashReportText(
   ].join('\n');
 }
 
+/** What an event says. Hyper-V's about a VM not proven to be the sandbox may be about another: left out. */
+function eventText(e: StopEvent, vmId: string | undefined): string {
+  if (isHyperV(e) && !(vmId && namesVm(e, vmId))) return ': (not proven to be about the sandbox: text left out)';
+  return e.process ? ': ' + e.process.replace(/\s+/g, ' ') : '';
+}
+
 /** The newest crash report in <storage>\logs\crashes (at most 64 KB of it), or null. */
 export function newestCrashReport(storageRoot: string): { file: string; text: string } | null {
   try {
@@ -517,6 +525,8 @@ export function copyReportToData(dataPath: string, at: string, text: string): st
 /** A saved report: its path on this PC, and the VM crash dump it names (when one was kept). */
 export interface SavedReport {
   readonly file: string;
+  /** Writes it again with what the sandbox's dump says, on this PC or in the data folder. */
+  readonly addDump: (dump: GuestDump, where: 'pc' | 'data') => void;
   readonly dump: string | null;
 }
 
@@ -537,7 +547,7 @@ export function saveCrashReport(
 
 /**
  * saveCrashReport, also naming the VM dump. `vm`: what the helper saw of the sandbox's VM (GuestDumpWatch).
- * The report is copied to the data folder as well (copyReportToData).
+ * The report is copied to the data folder as well (copyReportToData), unless a newer launch has it (`replaced`).
  */
 export function saveCrashReportFull(
   storageRoot: string,
@@ -546,12 +556,13 @@ export function saveCrashReportFull(
   known: StopCause | null = null,
   launchId?: string,
   vm: SeenVm = {},
+  replaced = false,
 ): SavedReport | null {
-  const launch = new LastStartRecord(storageRoot).read();
+  const launch = replaced ? null : new LastStartRecord(storageRoot).read();
   const lastSeen = trustedLastSeen(lastSeenStamp, launch?.at ?? null);
   const logged = readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot);
   const events = withoutOtherVms(relatedEvents(logged, lastSeen), vm.vmId);
-  const cause = explainStop(events) ?? known;
+  const cause = explainStop(events, vm.vmId) ?? known;
   if (!cause || !REPORTED.includes(cause.kind)) return null;
   const dir = crashDir(storageRoot);
   fs.mkdirSync(dir, { recursive: true });
@@ -573,7 +584,9 @@ export function saveCrashReportFull(
   const vmwpDump = isVmwpCrash(cause) ? newestVmwpDump(dumps) : null;
   const info = vmwpDump ? readMiniDump(storageRoot, vmwpDump) : null;
   const dumpShows = info ? dumpLines(info) : [];
-  const text = crashReportText(cause, events, memoryLogTail(dataPath), lastSeen, {
+  const memoryLog = replaced ? '' : memoryLogTail(dataPath);
+  const extra: CrashExtra = {
+    ...(vm.vmId ? { vmId: vm.vmId } : {}),
     data: path.basename(dataPath),
     hostMemoryLog: logTail(
       path.join(storageRoot, 'logs', 'host-memory-' + path.basename(dataPath) + '.log'),
@@ -588,6 +601,7 @@ export function saveCrashReportFull(
           guest: {
             stop,
             ...(vm.dump ? { dump: vm.dump } : {}),
+            ...(vm.writing ? { writing: true } : {}),
             drivers: readGuestDrivers(storageRoot, dataPath, launchId),
           },
         }
@@ -602,14 +616,26 @@ export function saveCrashReportFull(
     ...(memoryNow ? { hostMemoryNow: hostMemoryLine(memoryNow) } : {}),
     ...(didNotStart(events, launch, launchId) ? { didNotStart: true } : {}),
     ...(launch ? { start: { askedMb: launch.askedMb, freeMb: launch.freeMb, version: launch.version } } : {}),
-  });
+  };
+  const textWith = (dump?: GuestDump): string => {
+    const guest = extra.guest && dump ? { stop: extra.guest.stop, drivers: extra.guest.drivers, dump } : extra.guest;
+    return crashReportText(cause, events, memoryLog, lastSeen, { ...extra, ...(guest ? { guest } : {}) });
+  };
+  const text = textWith();
   fs.writeFileSync(file, text);
-  copyReportToData(dataPath, cause.at, text);
+  if (!replaced) copyReportToData(dataPath, cause.at, text);
   for (const old of fs
     .readdirSync(dir)
     .filter((f) => f.startsWith('crash-'))
     .sort()
     .slice(0, -KEEP_REPORTS))
     fs.rmSync(path.join(dir, old), { force: true });
-  return { file, dump: vmwpDump };
+  return {
+    file,
+    dump: vmwpDump,
+    addDump: (dump, where) => {
+      if (where === 'pc') fs.writeFileSync(file, textWith(dump));
+      else copyReportToData(dataPath, cause.at, textWith(dump));
+    },
+  };
 }

@@ -17,6 +17,8 @@ export interface GuestCrashEvidence {
   readonly stop: GuestStop;
   /** What became of its dump, when one was seen. */
   readonly dump?: GuestDump;
+  /** Windows still writes the dump; the report is completed when it is there. */
+  readonly writing?: boolean;
   /** The drivers the sandbox named while it ran. */
   readonly drivers: readonly Driver[];
 }
@@ -76,7 +78,7 @@ export function unprovenStopLines(events: readonly StopEvent[], why: string | un
     'Windows logged a blue screen inside a virtual machine (event 18590 below), but it is not proven that this was the sandbox: ' +
       (why ?? 'the background helper did not see it start') +
       '.',
-    'So no dump was opened, and its stop code is not explained here.',
+    'So no dump was opened, and what the event says is left out: it may be about another virtual machine. Event Viewer has it (Hyper-V-Worker, Admin).',
   ];
 }
 
@@ -89,7 +91,7 @@ function place(drivers: readonly Driver[], address: bigint): string | null {
 }
 
 /** The report's lines about a blue screen inside the sandbox. */
-export function guestCrashLines({ stop, dump, drivers }: GuestCrashEvidence): string[] {
+export function guestCrashLines({ stop, dump, writing, drivers }: GuestCrashEvidence): string[] {
   const loaded = loadedDriversOf({ stop, drivers, ...(dump ? { dump } : {}) });
   const name = STOP_NAMES[stop.code];
   const calls = dump?.crash?.calls ?? [];
@@ -119,7 +121,7 @@ export function guestCrashLines({ stop, dump, drivers }: GuestCrashEvidence): st
       ? ['This stop means that memory was found damaged: the code that found it need not be the code that did it.']
       : []),
     ...(graphics ? ['The graphics path of the sandbox is involved: ' + oneLine(graphics) + ' is named above.'] : []),
-    ...(calls.length ? [] : [noCalls(dump)]),
+    ...(calls.length ? [] : [writing ? WRITING : noCalls(dump)]),
     ...(loaded.length ? [] : [NO_DRIVERS]),
     ...(pointed.length || calls.length ? [] : ['So nothing here names a driver as the cause.']),
   ];
@@ -129,6 +131,9 @@ const isGraphics = (name: string | undefined): boolean => name !== undefined && 
 
 const NO_DRIVERS =
   'Addresses have no names here: the sandbox names its drivers to this PC once its start-up is over, and no list came.';
+
+const WRITING =
+  "Windows still writes the sandbox's dump. What it shows is added here when it is complete, a minute from now at most.";
 
 function noCalls(dump: GuestDump | undefined): string {
   const why = dump?.problem ?? dump?.crash?.missing;

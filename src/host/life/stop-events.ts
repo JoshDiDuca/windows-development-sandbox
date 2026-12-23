@@ -58,6 +58,10 @@ export interface StopCause {
 const GPU_LIVE_KERNEL = ['117', '141', '1a8'];
 const VM_PROGRAMS = /vmwp\.exe|vmmem\w*|vmcompute|windowssandbox\w*/i;
 
+/** The cause when a VM blue-screened as the sandbox ended, and which VM it was is not proven. */
+export const UNPROVEN_STOP =
+  'the sandbox ended, and Windows logged a blue screen in a virtual machine of this PC, possibly another one than the sandbox,';
+
 const UPDATERS =
   /^(trustedinstaller|mousocoreworker|musnotification(ux)?|usoclient|wuauclt|tiworker|updateorchestrator)\.exe$/i;
 
@@ -69,12 +73,15 @@ export function bugcheckCode(detail: string): string | null {
 
 const VM_ID = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 
-/** Whether a Hyper-V worker event names this VM; null when it is another kind of event or names none. */
+/** Whether a Hyper-V event names this VM; null when that is open: other services also name switches and devices. */
 export function namesVm(e: StopEvent, vmId: string): boolean | null {
-  if (!/hyper-v-(worker|crashdump)/i.test(e.provider)) return null;
-  const ids = e.process.match(VM_ID);
-  return ids && ids.some((id) => id.toLowerCase() === vmId);
+  const ids = isHyperV(e) ? (e.process.match(VM_ID) ?? []) : [];
+  if (ids.some((id) => id.toLowerCase() === vmId)) return true;
+  return ids.length && /hyper-v-(worker|crashdump)/i.test(e.provider) ? false : null;
 }
+
+/** Hyper-V's events hold the name or id of the VM they are about, and what happened in it. */
+export const isHyperV = (e: StopEvent): boolean => /hyper-v/i.test(e.provider);
 
 /** The events without those about another VM of this PC (pure); all of them while the sandbox's VM is not known. */
 export function withoutOtherVms(events: readonly StopEvent[], vmId: string | undefined): StopEvent[] {
@@ -84,10 +91,11 @@ export function withoutOtherVms(events: readonly StopEvent[], vmId: string | und
 /**
  * The first event that ends a running sandbox (pure): Windows inside the sandbox crashing (Hyper-V 18590; `process`
  * holds its message with the stop code), a restart or shutdown, a crash or power loss, sleep, low memory. Switching
- * user does not end it (seen on 13 Oct 2026: the sandbox ran on after a switch).
+ * user does not end it (seen on 13 Oct 2026: the sandbox ran on after a switch). `vmId`: the sandbox's proven VM; without
+ * it a blue screen in a VM still counts, but is not said to be the sandbox's, and nothing of the event is told.
  */
-export function explainStop(events: StopEvent[]): StopCause | null {
-  const causes = events.flatMap((e): StopCause[] => {
+export function explainStop(events: readonly StopEvent[], vmId?: string): StopCause | null {
+  const causes = withoutOtherVms(events, vmId).flatMap((e): StopCause[] => {
     const p = e.provider.toLowerCase();
     if (e.id === 1074 && p.includes('user32')) {
       const exe =
@@ -138,6 +146,7 @@ export function explainStop(events: StopEvent[]): StopCause | null {
       return [{ kind: 'crash', at: e.at, text: 'this PC blue-screened' + (code ? ' (stop code ' + code + ')' : '') }];
     }
     if (e.id === 18590 && p.includes('hyper-v-worker')) {
+      if (vmId === undefined || !namesVm(e, vmId)) return [{ kind: 'sandboxCrash', at: e.at, text: UNPROVEN_STOP }];
       const code = /ErrorCode0:\s*(0x[0-9a-f]{1,8})/i.exec(e.process)?.[1];
       const sub = /ErrorCode1:\s*(0x[0-9a-f]{1,16})/i.exec(e.process)?.[1];
       return [
@@ -206,6 +215,8 @@ export const HUNG_BEAT_S = 60;
 /** What is known when the sandbox's programs are seen gone. */
 export interface EndFacts {
   readonly events: readonly StopEvent[];
+  /** The sandbox's VM, when it is proven which one that is. */
+  readonly vmId?: string;
   /** Seconds between the sandbox's last heartbeat (this run's) and the end; null when there was none. */
   readonly heartbeatAgeS: number | null;
   /** When this PC booted (ISO), or null when unknown (the watcher saw the end itself, so the PC did not restart). */
@@ -224,7 +235,7 @@ export interface EndFacts {
  * back to `vanishedCause`.
  */
 export function explainEnd(f: EndFacts): StopCause | null {
-  const logged = explainStop([...f.events]);
+  const logged = explainStop(f.events, f.vmId);
   if (logged) return logged;
   const boot = f.pcBootAt === null ? NaN : Date.parse(f.pcBootAt);
   if (Number.isFinite(boot) && boot > Date.parse(f.lastBeatAt))
@@ -295,6 +306,5 @@ export function readStopEventsAsync(since: Date, storageRoot: string): Promise<S
 
 /** Looking back from the last time the sandbox was seen running (a minute between checks, plus margin). */
 export function causeSince(lastSeen: string, storageRoot: string, vmId?: string): StopCause | null {
-  const events = readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot);
-  return explainStop(withoutOtherVms(events, vmId));
+  return explainStop(readStopEvents(new Date(Date.parse(lastSeen) - 2 * 60 * 1000), storageRoot), vmId);
 }

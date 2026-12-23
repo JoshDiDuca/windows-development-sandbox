@@ -84,10 +84,10 @@ export class LifeRecord {
     if (life) this.file.write({ ...life, lastSeen: now.toISOString() });
   }
 
-  /** This PC showed which virtual machine the sandbox is. */
-  vm(vmId: string, launchId?: string): void {
+  /** Which virtual machine the sandbox is, or null when that is not proven after all. */
+  vm(vmId: string | null, launchId?: string): void {
     const life = this.open(launchId);
-    if (life) this.file.write({ ...life, vmId });
+    if (life) this.file.write({ ...life, vmId: vmId ?? undefined });
   }
 
   /**

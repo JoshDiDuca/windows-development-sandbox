@@ -302,7 +302,8 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   read the dump, the report says so and still names every driver that the stop code's parameters point into: the sandbox
   tells your PC beforehand, once it is ready, which drivers it has loaded. Only the dump of the sandbox's own virtual
   machine is opened: the one that started together with Windows Sandbox. When another virtual machine started in the
-  same half minute that is not certain, and the report says so instead. The calls have no
+  same half minute that is not certain, and the report says so instead and leaves out what the event says.
+  A dump still being written when the sandbox is gone is added to the report within a minute. The calls have no
   function names; name, size and link time stamp of a driver find its symbols on Microsoft's symbol server.
 - **What the report's dump lines mean.** After a `vmwp.exe` crash the crash report reads the newest dump itself (no
   debugger needed) and adds "What the dump shows: access violation (0xc0000005) in ntdll.dll+0x21afd; on its stack:

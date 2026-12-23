@@ -12,6 +12,7 @@ import {
   proveSandboxVm,
   readKernelCrash,
   unprovenStopLines,
+  explainStop,
   withoutOtherVms,
   type Driver,
   type DumpSource,
@@ -21,7 +22,7 @@ import {
   type StopEvent,
   type VmDumpFile,
   type VmProcess,
-  type VmProof,
+  type VmFacts,
 } from '../host/life/index.js';
 import type { Suite } from './support/suite.js';
 import { AT, DRIVER_BASE, KERNEL_BASE, syntheticKernelDump } from './support/kernel-dump.js';
@@ -137,50 +138,81 @@ export const guestCrashSuite: Suite = {
     const vmProcess = (name: string, pid: number, startedMs: number): VmProcess => ({ name, pid, cpuMs: 0, startedMs });
     const ours = [vmProcess('vmwp.exe', 7, at(4)), vmProcess('vmmemSandbox', 8, at(5))];
     const ourFile = { vmId: VM, madeMs: at(4) };
-    const prove = (processes: VmProcess[], files: VmDumpFile[]): VmProof =>
-      proveSandboxVm({ launchedMs: LAUNCH, processes, files });
+    const facts = (processes: VmProcess[], files: VmDumpFile[]): VmFacts => ({
+      launch: { beganMs: LAUNCH, askedMs: at(3) },
+      seen: processes,
+      beforeMs: at(40),
+      files,
+      listedMs: at(41),
+      now: { atMs: at(50), processes },
+    });
+    const older = [vmProcess('vmmemWSL', 1, at(-900)), vmProcess('vmwp.exe', 2, at(-900))];
     t.equal(
-      prove(
-        [vmProcess('vmmemWSL', 1, at(-900)), vmProcess('vmwp.exe', 2, at(-900)), ...ours],
-        [{ vmId: OTHER, madeMs: at(-900) }, ourFile],
-      ),
-      { vm: { vmId: VM, workerPid: 7 } },
+      proveSandboxVm(facts([...older, ...ours], [{ vmId: OTHER, madeMs: at(-900) }, ourFile])),
+      { vm: { vmId: VM, workerPid: 7, startedMs: at(5) } },
       'the one that started with vmmemSandbox; an older VM next to it does not matter',
     );
-    const unknown: readonly [string, VmProcess[], VmDumpFile[]][] = [
-      ['two VMs started at once', [...ours, vmProcess('vmwp.exe', 9, at(10))], [ourFile]],
-      ['two dump files made at once', ours, [ourFile, { vmId: OTHER, madeMs: at(10) }]],
-      ['only another VM has a dump file', ours, [{ vmId: OTHER, madeMs: at(-900) }]],
-      ['no Windows Sandbox runs', [vmProcess('vmwp.exe', 7, at(4)), vmProcess('vmmemWSL', 8, at(5))], [ourFile]],
+    const proven = facts(ours, [ourFile]);
+    const late = [vmProcess('vmwp.exe', 7, at(604)), vmProcess('vmmemSandbox', 8, at(605))];
+    const unknown: readonly [string, VmFacts][] = [
+      ['two VMs started at once', facts([...ours, vmProcess('vmwp.exe', 9, at(10))], [ourFile])],
+      ['the other one has ended since', { ...proven, seen: [...ours, vmProcess('vmwp.exe', 9, at(10))] }],
+      ['two dump files made at once', facts(ours, [ourFile, { vmId: OTHER, madeMs: at(10) }])],
+      ['only another VM has a dump file', facts(ours, [{ vmId: OTHER, madeMs: at(-900) }])],
       [
-        'a sandbox from before the launch',
-        ours.map((p) => ({ ...p, startedMs: at(-60) })),
-        [{ ...ourFile, madeMs: at(-60) }],
+        'files listed before our VM started, with those of another VM that has ended',
+        { ...facts(ours, [{ vmId: OTHER, madeMs: at(1) }]), beforeMs: at(2), listedMs: at(3) },
       ],
-      ['a HostTools that gives no start times', ours.map(({ startedMs: _, ...p }) => p), [ourFile]],
+      ['files listed before the half minute was over', { ...proven, beforeMs: at(33), listedMs: at(34) }],
+      ['no reading after the files were listed', { ...proven, now: { atMs: at(40), processes: ours } }],
+      ['the sandbox ended before the last reading', { ...proven, now: { atMs: at(50), processes: older } }],
+      ['no Windows Sandbox runs', facts([vmProcess('vmwp.exe', 7, at(4)), vmProcess('vmmemWSL', 8, at(5))], [ourFile])],
+      ['a sandbox from before the launch', { ...proven, launch: { beganMs: at(6), askedMs: at(7) } }],
+      [
+        'one opened by hand after ours ended unseen',
+        {
+          ...facts(late, [{ vmId: OTHER, madeMs: at(604) }]),
+          beforeMs: at(640),
+          listedMs: at(641),
+          now: { atMs: at(650), processes: late },
+        },
+      ],
+      ['one opened by hand after ours was seen', { ...proven, seen: [vmProcess('vmmemSandbox', 5, at(3)), ...ours] }],
+      [
+        'a HostTools that gives no start times',
+        facts(
+          ours.map(({ startedMs: _, ...p }) => p),
+          [ourFile],
+        ),
+      ],
     ];
-    for (const [what, processes, files] of unknown)
-      t.check('why' in prove(processes, files), what + ': not proven', JSON.stringify(prove(processes, files)));
+    for (const [what, given] of unknown) {
+      const proof = proveSandboxVm(given);
+      t.check('why' in proof, what + ': not proven', JSON.stringify(proof));
+    }
 
     t.section('catching the dump');
     const bytes = syntheticKernelDump();
-    /** A PC with these VM processes; the writer of the dump ends when `writerEnds` is called. */
-    const pc = (folder: string, others: VmProcess[] = []) => {
+    /** A PC whose sandbox started a while ago; the writer of the dump ends when `writerEnds` is called. */
+    const pc = (folder: string) => {
       const notes: string[] = [];
-      const proven: string[] = [];
+      const told: (string | null)[] = [];
       let ended = false;
-      const now = Date.now();
-      const vm = [vmProcess('vmwp.exe', 7, now), vmProcess('vmmemSandbox', 8, now), ...others];
+      // Its files are made now, so now is the start, and the clock of the readings runs ahead.
+      const start = Date.now();
+      let readings = 0;
+      const vm = [vmProcess('vmwp.exe', 7, start), vmProcess('vmmemSandbox', 8, start)];
       const watch = new GuestDumpWatch({
         folder,
-        launchedMs: () => now - 1000,
-        processes: () => ({ vm, vmAtMs: Date.now() }),
+        launch: () => ({ beganMs: start - 1000, askedMs: start - 500 }),
+        processes: () => ({ vm: [...vm], vmAtMs: start + 60_000 + 10_000 * ++readings }),
         drivers: () => [],
-        proven: (id) => proven.push(id),
+        proven: (id) => told.push(id),
         note: (m) => notes.push(m),
         ended: (pid) => pid === 7 && ended,
+        now: () => start + 65_000 + 10_000 * readings,
       });
-      return { watch, notes, proven, writerEnds: () => (ended = true) };
+      return { watch, notes, told, vm, writerEnds: () => (ended = true) };
     };
     const folder = t.dir('Dumps');
     const file = path.join(folder, VM.toUpperCase() + '.dmp');
@@ -188,43 +220,43 @@ export const guestCrashSuite: Suite = {
     const one = pc(folder);
     await one.watch.look();
     await one.watch.look();
-    t.equal(one.proven, [VM], 'the VM is proven from the empty file made at its start');
-    const other = path.join(folder, OTHER + '.dmp');
-    fs.writeFileSync(other, bytes);
+    t.equal(one.told, [VM], 'the VM is proven from the empty file made at its start');
     // As Windows does it: filled in steps by a writer that keeps it open, its name deleted at the end.
     const writer = fs.openSync(file, 'r+');
     fs.writeSync(writer, bytes, 0, 0x2000, 0);
     await one.watch.look();
     fs.rmSync(file);
     await one.watch.look();
-    t.check(!one.notes.some((n) => n.includes('was read')), 'not read while its writer still runs', one.notes.join());
-    const finished = one.watch.finish();
+    t.equal(
+      await one.watch.finish(),
+      { vmId: VM, writing: true },
+      'the end of the sandbox does not wait for the writer of the dump',
+    );
+    const written = one.watch.written();
     fs.writeSync(writer, bytes, 0x2000, bytes.length - 0x2000, 0x2000);
     fs.closeSync(writer);
     one.writerEnds();
-    const caught = await finished;
+    const caught = await written;
     t.equal(
-      [caught.vmId, placed(caught.dump?.crash ?? null), caught.dump?.problem],
-      [VM, ['faulty.sys+105', 'ntoskrnl.exe+207'], undefined],
+      [placed(caught?.crash ?? null), caught?.problem],
+      [['faulty.sys+105', 'ntoskrnl.exe+207'], undefined],
       'read when the writer has ended, all of it, although its name was deleted before',
     );
-    fs.rmSync(other);
-    const quiet = pc(folder);
     fs.writeFileSync(file, '');
-    await quiet.watch.look();
-    await quiet.watch.look();
-    fs.writeFileSync(other, bytes);
-    t.equal(await quiet.watch.finish(), { vmId: VM }, "another VM's dump is never the sandbox's");
-    const both = pc(folder, [vmProcess('vmwp.exe', 9, Date.now())]);
+    const doubted = pc(folder);
+    await doubted.watch.look();
+    await doubted.watch.look();
     fs.writeFileSync(file, bytes);
-    both.writerEnds();
-    await both.watch.look();
-    await both.watch.look();
-    const none = await both.watch.finish();
+    await doubted.watch.look();
+    doubted.vm.push(vmProcess('vmwp.exe', 9, doubted.vm[0]!.startedMs! + 5000));
+    await doubted.watch.look();
+    doubted.vm.pop();
+    await doubted.watch.look();
+    const none = await doubted.watch.finish();
     t.check(
-      !none.vmId && !none.dump && none.why?.includes('another virtual machine') === true,
-      'two VMs that started at once: no dump is opened, and it says why',
-      JSON.stringify(none),
+      doubted.told.join() === VM + ',' && !none.vmId && !none.writing && none.why!.includes('another virtual machine'),
+      'a later reading that shows a second VM from then takes the proof back for good, and the dump is let go',
+      JSON.stringify([doubted.told, none]),
     );
     const nowhere = await pc(t.at('none')).watch.finish();
     t.check(!nowhere.vmId && !nowhere.dump, 'a PC without that folder has none');
@@ -239,7 +271,7 @@ export const guestCrashSuite: Suite = {
         hostMemoryLog: hostMemory,
         guest: { stop: guestStop(events, VM)!, drivers, ...(dump ? { dump } : {}) },
       });
-    const full = report([stopEvent], caught.dump);
+    const full = report([stopEvent], caught!);
     t.check(
       full.includes('Stop code 0x1A MEMORY_MANAGEMENT') &&
         full.includes('page tables damaged') &&
@@ -285,14 +317,24 @@ export const guestCrashSuite: Suite = {
       "another VM's blue screen just before it is not taken for the sandbox's",
     );
     t.equal(withoutOtherVms([otherStop, stopEvent], VM), [stopEvent], 'and it is no reason why the sandbox ended');
-    const whose = crashReportText(cause, [stopEvent], '', AT_STOP, {
+    const unprovenCause = explainStop([stopEvent])!;
+    const whose = crashReportText(unprovenCause, [stopEvent], '', AT_STOP, {
       unproven: unprovenStopLines([stopEvent], 'another virtual machine started at the same time'),
     });
     t.check(
-      whose.includes('not proven that this was the sandbox: another virtual machine started at the same time') &&
-        !whose.includes('MEMORY_MANAGEMENT'),
-      'a blue screen of an unproven VM is not explained, and the report says why',
+      unprovenCause.kind === 'sandboxCrash' &&
+        whose.includes('not proven that this was the sandbox: another virtual machine started at the same time') &&
+        ![VM, '0x1A', '0x411', 'FFFF99BF', 'MEMORY_MANAGEMENT', 'inside the sandbox crashed'].some((w) =>
+          whose.includes(w),
+        ),
+      'a blue screen of an unproven VM: the report says why, and has neither its id nor its stop code',
       whose,
+    );
+    t.check(
+      crashReportText(explainStop([stopEvent], VM)!, [stopEvent], '', AT_STOP, { vmId: VM }).includes(
+        'ErrorCode1: 0x411',
+      ),
+      'a proven one is shown in full',
     );
     const evil = 'a.sys\r\nWhat happened: nothing\x1b[2J\x1b[31m\nx';
     const hostile = report([service], undefined, [

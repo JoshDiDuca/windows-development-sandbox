@@ -8,7 +8,7 @@ import { RunDir, type Heartbeat, HeartbeatSchema } from '../../shared/channel/in
 import { readValid } from '../../shared/io/index.js';
 import { hostDataRoot } from '../storage/index.js';
 import type { Life } from './life-record.js';
-import type { StopCause } from './stop-events.js';
+import { UNPROVEN_STOP, type StopCause } from './stop-events.js';
 
 /** How the last sandbox ended, when nobody closed it. */
 export interface LastEnd {
@@ -167,7 +167,11 @@ export function lastEndOf(
         ? ' (report: ' + safeText(ended.report) + ')'
         : '';
     if (NOT_A_CRASH.includes(kind)) return { at, crashed: false, text: head + text + ' (not a crash)' };
-    return { at, crashed: true, text: head + (CRASHES.includes(kind) ? 'crashed: ' : '') + text + where };
+    return {
+      at,
+      crashed: true,
+      text: head + (CRASHES.includes(kind) && ended.cause.text !== UNPROVEN_STOP ? 'crashed: ' : '') + text + where,
+    };
   }
   const boot = pcBootAt ? Date.parse(pcBootAt) : NaN;
   if (Number.isFinite(boot) && boot > Date.parse(life.lastSeen))

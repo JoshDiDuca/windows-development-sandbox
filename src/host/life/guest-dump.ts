@@ -7,9 +7,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { errMsg, sleep } from '../../core/util/index.js';
-import type { HostMemory } from './host-memory.js';
+import type { HostMemory, VmProcess } from './host-memory.js';
 import { readKernelCrash, type Driver, type DumpSource, type KernelCrash } from './kernel-dump.js';
-import { proveSandboxVm, type SandboxVm, type VmDumpFile } from './sandbox-vm.js';
+import {
+  FULL_LIST,
+  proveSandboxVm,
+  vmDoubt,
+  type SandboxVm,
+  type VmDumpFile,
+  type VmFacts,
+  type VmProof,
+} from './sandbox-vm.js';
 
 const LOOK_MS = 1000;
 /** Once the sandbox is gone its vmwp.exe ends within seconds; 21 s of writing were seen. After this it is given up. */
@@ -30,22 +38,26 @@ export interface SeenVm {
   readonly why?: string;
   /** Only when Windows wrote one. */
   readonly dump?: GuestDump;
+  /** Windows still writes it: GuestDumpWatch.written gives it later. */
+  readonly writing?: boolean;
 }
 
 export interface GuestDumpOptions {
-  /** When the launch began (ms since 1970); null when that is not known. */
-  readonly launchedMs: () => number | null;
+  /** The times of the launch this watch serves; null when they are not known (any more). */
+  readonly launch: () => VmFacts['launch'] | null;
   /** The newest reading of this PC's VM processes. */
   readonly processes: () => Pick<HostMemory, 'vm' | 'vmAtMs'> | null | undefined;
   /** The drivers the sandbox named, for a dump whose own list cannot be read. */
   readonly drivers: () => readonly Driver[];
-  /** The sandbox's VM is proven. */
-  readonly proven: (vmId: string) => void;
+  /** The sandbox's VM is proven; null: it no longer is. */
+  readonly proven: (vmId: string | null) => void;
   readonly note: (text: string) => void;
   /** Tests give their own folder. */
   readonly folder?: string;
   /** Tests say when the writer has ended. */
   readonly ended?: (pid: number) => boolean;
+  /** Tests give their own clock for the listing of the files. */
+  readonly now?: () => number;
 }
 
 /** Where Windows' container service puts the dumps of the VMs it runs, Windows Sandbox among them. */
@@ -58,12 +70,18 @@ export class GuestDumpWatch {
   private readonly ended: (pid: number) => boolean;
   private timer: NodeJS.Timeout | null = null;
   private looking: Promise<void> | null = null;
-  /** The dump files, and when they had been listed: they are judged with a later reading of the processes. */
-  private listed: { readonly atMs: number; readonly files: readonly VmDumpFile[] } | null = null;
+  /** Every VM process seen so far, by pid and start. */
+  private readonly seen = new Map<string, VmProcess>();
+  private readMs = 0;
+  /** The dump files between two readings of the processes. */
+  private listed: Pick<VmFacts, 'beforeMs' | 'files' | 'listedMs'> | null = null;
+  /** A proof that was contradicted is not made again. */
+  private doubted = false;
   private vm: SandboxVm | null = null;
   private why = 'the background helper did not see it start';
   private held: fs.FileHandle | null = null;
   private dump: GuestDump | null = null;
+  private drivers: readonly Driver[] | null = null;
 
   constructor(private readonly o: GuestDumpOptions) {
     this.folder = o.folder ?? guestDumpFolder();
@@ -83,54 +101,89 @@ export class GuestDumpWatch {
     return this.looking;
   }
 
-  /** The sandbox is gone. Waits only while its dump is still being written, then says what was seen. */
+  /** The sandbox is gone: what was seen so far. Waits for nothing. */
   async finish(): Promise<SeenVm> {
     if (this.timer) clearInterval(this.timer);
     // A look under way began before the end.
     await this.looking;
     await this.look();
+    // A next sandbox names its own drivers.
+    this.drivers = this.o.drivers();
+    if (!this.vm) return { why: this.why };
+    return {
+      vmId: this.vm.vmId,
+      ...(this.dump ? { dump: this.dump } : {}),
+      ...(this.held ? { writing: true } : {}),
+    };
+  }
+
+  /** After finish: the dump once Windows has written it, for at most a minute. Null when there is none. */
+  async written(): Promise<GuestDump | null> {
     const until = Date.now() + WRITER_MS;
-    while (this.held && Date.now() < until) {
-      await sleep(LOOK_MS);
-      await this.look();
+    while (this.held && this.vm && Date.now() < until) {
+      if (this.ended(this.vm.workerPid)) await this.readOut(this.held);
+      else await sleep(LOOK_MS);
     }
     if (this.held) {
       await this.held.close().catch(() => undefined);
       this.held = null;
       this.dump = { problem: 'Windows had not finished it ' + WRITER_MS / 1000 + ' s after the sandbox was gone' };
     }
-    if (!this.vm) return { why: this.why };
-    return { vmId: this.vm.vmId, ...(this.dump ? { dump: this.dump } : {}) };
+    return this.dump;
   }
 
   private async lookOnce(): Promise<void> {
-    this.vm ??= await this.prove();
+    await this.judge();
     if (!this.vm) return;
     if (!this.held && !this.dump?.crash) await this.hold(this.vm.vmId);
     if (this.held && this.ended(this.vm.workerPid)) await this.readOut(this.held);
   }
 
-  private async prove(): Promise<SandboxVm | null> {
-    const seen = this.o.processes();
-    if (!this.listed) {
-      const files = await this.list();
-      this.listed = { atMs: Date.now(), files };
-      return null;
+  /** With each new reading of the processes: is the sandbox's VM proven, and does the proof still hold? */
+  private async judge(): Promise<void> {
+    const reading = this.o.processes();
+    const atMs = reading?.vmAtMs;
+    if (!reading?.vm || atMs === undefined || atMs <= this.readMs || this.doubted) return;
+    this.readMs = atMs;
+    const processes = reading.vm;
+    for (const p of processes) this.seen.set(p.pid + ' ' + p.startedMs, p);
+    if (processes.length >= FULL_LIST) return this.doubt('too many virtual machines run on this PC to tell them apart');
+    const seen = [...this.seen.values()];
+    const { listed } = this;
+    if (this.vm && listed) {
+      const why = vmDoubt(this.vm, seen, listed.files);
+      if (why) return this.doubt(why);
+    } else if (listed) {
+      const launch = this.o.launch();
+      const proof: VmProof = launch
+        ? proveSandboxVm({ launch, seen, ...listed, now: { atMs, processes } })
+        : { why: 'the times of this launch are not on record' };
+      if ('vm' in proof) {
+        this.vm = proof.vm;
+        this.o.note("the sandbox's virtual machine is " + proof.vm.vmId);
+        this.o.proven(proof.vm.vmId);
+      } else {
+        this.unknown(proof.why);
+      }
     }
-    // A sandbox seen running after the listing had its file in it.
-    if (!seen?.vm || seen.vmAtMs === undefined || seen.vmAtMs < this.listed.atMs) return null;
-    const launchedMs = this.o.launchedMs();
-    if (launchedMs === null) return null;
-    const proof = proveSandboxVm({ launchedMs, processes: seen.vm, files: this.listed.files });
-    this.listed = null;
-    if ('why' in proof) {
-      if (proof.why !== this.why) this.o.note("the sandbox's virtual machine is not known: " + proof.why);
-      this.why = proof.why;
-      return null;
-    }
-    this.o.note("the sandbox's virtual machine is " + proof.vm.vmId);
-    this.o.proven(proof.vm.vmId);
-    return proof.vm;
+    const files = await this.list();
+    this.listed = { beforeMs: atMs, files, listedMs: (this.o.now ?? Date.now)() };
+  }
+
+  private async doubt(why: string): Promise<void> {
+    this.doubted = true;
+    this.unknown(why);
+    if (!this.vm) return;
+    this.vm = null;
+    this.dump = null;
+    this.o.proven(null);
+    await this.held?.close().catch(() => undefined);
+    this.held = null;
+  }
+
+  private unknown(why: string): void {
+    if (why !== this.why) this.o.note("the sandbox's virtual machine is not known: " + why);
+    this.why = why;
   }
 
   private async list(): Promise<VmDumpFile[]> {
@@ -163,7 +216,7 @@ export class GuestDumpWatch {
 
   private async readOut(handle: fs.FileHandle): Promise<void> {
     try {
-      this.dump = { crash: await readKernelCrash(sourceOf(handle), this.o.drivers()) };
+      this.dump = { crash: await readKernelCrash(sourceOf(handle), this.drivers ?? this.o.drivers()) };
       this.o.note('the dump of the sandbox was read');
     } catch (e) {
       this.dump = { problem: errMsg(e) };

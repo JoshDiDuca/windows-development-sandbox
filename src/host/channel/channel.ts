@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import type { GuestRequest, GuestResponse, Harness, SandboxStatus, SessionStatus } from '../../core/types.js';
 import { assertNoLinks, fail, isLink, removeLink, safeText, sleep } from '../../core/util/index.js';
 import { isWithin } from '../../shared/paths/index.js';
+import type { ClaudeLogins } from '../../shared/accounts/index.js';
 import type { ProjectSpec, ShellChoice } from '../../shared/channel/index.js';
 import { liveSessions, now, RunDir } from '../../shared/channel/index.js';
 import { safeRemove, writeJsonAtomic } from '../../shared/io/index.js';
@@ -130,6 +131,14 @@ export class SandboxChannel {
     const { request: plain, secrets } = withoutSecrets(request);
     if (secrets) writeSecrets(this.dataPath, request.id, secrets);
     writeJsonAtomic(this.run.requestFile(request.id), plain);
+  }
+
+  /** The saved Claude logins changed: they travel in the request's one-shot secrets file. No answer is awaited. */
+  sendClaudeLogins(payload: ClaudeLogins): void {
+    assertTestWritable(this.dataPath);
+    const id = newId();
+    writeSecrets(this.dataPath, id, { claudeLogins: payload });
+    this.send({ kind: 'claude-logins', id, createdAt: now() });
   }
 
   waitForResponse(requestId: string, timeoutMs: number): Promise<GuestResponse> {

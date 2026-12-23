@@ -12,6 +12,7 @@ import {
   type AccountRow,
   type LoginKind,
 } from '../../host/profile/index.js';
+import { ClaudeLoginShare, shareClaudeLogins } from '../../host/accounts/index.js';
 import { SandboxChannel } from '../../host/channel/index.js';
 import { isSandboxRunning } from '../../host/sandbox/index.js';
 import { expandPath, fail } from '../../core/util/index.js';
@@ -42,6 +43,8 @@ export interface AccountRef {
 }
 
 const CLAUDE = 'claude';
+/** Said instead of an error's own text, which can quote what a login file holds. */
+const NOT_FOLLOWED = 'The logins renewed in sandboxes were not brought up to date; this is tried again.';
 
 function claudeRef(a: Account): AccountRef {
   return { name: a.name, email: a.email, kind: a.kind, keyHint: a.keyHint };
@@ -49,6 +52,7 @@ function claudeRef(a: Account): AccountRef {
 
 export class AccountsService {
   private readonly claude: AccountStore;
+  private readonly share: ClaudeLoginShare;
   /** What the switches made by this object have to say (a login that was kept aside, plugins that were copied). */
   readonly notes: string[] = [];
 
@@ -58,6 +62,7 @@ export class AccountsService {
     private readonly env: Readonly<Record<string, string | undefined>> = process.env,
   ) {
     this.claude = new AccountStore(ctx.storageRoot, ctx.loaded.config.claudeProfile.sharePluginsAcrossAccounts);
+    this.share = new ClaudeLoginShare(ctx.storageRoot);
   }
 
   /** Claude first, then the other agents that keep a login, then the ones that cannot. */
@@ -124,12 +129,15 @@ export class AccountsService {
    */
   save(name: string, fromHost: boolean, agent = CLAUDE, keyOnly = false): AccountRef {
     if (agent === CLAUDE) {
+      // Saving the sandbox's own login: its main file is what is being named, so it is not filed as "kept" first.
+      this.takeBack(fromHost ? undefined : this.ctx.dataPath);
       const saved: Account = this.claude.save(
         this.ctx.dataPath,
         name,
         fromHost ? this.hostLogin() : null,
         fromHost ? { keyOnly, envKey: this.env.ANTHROPIC_API_KEY ?? null } : { keyOnly },
       );
+      this.shared(() => this.share.removed(saved.name));
       return claudeRef(saved);
     }
     const { store, stateDir, hostDir, hostFiles } = this.other(agent);
@@ -150,19 +158,44 @@ export class AccountsService {
 
   /** Saves an Anthropic API key you typed as a Claude account (it is checked, never shown). */
   saveApiKey(name: string, apiKey: string): AccountRef {
-    return claudeRef(this.claude.saveApiKey(this.ctx.dataPath, name, apiKey));
+    this.takeBack();
+    const saved = this.claude.saveApiKey(this.ctx.dataPath, name, apiKey);
+    this.shared(() => this.share.removed(saved.name));
+    return claudeRef(saved);
   }
 
   /** Makes the sandbox use a saved login. Running sessions keep the old one until restart(). */
   activate(name: string, agent = CLAUDE): AccountRef {
     if (agent === CLAUDE) {
+      // activate() saves this data set's main login itself, and says what it did with it.
+      this.takeBack(this.ctx.dataPath);
       const a = this.claude.activate(this.ctx.dataPath, name);
-      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '']);
+      const shared = shareClaudeLogins(this.ctx.dataPath, this.share) ?? '';
+      const note = this.noted([...this.claude.loginNotes, this.claude.pluginNote ?? '', shared]);
       return { ...claudeRef(a), note };
     }
     const { store, stateDir } = this.other(agent);
     store.activate(this.ctx.dataPath, name, stateDir);
     return { name, email: null, note: this.noted(store.loginNotes) };
+  }
+
+  /** Renewed Claude logins into the store before it changes (`keepMain`: not that data set's main file). */
+  private takeBack(keepMain?: string): void {
+    try {
+      this.share.takeBackAll(keepMain);
+    } catch {
+      this.noted([NOT_FOLLOWED]);
+    }
+  }
+
+  /** After a change of the saved Claude logins: the shared folders follow, and a running sandbox is told. */
+  private shared(follow: () => void): void {
+    try {
+      follow();
+    } catch {
+      this.noted([NOT_FOLLOWED]);
+    }
+    this.noted([shareClaudeLogins(this.ctx.dataPath, this.share) ?? '']);
   }
 
   private noted(said: readonly string[]): string | undefined {
@@ -231,13 +264,17 @@ export class AccountsService {
   }
 
   remove(name: string, agent = CLAUDE): void {
-    if (agent === CLAUDE) this.claude.remove(name);
-    else this.other(agent).store.remove(name);
+    if (agent !== CLAUDE) return this.other(agent).store.remove(name);
+    this.takeBack();
+    this.claude.remove(name);
+    this.shared(() => this.share.removed(name));
   }
 
   rename(name: string, to: string, agent = CLAUDE): void {
-    if (agent === CLAUDE) this.claude.rename(name, to);
-    else this.other(agent).store.rename(name, to);
+    if (agent !== CLAUDE) return this.other(agent).store.rename(name, to);
+    this.takeBack();
+    this.claude.rename(name, to);
+    this.shared(() => this.share.renamed(name, to));
   }
 
   /** This PC's Claude login location (config folder + global state file). */

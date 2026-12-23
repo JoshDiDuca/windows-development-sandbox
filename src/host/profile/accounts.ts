@@ -9,15 +9,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { ANTHROPIC_KEY_HINT, withLogin } from '../../shared/accounts/index.js';
+import { ANTHROPIC_KEY_HINT, SERVICE_FILE_NAMES, usableLogin, withLogin } from '../../shared/accounts/index.js';
 import { isSafeFileName } from '../../shared/paths/index.js';
 import { JsonFile } from '../../shared/io/index.js';
 import { storageOf } from '../storage/index.js';
 import { errMsg, fail, fileExists, isLink } from '../../core/util/index.js';
 import { SecretStore } from '../secrets/index.js';
-import { SERVICE_FILE_NAMES } from '../accounts/index.js';
 import { PluginShare } from './plugin-share.js';
-import { claudeMarks, compareClaude, isOlder, KEPT_PREFIX, keptName, preferred } from './login-identity.js';
+import { claudeMarks, compareClaude, KEPT_PREFIX, keptName, preferred } from './login-identity.js';
 import {
   apiKeyProblem,
   clearAccountCaches,
@@ -140,6 +139,16 @@ function assertName(name: string): void {
 }
 const record = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** A copy that is older, or lacks what the saved one has (blank, half written), never replaces it. */
+function replaces(live: unknown, saved: unknown): boolean {
+  const now = usableLogin(live);
+  const kept = usableLogin(saved);
+  if (!now) return false;
+  if (!kept) return true;
+  if (kept.refreshToken !== null && now.refreshToken === null) return false;
+  return kept.expiresAt === null || (now.expiresAt !== null && now.expiresAt >= kept.expiresAt);
+}
 
 /** What became of the login the sandbox held before a switch. */
 interface Kept {
@@ -341,8 +350,11 @@ export class AccountStore {
     return accounts;
   }
 
-  /** Saves a login nobody had saved under a new name: a switch never destroys it. */
-  private aside(login: Login): string {
+  /** Saves a login nobody had saved under a new name, so nothing destroys it. The same login twice: one name. */
+  aside(login: Login): string {
+    const token = usableLogin(login.credentials)?.refreshToken;
+    const held = token ? this.saved().find((a) => usableLogin(a.credentials)?.refreshToken === token) : undefined;
+    if (held) return held.name;
     const name = keptName((n) => fs.existsSync(this.file(n).file));
     this.store(name, login);
     return name;
@@ -364,9 +376,63 @@ export class AccountStore {
     const oauthAccount = marks.ids.size ? live.oauthAccount : owner.oauthAccount;
     const changed =
       JSON.stringify([live.credentials, oauthAccount]) !== JSON.stringify([owner.credentials, owner.oauthAccount]);
-    if (changed && !isOlder(marks, marksOf(owner)))
+    if (changed && replaces(live.credentials, owner.credentials))
       this.store(owner.name, { kind: 'subscription', credentials: live.credentials, oauthAccount });
     return { owner: owner.name };
+  }
+
+  /** The saved login the main file holds; a renewed copy is saved, an unsaved login is kept under a new name. */
+  settleMain(dataPath: string): string | null {
+    const { claudeDir, globalStateFile } = sandboxLogin(dataPath);
+    const credentials = readUntrusted(path.join(claudeDir, '.credentials.json'), MAX_LOGIN_BYTES);
+    const active = this.activeFor(dataPath);
+    const activeKind = active === null ? null : (this.meta(active)?.kind ?? null);
+    if (!hasSubscription(credentials)) return activeKind !== null && activeKind !== 'subscription' ? active : null;
+    const state = record(readUntrusted(globalStateFile, MAX_STATE_BYTES));
+    const live: Login = { kind: 'subscription', credentials, oauthAccount: state?.oauthAccount ?? null };
+    let { owner } = this.keepSubscription(live, active);
+    if (owner === null) {
+      // The active login was removed: its main file stays signed in and is not saved again behind your back.
+      if (active !== null && activeKind === null) return null;
+      if (!claudeMarks(live.credentials, live.oauthAccount).ids.size) return active;
+      owner = this.aside(live);
+    }
+    if (owner !== active) setActive(dataPath, owner);
+    return owner;
+  }
+
+  /** Saves a renewed copy of a subscription. False when nothing was saved. */
+  renewed(name: string, credentials: unknown, oauthAccount: unknown): boolean {
+    const saved = this.read(name);
+    if (!saved || saved.kind !== 'subscription' || !replaces(credentials, saved.credentials)) return false;
+    const now = usableLogin(credentials);
+    const kept = usableLogin(saved.credentials);
+    if (now?.refreshToken === kept?.refreshToken && now?.expiresAt === kept?.expiresAt) return false;
+    const whose = claudeMarks(credentials, oauthAccount).ids.size ? oauthAccount : saved.oauthAccount;
+    this.store(name, { kind: 'subscription', credentials, oauthAccount: whose });
+    return true;
+  }
+
+  /** Puts the active subscription's saved login into the main file when that one is blank or an older copy of it. */
+  refreshMain(dataPath: string): void {
+    const name = this.activeFor(dataPath);
+    const account = name === null ? null : this.read(name);
+    if (!account || account.kind !== 'subscription' || !hasSubscription(account.credentials)) return;
+    const { claudeDir, globalStateFile } = sandboxLogin(dataPath);
+    const current = readUntrusted(path.join(claudeDir, '.credentials.json'), MAX_LOGIN_BYTES);
+    const state = record(readUntrusted(globalStateFile, MAX_STATE_BYTES));
+    // A key you signed in with there is your choice: a subscription would take its place.
+    if (state?.primaryApiKey !== undefined) return;
+    const live = usableLogin(current);
+    if (live) {
+      const theirs = claudeMarks(current, state?.oauthAccount);
+      const ours = claudeMarks(account.credentials, account.oauthAccount);
+      const same = [...theirs.secrets].some((s) => ours.secrets.has(s)) || compareClaude(theirs, ours) === 'same';
+      // Only an older copy of the same login is written over: one that cannot be told apart stays.
+      if (!same || (usableLogin(account.credentials)?.expiresAt ?? 0) <= (live.expiresAt ?? 0)) return;
+    }
+    fs.mkdirSync(claudeDir, { recursive: true });
+    this.putSubscription(dataPath, current, state, account);
   }
 
   /** An API key made or approved inside the sandbox that no account holds is kept too. */
@@ -473,15 +539,7 @@ export class AccountStore {
     fs.mkdirSync(claudeDir, { recursive: true });
     clearAccountCaches(claudeDir);
     if (account.kind === 'subscription') {
-      if (!leave) {
-        const { oauthAccount, ...anonymous } = state ?? {};
-        // The old account block goes before the new tokens arrive: a switch cut off in between then leaves a login
-        // that is nobody's, never one that looks like the old account's.
-        if (writable && oauthAccount !== undefined) writeSandboxJson(globalStateFile, anonymous);
-        writeSandboxJson(credentialsFile, withLogin(current, account.credentials));
-        if (writable && (state !== null || account.oauthAccount))
-          writeSandboxJson(globalStateFile, subscriptionState(anonymous, account.oauthAccount));
-      }
+      if (!leave) this.putSubscription(dataPath, current, state, account);
     } else {
       dropSubscription(claudeDir);
       writeSandboxJson(globalStateFile, keyState(state ?? {}, account.apiKey ?? '', account.oauthAccount));
@@ -489,6 +547,25 @@ export class AccountStore {
     this.shareStep(dataPath, claudeDir);
     setActive(dataPath, name);
     return account;
+  }
+
+  /** A subscription into the sandbox's main files; only the login keys and the account block change. */
+  private putSubscription(
+    dataPath: string,
+    current: unknown,
+    state: Record<string, unknown> | null,
+    account: Account,
+  ): void {
+    const { claudeDir, globalStateFile } = sandboxLogin(dataPath);
+    // A state file that is there but cannot be read (too big, not JSON) is not replaced.
+    const writable = state !== null || !fileExists(globalStateFile) || isLink(globalStateFile);
+    const { oauthAccount, ...anonymous } = state ?? {};
+    // The old account block goes before the new tokens arrive: a switch cut off in between then leaves a login
+    // that is nobody's, never one that looks like the old account's.
+    if (writable && oauthAccount !== undefined) writeSandboxJson(globalStateFile, anonymous);
+    writeSandboxJson(path.join(claudeDir, '.credentials.json'), withLogin(current, account.credentials));
+    if (writable && (state !== null || account.oauthAccount))
+      writeSandboxJson(globalStateFile, subscriptionState(anonymous, account.oauthAccount));
   }
 
   setDefault(name: string | null): void {

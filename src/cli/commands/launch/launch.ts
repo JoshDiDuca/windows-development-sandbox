@@ -40,7 +40,7 @@ import { findSecretFiles } from '../../../host/profile/index.js';
 import { RepoGuardStore } from '../../../host/guard/index.js';
 import { hostPublicIp, prepareVpn, readVpnLine, vpnNotes } from '../../../host/vpn/index.js';
 import { prepareGithubToken } from '../../../host/github/index.js';
-import { pcEnv, prepareServiceAccounts } from '../../../host/accounts/index.js';
+import { pcEnv, prepareClaudeLogins, prepareServiceAccounts } from '../../../host/accounts/index.js';
 import { prepareStorePackages } from '../../../host/apps/index.js';
 import { storeApps } from '../../../shared/apps/index.js';
 import { discoverPcInstalls } from '../../../host/pc-installs/index.js';
@@ -309,6 +309,10 @@ class Launcher {
           isRunning: () => isSandboxRunning(),
           pc: pcEnv(ctx.storageRoot),
         });
+    // claudeProfile.loginCommands: every saved Claude login, for the one-shot file only.
+    const claudeLogins = generateOnly
+      ? null
+      : prepareClaudeLogins(config, bootWants.wants.projects, run.dataPath, () => isSandboxRunning());
     // Store apps (apps.install): their packages are fetched with this PC's own Store tooling.
     const store = generateOnly
       ? null
@@ -356,6 +360,7 @@ class Launcher {
           launchId,
           ...(accounts && Object.keys(accounts.payloads).length ? { serviceAccounts: accounts.payloads } : {}),
           ...(accounts?.leased.length ? { accountLeases: [...accounts.leased] } : {}),
+          ...(claudeLogins?.payload ? { claudeLogins: claudeLogins.payload } : {}),
           ...(pcInstalls.mappings.length ? { pcInstalls } : {}),
           ...(dataMappings ? { dataMappings } : {}),
         },
@@ -381,6 +386,7 @@ class Launcher {
     for (const line of vpnNotes(config.vpn)) console.log(c.yellow(line));
     for (const line of github?.notes ?? []) console.log(c.yellow(line));
     for (const line of accounts?.notes ?? []) console.log(c.yellow(line));
+    for (const line of claudeLogins?.notes ?? []) console.log(c.yellow(line));
     for (const line of store?.notes ?? []) console.log(c.yellow(line));
     for (const line of pcInstalls.notes) console.log(c.yellow(line));
     table(launchSummary(run, generated, prepared));

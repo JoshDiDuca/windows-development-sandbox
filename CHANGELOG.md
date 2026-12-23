@@ -13,6 +13,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 
 ### Launch
 - A launch right after closing a sandbox waits until the old one has given its memory back (30 seconds at most). On Windows builds that name the sandbox's memory process `vmmemSandbox` it never waited, because it looked for another name.
+
 ## 1.43.0 (2026-12-23)
 
 ### Freezes

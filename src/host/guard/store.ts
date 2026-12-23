@@ -136,6 +136,13 @@ export class RepoGuardStore {
     return projects;
   }
 
+  /** Every folder the sandbox could write: the guarded ones, and what is in a project root by now. */
+  writable(): string[] {
+    const { projects, roots } = this.read();
+    const inRoots = roots.flatMap((r) => [r, ...rootProjects(r)]);
+    return _.uniqBy([...projects.map((s) => s.workspace), ...inRoots], (w) => w.toLowerCase());
+  }
+
   /** The folders being guarded (for status). */
   guarded(): string[] {
     return this.read().projects.map((s) => s.workspace);

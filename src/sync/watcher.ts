@@ -6,7 +6,7 @@ import path from 'node:path';
 import { refuseInSelfTest } from '../host/test-guard.js';
 import { cpuPercentBetween } from '../shared/cpu.js';
 import { errMsg, sleep } from '../core/util/index.js';
-import { RepoGuardStore } from '../host/guard/index.js';
+import { clearStaleLocks, RepoGuardStore } from '../host/guard/index.js';
 import { realContainedDeps, spawnDetached } from '../host/sandbox/index.js';
 import { readActiveViews, WorkspaceView, type ViewOptions } from '../host/workspace-view/index.js';
 import { readForwards, sandboxAddress, startPortForwards } from '../host/network/index.js';
@@ -537,6 +537,13 @@ export class Watcher {
       };
       this.life.end(cause, endedAt, saved?.file ?? null, extra, launchId);
       this.cause = cause;
+      // It did not stop cleanly: a git that died with it may have left its lock.
+      if (last && !orderly)
+        clearStaleLocks(
+          new RepoGuardStore(this.dataPath).writable(),
+          { from: Date.parse(last.started), to: endedAt.getTime() },
+          (line) => this.note(line),
+        );
       // Ended with nothing wrong (its window closed, or it shut itself down idle): on purpose.
       if (!cause) this.ledger.markClosedOnPurpose();
       if (cause) this.note('sandbox ended: ' + cause.text + (saved ? '; crash report: ' + saved.file : ''));

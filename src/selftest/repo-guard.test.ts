@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  clearStaleLocks,
   isMarked,
   LONGEST_WAIT_MS,
   markFromSandbox,
@@ -14,6 +15,7 @@ import {
   watchedProjects,
   watchProject,
 } from '../host/guard/index.js';
+import { unseenRun } from '../host/life/index.js';
 import type { Suite } from './support/suite.js';
 
 const repoGuard = new RepoGuard();
@@ -339,5 +341,60 @@ export const repoGuardSuite: Suite = {
       [start, quietAt, quietAt, closedAt],
       'the close searches at once; each search starts from the last one that completed',
     );
+
+    t.section('stale git locks of a sandbox that did not stop cleanly');
+    {
+      const project = t.at('locks');
+      const now = Date.now();
+      const ran = { from: now - 60_000, to: now + 60_000 };
+      const lock = (...dir: string[]): string => path.join(project, ...dir, 'index.lock');
+      const stale = [lock('.git'), lock('.git', 'worktrees', 'w1'), lock('.git', 'modules', 'sub')];
+      const held = lock('.git', 'worktrees', 'busy');
+      const written = lock('.git', 'worktrees', 'writing');
+      const older = lock('.git', 'worktrees', 'older');
+      for (const file of [...stale, held, older]) t.write(file, '');
+      t.write(written, 'DIRC');
+      t.write(path.join(project, '.git', 'modules', 'sub', 'config'), '');
+      t.write(path.join(project, '.git', 'modules', 'sub', 'HEAD'), 'ref: refs/heads/main');
+      fs.utimesSync(older, new Date(ran.from - 60_000), new Date(ran.from - 60_000));
+      // A folder of the project that leads elsewhere, as the sandbox could have left one.
+      const outside = lock('..', 'outside', '.git');
+      t.write(outside, '');
+      fs.symlinkSync(path.dirname(path.dirname(outside)), path.join(project, 'linked'), 'junction');
+      const notes: string[] = [];
+      const holder = fs.openSync(held, 'r+');
+      try {
+        clearStaleLocks([project, path.join(project, 'linked')], ran, (line) => notes.push(line));
+      } finally {
+        fs.closeSync(holder);
+      }
+      const aside = (file: string): number =>
+        fs.readdirSync(path.dirname(file)).filter((n) => n.startsWith('index.lock.stale-')).length;
+      t.check(
+        stale.every((f) => !fs.existsSync(f) && aside(f) === 1),
+        'empty locks written during the run are renamed, never deleted: the repo, a worktree, a submodule',
+        notes.join('\n'),
+      );
+      t.check(
+        fs.existsSync(held) && fs.existsSync(written) && fs.existsSync(older),
+        'a lock that a program has open, one with content and one from before the run stay',
+      );
+      t.check(fs.existsSync(outside) && aside(outside) === 0, 'no link is followed');
+
+      const life = {
+        started: new Date(ran.from).toISOString(),
+        lastSeen: new Date(now).toISOString(),
+        keepAwake: false,
+      };
+      const ending = { at: life.lastSeen, phase: 'ending' };
+      t.check(
+        unseenRun(life, false, null) !== null &&
+          unseenRun(life, true, null) === null &&
+          unseenRun(life, false, ending) === null &&
+          unseenRun({ ...life, ended: { at: life.lastSeen, cause: null } }, false, null) === null &&
+          unseenRun(null, false, null) === null,
+        'at the next launch: only a run whose end nobody saw, without a stop asked for or a shutdown from inside',
+      );
+    }
   },
 };

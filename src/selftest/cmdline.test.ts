@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isWin } from '../core/util/index.js';
-import { commandLine, programFile, ptyHostInput, shellLaunch } from '../guest/sessions/cmdline.js';
+import { directProgram } from '../guest/daemon/exec-program.js';
+import { commandLine, ptyHostInput, shellLaunch } from '../guest/sessions/cmdline.js';
 import { runNode } from './support/fixtures.js';
 import type { Suite } from './support/suite.js';
 
@@ -99,14 +100,36 @@ export const cmdlineSuite: Suite = {
       'ptyhost gets both command lines on stdin as they are, line breaks and quotes included',
     );
     await t.throws(() => ptyHostInput('a\0b', 'a'), 'zero character', 'a zero character cannot shift the two lines');
-    const files = new Set(['C:\\work\\tool.cmd', 'C:\\bin\\node.exe', 'C:\\bin\\echo.exe', 'C:\\bin\\tool.exe']);
-    const env = { Path: 'C:\\bin', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
-    const find = (name: string): Promise<string | null> =>
-      programFile(name, 'C:\\work', env, (f) => Promise.resolve(files.has(f)));
+    const files = new Set(
+      [
+        'work\\tool.cmd',
+        'bin\\node.exe',
+        'bin\\echo.exe',
+        'bin\\tool.exe',
+        'git\\usr\\bin\\bash.exe',
+        'git\\usr\\bin\\grep.exe',
+        'git\\usr\\bin\\msys-2.0.dll',
+        'run\\bin\\bash.exe',
+        'run\\usr\\bin\\bash.exe',
+      ].map((f) => 'C:\\' + f),
+    );
+    const env = {
+      Path: 'C:\\bin;C:\\git\\usr\\bin',
+      PATHEXT: '.COM;.EXE;.BAT;.CMD',
+      AGENT_GIT_ROOT: 'C:\\git',
+      CLAUDE_CODE_GIT_BASH_PATH: 'C:\\run\\bin\\bash.exe',
+    };
+    const started = (...names: string[]): Promise<(string | null)[]> =>
+      Promise.all(names.map((n) => directProgram(n, 'C:\\work', env, (f) => Promise.resolve(files.has(f)))));
     t.equal(
-      await Promise.all(['node', 'node.exe', 'C:\\bin\\node', 'tool', 'echo', 'none'].map(find)),
+      await started('node', 'node.exe', 'C:\\bin\\node', 'tool', 'echo', 'none'),
       ['C:\\bin\\node.exe', 'C:\\bin\\node.exe', 'C:\\bin\\node.exe', null, null, null],
       "a long exec starts a program without cmd; the folder's batch file and a builtin stay cmd's, as for a short one",
+    );
+    t.equal(
+      await started('bash', 'C:\\git\\usr\\bin\\bash.exe', 'grep'),
+      ['C:\\run\\usr\\bin\\bash.exe', 'C:\\run\\usr\\bin\\bash.exe', null],
+      "Git's bash gets a long command through the launcher only, and no other MSYS program gets one",
     );
 
     t.section('plain shell sessions');

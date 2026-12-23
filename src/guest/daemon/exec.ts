@@ -8,10 +8,11 @@ import { ensureCompiledAsync } from '../runtime/csc.js';
 import { execResultAsync } from '../runtime/process.js';
 import { isWin } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
-import { CMD_LINE_MAX, commandLine, programFile } from '../sessions/cmdline.js';
+import { commandLine } from '../sessions/cmdline.js';
 import { withRegistryPathAsync } from '../setup/environment.js';
 import { errMsg } from '../../core/util/errors.js';
 import { closeTidy } from './close-tidy.js';
+import { CMD_LINE_MAX, directProgram } from './exec-program.js';
 import { provisioner } from './project-provisioner.js';
 import { insideWorkspace, respond } from './state.js';
 
@@ -42,17 +43,15 @@ function cap(s: string): string {
 }
 
 /**
- * Starts the command under cmd.exe. A line longer than cmd accepts starts its program without it, so it arrives whole;
- * one only cmd can run (a builtin, a batch file) goes to cmd, which answers as it does anywhere. With memory protection
- * on it goes through jobrun, which puts it into the agents' job (governor, gate and backstop then cover it); without
- * jobrun it is a plain child of the daemon.
+ * Starts the command under cmd.exe, or without it when the line is longer than cmd accepts (exec-program.ts). With
+ * memory protection on it goes through jobrun, which puts it into the agents' job (governor, gate and backstop then
+ * cover it); without jobrun it is a plain child of the daemon.
  */
 async function startCommand(command: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcess> {
   // chcp 65001 first: console programs then write UTF-8 (not the OEM code page) into the pipes.
   const line = 'chcp 65001>nul & ' + command.map(quoteForCmd).join(' ');
-  const long = line.length > CMD_LINE_MAX;
   const [name = '', ...args] = command;
-  const program = long ? await programFile(name, cwd, env, isFile) : null;
+  const program = line.length > CMD_LINE_MAX ? await directProgram(name, cwd, env, isFile) : null;
   const options = { cwd, env, windowsHide: true, windowsVerbatimArguments: true };
   const jobrun =
     isWin && session.pressureResponse !== false ? await ensureCompiledAsync('jobrun').catch(() => null) : null;

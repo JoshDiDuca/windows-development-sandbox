@@ -40,44 +40,6 @@ export function ptyHostInput(command: string, restartCommand: string): string {
   return command + '\0' + restartCommand + '\0';
 }
 
-/** The longest command cmd.exe runs (learn.microsoft.com: "Command prompt line string limitation"). */
-export const CMD_LINE_MAX = 8191;
-
-/** What cmd.exe runs itself, whatever a file on PATH is called. */
-const CMD_BUILTINS = new Set(
-  (
-    'assoc break call cd chdir cls color copy date del dir echo endlocal erase exit for ftype goto if md mkdir ' +
-    'mklink move path pause popd prompt pushd rd rem ren rename rmdir set setlocal shift start time title type ver ' +
-    'verify vol'
-  ).split(' '),
-);
-
-/**
- * The program file cmd.exe would run for `name`, when that is one Windows starts itself (.exe, .com): looked for in the
- * folder first, then along PATH, with the extensions of PATHEXT. Null for a cmd builtin, a batch file or another kind
- * of file (only cmd can run those, and it takes no line past CMD_LINE_MAX) and for a name that is not found.
- */
-export async function programFile(
-  name: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-  isFile: (file: string) => Promise<boolean>,
-): Promise<string | null> {
-  if (CMD_BUILTINS.has(name.toLowerCase())) return null;
-  const value = (key: string): string =>
-    Object.entries(env).find(([k]) => k.toUpperCase() === key)?.[1] ?? '';
-  const extensions = (value('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
-  const names = path.win32.extname(name) ? [name] : extensions.map((e) => name + e.toLowerCase());
-  const folders = /[\\/:]/.test(name) ? [''] : ['', ...value('PATH').split(';').filter(Boolean)];
-  for (const folder of folders) {
-    for (const candidate of names) {
-      const file = path.win32.resolve(cwd, folder.replaceAll('"', ''), candidate);
-      if (await isFile(file)) return /\.(exe|com)$/i.test(file) ? file : null;
-    }
-  }
-  return null;
-}
-
 /** A plain shell session's program: which shell, its absolute path and its arguments. */
 export interface ShellLaunch {
   readonly name: 'pwsh' | 'powershell' | 'cmd';

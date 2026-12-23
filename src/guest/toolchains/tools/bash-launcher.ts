@@ -55,3 +55,17 @@ export async function installBashLauncher(plan: BashLauncherPlan): Promise<BashL
     await put(onPath, name, path.join(plan.gitRoot, 'usr', 'bin', name + '.exe'), onPath);
   return { bash: path.join(bin, 'bash.exe'), pathFolder: onPath };
 }
+
+/**
+ * The launcher that stands for a bash or sh of the Git in `gitRoot`, given what `installBashLauncher` returned as
+ * `bash`; null for every other program. For callers that have the program's full path, where PATH does not help.
+ */
+export function launcherFor(program: string, gitRoot: string | undefined, bash: string | undefined): string | null {
+  if (!gitRoot || !bash) return null;
+  const inGit = path.win32.relative(gitRoot, program).toLowerCase();
+  if (inGit === 'bin\\bash.exe') return bash;
+  // bin\sh.exe starts usr\bin's sh, whose launcher stands on PATH.
+  const usr = /^(?:usr\\bin\\(bash|sh)|bin\\(sh))\.exe$/.exec(inGit);
+  const name = usr?.[1] ?? usr?.[2];
+  return name ? path.win32.join(path.win32.dirname(bash), '..', 'usr', 'bin', name + '.exe') : null;
+}

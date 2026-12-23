@@ -48,9 +48,10 @@ function savedLogins(service: AccountsService, agent: string): AccountRow[] {
   }
 }
 
-/** The rows with the command each Claude login gets (claude-<name>); left as they are when that is turned off. */
+/** The rows with the command each Claude login gets (claude-<name>); left as they are when none will: the setting off, or no agent state kept. */
 function withCommands(ctx: AppContext, agent: string, rows: AccountRow[]): AccountRow[] {
-  if (agent !== 'claude' || !ctx.loaded.config.claudeProfile.loginCommands) return rows;
+  const { claudeProfile, storage } = ctx.loaded.config;
+  if (agent !== 'claude' || !claudeProfile.loginCommands || !storage.persistAgentState) return rows;
   const commands = loginCommands(rows.map((r) => r.name));
   return rows.map((r) => {
     const c = commands.get(r.name)!;

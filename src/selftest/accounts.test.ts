@@ -635,6 +635,14 @@ async function apiKeyAccounts(t: Harness, f: Fixtures): Promise<void> {
     accountsText(off),
   );
   ctx.loaded.config.claudeProfile.loginCommands = true;
+  ctx.loaded.config.storage.persistAgentState = false;
+  const unkept = await listed();
+  t.check(
+    unkept.agents[0].accounts.every((r) => !r.command && !r.commandProblem),
+    'with storage.persistAgentState off no command is shown: no login is delivered',
+    accountsText(unkept),
+  );
+  ctx.loaded.config.storage.persistAgentState = true;
 
   const save = definitionFor('account', ['save'])!;
   const help = buildProgram(() => undefined)

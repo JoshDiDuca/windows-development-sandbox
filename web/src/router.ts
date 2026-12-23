@@ -7,7 +7,7 @@ export type Route =
   | { readonly page: 'view'; readonly view: string; readonly params: Readonly<Record<string, string>> }
   | { readonly page: 'terminal'; readonly id: string };
 
-/** The view the app opens on: the first place of the navigation (Home once it exists, else Sessions). */
+/** The view the app opens on: the first place of the navigation. */
 export const HOME_VIEW: ViewId = NAV.find((n) => n.view)?.view ?? 'sessions';
 
 const VIEW_PATH = new RegExp('^/v/(' + VIEW_ID_PATTERN + ')/?$');

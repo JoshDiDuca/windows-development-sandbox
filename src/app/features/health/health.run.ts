@@ -34,7 +34,7 @@ function lastFile(storageRoot: string): string {
   return path.join(storageRoot, 'health', 'last.json');
 }
 
-function readLast(storageRoot: string): HealthLast | null {
+export function readLastHealth(storageRoot: string): HealthLast | null {
   return new JsonFile(HealthLastSchema, lastFile(storageRoot)).read();
 }
 
@@ -212,7 +212,7 @@ export async function healthWith(ctx: Context, request: HealthRequest, surface: 
 
 /** Updates the saved results' setup part (after turning the feature on); nothing is saved before the first check. */
 function refreshSetup(ctx: Context): void {
-  const last = readLast(ctx.storageRoot);
+  const last = readLastHealth(ctx.storageRoot);
   if (last) saveLast(ctx.storageRoot, { ...last, setup: setupOf(ctx) });
 }
 
@@ -262,4 +262,4 @@ export const enableSandboxRun = implement(enableSandbox, async (ctx, _input, io)
 });
 
 /** The saved results for the menu and the web (the page reads them; nothing is checked). */
-export const lastHealthRun = implement(lastHealth, (ctx) => ({ last: readLast(ctx.storageRoot) }));
+export const lastHealthRun = implement(lastHealth, (ctx) => ({ last: readLastHealth(ctx.storageRoot) }));

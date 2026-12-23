@@ -159,6 +159,22 @@ export function sampleStatus(running: boolean): unknown {
       : [],
     otherSessions: [],
     repoGuard: { guarded: 2, findings: [] },
+    ...(running
+      ? {
+          load: { memoryPercent: 61, cpuPercent: 23 },
+          problems: [
+            {
+              id: 'claude-mem',
+              what: 'Saving claude-mem',
+              why: "EBUSY: resource busy or locked, rename 'C:\\AgentData\\state\\claude-mem\\claude-mem.db'",
+              since: iso(95 * MINUTE),
+            },
+          ],
+          newVersion: '1.44.0',
+          health: { needsYou: 1, at: iso(3 * MINUTE) },
+        }
+      : {}),
+    defaultAgent: 'claude',
   });
 }
 

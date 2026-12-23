@@ -51,16 +51,10 @@ import {
   buildDiskStatus,
   buildDiskView,
 } from './storage/storage.def.js';
-import {
-  cleanUpSandbox,
-  vmDumps,
-  hideWindow,
-  sandboxStatus,
-  sandboxView,
-  showWindow,
-  stopSandbox,
-} from './sandbox/sandbox.def.js';
+import { cleanUpSandbox, vmDumps } from './sandbox/recovery.def.js';
+import { hideWindow, sandboxStatus, sandboxView, showWindow, stopSandbox } from './sandbox/sandbox.def.js';
 export { syncProblem } from './sandbox/sandbox.def.js';
+export { attentionItems } from './sandbox/overview.def.js';
 import {
   addProject,
   allProjects,
@@ -428,10 +422,11 @@ export function embeddingOf(nav: readonly NavSection[], view: string): NavSectio
 }
 
 /**
- * The web's eight places. Home (view `home`) goes first when its feature exists. An entry with `tabs` opens its first
- * tab; the tabs are views with addresses of their own.
+ * The web's eight places; the first is the one the app opens on. An entry with `tabs` opens its first tab; the tabs are
+ * views with addresses of their own.
  */
 export const NAV: readonly NavSection[] = [
+  { label: 'Overview', view: 'sandbox' },
   { label: 'Sessions', view: 'sessions' },
   { label: 'Projects', view: 'projects' },
   {
@@ -465,7 +460,6 @@ export const NAV: readonly NavSection[] = [
   {
     label: 'System',
     tabs: [
-      { label: 'Overview', view: 'sandbox' },
       { label: 'Health', view: 'health' },
       { label: 'Updates', view: 'updates', embeds: [{ label: 'Versions', view: 'versions' }] },
       { label: 'Storage', view: 'storage' },

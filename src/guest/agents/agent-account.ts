@@ -16,6 +16,7 @@ import {
   linkOf,
   loginEnv,
   noteOwner,
+  noteStart,
   otherSignIn,
   tabAccount,
   readClaudeLogins,
@@ -532,7 +533,8 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
             : 'It cannot be told which account "' +
                 login.name +
                 '" is signed in to, so it was not started. Try ' +
-                'again in a minute, or save the login again on your PC.',
+                'again in a minute, or /login as that account in plain claude, then run on your PC: sandbox account save ' +
+                login.name,
         );
         return 1;
       }
@@ -553,6 +555,7 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
       }
     } else console.log('The saved login "' + login.name + '" has ended: type /login to sign in to it again.');
   }
+  await noteStart(login, loginPlaces);
   if (process.stdout.isTTY) {
     setTitle('Claude (' + login.name + ')');
     if (login.kind === 'subscription')

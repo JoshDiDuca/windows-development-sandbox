@@ -189,6 +189,28 @@ async function readNotes(files: readonly string[]): Promise<Note[]> {
 }
 
 /**
+ * Writes down that a tab is about to start on these configs, with or without a token to look at: a /login in it that
+ * nothing sees before the sandbox closes must not be taken for the account from before.
+ */
+export async function noteTab(t: Pick<TrackedToken, 'recordFile' | 'bootFile' | 'configs'>): Promise<void> {
+  const boot = await bootId(t.bootFile);
+  const { record } = await readRecord(t.recordFile);
+  const ids: Ids = {};
+  for (const [name, file] of t.configs) ids[name] = idOf(await blockOf(file, await stampOf(file)));
+  const blank = { refresh: '', before: ids, prior: null, last: ids, seen: '', since: 0, owner: null, settled: ids };
+  const known: TokenRecord = record ?? { ...blank, replaced: {}, wrote: null, boot, tabbed: true, foreign: false };
+  // A config that shares the file from now on is compared with what it says before the tab runs.
+  await writeRecord(t.recordFile, {
+    ...known,
+    before: { ...ids, ...known.before },
+    settled: { ...ids, ...known.settled },
+    last: { ...ids, ...known.last },
+    boot,
+    tabbed: true,
+  });
+}
+
+/**
  * One round for one token. True while it is not decided yet. A decided owner is written to the account.json files and
  * into every config that names another account, so that the next /login in any of them shows.
  */

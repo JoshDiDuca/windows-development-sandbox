@@ -17,7 +17,7 @@ import {
 import { errMsg } from '../../core/util/errors.js';
 import { readGuestValidAsync } from '../../shared/io/bounded.js';
 import { writeJsonAtomicAsync } from '../../shared/io/json.js';
-import { readJson, readRecord, SETTLE_MS, sha256, textOf, trackOwner } from './claude-owner.js';
+import { noteTab, readJson, readRecord, SETTLE_MS, sha256, textOf, trackOwner } from './claude-owner.js';
 import { dropView, type ViewPlaces } from './claude-view.js';
 
 export interface LoginPlaces {
@@ -385,6 +385,16 @@ export async function noteOwner(login: ClaudeLogin, p: LoginPlaces, repointed = 
     settleMs: p.settleMs ?? SETTLE_MS,
     warn: p.warn,
   });
+}
+
+/** Records the tab about to start, before it can change anything. */
+export async function noteStart(login: ClaudeLogin, p: LoginPlaces): Promise<void> {
+  if (login.kind !== 'subscription') return;
+  const active = (await readClaudeLogins(p)).active === login.folder;
+  const view = path.join(viewOf(p, login.folder).viewDir, '.claude.json');
+  const configs = new Map([[active ? 'view:' + login.folder : 'view', view]]);
+  if (active) configs.set('main', path.join(p.mainDir, '.claude.json'));
+  await noteTab({ recordFile: recordFile(p, login.folder, active), bootFile: path.join(p.localRoot, 'boot'), configs });
 }
 
 /** `loggedIn` in the output of `claude auth status`. */

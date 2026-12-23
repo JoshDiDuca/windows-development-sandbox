@@ -10,6 +10,7 @@ import {
   loginEnv,
   noteMain,
   noteOwner,
+  noteStart,
   otherSignIn,
   tabAccount,
   readClaudeLogins,
@@ -363,6 +364,16 @@ async function reboots(t: Harness): Promise<void> {
     signedIn(t, s.view, 'x');
   });
   t.equal(unseen, null, 'nor one nothing saw: the token is held');
+  // Main is signed out when the tab starts: there is no token to look at, and the tab is still written down.
+  const blank = await named('blank', async (s) => {
+    fs.rmSync(path.join(s.p.mainDir, '.credentials.json'));
+    fs.rmSync(path.join(s.p.stateRoot, 'main-record.json'));
+    fs.rmSync(path.join(s.p.stateRoot, 'main-account.json'));
+    await noteStart(sub('a', 'a'), s.p);
+    s.renew();
+    signedIn(t, s.view, 'x');
+  });
+  t.equal(blank, null, 'a /login in a tab that started without a login is not taken for the old account');
   const held = await named('held', async (s) => {
     await s.login(s.p.mainDir, 'x');
     await s.login(s.view, 'a');

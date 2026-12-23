@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Prints what this PC can hand to a starting sandbox as JSON: { freeZeroMb, standbyMb, availableMb, vmRunning, waitedMs, top }.
 # freeZeroMb is the free and zero page lists, standbyMb the cache Windows can take back, vmRunning says a Windows
-# Sandbox VM (vmmemWindowsSandbox) still holds memory, top the biggest programs by private bytes. Read-only.
+# Sandbox VM (vmmemSandbox or vmmemWindowsSandbox, by Windows build) still holds memory, top the biggest programs by private bytes. Read-only.
 # -SettleSeconds N: first wait (checking twice a second, at most N seconds) until the VM of a sandbox that just closed
 #   has gone, then read the memory once, so one run does the waiting and the reading.
 # -NoCim: only the programs (top), no memory numbers (the caller has them): the low-memory log line.
@@ -10,11 +10,12 @@ param([int]$Top = 5, [int]$SettleSeconds = 0, [switch]$NoCim)
 $ErrorActionPreference = 'Stop'
 
 $mb = 1MB
+$vmNames = 'vmmemSandbox', 'vmmemWindowsSandbox'
 $waited = 0
 if ($SettleSeconds -gt 0) {
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $limit = [math]::Min($SettleSeconds, 120) * 1000
-    while ((Get-Process -Name 'vmmemWindowsSandbox' -ErrorAction SilentlyContinue) -and $clock.ElapsedMilliseconds -lt $limit) {
+    while ((Get-Process -Name $vmNames -ErrorAction SilentlyContinue) -and $clock.ElapsedMilliseconds -lt $limit) {
         Start-Sleep -Milliseconds 500
     }
     if ($clock.ElapsedMilliseconds -ge 1000) {
@@ -28,7 +29,7 @@ $result = [ordered]@{
     freeZeroMb  = [int64]0
     standbyMb   = [int64]0
     availableMb = [int64]0
-    vmRunning   = [bool](Get-Process -Name 'vmmemWindowsSandbox' -ErrorAction SilentlyContinue)
+    vmRunning   = [bool](Get-Process -Name $vmNames -ErrorAction SilentlyContinue)
     waitedMs    = [int64]$waited
 }
 if (-not $NoCim) {

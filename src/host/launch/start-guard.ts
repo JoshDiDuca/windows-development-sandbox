@@ -80,7 +80,8 @@ export async function watchStart(
 }
 
 const isLeftover = (image: string): boolean => (LEFTOVER_IMAGES as readonly string[]).includes(image.toLowerCase());
-const isVmMemory = (image: string): boolean => image.toLowerCase().startsWith('vmmemwindowssandbox');
+/** The process that holds a Windows Sandbox VM's memory: Windows builds name it differently (WSL's is vmmemWSL). */
+const isVmMemory = (image: string): boolean => /^vmmem(windows)?sandbox/i.test(image);
 
 /** Ends the Windows Sandbox programs of a failed start and waits until they (and the VM's memory) are gone. */
 export async function closeFailedStart(): Promise<void> {

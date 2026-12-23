@@ -41,7 +41,7 @@ export function attributionSedArguments(): string {
   return ATTRIBUTION_LINES.map((p) => "-e '\\#" + p + "#Id'").join(' ');
 }
 
-/** The placeholder in sandbox/githooks/hook.sh that attributionSedArguments replaces. */
+/** The placeholder in sandbox/githooks/strip-attribution.sh that attributionSedArguments replaces. */
 export const SED_PLACEHOLDER = '@ATTRIBUTION_SED@';
 
 /** The text of a hook file: the template with the sed arguments, and LF line endings (sh refuses CRLF). */
@@ -49,7 +49,20 @@ export function hookScript(template: string): string {
   return template.replace(/\r\n/g, '\n').replace(SED_PLACEHOLDER, attributionSedArguments());
 }
 
-/** Every client-side hook git runs: each one is a copy of the same script, which chains to the repo's own hook. */
+/** The name of the attribution hook in the git configuration (hook.<name>.event and .command). */
+export const CONFIG_HOOK = 'sandbox-attribution';
+const STRIP_FILE = 'strip-attribution';
+
+/** Does this Git (`git --version`) run hooks defined in the configuration? Since 2.54; an unreadable answer is no. */
+export function hasConfigHooks(version: string): boolean {
+  const m = /(\d+)\.(\d+)/.exec(version);
+  return m !== null && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 54));
+}
+
+/**
+ * Every client-side hook git runs, for a Git without configuration hooks: each one is a copy of hook.sh, which chains
+ * to the repo's own hook.
+ */
 export const GIT_HOOK_NAMES: readonly string[] = [
   'applypatch-msg',
   'pre-applypatch',
@@ -85,9 +98,29 @@ export function attributionEnvironment(agent: string, allow: boolean): Readonly<
   };
 }
 
-/** Writes a copy of the hook script under every hook name into `dir` (made if needed), LF line endings. */
-export async function writeGitHooks(dir: string, template: string): Promise<void> {
-  const text = hookScript(template);
+/**
+ * Writes the hook that strips attribution into `dir` (made if needed) from the templates in `templates`
+ * (sandbox/githooks), and returns the git settings that turn it on. With configuration hooks git starts it for
+ * commit-msg only, and finds the repo's own hooks itself. An older Git needs core.hooksPath, which hides the repo's
+ * hooks, so there every hook name gets a script that looks for the repo's: two programs per hook, several hooks per
+ * commit and one per index refresh.
+ */
+export async function writeGitHooks(
+  dir: string,
+  templates: string,
+  configHooks: boolean,
+): Promise<readonly (readonly [key: string, value: string])[]> {
+  const posix = dir.replace(/\\/g, '/');
+  const script = async (file: string): Promise<string> =>
+    hookScript(await fs.readFile(path.join(templates, file), 'utf8'));
   await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, STRIP_FILE), await script(STRIP_FILE + '.sh'), { mode: 0o755 });
+  if (configHooks)
+    return [
+      ['hook.' + CONFIG_HOOK + '.event', 'commit-msg'],
+      ['hook.' + CONFIG_HOOK + '.command', '"' + posix + '/' + STRIP_FILE + '"'],
+    ];
+  const text = await script('hook.sh');
   await Promise.all(GIT_HOOK_NAMES.map((name) => fs.writeFile(path.join(dir, name), text, { mode: 0o755 })));
+  return [['core.hooksPath', posix]];
 }

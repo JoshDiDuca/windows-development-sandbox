@@ -16,7 +16,7 @@ export const LaunchMemorySchema = z.object({
   standbyMb: MB,
   /** Free + zero + standby: what a start can be given. */
   availableMb: MB,
-  /** A Windows Sandbox VM (vmmemWindowsSandbox) still holds memory. */
+  /** A Windows Sandbox VM (vmmemSandbox or vmmemWindowsSandbox) still holds memory. */
   vmRunning: z.boolean(),
   /** How long the run waited for the VM of a closing sandbox. */
   waitedMs: z.number().int().nonnegative().max(600_000).catch(0),

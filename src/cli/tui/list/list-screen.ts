@@ -210,7 +210,9 @@ export class ListScreen<T> implements Screen<ListResult<T>> {
       : '';
     const icon = it.icon ? it.icon + ' ' : '';
     const hint = it.hint ?? '';
-    const hintWidth = Math.min(Text.width(hint), Math.floor(width * 0.5));
+    // A hint may take half the row, and more when the label leaves the room.
+    const spare = width - 6 - Text.width(box) - Text.width(icon) - Text.width(it.label);
+    const hintWidth = Math.min(Text.width(hint), Math.max(Math.floor(width * 0.5), spare));
     const labelWidth = width - 4 - Text.width(box) - Text.width(icon) - (hintWidth ? hintWidth + 2 : 0);
     const label = it.disabled ? Theme.muted(it.label) : it.label;
     const line =

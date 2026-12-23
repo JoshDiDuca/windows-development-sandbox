@@ -331,13 +331,14 @@ function saveItems(a: AgentAccounts): Item[] {
 /** One saved login: its state in the hint and badges, Enter or a click uses it, d/r/x change it. */
 function loginItem(a: AgentAccounts, r: AgentAccounts['accounts'][number]): Item {
   const kind = kindText(r);
-  // The command comes first: a narrow menu cuts a hint at its end.
+  // A narrow menu cuts a hint at its end: the state first, then the command, then the kind. A subscription is the
+  // usual kind and goes unsaid (the details name it).
   const hint = [
-    r.command ?? (r.commandProblem ? 'no command' : ''),
-    r.kind ? KIND_LABELS[r.kind] : '',
-    r.providers?.length ? r.providers.join(', ') : '',
-    r.isActive ? 'in the sandbox' : '',
+    r.isActive ? 'in use' : '',
     r.isDefault ? 'default' : '',
+    r.command ?? (r.commandProblem ? 'no command' : ''),
+    r.kind && r.kind !== 'subscription' ? KIND_LABELS[r.kind] : '',
+    r.providers?.length ? r.providers.join(', ') : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -345,7 +346,6 @@ function loginItem(a: AgentAccounts, r: AgentAccounts['accounts'][number]): Item
     id: a.name + ':' + r.name,
     label: r.name,
     group: 'Saved logins',
-    icon: a.name,
     hint,
     // The web shows the states as badges, so its line is the command alone.
     ...(r.command || r.commandProblem ? { webHint: r.command ?? r.commandProblem } : {}),

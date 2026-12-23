@@ -35,6 +35,7 @@ import { clearSecrets, SecretStore } from '../host/secrets/index.js';
 import { applyServiceAccounts, readDelivered } from '../guest/accounts/apply.js';
 import type { GuestAdapter } from '../guest/accounts/adapter.js';
 import { AccountWatch } from '../guest/accounts/watch.js';
+import { OPEN_AFTER, ProblemTracker } from '../guest/runtime/problem-tracker.js';
 import { epicAdapter } from '../guest/accounts/kinds/epic.js';
 import {
   epicSettingsFile,
@@ -433,6 +434,28 @@ export const serviceAccountsSuite: Suite = {
     t.check(!(await watch.check('epic')), 'and only once');
     await watch.flush(true);
     t.equal(fake.released, 1, 'the last flush lets go of what is held');
+    // A file where the handoffs' folder has to be: every write fails.
+    const fullData = t.dir('svc-unwritable-data');
+    t.write(path.join(fullData, 'state'), '');
+    const open: string[][] = [];
+    const tracker = new ProblemTracker({
+      publish: (list) => open.push(list.map((p) => p.id)),
+      say: () => undefined,
+      now: () => new Date().toISOString(),
+    });
+    const failing = new AccountWatch(['epic'], {
+      dataDir: fullData,
+      launchId: 'L-boot',
+      root: guestRoot,
+      adapters: { epic: fakeEpic },
+      outcome: (id, what, why) => (why === null ? tracker.succeeded(id) : tracker.failed(id, what, why)),
+    });
+    for (let look = 0; look < OPEN_AFTER + 1; look++) await failing.flush();
+    t.check(
+      open.length === 1 && open[0].join() === 'signin:epic',
+      'a sign-in that cannot be written is one open problem, and no later look takes it for saved',
+      JSON.stringify(open),
+    );
     const oldLocal = process.env.LOCALAPPDATA;
     const local = t.dir('svc-local');
     process.env.LOCALAPPDATA = local;

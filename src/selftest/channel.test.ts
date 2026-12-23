@@ -23,7 +23,7 @@ import { classifyInput } from '../shared/web/index.js';
 import { bootSilent, FIRST_STATUS_MS } from '../host/channel/index.js';
 import { sandboxStateOf } from '../host/sandbox/index.js';
 import { parseWatcherPid, pidFileIsLive } from '../host/helpers/index.js';
-import { ProblemTracker } from '../guest/runtime/problem-tracker.js';
+import { ProblemTracker, REASON_EVERY_MS } from '../guest/runtime/problem-tracker.js';
 import { readOpenProblems } from '../host/life/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -69,10 +69,11 @@ export const channelSuite: Suite = {
     t.section('open problems: a repeated failure is one problem until it works');
     const published: string[][] = [];
     const said: string[] = [];
+    let clock = Date.parse('2026-01-01T00:00:00.000Z');
     const tracker = new ProblemTracker({
       publish: (list) => published.push(list.map((p) => p.what + ': ' + p.why)),
       say: (line) => said.push(line),
-      now: () => '2026-01-01T00:00:00.000Z',
+      now: () => new Date(clock).toISOString(),
     });
     tracker.failed('save', 'Saving', 'one');
     tracker.failed('save', 'Saving', 'two');
@@ -83,12 +84,22 @@ export const channelSuite: Suite = {
     for (const why of ['c', 'd', 'e']) tracker.failed('save', 'Saving', why);
     t.check(
       published.length === 1 && published[0].join() === 'Saving: c' && said.length === 5,
-      'the third failure publishes the problem once, and later ones are not logged',
+      'the third failure publishes the problem once; other reasons soon after are neither logged nor published',
       said.join(' | '),
+    );
+    clock += REASON_EVERY_MS;
+    tracker.failed('save', 'Saving', 'f');
+    tracker.failed('save', 'Saving', 'g');
+    clock += REASON_EVERY_MS;
+    tracker.failed('save', 'Saving', 'f');
+    t.check(
+      published.length === 2 && published[1].join() === 'Saving: f' && said.length === 6,
+      'a new reason replaces the published one after the wait, once; the same reason is not published again',
+      published.join(' | '),
     );
     tracker.succeeded('save');
     tracker.succeeded('save');
-    t.check(published.length === 2 && published[1].length === 0, 'one success closes it, once');
+    t.check(published.length === 3 && published[2].length === 0, 'one success closes it, once');
     const guestData = t.at('problems');
     const problemFile = new RunDir(guestData).problemsFile;
     fs.mkdirSync(path.dirname(problemFile), { recursive: true });

@@ -502,7 +502,7 @@ export const claudeLoginsHostSuite: Suite = {
     gone.state = 'stopped';
     gone.launch();
     gone.clock += 11 * 60 * 1000;
-    t.equal(gone.launch().notes.join().includes('cannot be matched'), false, 'and it is not waited for');
+    t.equal(gone.launch().notes.join().includes('not saved on this PC'), false, 'and it is not waited for');
     gone.state = 'running';
     gone.name('alt', 'alt', 2);
     gone.share().takeBack(gone.data());

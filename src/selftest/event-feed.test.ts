@@ -16,6 +16,8 @@ async function realHelper(t: Parameters<Suite['run']>[0]): Promise<void> {
   t.check(built.status === 0, 'EventWatch.cs compiles', built.out + built.err);
   if (built.status !== 0) return;
   const child = spawn(exe, ['app', 'Application', '(EventID=65534)', '1'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  // Waited for below: its exe cannot be deleted with the temp folder while it runs.
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
   let out = '';
   child.stdout.setEncoding('utf8').on('data', (c: string) => (out += c));
   const positions = (): number[] => [...out.matchAll(/^S app (\d+)/gm)].map((m) => Number(m[1]));
@@ -28,6 +30,7 @@ async function realHelper(t: Parameters<Suite['run']>[0]): Promise<void> {
     );
   } finally {
     child.stdin.end();
+    await closed;
   }
 }
 

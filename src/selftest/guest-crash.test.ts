@@ -18,6 +18,7 @@ import {
   type DumpSource,
   type GuestDump,
   type KernelCrash,
+  addToReport,
   type StopCause,
   type StopEvent,
   type VmDumpFile,
@@ -352,6 +353,18 @@ export const guestCrashSuite: Suite = {
       true,
       'free memory is from before the stop, not from after it',
     );
+
+    const saved = t.at('crash-1.txt');
+    fs.writeFileSync(saved, "the next launch's report\nmemory log\n");
+    addToReport(saved, 'without the dump', 'with the dump', ['', 'the findings', '']);
+    t.equal(
+      fs.readFileSync(saved, 'utf8'),
+      "the next launch's report\nmemory log\n\nthe findings\n",
+      'a report that the next launch wrote of the same crash keeps all it has and gets the findings',
+    );
+    fs.writeFileSync(saved, 'without the dump');
+    addToReport(saved, 'without the dump', 'with the dump', ['', 'the findings', '']);
+    t.equal(fs.readFileSync(saved, 'utf8'), 'with the dump', 'our own is completed in place');
 
     t.section('right before it');
     const flight = [

@@ -437,6 +437,27 @@ export function crashReportText(
   ].join('\n');
 }
 
+/** What the dump shows, for a report that was written without it. */
+function dumpAddition(guest: GuestCrashEvidence): string[] {
+  return [
+    '',
+    "Added later, from the sandbox's dump (this counts, not what is said about the dump above):",
+    ...guestCrashLines(guest).map((l) => '  ' + l),
+    ...driverListLines(loadedDriversOf(guest)).map((l) => '  ' + l),
+    '',
+  ];
+}
+
+/**
+ * Completes a report on this PC: `ours`, as this program wrote it, becomes `complete`. Any other text there is the next
+ * launch's report of the same crash, which knows more about the start and memory: it stays, and gets `added`.
+ */
+export function addToReport(file: string, ours: string, complete: string, added: readonly string[]): void {
+  const there = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ours;
+  if (there === ours) fs.writeFileSync(file, complete);
+  else fs.appendFileSync(file, added.join('\n'));
+}
+
 /** What an event says. Hyper-V's about a VM not proven to be the sandbox may be about another: left out. */
 function eventText(e: StopEvent, vmId: string | undefined): string {
   if (isHyperV(e) && !(vmId && namesVm(e, vmId))) return ': (not proven to be about the sandbox: text left out)';
@@ -622,8 +643,16 @@ export function saveCrashReportFull(
     return crashReportText(cause, events, memoryLog, lastSeen, { ...extra, ...(guest ? { guest } : {}) });
   };
   const text = textWith();
-  fs.writeFileSync(file, text);
-  if (!replaced) copyReportToData(dataPath, cause.at, text);
+  const later = (dump: GuestDump): string[] =>
+    extra.guest ? dumpAddition({ stop: extra.guest.stop, drivers: extra.guest.drivers, dump }) : [];
+  if (!replaced) {
+    fs.writeFileSync(file, text);
+    copyReportToData(dataPath, cause.at, text);
+  } else if (!fs.existsSync(file)) {
+    fs.writeFileSync(file, text);
+  } else if (vm.dump) {
+    addToReport(file, text, text, later(vm.dump));
+  }
   for (const old of fs
     .readdirSync(dir)
     .filter((f) => f.startsWith('crash-'))
@@ -634,7 +663,7 @@ export function saveCrashReportFull(
     file,
     dump: vmwpDump,
     addDump: (dump, where) => {
-      if (where === 'pc') fs.writeFileSync(file, textWith(dump));
+      if (where === 'pc') addToReport(file, text, textWith(dump), later(dump));
       else copyReportToData(dataPath, cause.at, textWith(dump));
     },
   };

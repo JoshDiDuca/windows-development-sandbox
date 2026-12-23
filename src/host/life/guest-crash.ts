@@ -133,7 +133,8 @@ const NO_DRIVERS =
   'Addresses have no names here: the sandbox names its drivers to this PC once its start-up is over, and no list came.';
 
 const WRITING =
-  "Windows still writes the sandbox's dump. What it shows is added here when it is complete, a minute from now at most.";
+  "Windows was still writing the sandbox's dump when this report was made. What it shows is added to the crash report on " +
+  'your PC when it is complete, and to its copy in the data folder unless a new sandbox has started by then.';
 
 function noCalls(dump: GuestDump | undefined): string {
   const why = dump?.problem ?? dump?.crash?.missing;

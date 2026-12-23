@@ -14,6 +14,7 @@ import {
   Pace,
   programLogFile,
   readFreezes,
+  readGuestDrivers,
   type RecorderReply,
 } from '../host/life/index.js';
 import type { ProgramChange } from '../host/life/index.js';
@@ -143,6 +144,19 @@ export const flightRecorderSuite: Suite = {
       const flight = (): string => read(flightLogFile(storageRoot, dataPath));
       await watch.ask();
       t.includes(flight(), 'the sandbox answers', 'the PC logs the first answer');
+
+      const drivers = await t.waitFor(async () => {
+        await watch.ask();
+        const kept = readGuestDrivers(storageRoot, dataPath, endpoint.launchId);
+        return kept.find((d) => d.version) ? kept : null;
+      });
+      const kernel = drivers?.find((d) => /^nt.*\.exe$/i.test(d.name));
+      t.check(
+        !!kernel && kernel.base > 0xffff_8000_0000_0000n && kernel.size > 0x10_0000 && !!kernel.version,
+        'the PC keeps the drivers loaded in the sandbox, with their addresses and versions',
+        drivers?.length + ' drivers; ' + kernel?.name + ' ' + kernel?.version,
+      );
+      t.equal(readGuestDrivers(storageRoot, dataPath, 'another'), [], 'and gives them for that launch only');
 
       // The real check takes the PC's network adapters as an optional second argument: an array index there made it
       // turn every address down, and the PC never asked at all.

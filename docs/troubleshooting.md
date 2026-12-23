@@ -288,12 +288,20 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   agent's state (up to 120 s), the accounts (up to 30 s) and lets go of the build disk (up to 10 s). Nothing is lost by
   waiting.
 - **"A program that runs the sandbox VM (vmwp.exe) crashed."** That program is part of Windows (Hyper-V), so the fault is
-  in Windows' own code or a driver it uses (with vGPU on, usually the graphics driver). To learn which, let Windows keep
+  in Windows' own code or a driver it uses. To learn which, let Windows keep
   a dump of it: after such a crash the next interactive launch asks once ("Keep a crash dump of the sandbox's VM?",
   Windows asks for administrator permission), or run `sandbox vm-dumps on` (`off` turns it off, `status` says). It sets
   Windows Error Reporting's LocalDumps for `vmwp.exe` (mini dump, the last 5 kept) in
   `%ProgramData%AgentSandboxm-dumps`; nothing else on your PC changes. The doctor shows the setting under
   Sandbox ("VM crash dumps"), and repair can turn it on.
+- **"Windows inside the sandbox crashed (stop code ...)."** A blue screen in the sandbox; your PC did not crash. For it
+  Windows writes a dump to `C:\ProgramData\Microsoft\Windows\Containers\Dumps` and deletes it when the sandbox has
+  closed. The background helper opens it while it is written and keeps only the stop code, the loaded drivers and the
+  calls that led to the stop; the sandbox's memory is never copied. The crash report shows them under "The blue screen
+  inside the sandbox", with the last sample and the programs from right before it. When Windows does not let the helper
+  read the dump, the report says so and still names every driver that the stop code's parameters point into: the sandbox
+  tells your PC beforehand which drivers it has loaded. The calls have no function names; name, size and link time stamp
+  of a driver find its symbols on Microsoft's symbol server.
 - **What the report's dump lines mean.** After a `vmwp.exe` crash the crash report reads the newest dump itself (no
   debugger needed) and adds "What the dump shows: access violation (0xc0000005) in ntdll.dll+0x21afd; on its stack:
   a.dll, b.dll", then one line on what that points at: the graphics (vGPU) path (update the graphics driver, or keep

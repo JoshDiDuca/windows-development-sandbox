@@ -12,6 +12,7 @@ import { KEEPS_RECORDS, NEW_RUN } from './freeze-from-log.js';
 import { isSharedFolder, oneLine, ProgramChangeSchema, suspectsAt } from './freeze-record.js';
 import type { FreezeRecord, ProgramChange, StuckProbe } from './freeze-record.js';
 import { freezeSentence, suspectLine } from './freeze-report.js';
+import { DriversAnswerSchema, saveGuestDrivers } from './guest-drivers.js';
 import { HostLog } from './host-log.js';
 import { RecentLines, type LineSource } from './incident-log.js';
 import { OpenFreeze } from './open-freeze.js';
@@ -73,25 +74,46 @@ export const RecorderAnswerSchema = z.object({
   beats: z.array(z.object({ name: z.string().max(100), lastMs: Ms, pendingMs: Ms, step: z.string().max(40) })).max(8),
   lines: z.array(z.object({ n: z.number().int().nonnegative(), text: z.string().max(400) })).max(300),
   snapshot: z.object({ n: z.number().int().nonnegative(), lines: z.array(z.string().max(600)).max(700) }).optional(),
+  /** Which list of loaded drivers it can give when asked for "drivers"; 0: none yet. An older sandbox sends nothing. */
+  drivers: Ms.optional(),
 });
 export type RecorderAnswer = z.output<typeof RecorderAnswerSchema>;
 
-export type RecorderReply =
-  | { readonly kind: 'answer'; readonly answer: RecorderAnswer }
+export type RecorderReply<T = RecorderAnswer> =
+  | { readonly kind: 'answer'; readonly answer: T }
   /** The connection opened (the sandbox's network stack is alive) but no valid reply came. */
   | { readonly kind: 'silent' }
   /** No connection; `why` is what this PC said about it. */
   | { readonly kind: 'unreachable'; readonly why: string };
 
+/** What can be asked, and the shape of each answer. */
+const STATUS = { type: 'status', schema: RecorderAnswerSchema } as const;
+const DRIVERS = { type: 'drivers', schema: DriversAnswerSchema } as const;
+
+interface Question<T> {
+  readonly type: string;
+  readonly schema: z.ZodType<T>;
+}
+
+/** Asks the recorder how the sandbox is. Never rejects. */
+export function askRecorder(
+  endpoint: RecorderEndpoint,
+  allowed?: (ip: string) => boolean,
+  answerMs?: number,
+): Promise<RecorderReply> {
+  return ask(STATUS, endpoint, allowed, answerMs);
+}
+
 /**
- * Asks the recorder once: one line `<version> <type> <token>`, then that type's text. Only addresses `allowed`
- * accepts are tried (on the PC: its own Hyper-V network). Never rejects.
+ * Asks once: one line `<version> <type> <token>`, then that type's text. Only addresses `allowed` accepts are tried
+ * (on the PC: its own Hyper-V network).
  */
-export async function askRecorder(
+async function ask<T>(
+  question: Question<T>,
   endpoint: RecorderEndpoint,
   allowed: (ip: string) => boolean = isSandboxAddress,
   answerMs: number = ANSWER_MS,
-): Promise<RecorderReply> {
+): Promise<RecorderReply<T>> {
   const { port, token } = endpoint;
   if (!port || !token) return { kind: 'unreachable', why: 'the sandbox named no port' };
   let silent = false;
@@ -101,7 +123,7 @@ export async function askRecorder(
       why.push(address + ' is not on a Hyper-V network of this PC');
       continue;
     }
-    const reply = await askOne(address, port, token, answerMs);
+    const reply = await askOne(question, address, port, token, answerMs);
     if (reply.kind === 'answer') return reply;
     if (reply.kind === 'silent') silent = true;
     else why.push(address + ' port ' + port + ': ' + reply.why);
@@ -109,7 +131,13 @@ export async function askRecorder(
   return silent ? { kind: 'silent' } : { kind: 'unreachable', why: why.join(', ') || 'the sandbox named no address' };
 }
 
-function askOne(host: string, port: number, token: string, answerMs: number): Promise<RecorderReply> {
+function askOne<T>(
+  question: Question<T>,
+  host: string,
+  port: number,
+  token: string,
+  answerMs: number,
+): Promise<RecorderReply<T>> {
   return new Promise((resolve) => {
     const socket = net.connect({ host, port });
     let connected = false;
@@ -119,9 +147,9 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
     function done(why = 'no reply in ' + seconds(CONNECT_MS)): void {
       clearTimeout(timer);
       socket.destroy();
-      let answer: RecorderAnswer | undefined;
+      let answer: T | undefined;
       try {
-        answer = RecorderAnswerSchema.safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8'))).data;
+        answer = question.schema.safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8'))).data;
       } catch {
         // Cut short or not JSON: no answer.
       }
@@ -132,7 +160,7 @@ function askOne(host: string, port: number, token: string, answerMs: number): Pr
       connected = true;
       clearTimeout(timer);
       timer = setTimeout(() => done(), answerMs);
-      socket.write('1 status ' + token + '\n');
+      socket.write('1 ' + question.type + ' ' + token + '\n');
     });
     socket.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
@@ -233,6 +261,8 @@ export class FlightWatch {
   private reading: Promise<void> | null = null;
   private launchId = '';
   private lastLine = 0;
+  /** The list of drivers this PC has, by the sandbox's number for it. */
+  private drivers = 0;
   private snapshot = { n: 0, lines: 0 };
   /** Each VM process's CPU time, and when it last changed. */
   private readonly vmSeen = new Map<number, { readonly cpuMs: number; readonly movedAt: number }>();
@@ -324,6 +354,7 @@ export class FlightWatch {
       if (endpoint.launchId !== this.launchId) {
         this.launchId = endpoint.launchId;
         this.lastLine = 0;
+        this.drivers = 0;
         this.snapshot = { n: 0, lines: 0 };
         this.lastAnswer = '';
         this.state = 'none';
@@ -340,8 +371,11 @@ export class FlightWatch {
       }
       const reply = await (this.o.ask ?? askRecorder)(endpoint, this.o.allowed);
       const ok = reply.kind === 'answer' && reply.answer.launchId === endpoint.launchId;
-      if (ok) this.answered(reply.answer);
-      else {
+      if (ok) {
+        this.answered(reply.answer);
+        const { drivers } = reply.answer;
+        if (drivers && drivers !== this.drivers) await this.learnDrivers(endpoint, drivers);
+      } else {
         if (reply.kind === 'unreachable') this.missed('unreachable', reply.why);
         else this.missed('silent');
         // A new sandbox publishes a new port. Never waited for: the file is in a folder the sandbox may be holding.
@@ -352,6 +386,14 @@ export class FlightWatch {
     } finally {
       this.asking = false;
     }
+  }
+
+  /** Keeps the sandbox's list of loaded drivers, for the day it blue-screens. */
+  private async learnDrivers(endpoint: RecorderEndpoint, number: number): Promise<void> {
+    const reply = await ask(DRIVERS, endpoint, this.o.allowed);
+    if (reply.kind !== 'answer' || reply.answer.launchId !== endpoint.launchId) return;
+    saveGuestDrivers(this.o.storageRoot, this.o.dataPath, reply.answer);
+    this.drivers = number;
   }
 
   /** Reads run\\recorder.json again, one read at a time; an unreadable file keeps what was known. */

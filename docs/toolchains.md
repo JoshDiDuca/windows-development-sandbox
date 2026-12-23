@@ -346,8 +346,9 @@ rtk, Headroom, ccusage and the two MCP servers can be turned on only in your own
 - **Headroom** ([headroomlabs-ai/headroom](https://github.com/headroomlabs-ai/headroom), Apache-2.0, `"headroom"`)
   compresses what Claude Code sends to the model (tool definitions, tool output, logs, files). It is a proxy that **sits
   in Claude Code's API path**, so it sees your prompts and Claude Code's login or API key. The sandbox runs it
-  lossless (`--lossless`): only repeats and formatting are removed, so the model sees everything and answers stream as
-  without the proxy. That saves little (about 1 % of input tokens in measured sessions). And the sandbox keeps it tight:
+  lossless (`--lossless`): no rows or lines are cut from tool output, only repeats, formatting and annotations in tool
+  definitions (such as titles and examples), and answers stream as without the proxy. It saves little: even with lossy
+  compression, measured sessions saved only about 1 % of input tokens. And the sandbox keeps it tight:
   - It runs only inside the sandbox on `127.0.0.1:8787`, and forwards only to `https://api.anthropic.com`.
   - It runs offline (`HEADROOM_OFFLINE=1`, telemetry off): no telemetry, update checks or model downloads. Its
     environment has none of the agents' keys, and its log (`C:\AgentData\logs\headroom.log`) hides keys and tokens. The

@@ -34,6 +34,7 @@ From the review of 2026-12-22. That day a sandbox froze for 18 minutes before it
 | R8 | M | Reproduce the freeze: one worktree, `npm test` with recursive greps, R1 and R2 on | The trigger is unknown; load is not proven to be the cause | It is reproduced, or an hour of it runs clean |
 | R9 | S | Fallback console: put its conhost in a kill-on-close job (`PtyHost.cs`) | A ptyhost killed in mid-output leaves a conhost running (only without conpty) | No conhost left after 50 kills |
 | R10 | S | **Priority P1, the owner decides:** the "from the internet" mark for programs in every mapped project, not only the launch folder | `saveMarkedProjects` gets the launch folder only, so a program planted in another mapped project can run on the PC without a warning | The owner said yes or no; on yes, projects mapped at launch and joined later are marked too |
+| R11 | M | **Headroom stops every session at once, up to 15 s.** Find what blocks its one process. From its log of 2026-12-22: 281 of 13,605 requests were held over 1 s before leaving, and 126 times it logged nothing for over 1 s while requests waited. Seen with lossy compression; `--lossless` leaves out the retrieval work that ran around some of the stops, which is no proof. A second proxy under load (16 clients) never stopped longer than 0.6 s | All sessions freeze together; the add-on saves about 1 % | The blocking call is named and gone, or a week of logs with `--lossless` shows no stop over 1 s |
 
 ## 2. Waiting on tests
 

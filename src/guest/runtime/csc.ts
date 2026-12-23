@@ -40,6 +40,7 @@ const SOURCES = {
   sdkresolver: ['SandboxSdkResolver.cs', 'SdkChoice.cs'],
   hygiene: ['Hygiene.cs', 'HygieneOs.cs', 'HygieneRules.cs', 'HygieneDisk.cs'],
   agentnotice: ['AgentNotice.cs'],
+  eventwatch: ['EventWatch.cs'],
   clipboardbridge: [
     'ClipboardBridge.cs',
     'ClipboardText.cs',

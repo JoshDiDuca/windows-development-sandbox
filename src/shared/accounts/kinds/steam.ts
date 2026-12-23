@@ -3,7 +3,7 @@
 // Every file is read bounded and without following links: the sandbox may have written them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readBoundedFile } from '../../io/bounded.js';
+import { readBoundedFile, readBoundedFileAsync } from '../../io/bounded.js';
 import { decodeText } from '../../io/text.js';
 import { parseVdf, vdfObject, type VdfObject } from '../../vdf.js';
 import { SteamPayloadSchema, type Payload } from '../payloads.js';
@@ -43,19 +43,26 @@ export function steamAccounts(configVdf: string): string[] {
 
 /** The account name kept beside SteamCMD (sbx-account.txt), or null. */
 export function readSteamAccountFile(steamcmdDir: string): string | null {
-  const bytes = readBoundedFile(path.join(steamcmdDir, 'config', STEAM_ACCOUNT_FILE), 256);
+  return accountName(readBoundedFile(path.join(steamcmdDir, 'config', STEAM_ACCOUNT_FILE), 256));
+}
+
+function accountName(bytes: Buffer | null): string | null {
   const name = bytes ? decodeText(bytes).text.trim() : '';
   return STEAM_ACCOUNT.test(name) ? name : null;
 }
 
+type Sentry = SteamPayload['sentries'][number];
+
+/** By name: the same files read back the same (file times change when they are written in a sandbox). */
+const byName = (a: Sentry, b: Sentry): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+const sentryNames = (names: readonly string[]): string[] => names.slice(0, MAX_ENTRIES).filter((n) => SENTRY.test(n));
+
 /** The sentry files beside steamcmd.exe (the newest 4, in name order), each bounded. */
-export function readSentries(steamcmdDir: string): { name: string; base64: string }[] {
+export function readSentries(steamcmdDir: string): Sentry[] {
   let names: string[];
   try {
-    names = fs
-      .readdirSync(steamcmdDir)
-      .slice(0, MAX_ENTRIES)
-      .filter((n) => SENTRY.test(n));
+    names = sentryNames(fs.readdirSync(steamcmdDir));
   } catch {
     return [];
   }
@@ -66,14 +73,50 @@ export function readSentries(steamcmdDir: string): { name: string; base64: strin
       return 0;
     }
   };
-  const found: { name: string; base64: string }[] = [];
+  const found: Sentry[] = [];
   for (const name of names.sort((a, b) => mtime(b) - mtime(a))) {
     if (found.length >= MAX_SENTRIES) break;
     const bytes = readBoundedFile(path.join(steamcmdDir, name), MAX_SENTRY_BYTES);
     if (bytes && bytes.length) found.push({ name, base64: bytes.toString('base64') });
   }
-  // By name: the same files read back the same (file times change when they are written in a sandbox).
-  return found.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return found.sort(byName);
+}
+
+async function readSentriesAsync(steamcmdDir: string): Promise<Sentry[]> {
+  let names: string[];
+  try {
+    names = sentryNames(await fs.promises.readdir(steamcmdDir));
+  } catch {
+    return [];
+  }
+  const dated: { name: string; mtime: number }[] = [];
+  for (const name of names) {
+    const mtime = await fs.promises.lstat(path.join(steamcmdDir, name)).then(
+      (s) => s.mtimeMs,
+      () => 0,
+    );
+    dated.push({ name, mtime });
+  }
+  const found: Sentry[] = [];
+  for (const { name } of dated.sort((a, b) => b.mtime - a.mtime)) {
+    if (found.length >= MAX_SENTRIES) break;
+    const bytes = await readBoundedFileAsync(path.join(steamcmdDir, name), MAX_SENTRY_BYTES);
+    if (bytes && bytes.length) found.push({ name, base64: bytes.toString('base64') });
+  }
+  return found.sort(byName);
+}
+
+/** config.vdf's text when it holds a cached login, else null. */
+function loginConfig(bytes: Buffer | null): string | null {
+  if (!bytes) return null;
+  const configVdf = decodeText(bytes).text;
+  return hasCachedLogin(configVdf) ? configVdf : null;
+}
+
+function steamLogin(account: string | undefined, configVdf: string, sentries: Sentry[]): SteamPayload | null {
+  if (!account) return null;
+  const parsed = SteamPayloadSchema.safeParse({ account, configVdf, sentries });
+  return parsed.success ? parsed.data : null;
 }
 
 /**
@@ -81,14 +124,19 @@ export function readSentries(steamcmdDir: string): { name: string; base64: strin
  * is used when the folder does not say one).
  */
 export function readSteamCmdLogin(steamcmdDir: string, account?: string): SteamPayload | null {
-  const bytes = readBoundedFile(steamConfigFile(steamcmdDir), MAX_STEAM_CONFIG_BYTES);
-  if (!bytes) return null;
-  const configVdf = decodeText(bytes).text;
-  if (!hasCachedLogin(configVdf)) return null;
+  const configVdf = loginConfig(readBoundedFile(steamConfigFile(steamcmdDir), MAX_STEAM_CONFIG_BYTES));
+  if (configVdf === null) return null;
   const name = readSteamAccountFile(steamcmdDir) ?? steamAccounts(configVdf)[0] ?? account;
-  if (!name) return null;
-  const parsed = SteamPayloadSchema.safeParse({ account: name, configVdf, sentries: readSentries(steamcmdDir) });
-  return parsed.success ? parsed.data : null;
+  return steamLogin(name, configVdf, readSentries(steamcmdDir));
+}
+
+/** readSteamCmdLogin without blocking: the sandbox's folder is on the mapped data share. */
+export async function readSteamCmdLoginAsync(steamcmdDir: string): Promise<SteamPayload | null> {
+  const configVdf = loginConfig(await readBoundedFileAsync(steamConfigFile(steamcmdDir), MAX_STEAM_CONFIG_BYTES));
+  if (configVdf === null) return null;
+  const file = path.join(steamcmdDir, 'config', STEAM_ACCOUNT_FILE);
+  const name = accountName(await readBoundedFileAsync(file, 256)) ?? steamAccounts(configVdf)[0];
+  return steamLogin(name, configVdf, await readSentriesAsync(steamcmdDir));
 }
 
 /** Writes a cached login into a SteamCMD folder (config\config.vdf, the sentries, the account name). */

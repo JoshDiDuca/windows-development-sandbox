@@ -42,6 +42,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'runtime/gitguard.js',
   'runtime/main.js',
   'runtime/netproxy.js',
+  'runtime/starter.js',
   'runtime/tool.js',
   'runtime/view.js',
   // The agent add-ons' lock files (pinned installs), copied with the rest of sandbox\.
@@ -89,6 +90,7 @@ export const LAUNCH_FILES_GOLDEN: readonly string[] = [
   'sandbox/csharp/CredVault.cs',
   'sandbox/csharp/Desktop.cs',
   'sandbox/csharp/EnvBroadcast.cs',
+  'sandbox/csharp/EventWatch.cs',
   'sandbox/csharp/GitShim.cs',
   'sandbox/csharp/HeavySlot.cs',
   'sandbox/csharp/Hygiene.cs',

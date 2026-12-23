@@ -13,6 +13,7 @@ import { isWin, run, testMode } from '../runtime/paths.js';
 import { session } from '../runtime/session.js';
 import { NativeImageQueue } from '../runtime/ngen.js';
 import { useNativeImages } from '../runtime/csc.js';
+import { onBlocking } from '../runtime/blocking.js';
 import { withRequestSecrets } from '../runtime/secrets.js';
 import { liveFolders, liveFoldersReady } from './live.js';
 import { record, warn } from '../runtime/log.js';
@@ -27,6 +28,8 @@ const POLL_MS = 400;
 const MEM_SAVE_MS = 120000;
 const LAG_CHECK_MS = 1000;
 const LAG_REPORT_MS = 2000;
+const MAX_NAMED = 4;
+const seconds = (ms: number): string => (ms / 1000).toFixed(1) + ' s';
 
 const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -66,10 +69,28 @@ export class Daemon {
   /** Names a stall: when this loop is blocked for seconds, the log says so (file only). */
   private watchLag(): void {
     let expected = Date.now() + LAG_CHECK_MS;
+    let cpu = process.cpuUsage();
+    const named: string[] = [];
+    onBlocking((what, from, to) => {
+      if (named.length < MAX_NAMED) named.push(what + ' ' + seconds(to - from));
+    });
     setInterval(() => {
       const late = Date.now() - expected;
       expected = Date.now() + LAG_CHECK_MS;
-      if (late > LAG_REPORT_MS) record('daemon: the event loop was blocked for ' + (late / 1000).toFixed(1) + ' s');
+      const used = process.cpuUsage(cpu);
+      cpu = process.cpuUsage();
+      // Little CPU against much wall time: the loop waited (CreateProcess, a share); much: it was our own work.
+      if (late > LAG_REPORT_MS)
+        record(
+          'daemon: the event loop was blocked for ' +
+            seconds(late) +
+            ' (' +
+            (named.join(', ') || 'unnamed work') +
+            '; CPU ' +
+            seconds((used.user + used.system) / 1000) +
+            ')',
+        );
+      named.length = 0;
     }, LAG_CHECK_MS).unref();
   }
 

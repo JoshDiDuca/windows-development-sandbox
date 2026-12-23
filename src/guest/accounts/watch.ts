@@ -3,11 +3,10 @@
 // <data>\state\accounts\<kind>.json, which the PC seals and deletes on its next sync. Only kinds whose lease this
 // launch holds; seeded with what was delivered, so the first look writes nothing. flush() looks once more now (the
 // daemon calls it where claude-mem is saved) and, at the end, lets go of what must not stay taken.
-import fs from 'node:fs';
 import path from 'node:path';
 import { fingerprint } from '../../shared/accounts/fingerprint.js';
 import { HANDOFF_PARTS, SERVICE_SPECS, type ServiceKind } from '../../shared/accounts/kinds.js';
-import { writeJsonAtomic } from '../../shared/io/json.js';
+import { writeJsonAtomicAsync } from '../../shared/io/json.js';
 import { errMsg } from '../../core/util/errors.js';
 import type { GuestAdapter } from './adapter.js';
 import { ADAPTERS } from './adapters.js';
@@ -67,15 +66,15 @@ export class AccountWatch {
   }
 
   /** One look at one kind; true when a handoff was written. */
-  check(kind: ServiceKind): boolean {
+  async check(kind: ServiceKind): Promise<boolean> {
     try {
       const now = this.adapter(kind).current?.() ?? null;
       if (!now) return false;
       const print = fingerprint(now);
       if (print === this.last.get(kind)) return false;
       const file = path.join(this.o.dataDir, ...HANDOFF_PARTS, kind + '.json');
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeJsonAtomic(file, { kind, launchId: this.o.launchId, payload: now });
+      // Onto the mapped data share: never on the daemon's loop.
+      await writeJsonAtomicAsync(file, { kind, launchId: this.o.launchId, payload: now });
       this.last.set(kind, print);
       return true;
     } catch (e) {

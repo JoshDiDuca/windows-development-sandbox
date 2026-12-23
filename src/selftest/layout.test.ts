@@ -57,6 +57,8 @@ const PURE_GUEST = [
   'guest/boot/graph.js',
   'guest/boot/progress-view.js',
   'guest/boot/stalls.js',
+  'guest/audit/event-feed.js',
+  'guest/audit/audit-lines.js',
   'guest/builddisk/plan.js',
   'guest/builddisk/recover.js',
   'guest/builddisk/copy-back.js',

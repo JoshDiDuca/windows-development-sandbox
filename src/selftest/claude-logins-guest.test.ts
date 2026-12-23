@@ -90,9 +90,26 @@ async function apply(t: Harness): Promise<void> {
     'the main login has no second live copy, and its other sign-ins stay',
   );
 
+  // The main login is signed out (tokens blanked), then its file is empty for a moment.
+  const main = path.join(p.mainDir, '.credentials.json');
+  const blank = { claudeAiOauth: { accessToken: '', refreshToken: '', expiresAt: 0 } };
+  for (const [what, write] of [
+    ['blanked', (): unknown => t.writeJson(main, blank)],
+    ['empty', (): unknown => t.write(main, '')],
+  ] as const) {
+    write();
+    t.writeJson(path.join(own('alt'), '.credentials.json'), credentials('alt-' + what, 100));
+    await applyClaudeLogins({ ...logins, active: 'alt' }, p);
+    t.equal(
+      [token(t, p.mainDir), token(t, linkOf(p, 'main'))],
+      ['rt-alt-' + what, 'rt-main'],
+      'a ' + what + ' main file takes the active login, and another login keeps its own',
+    );
+  }
+
   await applyClaudeLogins({ active: null, logins: [] }, p);
   t.equal(fs.readdirSync(path.join(p.localRoot, 'links')), [], 'an empty list removes every junction');
-  t.equal(token(t, p.mainDir), 'rt-alt-renewed', 'and leaves the main folder');
+  t.equal(token(t, p.mainDir), 'rt-alt-empty', 'and leaves the main folder');
 }
 
 async function starts(t: Harness): Promise<void> {

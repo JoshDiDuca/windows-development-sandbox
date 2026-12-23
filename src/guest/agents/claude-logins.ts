@@ -14,6 +14,7 @@ import {
   type ClaudeLogin,
   type ClaudeLogins,
 } from '../../shared/accounts/claude-logins.js';
+import { errMsg } from '../../core/util/errors.js';
 import { readBoundedFileAsync, readGuestValidAsync } from '../../shared/io/bounded.js';
 import { writeJsonAtomicAsync } from '../../shared/io/json.js';
 import type { ViewPlaces } from './claude-view.js';
@@ -60,13 +61,15 @@ async function lstatOrNull(file: string): Promise<fs.Stats | null> {
   }
 }
 
-/** The parsed file, undefined when it is not there; throws when it is there and cannot be read. */
+/** The parsed file, undefined when it is not there or blank; throws when it cannot be read. */
 async function readJson(file: string, max: number): Promise<unknown> {
   if (!(await lstatOrNull(file))) return undefined;
   const bytes = await readBoundedFileAsync(file, max);
   if (!bytes) throw new Error('Cannot read ' + file);
+  const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
+  if (!text.trim()) return undefined;
   try {
-    return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     // The parser's own message quotes the text, which here holds tokens.
     throw new Error('Not valid JSON: ' + file);
@@ -128,7 +131,14 @@ async function apply(logins: ClaudeLogins, p: LoginPlaces): Promise<void> {
   for (const folder of folders) {
     await point(linkOf(p, folder), folder === logins.active ? p.mainDir : ownFolder(p, folder));
   }
-  if (logins.active && folders.has(logins.active)) await settleActive(p, logins.active);
+  if (logins.active && folders.has(logins.active)) {
+    try {
+      await settleActive(p, logins.active);
+    } catch (e) {
+      // The copy stays where it is; the rest of the list is still taken over.
+      p.warn('Could not move the main Claude login into the main folder: ' + errMsg(e));
+    }
+  }
   for (const root of [path.join(p.localRoot, 'links'), p.stateRoot]) {
     let names: string[] = [];
     try {

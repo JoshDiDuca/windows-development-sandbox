@@ -211,6 +211,24 @@ async function merge(t: Harness): Promise<void> {
     'an onboarding reset stays in its view, round after round',
   );
 
+  // /logout of the main login: no other login notices.
+  main.edit(null, (s) => {
+    s.hasCompletedOnboarding = false;
+    delete s.oauthAccount;
+  });
+  await syncView(two);
+  await prepareView(main.view('later'));
+  await syncView(two);
+  t.equal(
+    [
+      main.read(two.viewDir).hasCompletedOnboarding,
+      main.read(main.view('later').viewDir).hasCompletedOnboarding,
+      main.read().hasCompletedOnboarding,
+    ],
+    [true, true, false],
+    'the main login signing out sends no login, old or new, through onboarding',
+  );
+
   fs.rmSync(main.config(one.viewDir));
   await prepareView(one);
   t.equal(serversIn(main.read()), ['b', 'c'], 'a view that lost its file removes nothing from main');

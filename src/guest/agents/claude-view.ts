@@ -306,10 +306,12 @@ export function mergeState(main: Json, view: Json, base: Json): { main: Json; vi
     const theirs = valueAt(main, keys);
     const ours = valueAt(view, keys);
     if (isDeepStrictEqual(theirs, ours)) continue;
-    if (isDeepStrictEqual(ours, valueAt(base, keys))) {
+    // The reset /logout makes belongs to the one login that signed out: it travels neither way.
+    const fromView = !isDeepStrictEqual(ours, valueAt(base, keys));
+    if (keys[0] === ONBOARDING && (fromView ? ours : theirs) === false) continue;
+    if (!fromView) {
       nextView = withValue(nextView, keys, theirs);
-    } else if (keys[0] !== ONBOARDING || ours !== false) {
-      // Not the reset /logout makes: that must not put the main login through onboarding again.
+    } else {
       nextMain = withValue(nextMain, keys, ours);
       mainChanged = true;
     }
@@ -415,7 +417,9 @@ async function mergeLocked(p: ViewPlaces, mainFile: string, viewFile: string, ba
   }
   if (main === 'absent') return;
   if (view === 'absent') {
-    const seed = withoutAccount(main);
+    // A main login that is signed out right now says nothing about this one, which went through onboarding with it.
+    const seed =
+      main[ONBOARDING] === false ? { ...withoutAccount(main), [ONBOARDING]: true } : withoutAccount(main);
     if (!(await writeIfUnchanged(viewFile, seed, viewStamp))) return;
     await writeJsonAtomicAsync(p.baseFile, { units: sharedParts(seed), main: settled(mainStamp), view: null });
     return;

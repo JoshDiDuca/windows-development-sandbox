@@ -22,3 +22,4 @@ export {
 export { cometPayloadFromCookies, cometSummary, cookiesToRestore, type CometPayload } from './kinds/comet.js';
 export * from './kinds/perplexityapp.js';
 export * from './anthropic.js';
+export * from './claude-logins.js';

@@ -9,7 +9,7 @@
 // written through. A key read from the sandbox must have the shape of an API key.
 import fs from 'node:fs';
 import path from 'node:path';
-import { anthropicKeyProblem } from '../../shared/accounts/index.js';
+import { anthropicKeyProblem, usableLogin } from '../../shared/accounts/index.js';
 import { assertTestWritable } from '../test-guard.js';
 import { hostDataFolder, hostDataRoot } from '../storage/index.js';
 import { assertNoLinks, fail, fileExists, isLink, removeLink, tryReadJson, writeJson } from '../../core/util/index.js';
@@ -49,11 +49,11 @@ function approvalOf(key: string): string {
   return key.trim().slice(-20);
 }
 
-/** A subscription login: .credentials.json with a `claudeAiOauth` block. */
+/** A subscription login: .credentials.json with a token in `claudeAiOauth` (a refused renewal blanks them). */
 export function hasSubscription(credentials: unknown): boolean {
-  const oauth = (credentials as { claudeAiOauth?: unknown } | null)?.claudeAiOauth;
-  return typeof oauth === 'object' && oauth !== null;
+  return usableLogin(credentials) !== null;
 }
+
 export interface LoginFiles {
   readonly claudeDir: string;
   readonly globalStateFile: string;

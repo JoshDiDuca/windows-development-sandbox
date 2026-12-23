@@ -250,6 +250,12 @@ function switchRules(t: Harness, f: Fixtures): void {
   use('main');
   t.equal([live(), saved('main')], ['main-3', 'main-3'], 'an older copy never replaces a newer saved one');
 
+  // A refused renewal blanks both tokens but keeps the block (and its expiry, so it does not look older).
+  t.writeJson(credentials, { claudeAiOauth: { refreshToken: '', accessToken: '', expiresAt: 99 } });
+  use('alt');
+  t.equal([live(), saved('main')], ['alt-4', 'main-3'], 'a blanked login is never saved over a good one');
+  use('main');
+
   t.writeJson(credentials, { claudeAiOauth: { refreshToken: 'who-9', expiresAt: 9 } });
   t.writeJson(globalState, { other: 1 });
   const unread = use('main');

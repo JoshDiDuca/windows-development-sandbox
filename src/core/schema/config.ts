@@ -221,6 +221,7 @@ export const LocalOverridesSchema = z
       enabled: true,
       overwrite: true,
       copyCredentials: true,
+      loginCommands: true,
       syncHistory: true,
       syncClaudeMem: true,
     }).partial(),

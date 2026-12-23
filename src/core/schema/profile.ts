@@ -71,6 +71,11 @@ export const ClaudeProfileSchema = z.strictObject({
     .describe(
       'When you switch Claude accounts, copy your Claude plugins (and which ones are enabled) into a data set that has none yet. Off by default: plugins are code that runs in your sessions.',
     ),
+  loginCommands: z
+    .boolean()
+    .describe(
+      'Start any saved Claude login with claude-<name> in a sandbox terminal, several at once. Hands every saved Claude login to the sandbox, where the agent can use them. A project file can only turn it off.',
+    ),
   syncHistory: z.boolean().describe('Bring conversation history in, and sync new history back (path-translated).'),
   historyScope: z
     .enum(['project', 'all'])

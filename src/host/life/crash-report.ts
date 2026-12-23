@@ -522,7 +522,10 @@ export function saveCrashReport(
   return saveCrashReportFull(storageRoot, dataPath, lastSeen, known, launchId)?.file ?? null;
 }
 
-/** saveCrashReport, also naming the VM dump. `guestDumps`: what the helper read while it watched (GuestDumpWatch). The report is copied to the data folder as well (copyReportToData). */
+/**
+ * saveCrashReport, also naming the VM dump. `guestDumps`: what the helper read while it watched (GuestDumpWatch).
+ * The report is copied to the data folder as well (copyReportToData).
+ */
 export function saveCrashReportFull(
   storageRoot: string,
   dataPath: string,

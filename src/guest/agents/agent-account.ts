@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CLAUDE_LOGINS_FOLDER, type ClaudeLogin } from '../../shared/accounts/claude-logins.js';
 import { errMsg } from '../../core/util/errors.js';
 import { SYSTEM } from '../../shared/system.js';
@@ -15,11 +16,15 @@ import {
   linkOf,
   loginEnv,
   noteOwner,
+  noteStart,
+  otherSignIn,
+  tabAccount,
   readClaudeLogins,
   saysLoggedIn,
   viewOf,
   type LoginPlaces,
 } from './claude-logins.js';
+import { SETTLE_MS } from './claude-owner.js';
 import { approveKey, prepareView, syncView } from './claude-view.js';
 import {
   ACCOUNT_KINDS,
@@ -499,10 +504,40 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
   // Claude would fall back to a login file in the view: there is never to be one.
   await fs.promises.rm(path.join(view.viewDir, '.credentials.json'), { force: true });
   if (login.apiKey) await approveKey(view.viewDir, login.apiKey);
+  const settings = ['settings.json', 'settings.local.json'];
+  const other = await otherSignIn(login, [
+    path.join(view.viewDir, 'settings.json'),
+    ...settings.map((f) => path.join(process.cwd(), '.claude', f)),
+  ]);
+  if (other) {
+    console.error(other + ' signs Claude in by itself, so "' + login.name + '" was not started: it would not be it.');
+    return 1;
+  }
   const env = loginEnv(process.env, login, loginPlaces);
   const shim = path.join(binDir, agentCommand('claude', harness) + '.cmd');
   if (login.kind === 'subscription') {
     if (await liveLogin(link)) {
+      // A change just made is decided on a second look.
+      if (await noteOwner(login, loginPlaces)) {
+        await delay(SETTLE_MS + 100);
+        await noteOwner(login, loginPlaces);
+      }
+      const account = await tabAccount(login, loginPlaces);
+      if (account !== 'same') {
+        console.error(
+          account === 'different'
+            ? '"' +
+                login.name +
+                '" is signed in to another account now, so it was not started. Your PC saves that ' +
+                'account as a login of its own: try again in a minute.'
+            : 'It cannot be told which account "' +
+                login.name +
+                '" is signed in to, so it was not started. Try ' +
+                'again in a minute, or /login as that account in plain claude, then run on your PC: sandbox account save ' +
+                login.name,
+        );
+        return 1;
+      }
       const paths = agentPaths(toolsDir, 'claude', harness);
       const program = paths.exe ?? paths.cmd;
       // Its command installs a missing program and swaps in a waiting update before it starts: both have to happen
@@ -520,6 +555,7 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
       }
     } else console.log('The saved login "' + login.name + '" has ended: type /login to sign in to it again.');
   }
+  await noteStart(login, loginPlaces);
   if (process.stdout.isTTY) {
     setTitle('Claude (' + login.name + ')');
     if (login.kind === 'subscription')

@@ -1,9 +1,11 @@
 // The daemon's side of the saved logins: the watch over the service sign-ins this launch may hand back (session.json
 // accountLeases), the Claude logins the PC sends, and the flush of both where claude-mem is saved (every 2 minutes,
 // when a session ends, before an idle shutdown).
+import { setTimeout as delay } from 'node:timers/promises';
 import { AccountWatch } from '../accounts/watch.js';
 import { loginPlaces, refreshShims } from '../agents/agent-account.js';
-import { applyClaudeLogins, noteOwner, readClaudeLogins, viewOf } from '../agents/claude-logins.js';
+import { applyClaudeLogins, noteMain, noteOwner, readClaudeLogins, viewOf } from '../agents/claude-logins.js';
+import { SETTLE_MS } from '../agents/claude-owner.js';
 import { syncView } from '../agents/claude-view.js';
 import { dataDir } from '../runtime/paths.js';
 import { log, warn } from '../runtime/log.js';
@@ -37,27 +39,60 @@ export async function takeClaudeLogins(id: string): Promise<void> {
   respond(id, { ok: true, message: 'Saved Claude logins taken over.' });
 }
 
-async function syncLogins(): Promise<void> {
-  for (const login of (await readClaudeLogins(loginPlaces)).logins) {
+/** True while whose a token is has still to be decided. */
+async function syncLogins(): Promise<boolean> {
+  const list = await readClaudeLogins(loginPlaces);
+  let pending = false;
+  for (const login of list.logins) {
     try {
-      // Without a view (never started here) there is nothing to do, and noteOwner finds no account in it.
+      // Without a view (never started here) there is nothing to merge.
       await syncView(viewOf(loginPlaces, login.folder));
-      await noteOwner(login, loginPlaces);
+      if (await noteOwner(login, loginPlaces)) pending = true;
     } catch (e) {
       warn('Saved Claude login "' + login.name + '": ' + errMsg(e));
     }
   }
+  // With no active login on the list the main one is still tracked.
+  if (list.logins.length && !list.logins.some((l) => l.folder === list.active)) {
+    if (await noteMain(loginPlaces)) pending = true;
+  }
+  return pending;
 }
 
-let syncing: Promise<void> | null = null;
+let syncing: Promise<boolean> | null = null;
+let followUp: NodeJS.Timeout | null = null;
+
+/** One round at a time: the timer and a session's end can ask at once, and one serves both. */
+function syncRound(): Promise<boolean> {
+  syncing ??= syncLogins()
+    .catch((e: unknown) => {
+      warn('saved Claude logins: ' + errMsg(e));
+      return false;
+    })
+    .finally(() => (syncing = null));
+  return syncing;
+}
+
+/**
+ * A change is decided one round after it is first seen: that round comes soon, not with the timer. There is one of it,
+ * and it asks for no other: a file that stays unreadable is looked at with the timer again.
+ */
+async function settleLogins(final: boolean): Promise<void> {
+  if (!(await syncRound())) return;
+  if (final) {
+    await delay(SETTLE_MS + 100);
+    await syncRound();
+    return;
+  }
+  followUp ??= setTimeout(() => {
+    followUp = null;
+    void syncRound();
+  }, SETTLE_MS + 1000).unref();
+}
 
 /** Looks once more now; `final` (the sandbox stops) also lets go of what must not stay taken. Never throws. */
 export async function flushAccounts(final = false): Promise<void> {
-  // The timer and a session's end can ask at once: one round serves both.
-  syncing ??= syncLogins()
-    .catch((e: unknown) => warn('saved Claude logins: ' + errMsg(e)))
-    .finally(() => (syncing = null));
-  await syncing;
+  await settleLogins(final);
   try {
     await watch?.flush(final);
   } catch (e) {

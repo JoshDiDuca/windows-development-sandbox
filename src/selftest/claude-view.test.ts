@@ -156,7 +156,7 @@ async function merge(t: Harness): Promise<void> {
   const seed = main.read(one.viewDir);
   t.equal(
     Object.keys(seed).sort(),
-    ['hasCompletedOnboarding', 'mcpServers', 'projects'],
+    ['firstStartTime', 'hasCompletedOnboarding', 'mcpServers', 'projects'],
     'the view starts without what belongs to the account',
   );
 
@@ -232,6 +232,17 @@ async function merge(t: Harness): Promise<void> {
   fs.rmSync(main.config(one.viewDir));
   await prepareView(one);
   t.equal(serversIn(main.read()), ['b', 'c'], 'a view that lost its file removes nothing from main');
+
+  // Claude can also write the file anew in place, empty or with its first-run values.
+  for (const [what, content] of [
+    ['empty', {}],
+    ['fresh', { firstStartTime: 'new', projects: { 'C:/p': { hasTrustDialogAccepted: false } } }],
+  ] as const) {
+    t.writeJson(main.config(one.viewDir), content);
+    await syncView(one);
+    t.equal(serversIn(main.read()), ['b', 'c'], 'an ' + what + ' view file removes no server from main');
+    t.equal(serversIn(main.read(one.viewDir)), ['b', 'c'], 'and the ' + what + ' one gets them back');
+  }
 
   t.write(main.config(), '{ half');
   main.warnings.length = 0;

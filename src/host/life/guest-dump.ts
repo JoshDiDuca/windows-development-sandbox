@@ -59,6 +59,8 @@ export class GuestDumpWatch {
   /** The VM is gone, so whatever was written is complete: reads what is still held, and stops. */
   async finish(): Promise<GuestDump[]> {
     if (this.timer) clearInterval(this.timer);
+    // A look under way began before the end.
+    await this.looking;
     await this.look();
     for (const vmId of [...this.held.keys()]) await this.readOut(vmId);
     return [...this.done.values()];

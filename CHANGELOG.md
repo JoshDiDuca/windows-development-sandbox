@@ -6,6 +6,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
+## Unreleased
+
+### Crashes
+- A blue screen inside the sandbox now leaves its cause in the crash report. Windows writes a dump for it on your PC and deletes it within seconds; the background helper opens it while it is written and keeps the stop code, the loaded drivers and the calls that led to the stop. Nothing else of the sandbox's memory is kept or copied. Not yet seen with a real crash of a sandbox: whether Windows lets the helper read the file without administrator rights is not known. If not, the report says so.
+- Without the dump there is still a name in many cases: the sandbox tells your PC which drivers it has loaded, where and in which version, and the report names each one that the stop code's parameters point into.
+- The report has a new part "Right before it": when the sandbox was last heard, its memory, whether its folders answered, and the programs that started and ended in the last minute.
+- Corrected in the report: free memory of your PC came from after the crash, when the sandbox's memory was free again; it now comes from before. vGPU is no longer advised against when nothing points at graphics. A blue screen in the sandbox is no longer followed by "no blue screen was logged". The last heartbeat is left out when it is old.
+
 ## 1.43.0 (2026-12-23)
 
 ### Freezes

@@ -5,7 +5,7 @@
 // C:\PcInstalls\unreal\UE_5.4. Source builds (HKCU\Software\Epic Games\Unreal Engine\Builds) are NOT mapped by
 // themselves, as UBT writes inside an engine. pcInstalls.unrealEngineFolders: folders you registered, mapped writable
 // (dir-<name>; a source build of this PC keeps its build id). Every file is read bounded.
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readBoundedFile } from '../../shared/io/index.js';
@@ -205,18 +205,29 @@ function listDir(dir: string): string[] {
   }
 }
 
+const BUILDS_QUERY = ['query', 'HKCU\\' + BUILDS_KEY];
+const QUERY_OPTIONS = { encoding: 'utf8', windowsHide: true, timeout: 15_000, maxBuffer: 256 * 1024 } as const;
+
 /** This PC's files (reg.exe through system32, bounded reads). */
 export function unrealPcFiles(pc: PcEnv): UnrealPcFiles {
-  const query = spawnSync(SYSTEM.reg(), ['query', 'HKCU\\' + BUILDS_KEY], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 15_000,
-    maxBuffer: 256 * 1024,
+  const query = spawnSync(SYSTEM.reg(), BUILDS_QUERY, QUERY_OPTIONS);
+  return filesWith(pc, query.status === 0 ? String(query.stdout ?? '') : '');
+}
+
+/** The same without blocking while reg.exe runs: for the menu and the web UI, where a key would wait for it. */
+export async function unrealPcFilesAsync(pc: PcEnv): Promise<UnrealPcFiles> {
+  const builds = await new Promise<string>((resolve) => {
+    // An error is a missing key (exit code 1) or a query that did not finish: no builds, as above.
+    execFile(SYSTEM.reg(), BUILDS_QUERY, QUERY_OPTIONS, (error, stdout) => resolve(error ? '' : stdout));
   });
+  return filesWith(pc, builds);
+}
+
+function filesWith(pc: PcEnv, builds: string): UnrealPcFiles {
   const dat = readBoundedFile(launcherInstalledFile(pc.programData), MAX_LAUNCHER_FILE_BYTES);
   return {
     launcherInstalled: dat ? dat.toString('utf8') : null,
-    builds: query.status === 0 ? String(query.stdout ?? '') : '',
+    builds,
     defaultRoot: win.join(pc.programFiles ?? 'C:\\Program Files', 'Epic Games'),
     otherRoots: (pc.drives?.() ?? []).flatMap((d) => [
       win.join(d, 'Program Files', 'Epic Games'),

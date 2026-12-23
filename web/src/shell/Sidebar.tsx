@@ -4,12 +4,19 @@
 import { ActionIcon, Tooltip } from '@mantine/core';
 import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand } from '@tabler/icons-react';
 import { Fragment } from 'react';
-import { navEntryOf, queryById, type NavSection, type SessionsList } from '../../../src/app/features/defs';
+import {
+  attentionItems,
+  navEntryOf,
+  queryById,
+  type NavSection,
+  type SessionsList,
+} from '../../../src/app/features/defs';
 import { mayView, visibleNav } from '../access';
 import { navigate, viewPath } from '../router';
 import { useQueryData } from '../rpc/hooks';
 import { NAV_ICONS } from './navIcons';
 import { toggleSidebar } from './layout';
+import { useSandboxState } from './StatusPill';
 
 const SESSIONS = queryById('sessions.list');
 const HEALTH = queryById('health.last');
@@ -34,6 +41,14 @@ function useAttentionCount(on: boolean): Count | undefined {
   const updates = useQueryData(UPDATES!, {}, on).data as { latest?: string | null; version: string } | undefined;
   const n = (health?.last?.summary.needsYou ?? 0) + (updates?.latest && updates.latest !== updates.version ? 1 : 0);
   return on && n > 0 ? { n, tone: 'warn', label: n + (n === 1 ? ' thing needs you' : ' things need you') } : undefined;
+}
+
+/** The entries of the overview's "Needs attention" list, built from the status the header already follows. */
+function useOverviewCount(): Count | undefined {
+  const { status } = useSandboxState();
+  if (!status) return undefined;
+  const n = attentionItems(status).length;
+  return n > 0 ? { n, tone: 'warn', label: n + (n === 1 ? ' thing needs you' : ' things need you') } : undefined;
 }
 
 function NavItem({
@@ -89,17 +104,18 @@ export function Sidebar({ active, collapsed }: { readonly active?: string; reado
   const holdsHealth = (n: NavSection): boolean =>
     Boolean(n.tabs?.some((t) => t.view === 'health')) && mayView('health');
   const attention = useAttentionCount(nav.some(holdsHealth));
+  const overview = useOverviewCount();
+  const countOf = (section: NavSection): Count | undefined => {
+    if (section.view === 'sandbox') return overview;
+    if (section.view === 'sessions') return sessions;
+    return holdsHealth(section) ? attention : undefined;
+  };
   return (
     <nav className="sidebar" aria-label="Pages" data-collapsed={collapsed || undefined}>
       {nav.map((section) => (
         <Fragment key={section.label}>
           {section.separated && <div className="nav-separator" role="separator" />}
-          <NavItem
-            section={section}
-            active={current === section}
-            count={section.view === 'sessions' ? sessions : holdsHealth(section) ? attention : undefined}
-            collapsed={collapsed}
-          />
+          <NavItem section={section} active={current === section} count={countOf(section)} collapsed={collapsed} />
         </Fragment>
       ))}
       <div className="sidebar-foot">

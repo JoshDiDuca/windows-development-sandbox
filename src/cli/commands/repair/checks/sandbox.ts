@@ -20,7 +20,7 @@ import {
 import type { ProcessId } from '../../../../host/helpers/index.js';
 import { vgpuSource, vgpuWarning } from '../../../../host/launch/index.js';
 import { hostToolsExe } from '../../../../host/native.js';
-import { isVmwpCrash, LifeRecord } from '../../../../host/life/index.js';
+import { isVmwpCrash, LifeRecord, readOpenProblems } from '../../../../host/life/index.js';
 import {
   endSandboxPrograms,
   readVmDumps,
@@ -29,7 +29,7 @@ import {
 } from '../../../../host/sandbox/index.js';
 import { assertTestWritable, refuseInSelfTest } from '../../../../host/test-guard.js';
 import { conptyDir, terminalDir, terminalExe } from '../../../../host/tools/index.js';
-import { RunDir } from '../../../../shared/channel/index.js';
+import { RunDir, type Problem } from '../../../../shared/channel/index.js';
 import { safeRemove } from '../../../../shared/io/index.js';
 import { removeTree } from '../../../services/data-remove.js';
 import { deadPidFiles } from '../finders.js';
@@ -52,6 +52,17 @@ export function pageFileFinding(pageFileMb: 'auto' | number, driveBytes: number)
     means:
       'sandbox.pageFileMb takes more than 40% of the drive, so builds and installs have little room left and the disk fills up (a full disk can freeze the sandbox).',
     fix: 'Run: sandbox config set sandbox.pageFileMb 8192 (or 0 to let Windows decide).',
+  };
+}
+
+/** What keeps failing in the running sandbox (pure). */
+export function problemsFinding(problems: readonly Problem[]): Finding {
+  if (!problems.length) return ok('none');
+  return {
+    status: 'warn',
+    detail: problems.map((p) => p.what + ' keeps failing: ' + p.why).join('; '),
+    means: 'The sandbox keeps trying. It is listed until it works once.',
+    fix: 'See the sandbox log: sandbox logs',
   };
 }
 
@@ -178,6 +189,12 @@ export const SANDBOX_CHECKS: Check[] = [
         fix: 'Close its window (or run sandbox stop) before starting yours.',
       };
     },
+  },
+  {
+    id: 'sandbox-problems',
+    group: 'Sandbox',
+    name: 'Open problems',
+    run: (env: RepairEnv): Finding => problemsFinding(env.running ? readOpenProblems(env.dataPath) : []),
   },
   {
     id: 'sandbox-leftover',

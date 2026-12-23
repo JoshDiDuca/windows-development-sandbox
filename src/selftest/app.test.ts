@@ -430,8 +430,8 @@ export const appSuite: Suite = {
     const hiddenPage = sandboxPage({ ...STATUS, sandbox: { ...STATUS.sandbox, headless: true } });
     const shownPage = sandboxPage({ ...STATUS, sandbox: { ...STATUS.sandbox, headless: false } });
     t.check(
-      ops(hiddenPage).join() === 'sandbox.showWindow,sandbox.stop' &&
-        ops(shownPage).join() === 'sandbox.hideWindow,sandbox.stop' &&
+      ops(hiddenPage).join() === 'sessions.shell,sandbox.showWindow,sandbox.stop' &&
+        ops(shownPage).join() === 'sessions.shell,sandbox.hideWindow,sandbox.stop' &&
         pageActions(statusPage).some((a) => a.kind === 'operation' && a.op === 'sandbox.stop' && a.danger) &&
         ops(stoppedPage).length === 0 &&
         limited.sections.length === 0 &&
@@ -1846,7 +1846,7 @@ export const appSuite: Suite = {
     );
     const viewerNav = navFor(NAV, { kind: 'device', id: '', name: '', role: 'view' });
     t.check(
-      viewerNav.find((n) => n.label === 'System')?.view === 'sandbox',
+      viewerNav.find((n) => n.label === 'System')?.view === 'updates' && viewerNav[0].view === 'sandbox',
       'an entry with tabs opens its first tab this caller may read',
     );
   },

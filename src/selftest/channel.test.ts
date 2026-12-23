@@ -23,6 +23,8 @@ import { classifyInput } from '../shared/web/index.js';
 import { bootSilent, FIRST_STATUS_MS } from '../host/channel/index.js';
 import { sandboxStateOf } from '../host/sandbox/index.js';
 import { parseWatcherPid, pidFileIsLive } from '../host/helpers/index.js';
+import { ProblemTracker } from '../guest/runtime/problem-tracker.js';
+import { readOpenProblems } from '../host/life/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Suite } from './support/suite.js';
@@ -63,6 +65,44 @@ export const channelSuite: Suite = {
       (await runDir.readSessionAsync('nothing')) === null && (await runDir.readSandboxStatusAsync()) === null,
       'a missing session or sandbox status reads as nothing',
     );
+
+    t.section('open problems: a repeated failure is one problem until it works');
+    const published: string[][] = [];
+    const said: string[] = [];
+    const tracker = new ProblemTracker({
+      publish: (list) => published.push(list.map((p) => p.what + ': ' + p.why)),
+      say: (line) => said.push(line),
+      now: () => '2026-01-01T00:00:00.000Z',
+    });
+    tracker.failed('save', 'Saving', 'one');
+    tracker.failed('save', 'Saving', 'two');
+    tracker.succeeded('save');
+    tracker.failed('save', 'Saving', 'a');
+    tracker.failed('save', 'Saving', 'b');
+    t.check(published.length === 0, 'fewer than three failures in a row open nothing');
+    for (const why of ['c', 'd', 'e']) tracker.failed('save', 'Saving', why);
+    t.check(
+      published.length === 1 && published[0].join() === 'Saving: c' && said.length === 5,
+      'the third failure publishes the problem once, and later ones are not logged',
+      said.join(' | '),
+    );
+    tracker.succeeded('save');
+    tracker.succeeded('save');
+    t.check(published.length === 2 && published[1].length === 0, 'one success closes it, once');
+    const guestData = t.at('problems');
+    const problemFile = new RunDir(guestData).problemsFile;
+    fs.mkdirSync(path.dirname(problemFile), { recursive: true });
+    fs.writeFileSync(
+      problemFile,
+      JSON.stringify([{ id: 'x', what: 'W\u001b]52;c;AA\u0007', why: 'w\u001b[2J', since: 'now' }]),
+    );
+    const read = readOpenProblems(guestData);
+    t.check(
+      read.length === 1 && !/[\u0007\u001b]/.test(read[0].what + read[0].why),
+      'what the sandbox wrote is cleaned of terminal control characters',
+    );
+    fs.writeFileSync(problemFile, JSON.stringify(Array(17).fill({ id: 'x', what: 'w', why: 'w', since: 'now' })));
+    t.check(readOpenProblems(guestData).length === 0, 'a list longer than the guest may write is ignored');
 
     t.section('requests and session status');
     const validRequest = (r: unknown): boolean => GuestRequestSchema.safeParse(r).success;

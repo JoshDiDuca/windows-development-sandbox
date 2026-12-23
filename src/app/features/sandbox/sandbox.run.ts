@@ -23,15 +23,9 @@ import { buildDiskImageBytes, buildDiskPaths, currentBuildDiskStatus, freeGbAt }
 import { buildDiskLine, buildDiskWarning } from '../storage/storage.def.js';
 import { implement, typedConfirm } from '../../context.js';
 import { cancelled } from '../../kernel/index.js';
-import {
-  cleanUpSandbox,
-  hideWindow,
-  sandboxStatus,
-  showWindow,
-  stopSandbox,
-  vmDumps,
-  type SandboxStatus,
-} from './sandbox.def.js';
+import { hideWindow, sandboxStatus, showWindow, stopSandbox, type SandboxStatus } from './sandbox.def.js';
+import { cleanUpSandbox, vmDumps } from './recovery.def.js';
+import { overviewFacts } from './overview.run.js';
 
 /** The build disk's status row: only when it is on or its file is left behind (the sandbox's word is validated). */
 function buildDiskRow(view: SandboxView, running: boolean): SandboxStatus['buildDisk'] {
@@ -89,6 +83,7 @@ export const sandboxStatusRun = implement(sandboxStatus, async (asked) => {
     ...(lastEnd ? { lastEnd } : {}),
     ...(leftover?.state === 'leftover' ? { leftover: { text: leftover.why } } : {}),
     ...(view.line ? { shared: { line: view.line, limited: false, startedBy: view.ctx.borrowed?.user ?? null } } : {}),
+    ...overviewFacts(view.ctx, report.sandbox),
     ...report,
     sandbox: { ...report.sandbox, daemon: safeText(report.sandbox.daemon) },
   };

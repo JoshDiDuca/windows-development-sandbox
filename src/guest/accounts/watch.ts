@@ -22,6 +22,11 @@ export interface WatchOptions {
   readonly root?: string;
   readonly adapters?: { readonly [K in ServiceKind]?: GuestAdapter<K> };
   readonly warn?: (line: string) => void;
+  /**
+   * How each look at one kind went: the error, or null when it went through (the daemon's problem list, which says a
+   * repeated failure once). Default: every failure is warned.
+   */
+  readonly outcome?: (id: string, what: string, why: string | null) => void;
 }
 
 export class AccountWatch {
@@ -57,30 +62,43 @@ export class AccountWatch {
 
   /** Lets an adapter that answers asynchronously ask its tool first, then looks; never throws. */
   private async look(kind: ServiceKind): Promise<boolean> {
+    let unread: string | null = null;
     try {
       await this.adapter(kind).refresh?.();
     } catch (e) {
-      this.o.warn?.(SERVICE_SPECS[kind].label + ' sign-in: could not read it: ' + errMsg(e));
+      unread = 'could not read it: ' + errMsg(e);
     }
-    return this.check(kind);
+    return this.check(kind, unread);
   }
 
-  /** One look at one kind; true when a handoff was written. */
-  async check(kind: ServiceKind): Promise<boolean> {
+  /** One look at one kind; true when a handoff was written. `unread`: why asking its tool first failed. */
+  async check(kind: ServiceKind, unread: string | null = null): Promise<boolean> {
     try {
-      const now = this.adapter(kind).current?.() ?? null;
-      if (!now) return false;
-      const print = fingerprint(now);
-      if (print === this.last.get(kind)) return false;
-      const file = path.join(this.o.dataDir, ...HANDOFF_PARTS, kind + '.json');
-      // Onto the mapped data share: never on the daemon's loop.
-      await writeJsonAtomicAsync(file, { kind, launchId: this.o.launchId, payload: now });
-      this.last.set(kind, print);
-      return true;
+      const wrote = await this.handOver(kind);
+      this.report(kind, unread);
+      return wrote;
     } catch (e) {
-      this.o.warn?.(SERVICE_SPECS[kind].label + ' sign-in: could not keep it for the next sandbox: ' + errMsg(e));
+      this.report(kind, 'could not keep it for the next sandbox: ' + errMsg(e));
       return false;
     }
+  }
+
+  private async handOver(kind: ServiceKind): Promise<boolean> {
+    const now = this.adapter(kind).current?.() ?? null;
+    if (!now) return false;
+    const print = fingerprint(now);
+    if (print === this.last.get(kind)) return false;
+    const file = path.join(this.o.dataDir, ...HANDOFF_PARTS, kind + '.json');
+    // Onto the mapped data share: never on the daemon's loop.
+    await writeJsonAtomicAsync(file, { kind, launchId: this.o.launchId, payload: now });
+    this.last.set(kind, print);
+    return true;
+  }
+
+  private report(kind: ServiceKind, why: string | null): void {
+    const what = SERVICE_SPECS[kind].label + ' sign-in';
+    if (this.o.outcome) this.o.outcome('signin:' + kind, what, why);
+    else if (why) this.o.warn?.(what + ': ' + why);
   }
 
   /** Looks at every kind now; with `final` (the sandbox stops) each adapter also lets go of what it holds. */

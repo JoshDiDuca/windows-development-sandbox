@@ -4,6 +4,7 @@
 // in the data folder the sandbox can write.
 import path from 'node:path';
 import { refuseInSelfTest } from '../host/test-guard.js';
+import { cpuPercentBetween } from '../shared/cpu.js';
 import { errMsg, sleep } from '../core/util/index.js';
 import { RepoGuardStore } from '../host/guard/index.js';
 import { realContainedDeps, spawnDetached } from '../host/sandbox/index.js';
@@ -19,7 +20,6 @@ import {
   readStopEvents,
   vanishedCause,
   appendHostMemory,
-  cpuPercentBetween,
   KeepAwake,
   LifeRecord,
   FlightWatch,

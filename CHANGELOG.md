@@ -26,6 +26,14 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   it runs to their end start on a thread of their own.
 - The daemon's log now says which work blocked it, and how much of that time was its own CPU.
 
+### Web UI
+- It opens on an **Overview**: what needs you first (a crash or a freeze, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a full build disk or full memory, health problems, a newer version), each with its next step; then the sandbox's state with memory and processor use, its sessions with **Open**, and its projects. It was System > Overview, and `sandbox status` shows the same.
+- The sidebar counts what needs you beside Overview.
+
+### Sandbox
+- Background work that fails 3 times in a row (saving claude-mem, saving an agent's databases, keeping a sign-in) is one open problem in `sandbox status`, the web UI and `sandbox doctor` until it works again, instead of a log line every time.
+- A failed snapshot of a running agent's databases is no longer counted as done.
+
 ## 1.43.0 (2026-12-23)
 
 ### Freezes

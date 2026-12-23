@@ -8,6 +8,7 @@ export * from './last-end.js';
 export * from './session-ledger.js';
 export * from './host-memory.js';
 export * from './watchdog.js';
+export * from './open-problems.js';
 export * from './crash-evidence.js';
 export * from './last-start.js';
 export * from './host-log.js';

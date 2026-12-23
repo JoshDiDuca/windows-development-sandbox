@@ -14,7 +14,9 @@ import {
   type Page,
   type Section,
 } from '../../kernel/index.js';
-import { CRASH } from '../logs/logs.def.js';
+import { startShell } from '../sessions/sessions.def.js';
+import { attentionSection, crashed, loadFacts, sessionsSection } from './overview.def.js';
+import { cleanUpSandbox, vmDumps } from './recovery.def.js';
 
 const ProjectSchema = z.object({
   name: z.string().describe('The project'),
@@ -81,6 +83,30 @@ export const SandboxStatusSchema = z.object({
     .object({ text: z.string().describe('What was found') })
     .optional()
     .describe('Windows Sandbox programs are left over from a sandbox that is gone'),
+  /** From the running sandbox's last heartbeat. */
+  load: z
+    .object({
+      memoryPercent: z.number().describe('Memory in use (percent)'),
+      cpuPercent: z.number().nullable().describe('Processors busy (percent), if known'),
+    })
+    .optional()
+    .describe('How full the sandbox is'),
+  /** Work in the sandbox that keeps failing, until it works again. */
+  problems: z
+    .array(z.object({ id: z.string(), what: z.string(), why: z.string(), since: z.string() }))
+    .optional()
+    .describe('Open problems in the sandbox'),
+  newVersion: z.string().optional().describe('A newer version the last check found'),
+  frozen: z
+    .object({ at: z.string().describe('When (ISO time)') })
+    .optional()
+    .describe('A sandbox froze lately'),
+  health: z
+    .object({ needsYou: z.number(), at: z.string() })
+    .optional()
+    .describe('Problems the last health check left for you'),
+  /** The agent the start button offers (absent: none is offered). */
+  defaultAgent: z.string().optional().describe('The default agent'),
 });
 export type SandboxStatus = z.output<typeof SandboxStatusSchema>;
 
@@ -151,6 +177,11 @@ export const sandboxStatus = defineQuery({
         ...(o.buildDisk ? { buildDisk: o.buildDisk } : {}),
         ...(o.lastEnd ? { lastEnd: o.lastEnd } : {}),
         ...(o.leftover ? { leftover: o.leftover } : {}),
+        ...(o.load ? { load: o.load } : {}),
+        ...(o.problems?.length ? { problems: o.problems } : {}),
+        ...(o.newVersion ? { newVersion: o.newVersion } : {}),
+        ...(o.frozen ? { frozen: o.frozen } : {}),
+        ...(o.health ? { health: o.health } : {}),
       };
     },
   },
@@ -176,46 +207,6 @@ export const hideWindow = defineOperation({
   output: MessageSchema,
   text: (o) => o.message,
   cli: { name: 'hide', group: 'Sessions' },
-});
-
-export const cleanUpSandbox = defineOperation({
-  id: 'sandbox.cleanUp',
-  title: 'Clean up Windows Sandbox…',
-  summary: 'close the Windows Sandbox programs a dead sandbox left behind, so a new one can start',
-  input: z.object({
-    service: z
-      .boolean()
-      .optional()
-      .describe('Also restart the Windows Sandbox service (Windows asks for administrator permission)'),
-  }),
-  output: z.object({
-    outcome: z.enum(['nothing', 'alive', 'declined', 'cleaned', 'service-restarted', 'failed']),
-    message: z.string(),
-  }),
-  text: (o) => o.message,
-  cli: {
-    name: 'cleanup',
-    group: 'Sessions',
-    flags: { service: { flag: '--service' } },
-    yes: 'do not ask before closing them',
-  },
-});
-
-export const vmDumps = defineOperation({
-  id: 'sandbox.vmDumps',
-  title: "Keep a crash dump of the sandbox's VM…",
-  summary:
-    "keep a crash dump of the program that runs the sandbox's VM (vmwp.exe), so the next crash says which part of Windows failed (Windows asks for administrator permission)",
-  input: z.object({
-    action: z.enum(['on', 'off', 'status']).default('status').describe('on, off, or status (the default)'),
-  }),
-  output: z.object({
-    on: z.boolean().describe('Crash dumps of vmwp.exe are kept'),
-    folder: z.string().describe('Where the dumps go'),
-    message: z.string(),
-  }),
-  text: (o) => o.message,
-  cli: { name: 'vm-dumps', group: 'Sessions', positional: ['action'], json: true },
 });
 
 export const stopSandbox = defineOperation({
@@ -251,7 +242,6 @@ function projectItem(p: SandboxStatus['projects'][number]): Item {
       ...(p.databases.length
         ? ['Databases: ' + p.databases.map((d) => d.database + ' :' + d.port + ' ' + d.state).join(', ')]
         : []),
-      ...p.sessions.map((s) => 'Session: ' + s.harness + ' ' + s.id + ', ' + s.viewers + ', started ' + ago(s.started)),
       ...p.repoGuard.map((f) => 'Guard: ' + f),
     ],
     webDetails: [
@@ -259,10 +249,6 @@ function projectItem(p: SandboxStatus['projects'][number]): Item {
       ...(p.databases.length
         ? [{ label: 'Databases', value: p.databases.map((d) => d.database + ' :' + d.port + ' ' + d.state).join(', ') }]
         : []),
-      ...p.sessions.map((s) => ({
-        label: 'Session',
-        value: s.harness + ' ' + s.id + ', ' + s.viewers + ', started ' + ago(s.started),
-      })),
       ...p.repoGuard.map((f) => ({ label: 'Guard', value: f })),
     ],
   };
@@ -270,7 +256,6 @@ function projectItem(p: SandboxStatus['projects'][number]): Item {
 
 function facts(o: SandboxStatus): Fact[] {
   const s = o.sandbox;
-  const sessions = o.projects.reduce((n, p) => n + p.sessions.length, 0) + o.otherSessions.length;
   const fact = (id: string, label: string, value: string, extra: Partial<Fact> = {}): Fact => ({
     id,
     label,
@@ -288,7 +273,7 @@ function facts(o: SandboxStatus): Fact[] {
       ? [
           fact('window', 'Window', s.headless ? 'hidden' : 'shown'),
           fact('uptime', 'Uptime', uptime(s) ?? '-'),
-          // The session count is its own fact: the helper only says whether it answers.
+          ...loadFacts(o.load),
           fact(
             'helper',
             'Helper',
@@ -297,22 +282,13 @@ function facts(o: SandboxStatus): Fact[] {
               valueKind: 'sentence',
             },
           ),
-          fact('sessions', 'Sessions', String(sessions)),
         ]
       : []),
-    ...(o.memoryProtection
-      ? [fact('memory', 'Memory', o.memoryProtection.text, { tone: 'warn', valueKind: 'sentence' })]
+    // What needs a look (a warning from the build disk, a crash) is in the attention list instead.
+    ...(o.buildDisk && !o.buildDisk.warn
+      ? [fact('buildDisk', 'Build disk', o.buildDisk.text, { valueKind: 'sentence' })]
       : []),
-    ...(o.buildDisk
-      ? [
-          fact('buildDisk', 'Build disk', o.buildDisk.text, {
-            valueKind: 'sentence',
-            ...(o.buildDisk.warn ? { tone: 'warn' as const } : {}),
-          }),
-        ]
-      : []),
-    ...(o.leftover ? [fact('leftover', 'Windows Sandbox', o.leftover.text, { tone: 'warn' })] : []),
-    ...(o.lastEnd
+    ...(o.lastEnd && !crashed(o)
       ? [
           fact('lastEnd', 'Last sandbox', o.lastEnd.text, {
             valueKind: 'sentence',
@@ -366,7 +342,7 @@ function guardSection(o: SandboxStatus): Section {
   };
 }
 
-/** The status page: the facts, the window and stop actions, the projects, and the repo guard. */
+/** The status page: what needs you, the facts, the window and stop actions, sessions, projects and the repo guard. */
 export function sandboxPage(o: SandboxStatus): Page {
   const problem = syncProblem(o.sandbox);
   const notice = o.shared
@@ -377,63 +353,59 @@ export function sandboxPage(o: SandboxStatus): Page {
     : problem
       ? { text: problem.text, tone: 'warn' as const }
       : undefined;
-  if (o.shared?.limited) return { title: 'Sandbox', notice, sections: [] };
+  if (o.shared?.limited) return { title: 'Overview', notice, sections: [] };
   const running = o.sandbox.running;
   const status: Section = {
     id: 'status',
     title: 'Status',
     facts: facts(o),
     // Only the window action that changes something: show a hidden window, hide a shown one.
-    actions: [
-      ...(running && !o.sandbox.account
-        ? [link({ kind: 'view', view: 'accounts' }, 'Choose an account…', { verb: 'choose', importance: 4 })]
-        : []),
-      ...(o.leftover ? [action(cleanUpSandbox, {}, { key: 'c', verb: 'clean up', importance: 1 })] : []),
-      ...(running
-        ? [
-            o.sandbox.headless
-              ? action(showWindow, {}, { key: 'w', verb: 'show', importance: 3 })
-              : action(hideWindow, {}, { key: 'h', verb: 'hide', importance: 3 }),
-            action(stopSandbox, {}, { key: 'x', verb: 'stop', importance: 1 }),
-          ]
-        : o.lastEnd && o.lastEnd.crashed !== false
-          ? [
-              link({ kind: 'view', view: 'logs', params: { name: CRASH } }, 'Show crash report', {
-                verb: 'show',
-                importance: 2,
-              }),
-              action(vmDumps, { action: 'on' }, { key: 'd', verb: 'keep a VM crash dump', importance: 3 }),
-            ]
-          : []),
-    ],
+    actions: running
+      ? [
+          ...(o.sandbox.account
+            ? []
+            : [link({ kind: 'view', view: 'accounts' }, 'Choose an account…', { verb: 'choose', importance: 4 })]),
+          o.sandbox.headless
+            ? action(showWindow, {}, { key: 'w', verb: 'show', importance: 3 })
+            : action(hideWindow, {}, { key: 'h', verb: 'hide', importance: 3 }),
+          action(stopSandbox, {}, { key: 'x', verb: 'stop', importance: 1 }),
+        ]
+      : [],
   };
-  const others: Section = {
-    id: 'other-sessions',
-    title: 'Other sessions',
-    items: o.otherSessions.map((s) => ({
-      id: 'session:' + s.id,
-      label: 'session ' + s.id,
-      hint: s.harness + '  ' + s.cwd,
-      webHint: s.harness + ' · ' + s.cwd,
-    })),
-  };
+  const attention = attentionSection(o);
+  const sessions = sessionsSection(o);
+  const agent = o.defaultAgent;
   return {
-    title: 'Sandbox',
+    title: 'Overview',
     notice,
     sections: [
+      ...(attention ? [attention] : []),
       status,
+      ...(sessions ? [sessions] : []),
       ...(running ? [projectsSection(o)] : []),
-      ...(others.items?.length ? [others] : []),
       guardSection(o),
+    ],
+    actions: [
+      ...(agent
+        ? [
+            link({ kind: 'start-agent', agent }, running ? 'New session' : 'Start ' + agent, {
+              key: 'n',
+              verb: 'new session',
+              importance: 1,
+              primary: true,
+            }),
+          ]
+        : []),
+      ...(running ? [action(startShell, { shell: 'auto' }, { key: 's', verb: 'new shell', importance: 2 })] : []),
     ],
   };
 }
 
 export const sandboxView = defineView({
   id: 'sandbox',
-  title: 'Sandbox',
-  summary: 'Status, projects and controls of the running sandbox.',
+  title: 'Overview',
+  summary: 'Whether all is well, the running sandbox, its sessions and projects.',
   queries: { status: sandboxStatus },
-  operations: [showWindow, hideWindow, stopSandbox, cleanUpSandbox, vmDumps],
+  operations: [showWindow, hideWindow, stopSandbox, cleanUpSandbox, vmDumps, startShell],
   build: ({ status }) => sandboxPage(status),
 });

@@ -1,10 +1,12 @@
-// The heartbeat: every 10 seconds the daemon writes run\heartbeat.json (memory, the governor's dial, the biggest
-// programs). When the whole sandbox vanishes, the host reads the last one to say what it was doing.
+// The heartbeat: every 10 seconds the daemon writes run\heartbeat.json (memory, processors, the governor's dial, the
+// biggest programs). The PC's status page shows the load; when the whole sandbox vanishes, the host reads the last one
+// to say what it was doing.
 import os from 'node:os';
 import { writeJsonAtomic } from '../../shared/io/json.js';
 import { CoalescingWriter } from '../../shared/io/coalescing-writer.js';
 import type { Heartbeat } from '../../shared/channel/schema.js';
 import { now } from '../../shared/channel/run-dir.js';
+import { cpuPercentBetween } from '../../shared/cpu.js';
 import { governor, type GovernorSnapshot } from '../governor/index.js';
 import { run } from '../runtime/paths.js';
 import { warn } from '../runtime/log.js';
@@ -23,6 +25,7 @@ export function buildHeartbeat(
   totalBytes: number,
   at: string,
   ending = false,
+  cpuPercent: number | null = null,
 ): Heartbeat {
   const ramFree = snapshot?.ramFreePercent ?? Math.round((freeBytes / Math.max(1, totalBytes)) * 100);
   return {
@@ -30,6 +33,7 @@ export function buildHeartbeat(
     uptimeS: Math.max(0, Math.round(uptimeSeconds)),
     ramFreePct: clamp(ramFree, 0, 100),
     commitPct: clamp(snapshot?.commitPercent ?? 0, 0, 100),
+    ...(cpuPercent === null ? {} : { cpuPct: clamp(cpuPercent, 0, 100) }),
     step: clamp(snapshot?.step ?? 0, 0, 4),
     hostStep: clamp(snapshot?.hostStep ?? 0, 0, 4),
     topProcesses: (snapshot?.top ?? []).slice(0, 5).map((p) => ({ name: p.name.slice(0, 64), privateMb: p.mb })),
@@ -47,8 +51,23 @@ let countSessions: () => number = () => 0;
 /** A beat waiting behind a stalled write is replaced by the newer one. */
 const writer = new CoalescingWriter((_file, e) => warn('heartbeat: ' + errMsg(e)));
 
+/** The processors' counters at the last beat, to say how busy they were since. */
+let lastCpus: os.CpuInfo[] | null = null;
+
 function currentBeat(ending: boolean): Heartbeat {
-  return buildHeartbeat(governor.snapshot(), countSessions(), os.uptime(), os.freemem(), os.totalmem(), now(), ending);
+  const cpus = os.cpus();
+  const cpuPercent = lastCpus ? cpuPercentBetween(lastCpus, cpus) : null;
+  lastCpus = cpus;
+  return buildHeartbeat(
+    governor.snapshot(),
+    countSessions(),
+    os.uptime(),
+    os.freemem(),
+    os.totalmem(),
+    now(),
+    ending,
+    cpuPercent,
+  );
 }
 
 /** Set once an orderly end began: the timer's beats must not overwrite the "ending" one. */

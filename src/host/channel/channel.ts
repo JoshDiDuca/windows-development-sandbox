@@ -327,6 +327,7 @@ export class SandboxChannel {
       p.projectsDir,
       p.treesDir,
       p.recorderFile,
+      p.problemsFile,
     ]) {
       safeRemove(target, this.dataPath);
     }

@@ -3,7 +3,6 @@
 // priority for its build programs (low memory, busy disks), or, only when this PC is nearly out of memory, the hold.
 // A busy CPU is normal for a build and never a reason.
 // The decision is pure (watchdogStep); watcher.ts samples, carries it out and logs it. Never blocks.
-import type os from 'node:os';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -133,21 +132,6 @@ export function watchdogStep(prev: WatchdogState, input: WatchdogInput): Watchdo
     severe,
     changed: low !== prev.low,
   };
-}
-
-/** Total CPU use between two os.cpus() readings (percent). */
-export function cpuPercentBetween(a: readonly os.CpuInfo[], b: readonly os.CpuInfo[]): number | null {
-  let busy = 0;
-  let total = 0;
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    const x = a[i].times;
-    const y = b[i].times;
-    const idle = y.idle - x.idle;
-    const all = y.user - x.user + (y.nice - x.nice) + (y.sys - x.sys) + (y.irq - x.irq) + idle;
-    busy += all - idle;
-    total += all;
-  }
-  return total > 0 ? Math.round((busy / total) * 100) : null;
 }
 
 const MAX_LOG_BYTES = 512 * 1024;

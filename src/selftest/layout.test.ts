@@ -65,6 +65,7 @@ const PURE_GUEST = [
   'guest/builddisk/git-tracked.js',
   'guest/builddisk/build-running.js',
   'guest/runtime/log-line.js',
+  'guest/runtime/problem-tracker.js',
   'guest/daemon/git-gc.js',
   'guest/runtime/heavy-slot.js',
   'guest/toolchains/split.js',

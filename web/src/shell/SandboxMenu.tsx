@@ -1,5 +1,5 @@
 // The header's sandbox menu: the sandbox's own actions (show or hide its window, stop it ...), taken from the actions
-// of the System overview's first section, so the web invents none. It is also where the palette finds them.
+// of the Overview's status section, so the web invents none. It is also where the palette finds them.
 import { Menu } from '@mantine/core';
 import { viewById, type SandboxStatus } from '../../../src/app/features/defs';
 import type { Action } from '../../../src/app/kernel/index';
@@ -9,12 +9,12 @@ import type { RpcConnectionState } from '../rpc/client';
 import { StatusPill, useSandboxState } from './StatusPill';
 import { IconLayoutDashboard } from '@tabler/icons-react';
 
-/** The sandbox's actions for this status: the page's first section holds the window and stop ones. */
+/** The sandbox's actions for this status: the status section holds the window and stop ones. */
 export function sandboxActions(status: SandboxStatus | undefined): readonly Action[] {
   const view = viewById('sandbox');
   if (!view || !status) return [];
   const page = view.build({ status } as never, {} as never);
-  return (page.sections[0]?.actions ?? []).filter(offered);
+  return (page.sections.find((s) => s.id === 'status')?.actions ?? []).filter(offered);
 }
 
 export function useSandboxActions(): readonly Action[] {

@@ -19,7 +19,7 @@ import { withRequestSecrets } from '../runtime/secrets.js';
 import { liveFolders, liveFoldersReady } from './live.js';
 import { record, warn } from '../runtime/log.js';
 import { errMsg } from '../../core/util/errors.js';
-import { flushAccounts } from './accounts.js';
+import { flushAccounts, takeClaudeLogins } from './accounts.js';
 import { closeTidy } from './close-tidy.js';
 import { registerWorktreeTidy } from '../hygiene/worktree-tidy.js';
 import { captureLauncherEngines } from '../toolchains/engines/unreal-engines.js';
@@ -151,7 +151,7 @@ export class Daemon {
       case 'tidy':
         return closeTidy.runAll(req.budgetMs).then(() => respond(req.id, { ok: true, message: 'tidied' }));
       case 'claude-logins':
-        return respond(req.id, { ok: false, message: 'not supported yet' });
+        return takeClaudeLogins(req.id);
       case 'ping':
         return respond(req.id, { ok: true, message: 'pong (' + sessions.count + ' session(s) running)' });
     }

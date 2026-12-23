@@ -181,6 +181,11 @@ export const agentAccountsSuite: Suite = {
       { PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
       'Claude: the token, and nothing that outranks it',
     );
+    t.equal(
+      accountEnv({ Claude_SecureStorage_Config_Dir: 'x' }, account('claude', 'personal', CLAUDE_TOKEN), dirs),
+      { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN },
+      'Claude: nor the login file of the tab it was started in',
+    );
     t.equal(Object.keys(base).length, 3, 'the caller environment is not changed');
     const xenv = accountEnv({ codex_home: 'old', OPENAI_API_KEY: 'k', PATH: 'p' }, account('codex', 'work'), dirs);
     t.equal(
@@ -258,6 +263,13 @@ export const agentAccountsSuite: Suite = {
       ],
       'an old alias never replaces an account command',
     );
+    const saved = planShims(accounts, agents, new Set(), runner, new Set(['claude-personal']));
+    t.equal(
+      saved.shims.map((s) => s.file).sort(),
+      ['claude-user-personal', 'claude-user-personal.cmd', 'codex-work', 'codex-work.cmd'],
+      "a saved login's command wins: the account of that name keeps only claude-user-<name>",
+    );
+
     const bin = t.dir('bin');
     t.write(path.join(bin, 'codex.cmd'), '@echo codex\r\n');
     t.write(path.join(bin, 'claude-mem.cmd'), '@echo mem\r\n');

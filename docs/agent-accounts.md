@@ -58,9 +58,10 @@ back on its own login.
 - **"The saved login "<name>" has ended: type /login to sign in to it again."** The server no longer accepts that
   sign-in (you typed `/logout`, or a renewal was refused). The tab starts: type `/login` there and sign in with the same
   account. It goes to this login.
-- **"... is signed in to another account now".** Somebody signed in to a different account under this login. Your PC
-  keeps that sign-in under its own login.
-- **"... try again in a moment".** The sandbox cannot yet tell whose sign-in it is.
+- **""<name>" is signed in to another account now, so it was not started."** Somebody signed in to a different account
+  under this login. Your PC saves that account as a login of its own: try again in a minute.
+- **"It cannot be told which account "<name>" is signed in to, so it was not started."** Try again in a moment. If it
+  stays, sign in to that account with `/login` in plain `claude`, then run `sandbox account save <name>` on your PC.
 
 `/logout` ends that saved login **everywhere**, on your PC too: close the tab instead. If you sign in to another account
 in a `claude-<name>` tab, it is saved to that account's login, or as a new one, `kept-1`.

@@ -62,15 +62,6 @@ export const ClaudeLoginsSchema = z.strictObject({
 });
 export type ClaudeLogins = z.output<typeof ClaudeLoginsSchema>;
 
-/**
- * state\claude-logins\<folder>\account.json, written by the sandbox. `refresh`: SHA-256 of the refresh token.
- * @deprecated removed in the last commit of the fix
- */
-export const ClaudeLoginOwnerSchema = z.strictObject({
-  refresh: z.string().regex(/^[0-9a-f]{64}$/),
-  oauthAccount: z.looseObject({}),
-});
-
 export type LoginCommand = { readonly command: string } | { readonly problem: string };
 
 /** Commands other things already answer to; so is everything below claude-user- (`agent-account` logins). */

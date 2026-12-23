@@ -1,6 +1,6 @@
 // Saved Claude logins end to end: the real PC half and the real sandbox half on the same temp folders, over the real
-// request files. Made-up accounts issue the tokens; every check compares with what they issued, never with what the code
-// under test reports.
+// request files. Made-up accounts issue the tokens; every check compares with what they issued, never with what the
+// code under test reports.
 import fs from 'node:fs';
 import path from 'node:path';
 import { AccountsService } from '../cli/services/index.js';
@@ -208,7 +208,11 @@ class World {
     const verdict = await startCheck(login, p);
     const env = loginEnv({}, login, p);
     const tab = new Claude(this.accounts, who, env.CLAUDE_CONFIG_DIR!, env.CLAUDE_SECURESTORAGE_CONFIG_DIR!);
-    this.t.equal([verdict, tab.token], ['start', this.accounts.last.get(who)], `claude-${name} starts on ${who}'s token`);
+    this.t.equal(
+      [verdict, tab.token],
+      ['start', this.accounts.last.get(who)],
+      `claude-${name} starts on ${who}'s token`,
+    );
     this.tabs.push(tab);
     return tab;
   }

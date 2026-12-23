@@ -6,7 +6,7 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 `~/.agent-sandbox` folder, the environment variables `AGENT_SANDBOX_HOME`, `AGENT_SANDBOX_CONFIG`, `AGENT_SANDBOX=1` and
 `AGENT_SANDBOX_WORKSPACE`, the `agent-sandbox-quarantine` folder, and the Visual Studio instance ID that `vswhere` uses.
 
-## 1.44.0 (2026-12-23)
+## Unreleased
 
 ### Claude accounts
 - **Every saved Claude login has its own command** in the sandbox, `claude-<name>`: several accounts side by side, with
@@ -17,6 +17,11 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - A Claude login can no longer be saved or renamed to a name a service sign-in uses (`epic`, `steam`, `leases`,
   ...): it would have overwritten that sign-in.
 
+### Crashes
+- A sandbox that ends without a clean stop (a crash, a closed window, your PC restarting) no longer leaves git blocked. An empty `.git/index.lock` that was written while it ran and that no program has open is renamed to `index.lock.stale-<time>`, in your mapped projects, their worktrees and submodules: as the sandbox ends, or at the next launch.
+
+## 1.44.0 (2026-12-23)
+
 ### Overview and open problems
 - The web UI opens on an **Overview**: what needs you first (a crash or a freeze, leftover Windows Sandbox programs, work that keeps failing, memory protection off, a full build disk or full memory, health problems, a newer version), each with its next step; then your sessions with **Open**, the sandbox's state with memory and processor use, and its projects. It was System > Overview. `sandbox status` shows the same, in the same order.
 - The sidebar counts what needs you beside Overview.
@@ -24,7 +29,6 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
 - A failed snapshot of a running agent's databases is no longer counted as done.
 
 ### Crashes
-- A sandbox that ends without a clean stop (a crash, a closed window, your PC restarting) no longer leaves git blocked. An empty `.git/index.lock` that was written while it ran and that no program has open is renamed to `index.lock.stale-<time>`, in your mapped projects, their worktrees and submodules: as the sandbox ends, or at the next launch.
 - For a blue screen inside the sandbox, the crash report can now name its cause. Windows writes a dump for it on your PC and deletes it within seconds; the background helper opens it, reads it once Windows has finished writing, and keeps the stop code, the loaded drivers and the calls that led to the stop. Nothing else of the sandbox's memory is kept or copied. Not yet seen with a real crash of a sandbox: whether Windows lets the helper read the file without administrator rights is not known. If not, the report says so. A dump or a crash event is used only when it is proven to be the sandbox's: your PC shows which virtual machine started together with Windows Sandbox. When another one started in the same half minute, nothing is opened, and the report says why and leaves out what the event says. The report is there at once; what the dump shows is added when Windows has finished it.
 - Without the dump, the report can still name a driver: once it is ready, the sandbox tells your PC which drivers it has loaded, where and in which version, and the report names each one that the stop code's parameters point into.
 - The report has a new part "Right before it": when the sandbox was last heard, its memory, whether its folders answered, and the programs that started and ended in the last minute.

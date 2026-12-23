@@ -192,6 +192,10 @@ export const HEADROOM_COMPRESSORS = 'smart_crusher,code_aware,search,log,tabular
 /**
  * `headroom proxy` on loopback, forwarding only to Anthropic's API, with no telemetry and none of the polling that
  * HEADROOM_OFFLINE refuses anyway (subscription usage).
+ *
+ * `--lossless`: nothing is cut out of what the model sees. By default the proxy drops rows and leaves a retrieval
+ * marker, and while a request holds one it asks the API for the whole answer at once, so nothing shows until the model
+ * has finished. (`--no-ccr` streams too, but what it drops cannot be fetched back.)
  */
 export function headroomArgs(port: number = HEADROOM_PORT): string[] {
   return [
@@ -204,6 +208,7 @@ export function headroomArgs(port: number = HEADROOM_PORT): string[] {
     HEADROOM_UPSTREAM,
     '--no-telemetry',
     '--no-subscription-tracking',
+    '--lossless',
     '--compressor',
     HEADROOM_COMPRESSORS,
   ];

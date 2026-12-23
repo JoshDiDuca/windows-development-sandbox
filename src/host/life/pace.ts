@@ -9,7 +9,10 @@ export class Pace {
   private since = 0;
   private told = 0;
 
-  /** Whether to write now. `state`: what matters of it, without numbers that only count up. */
+  /**
+   * Whether to write now. `state`: what matters of it, without numbers that only count up. `now`: a clock nobody sets;
+   * the time of day going back an hour would keep it quiet for that hour.
+   */
   due(state: string, now: number): boolean {
     if (state !== this.state) {
       this.state = state;

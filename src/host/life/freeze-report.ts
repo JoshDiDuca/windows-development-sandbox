@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { freezesInLog } from './freeze-from-log.js';
-import { oneLine, readFreezes, type FreezeRecord, type Suspect } from './freeze-record.js';
+import { readFreezes, type FreezeRecord, type Suspect } from './freeze-record.js';
 import { logTail } from './host-log.js';
 
 /** Ordinary commands are far shorter; the freezes of December 2026 had an estimated 26,586 characters and more. */
@@ -20,6 +20,25 @@ const number = (n: number): string => n.toLocaleString('en-US');
 const plural = (n: number, one: string): string => number(n) + ' ' + one + (n === 1 ? '' : 's');
 const seconds = (ms: number): string => Math.round(ms / 1000) + ' s';
 const time = (at: string): string => at.slice(0, 19).replace('T', ' ') + ' UTC';
+
+const KINDS: Readonly<Record<FreezeRecord['kind'], string>> = {
+  shares: 'The shared folders stopped answering while the sandbox itself still ran.',
+  silent: 'The sandbox accepted connections, but its recorder no longer answered.',
+  stopped: 'The sandbox stopped answering altogether, and nobody had closed it.',
+};
+
+function endSentence(record: FreezeRecord): string[] {
+  if (record.end === 'again') return ['Everything answered again after ' + seconds(record.lastedMs) + '.'];
+  if (record.end === 'closed') return ['It lasted until the sandbox was closed.'];
+  if (record.end === 'stopped')
+    return ['It lasted until the sandbox was gone' + (record.cause ? ' (' + record.cause + ')' : '') + '.'];
+  return [];
+}
+
+/** "new process (since 900 s before)": what hung long before the freeze is not part of it. */
+function stuckName(probe: FreezeRecord['stuck'][number]): string {
+  return probe.name + (probe.beforeMs >= 5_000 ? ' (since ' + seconds(probe.beforeMs) + ' before)' : '');
+}
 
 /** One plain sentence: which program to look at first, or that none stands out. */
 export function freezeSentence(record: Pick<FreezeRecord, 'suspects'>): string {
@@ -125,12 +144,11 @@ export function freezeReport(records: readonly FreezeRecord[]): string {
   const more = last.suspects.length - SHOWN;
   return [
     'Last freeze: ' + time(last.at),
-    last.kind === 'shares'
-      ? 'The shared folders stopped answering while the sandbox itself still ran.'
-      : 'The sandbox accepted connections, but its recorder no longer answered.',
+    KINDS[last.kind],
+    ...endSentence(last),
     freezeSentence(last),
     '',
-    ...(last.stuck.length ? ['Did not answer: ' + last.stuck.join(', ')] : []),
+    ...(last.stuck.length ? ['Did not answer: ' + last.stuck.map(stuckName).join(', ')] : []),
     'Started in the 3 minutes before and not ended: ' + last.suspects.length + ' of ' + plural(last.started, 'program'),
     ...last.suspects
       .slice(0, SHOWN)
@@ -140,26 +158,35 @@ export function freezeReport(records: readonly FreezeRecord[]): string {
     ...comparison(records),
     '',
     'All recorded freezes:',
-    ...records.map((r) => '  ' + time(r.at) + '  ' + freezeSentence(r)),
+    ...records.map((r) => {
+      const over = r.end === 'again' ? '(over after ' + seconds(r.lastedMs) + ') ' : '';
+      return '  ' + time(r.at) + '  ' + over + freezeSentence(r);
+    }),
     '',
   ].join('\n');
 }
 
-/** Every freeze known on this PC, oldest first: the records, and those only an older flight log still tells of. */
-export function allFreezes(storageRoot: string): FreezeRecord[] {
-  const records = readFreezes(storageRoot);
-  const logs = path.join(storageRoot, 'logs');
-  let names: string[] = [];
+/** The data folders with a flight log on this PC. */
+function loggedData(logs: string): string[] {
   try {
-    names = fs.readdirSync(logs).filter((f) => /^host-flight-.+\.log$/.test(f));
+    return fs.readdirSync(logs).flatMap((f) => /^host-flight-(.+)\.log$/.exec(f)?.[1] ?? []);
   } catch {
     // No logs yet.
+    return [];
   }
-  for (const name of names) {
-    const data = oneLine(name.replace(/^host-flight-/, '').replace(/\.log$/, ''));
-    for (const old of freezesInLog(logTail(path.join(logs, name), MAX_LOG_BYTES), data)) {
+}
+
+/**
+ * The freezes known on this PC, oldest first: the records, and those only an older flight log still tells of. `data`:
+ * of that data folder alone, which is all that its own sandbox may see.
+ */
+export function allFreezes(storageRoot: string, data?: string): FreezeRecord[] {
+  const records = readFreezes(storageRoot, data);
+  const logs = path.join(storageRoot, 'logs');
+  for (const owner of data === undefined ? loggedData(logs) : [data]) {
+    for (const old of freezesInLog(logTail(path.join(logs, 'host-flight-' + owner + '.log'), MAX_LOG_BYTES), owner)) {
       const known = records.some(
-        (r) => r.data === data && Math.abs(Date.parse(r.at) - Date.parse(old.at)) < SAME_FREEZE_MS,
+        (r) => r.data === owner && Math.abs(Date.parse(r.at) - Date.parse(old.at)) < SAME_FREEZE_MS,
       );
       if (!known) records.push(old);
     }

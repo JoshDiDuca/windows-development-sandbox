@@ -54,6 +54,7 @@ function sandbox(talk: Talk): (now: number) => RecorderAnswer {
       parentName: 'claude.exe',
       name: 'bash.exe',
       startedUtc: new Date(COMMAND).toISOString(),
+      startedMs: COMMAND - BEGIN,
       characters: 29_500,
       text: 'bash.exe -c cat \u001b]0;title\u0007x',
       waits: '',
@@ -67,7 +68,7 @@ function sandbox(talk: Talk): (now: number) => RecorderAnswer {
       programsAgeMs: 0,
       programs: 100,
       threads: { UserRequest: 5 },
-      utc: new Date(now).toISOString(),
+      clockMs: now - BEGIN,
       changes: now >= COMMAND && now < COMMAND + 180_000 ? [program] : [],
       tickUtc: '',
       beats: [{ name: 'data folder', lastMs: 5, pendingMs: stuck, step: 'create' }],
@@ -95,6 +96,7 @@ async function play(t: Harness, talk: Talk, restartAt = 0): Promise<Played> {
       dataPath,
       storageRoot: storage,
       now: () => now,
+      clock: () => now,
       ask: () => Promise.resolve<RecorderReply>({ kind: 'answer', answer: answer(now) }),
     });
   let helper = watch();

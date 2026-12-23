@@ -50,7 +50,9 @@ export class HostLog {
 
   line(text: string, at: Date = new Date()): void {
     const clean = text.replace(/[\r\n]+/g, ' ').slice(0, MAX_LINE);
-    if (clean === this.last && at.getTime() - this.since < FOLD_MS) {
+    const age = at.getTime() - this.since;
+    // Below 0 the time of day was set back: not a reason to say nothing until it has caught up.
+    if (clean === this.last && age >= 0 && age < FOLD_MS) {
       this.repeats++;
       return;
     }

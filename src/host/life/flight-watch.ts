@@ -8,13 +8,16 @@ import { plainText } from '../../core/util/index.js';
 import { RecorderEndpointSchema, RunDir, type RecorderEndpoint } from '../../shared/channel/index.js';
 import { readGuestValidAsync } from '../../shared/io/index.js';
 import { isSandboxAddress } from '../channel/address.js';
-import { freezeFile, oneLine, ProgramChangeSchema, readFreezes, saveFreeze, suspectsAt } from './freeze-record.js';
-import type { FreezeRecord, ProgramChange } from './freeze-record.js';
+import { KEEPS_RECORDS, NEW_RUN } from './freeze-from-log.js';
+import { isSharedFolder, oneLine, ProgramChangeSchema, suspectsAt } from './freeze-record.js';
+import type { FreezeRecord, ProgramChange, StuckProbe } from './freeze-record.js';
 import { freezeSentence, suspectLine } from './freeze-report.js';
 import { HostLog } from './host-log.js';
-import { IncidentLog, RecentLines, type LineSource } from './incident-log.js';
+import { RecentLines, type LineSource } from './incident-log.js';
+import { OpenFreeze } from './open-freeze.js';
 import { Pace } from './pace.js';
 import type { VmProcess } from './host-memory.js';
+import { FRESH_BEAT_S, type StopCause } from './stop-events.js';
 
 const CALM_MS = 10_000;
 /** After a missed answer: this often for the first minute, so the time it stopped is known closely. */
@@ -35,8 +38,8 @@ const MAX_PROGRAMS = 2_000;
 /** Suspects written into the flight log; the freeze record has them all. */
 const LOGGED_SUSPECTS = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Two freezes that began this close together are one, seen by two helpers. */
-const SAME_START_MS = 5_000;
+/** Looks (a minute apart) that found the sandbox's processes running while it answered nothing: closing is quicker. */
+const RUNNING_LOOKS = 2;
 
 const NOT_SHARES = 'the sandbox still answers, its shared folders do not';
 
@@ -63,8 +66,8 @@ export const RecorderAnswerSchema = z.object({
   threads: z.record(z.string().max(40), Ms),
   /** The sandbox's own clock (UTC) when its sampler last ran. */
   tickUtc: z.string().max(20),
-  /** The sandbox's own clock when it answered: program times are by that clock. An older sandbox does not send it. */
-  utc: z.iso.datetime().optional(),
+  /** The recorder's steady clock when it answered; starts and ends are by that clock. An older sandbox sends none. */
+  clockMs: Ms.default(0),
   /** Programs that started or ended in the last 200 seconds. */
   changes: Changes,
   beats: z.array(z.object({ name: z.string().max(100), lastMs: Ms, pendingMs: Ms, step: z.string().max(40) })).max(8),
@@ -151,9 +154,33 @@ export interface FlightWatchOptions {
   /** The VM processes' CPU time now (the watcher's memory stream). */
   readonly vm?: () => readonly VmProcess[] | undefined;
   readonly allowed?: (ip: string) => boolean;
-  /** Test seams: the sandbox's answers and the clock. */
+  /** Test seams: the sandbox's answers, the time of day, and the steady clock that durations come from. */
   readonly ask?: typeof askRecorder;
   readonly now?: () => number;
+  readonly clock?: () => number;
+}
+
+/** How the sandbox ended, as the helper found out. */
+export interface SandboxEnd {
+  /** What ended it; null: nothing went wrong. */
+  readonly cause: StopCause | null;
+  /** `sandbox stop`, a restart, or it shut itself down. */
+  readonly orderly: boolean;
+  /** How old its last heartbeat was when it last answered; null: none from this run. */
+  readonly beatAgeMs: number | null;
+}
+
+const CRASHES: readonly StopCause['kind'][] = ['crash', 'memory', 'sandboxCrash', 'gpu', 'hyperv'];
+
+/**
+ * Whether it ended by itself. When Windows logged nothing only its heartbeat tells: a sandbox that still beat when it
+ * went looks exactly like a closed window, and counts as one.
+ */
+function endedByItself({ cause, orderly, beatAgeMs }: SandboxEnd): boolean {
+  if (orderly || !cause) return false;
+  if (CRASHES.includes(cause.kind)) return true;
+  const unexplained = cause.kind === 'hung' || cause.kind === 'vanished';
+  return unexplained && beatAgeMs !== null && beatAgeMs > FRESH_BEAT_S * 1000;
 }
 
 /**
@@ -162,7 +189,7 @@ export interface FlightWatchOptions {
  */
 export function flightVerdict(log: string): string[] {
   const lines = log.split(/\r?\n/);
-  const starts = lines.map((l, i) => (l.includes('the PC helper started watching') ? i : 0));
+  const starts = lines.map((l, i) => (l.includes(NEW_RUN) ? i : 0));
   const run = lines.slice(Math.max(0, ...starts));
   const verdicts = run.filter((l) => l.includes(' VERDICT: '));
   const shares = verdicts.filter((l) => l.includes(NOT_SHARES)).at(-1);
@@ -180,26 +207,14 @@ export function programLogFile(storageRoot: string, dataPath: string): string {
   return path.join(storageRoot, 'logs', 'host-programs-' + path.basename(dataPath) + '.log');
 }
 
-/** A shared folder's probe is pending for so long that it counts as stopped. */
-function sharesStopped(answer: RecorderAnswer): boolean {
-  return answer.beats.some((b) => b.pendingMs > STUCK_MS && (b.name === 'data folder' || b.name.startsWith('folder ')));
+/** The probes pending longer than `ms`, each with its own start. */
+function pendingProbes(answer: RecorderAnswer, ms: number): StuckProbe[] {
+  return answer.beats
+    .filter((b) => b.pendingMs > ms)
+    .map((b) => ({ name: b.name, sinceMs: answer.clockMs - Math.min(DAY_MS, b.pendingMs) }));
 }
 
-function longestPending(answer: RecorderAnswer): number {
-  return Math.min(DAY_MS, Math.max(...answer.beats.map((b) => b.pendingMs)));
-}
-
-interface Freeze {
-  readonly kind: FreezeRecord['kind'];
-  /** When it began, by this PC's clock and by the sandbox's. */
-  readonly at: number;
-  readonly inside: number;
-  /** Its record, when an earlier helper of this PC saw it begin. */
-  readonly known: FreezeRecord | undefined;
-  readonly log: IncidentLog;
-  saved: string;
-  told: string;
-}
+const foldersOf = (probes: readonly StuckProbe[]): StuckProbe[] => probes.filter((p) => isSharedFolder(p.name));
 
 export class FlightWatch {
   private readonly log: HostLog;
@@ -209,9 +224,11 @@ export class FlightWatch {
   private stopped = false;
   private state: State = 'none';
   private lastAnswer = '';
-  private missedAt = 0;
+  private missedAt: number | null = null;
   private readonly missPace = new Pace();
   private readonly stuckPace = new Pace();
+  /** Verdicts due whatever the sandbox calls its probes: only these take this PC's own room in a freeze's log. */
+  private readonly verdictPace = new Pace();
   private readonly recent = new RecentLines();
   private reading: Promise<void> | null = null;
   private launchId = '';
@@ -224,9 +241,13 @@ export class FlightWatch {
   private readonly rounds = new Map<string, number>();
   private readonly programLog: HostLog;
   private readonly programs = new Map<number, ProgramChange>();
-  private freeze: Freeze | null = null;
-  /** The sandbox's clock at its last answer. */
-  private lastInside = 0;
+  private freeze: OpenFreeze | null = null;
+  private told = '';
+  /** The last answer, by this PC's steady clock and by the recorder's. */
+  private answeredAt = 0;
+  private answeredMark = 0;
+  /** How often this PC saw the sandbox run since it stopped answering. */
+  private runningLooks = 0;
 
   constructor(private readonly o: FlightWatchOptions) {
     this.log = new HostLog(flightLogFile(o.storageRoot, o.dataPath), MAX_LOG_BYTES);
@@ -237,48 +258,54 @@ export class FlightWatch {
     return this.o.now?.() ?? Date.now();
   }
 
+  /** For every duration: the time of day can be set, and Windows does so by itself. */
+  private clock(): number {
+    return this.o.clock?.() ?? performance.now();
+  }
+
   /** One line for the flight log and, while something is stopped, for that freeze's own log. */
   private note(text: string, source: LineSource = 'pc'): void {
     const now = this.now();
     this.log.line(text, new Date(now));
-    this.recent.add([text], now, 'flight');
+    this.recent.add([text], now, this.clock(), 'flight');
     this.freeze?.log.add([text], now, source);
   }
 
   start(): void {
-    this.note('the PC helper started watching this sandbox');
+    this.note(NEW_RUN + ' this sandbox' + KEEPS_RECORDS);
     this.schedule(MISSED_MS);
   }
 
   stop(): void {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    this.freeze?.leave(this.clock());
     this.note('the PC helper stopped watching (no lines after this say nothing about the sandbox)');
     this.log.flush();
   }
 
   /** Runs one round of the helper's own work and writes it down when it was slow. */
   async round<T>(name: string, work: () => T | Promise<T>): Promise<T> {
-    const started = this.now();
+    const started = this.clock();
     this.rounds.set(name, started);
     try {
       return await work();
     } finally {
       this.rounds.delete(name);
-      const took = this.now() - started;
-      if (took > SLOW_MS)
-        this.note('PC helper: ' + name + ' took ' + seconds(took) + ' (from ' + new Date(started).toISOString() + ')');
+      const took = this.clock() - started;
+      const from = new Date(this.now() - took).toISOString();
+      if (took > SLOW_MS) this.note('PC helper: ' + name + ' took ' + seconds(took) + ' (from ' + from + ')');
     }
   }
 
   private schedule(ms: number): void {
     if (this.stopped) return;
-    this.due = this.now() + ms;
+    this.due = this.clock() + ms;
     this.timer = setTimeout(() => {
-      const late = this.now() - this.due;
+      const late = this.clock() - this.due;
       if (late > SLOW_MS) this.note('the PC helper itself was held up ' + seconds(late));
       void this.ask().finally(() => {
-        const missing = this.missedAt > 0 && this.now() - this.missedAt < MISSED_FOR_MS;
+        const missing = this.missedAt !== null && this.clock() - this.missedAt < MISSED_FOR_MS;
         this.schedule(missing ? MISSED_MS : CALM_MS);
       });
     }, ms);
@@ -304,6 +331,7 @@ export class FlightWatch {
         this.freeze = null;
         this.missPace.reset();
         this.stuckPace.reset();
+        this.verdictPace.reset();
       }
       if (endpoint.off !== undefined) {
         if (this.state !== 'off') this.note('no view from the sandbox: ' + clean(endpoint.off));
@@ -339,12 +367,17 @@ export class FlightWatch {
   private answered(answer: RecorderAnswer): void {
     if (this.state !== 'answering') this.note(this.lastAnswer ? 'the sandbox answers again' : 'the sandbox answers');
     this.state = 'answering';
-    this.missedAt = 0;
+    this.missedAt = null;
+    this.runningLooks = 0;
     this.missPace.reset();
     this.lastAnswer = new Date(this.now()).toISOString();
-    this.lastInside = answer.utc === undefined ? this.now() : Date.parse(answer.utc);
+    this.answeredAt = this.clock();
+    this.answeredMark = answer.clockMs;
     // Before this answer's lines: they tell of the freeze, and the freeze's log begins with what came before them.
-    if (sharesStopped(answer)) this.freeze ??= this.openFreeze('shares', this.now() - longestPending(answer));
+    const folders = foldersOf(pendingProbes(answer, STUCK_MS));
+    if (this.freeze) this.freeze.learn(answer.changes, []);
+    else if (folders.length) this.freeze = this.openShares(answer, folders);
+    if (folders.length) this.freeze?.learn([], pendingProbes(answer, SLOW_MS));
     this.notePrograms(answer.changes);
     for (const line of answer.lines) {
       if (line.n <= this.lastLine) continue;
@@ -364,25 +397,24 @@ export class FlightWatch {
   private judge(answer: RecorderAnswer): void {
     const pending = answer.beats.filter((b) => b.pendingMs > SLOW_MS);
     const late = answer.samplerAgeMs > 2 * SLOW_MS;
-    if (!pending.length && this.freeze) {
-      this.note(
-        'everything in the sandbox answers again, ' + seconds(this.now() - this.freeze.at) + ' after it stopped',
-      );
+    const clock = this.clock();
+    if (this.freeze && !foldersOf(pendingProbes(answer, SLOW_MS)).length) {
+      const lasted = seconds(this.freeze.lasted(clock));
+      this.note('the sandbox and its shared folders answer again, ' + lasted + ' after they stopped');
+      this.freeze.save(clock, { how: 'again' });
       this.freeze = null;
+      this.verdictPace.reset();
     }
     if (!pending.length && !late) {
       this.stuckPace.reset();
       return;
     }
-    const shares = sharesStopped(answer);
-    if (shares)
-      this.noteFreeze(
-        'shares',
-        pending.map((b) => b.name),
-      );
+    const shares = foldersOf(pendingProbes(answer, STUCK_MS)).length > 0;
+    this.tellFreeze();
     // How long and how many change every time; what is stuck, and where, only when something happens.
     const state = [shares, late, ...pending.map((b) => b.name + ' in ' + b.step)].join('; ');
-    if (!this.stuckPace.due(state, this.now())) return;
+    const own = shares && this.verdictPace.due('shares', clock);
+    if (!this.stuckPace.due(state, clock) && !own) return;
     const threads = Object.entries(answer.threads)
       .sort((x, y) => y[1] - x[1])
       .slice(0, 6)
@@ -403,6 +435,8 @@ export class FlightWatch {
         ) +
         '; ' +
         this.pcSide(),
+      // The sandbox names the probes and steps: a new name each time must not fill this PC's room.
+      own ? 'pc' : 'sandbox',
     );
   }
 
@@ -425,7 +459,7 @@ export class FlightWatch {
     }
     const now = this.now();
     this.programLog.lines(lines, new Date(now));
-    this.recent.add(lines, now, 'programs');
+    this.recent.add(lines, now, this.clock(), 'programs');
     this.freeze?.log.add(lines, now, 'sandbox');
     for (const endedOnly of [true, false])
       for (const [n, p] of this.programs) {
@@ -434,40 +468,75 @@ export class FlightWatch {
       }
   }
 
-  /** A new freeze that began at `at` (this PC's clock), or the one an earlier helper of this PC already recorded. */
-  private openFreeze(kind: Freeze['kind'], at: number): Freeze {
-    const data = path.basename(this.o.dataPath);
-    const known = readFreezes(this.o.storageRoot).find(
-      (r) => r.data === data && Math.abs(Date.parse(r.at) - at) < SAME_START_MS,
-    );
-    const began = known ? Date.parse(known.at) : at;
-    const file = freezeFile(this.o.storageRoot, new Date(began).toISOString(), 'log');
-    // The two clocks differ: the last answer is the moment both are known for.
-    const inside = this.lastInside - (Date.parse(this.lastAnswer) - began);
-    return { kind, at: began, inside, known, log: new IncidentLog(file, this.recent.text()), saved: '', told: '' };
+  /** The folders stopped when the first of them got stuck; what hangs beside them can have hung for long before. */
+  private openShares(answer: RecorderAnswer, folders: readonly StuckProbe[]): OpenFreeze {
+    const markMs = Math.min(...folders.map((f) => f.sinceMs));
+    const programs = new Map([...this.programs, ...answer.changes.map((p) => [p.n, p] as const)]);
+    return this.openFreeze('shares', answer.clockMs - markMs, markMs, folders, programs.values());
   }
 
-  /** Keeps the record of this freeze up to date and names its suspects. */
-  private noteFreeze(kind: Freeze['kind'], stuck: readonly string[]): void {
-    const freeze = (this.freeze ??= this.openFreeze(kind, Date.parse(this.lastAnswer)));
-    // The helper that saw it begin knew the programs from before; this one may have come later.
-    const record: FreezeRecord = freeze.known ?? {
-      v: 1,
-      at: new Date(freeze.at).toISOString(),
+  /** `agoMs`: how long ago it began; `markMs`: when, by the recorder's own clock. */
+  private openFreeze(
+    kind: FreezeRecord['kind'],
+    agoMs: number,
+    markMs: number,
+    folders: readonly StuckProbe[],
+    programs: Iterable<ProgramChange>,
+  ): OpenFreeze {
+    this.told = '';
+    return OpenFreeze.begin({
+      storageRoot: this.o.storageRoot,
       data: path.basename(this.o.dataPath),
-      kind: freeze.kind,
-      stuck: stuck.map((s) => oneLine(s)),
-      ...suspectsAt(this.programs.values(), freeze.inside),
-    };
-    const told = this.suspects(record);
-    if (told.join('\n') !== freeze.told) {
-      for (const line of told) this.note(line);
-      freeze.told = told.join('\n');
-    }
-    const saved = JSON.stringify(record);
-    if (freeze.known || saved === freeze.saved) return;
-    saveFreeze(this.o.storageRoot, record);
-    freeze.saved = saved;
+      launchId: this.launchId,
+      kind,
+      now: this.now(),
+      clock: this.clock(),
+      agoMs,
+      markMs,
+      folders,
+      programs,
+      before: this.recent.text(),
+    });
+  }
+
+  /** It stopped answering altogether, since its last answer. A helper that never got one goes on with the record. */
+  private openSilence(kind: 'silent' | 'stopped'): void {
+    if (this.freeze) return;
+    const { storageRoot, dataPath } = this.o;
+    const clock = this.clock();
+    this.freeze = this.lastAnswer
+      ? this.openFreeze(kind, clock - this.answeredAt, this.answeredMark, [], this.programs.values())
+      : OpenFreeze.resume(storageRoot, path.basename(dataPath), this.launchId, clock, this.recent.text());
+    this.tellFreeze();
+  }
+
+  /** Names the suspects of this freeze when they are news, and keeps its record up to date. */
+  private tellFreeze(): void {
+    if (!this.freeze) return;
+    const lines = this.suspects(this.freeze.now);
+    if (lines.join('\n') !== this.told) for (const line of lines) this.note(line, 'sandbox');
+    this.told = lines.join('\n');
+    this.freeze.save(this.clock());
+  }
+
+  /** The helper just saw the sandbox's processes run: when it has been out of reach for a minute, that is a freeze. */
+  running(): void {
+    if (this.state === 'stopped' && ++this.runningLooks >= RUNNING_LOOKS) this.openSilence('stopped');
+  }
+
+  /** How long ago the sandbox last answered; null: never. */
+  sinceAnswerMs(): number | null {
+    return this.lastAnswer ? this.clock() - this.answeredAt : null;
+  }
+
+  /** The sandbox is gone. A freeze that lasted until then has its end; an end that nobody asked for is one itself. */
+  ended(end: SandboxEnd): void {
+    if (!this.lastAnswer || endedByItself(end)) this.openSilence('stopped');
+    this.freeze?.save(this.clock(), {
+      how: end.orderly ? 'closed' : 'stopped',
+      ...(end.cause ? { cause: end.cause.text } : {}),
+    });
+    this.freeze = null;
   }
 
   private suspects(record: Pick<FreezeRecord, 'suspects'>): string[] {
@@ -479,15 +548,16 @@ export class FlightWatch {
 
   private missed(kind: 'unreachable' | 'silent', why = ''): void {
     const next: State = kind === 'silent' ? 'silent' : this.lastAnswer ? 'stopped' : 'never';
-    const now = this.now();
-    if (!this.missedAt) this.missedAt = now;
-    if (kind === 'silent' && this.lastAnswer && now - this.missedAt >= SILENT_MS && !this.freeze)
-      this.noteFreeze(kind, []);
-    // A closed window looks the same, so this keeps no freeze record; the crash report has the line.
+    const clock = this.clock();
+    this.missedAt ??= clock;
+    if (kind === 'silent' && clock - this.missedAt >= SILENT_MS) this.openSilence(kind);
+    // A closed window looks the same, so this alone is no freeze yet (running, ended); the crash report has the line.
     if (next === 'stopped' && this.state !== 'stopped' && !this.freeze)
-      for (const line of this.suspects(suspectsAt(this.programs.values(), this.lastInside))) this.note(line);
+      for (const line of this.suspects(suspectsAt(this.programs.values(), this.answeredMark)))
+        this.note(line, 'sandbox');
     this.state = next;
-    if (!this.missPace.due(next === 'never' ? next + why : next, now)) return;
+    if (this.freeze) this.freeze.save(clock);
+    if (!this.missPace.due(next === 'never' ? next + why : next, clock)) return;
     const what =
       next === 'never'
         ? 'never reached (says nothing about the sandbox): ' + clean(why)
@@ -506,20 +576,19 @@ export class FlightWatch {
   }
 
   private frozenSince(): string {
-    return this.freeze?.kind === 'shares'
-      ? ', its shared folders had stopped at ' + new Date(this.freeze.at).toISOString()
-      : '';
+    const record = this.freeze?.now;
+    return record?.kind === 'shares' ? ', its shared folders had stopped at ' + record.at : '';
   }
 
   private noteVm(): void {
     for (const p of this.o.vm?.() ?? []) {
-      if (this.vmSeen.get(p.pid)?.cpuMs !== p.cpuMs) this.vmSeen.set(p.pid, { cpuMs: p.cpuMs, movedAt: this.now() });
+      if (this.vmSeen.get(p.pid)?.cpuMs !== p.cpuMs) this.vmSeen.set(p.pid, { cpuMs: p.cpuMs, movedAt: this.clock() });
     }
   }
 
   /** What this PC sees by itself: the VM's CPU time and what the helper is doing. */
   private pcSide(): string {
-    const now = this.now();
+    const now = this.clock();
     const vm = (this.o.vm?.() ?? []).map((p) => {
       const still = now - (this.vmSeen.get(p.pid)?.movedAt ?? now);
       return p.name + ' ' + p.pid + ' CPU ' + seconds(p.cpuMs) + ', unchanged for ' + seconds(still);

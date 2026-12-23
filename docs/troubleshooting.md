@@ -271,9 +271,13 @@ in the projects' `Saved\Crashes`. With vGPU on and VM crash dumps off, a launch 
   inside Windows marked. Below that it compares all recorded freezes and says how many that is. A suspect is a lead,
   not proof. The recorder looks once a second, so a program that ran for less than that can be missing; it had ended,
   so it is no suspect. Every start and end is in `<storage>\logs\host-programs-<data>.log` (at most 2 files of 2 MB),
-  the freezes in `<storage>\logs\freezes` (the newest 20): per freeze a record and a log of its own with the 10 minutes
-  before, the start and what came after (about 1 MB at most), which later lines cannot push out. A freeze needs `attach.enabled` and `sandbox.networking`
-  to be recorded. When the whole VM stops there is no freeze record, only the last suspects in the crash report.
+  the freezes in `<storage>\logs\freezes\<data>`: the newest 20 of each data folder, and apart from those the newest 5
+  stalls that were over within a minute. Each has a record and a log of its own with the 10 minutes before, the start and
+  what came after (about 1 MB at most), which later lines cannot push out. Of a command line only its length and form are
+  kept (`-c ...; 412 lines; heredoc`), never its text. A freeze needs `attach.enabled` and `sandbox.networking` to be
+  recorded. A sandbox that crashed, hung or lost its network leaves a record too. One that vanished while its heartbeat
+  was fresh and Windows logged nothing leaves none, because a closed window looks the same: the crash report, when there
+  is one, has the suspects.
 - **It just vanished.** When Windows logged nothing, but the sandbox was working and left no word of leaving, it counts
   as a crash ("ended suddenly while it was working"; the guest cannot tell a closed window from a crash). The report
   says what it was doing in its last seconds, and also reads graphics driver resets (Display 4101, GPU live kernel

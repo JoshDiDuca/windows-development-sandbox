@@ -100,6 +100,7 @@ export class Tenure {
   private readonly whenGone = new Promise<void>((resolve) => (this.resolveGone = resolve));
   private looking = false;
   private lookedAt = Date.now();
+  private seen: SandboxState = 'unknown';
 
   private constructor(
     private readonly world: TenureWorld,
@@ -156,6 +157,11 @@ export class Tenure {
     return this.state;
   }
 
+  /** Whether the last look clearly saw its sandbox run ("may still be there" is not enough). */
+  get running(): boolean {
+    return !this.state && this.seen === 'running';
+  }
+
   /** Looks now; null when its sandbox may still be there. Unknown (no process list) is not "closed". */
   async look(): Promise<Gone | null> {
     if (this.state) return this.state;
@@ -166,6 +172,7 @@ export class Tenure {
     try {
       const sandbox = await this.world.sandbox().catch(() => 'unknown' as const);
       this.lookedAt = Date.now();
+      this.seen = sandbox;
       return sandbox === 'stopped' ? this.leave({ kind: 'closed' }) : this.state;
     } finally {
       this.looking = false;

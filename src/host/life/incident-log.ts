@@ -14,7 +14,7 @@ export type LineSource = keyof typeof AFTER_BYTES;
 export type LineTopic = keyof typeof BEFORE_BYTES;
 
 interface Kept {
-  readonly at: number;
+  readonly clock: number;
   readonly order: number;
   readonly line: string;
 }
@@ -28,17 +28,18 @@ export class RecentLines {
   private readonly bytes: Record<LineTopic, number> = { flight: 0, programs: 0 };
   private order = 0;
 
-  add(texts: readonly string[], at: number, topic: LineTopic): void {
+  /** `at`: the time of day in the line; `clock`: a clock nobody sets, for how old it is. */
+  add(texts: readonly string[], at: number, clock: number, topic: LineTopic): void {
     const kept = this.kept[topic];
     for (const text of texts) {
       const line = stamped(text, at);
-      kept.push({ at, order: this.order++, line });
+      kept.push({ clock, order: this.order++, line });
       this.bytes[topic] += Buffer.byteLength(line);
     }
     let old = 0;
     for (; old < kept.length; old++) {
       const first = kept[old]!;
-      if (at - first.at <= BEFORE_MS && this.bytes[topic] <= BEFORE_BYTES[topic]) break;
+      if (clock - first.clock <= BEFORE_MS && this.bytes[topic] <= BEFORE_BYTES[topic]) break;
       this.bytes[topic] -= Buffer.byteLength(first.line);
     }
     if (old) kept.splice(0, old);

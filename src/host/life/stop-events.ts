@@ -91,8 +91,8 @@ export function withoutOtherVms(events: readonly StopEvent[], vmId: string | und
 /**
  * The first event that ends a running sandbox (pure): Windows inside the sandbox crashing (Hyper-V 18590; `process`
  * holds its message with the stop code), a restart or shutdown, a crash or power loss, sleep, low memory. Switching
- * user does not end it (seen on 13 Oct 2026: the sandbox ran on after a switch). `vmId`: the sandbox's proven VM; without
- * it a blue screen in a VM still counts, but is not said to be the sandbox's, and nothing of the event is told.
+ * user does not end it (seen on 13 Oct 2026: the sandbox ran on after a switch). `vmId`: the sandbox's proven VM;
+ * without it a blue screen in a VM still counts, but is not said to be the sandbox's, and nothing of the event is told.
  */
 export function explainStop(events: readonly StopEvent[], vmId?: string): StopCause | null {
   const causes = withoutOtherVms(events, vmId).flatMap((e): StopCause[] => {

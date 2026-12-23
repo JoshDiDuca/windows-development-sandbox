@@ -123,7 +123,10 @@ export class ClaudeLoginShare {
       const elsewhere = new Map<string, string>();
       for (const set of this.recorded()) {
         if (set === own || !isRunning(set)) continue;
-        const theirs = this.record(set).read()?.folders.flatMap((f) => f.names) ?? [];
+        const theirs =
+          this.record(set)
+            .read()
+            ?.folders.flatMap((f) => f.names) ?? [];
         const active = this.store.activeFor(this.dataPathOf(set));
         for (const name of active === null ? theirs : [...theirs, active]) elsewhere.set(name, set);
       }
@@ -182,12 +185,29 @@ export class ClaudeLoginShare {
     });
   }
 
+  /**
+   * Before the store renames: every record that knows `name` learns `to` as well, so a rename cut off at any point
+   * leaves the folder under a name the store has, and a renewal there is still taken back.
+   */
+  renaming(name: string, to: string): void {
+    // A name that is another login's, or none at all, is what the rename refuses: its folder is not shared with it.
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(to) || this.store.meta(to)) return;
+    this.renameIn(name, (names) => [...names, to]);
+  }
+
+  /** After the store renamed. */
   renamed(name: string, to: string): void {
+    this.renameIn(name, (names) => [...names.filter((n) => n !== name && n !== to), to]);
+  }
+
+  private renameIn(name: string, change: (names: readonly string[]) => string[]): void {
     this.locked(() => {
       for (const set of this.recorded()) {
         const record = this.record(set).read();
         if (!record?.folders.some((f) => f.names.includes(name))) continue;
-        const folders = record.folders.map((f) => ({ ...f, names: f.names.map((n) => (n === name ? to : n)) }));
+        const folders = record.folders.map((f) =>
+          f.names.includes(name) ? { ...f, names: change(f.names).slice(0, 64) } : f,
+        );
         this.record(set).write({ ...record, folders });
       }
     });

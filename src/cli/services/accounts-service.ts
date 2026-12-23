@@ -131,13 +131,14 @@ export class AccountsService {
     if (agent === CLAUDE) {
       // Saving the sandbox's own login: its main file is what is being named, so it is not filed as "kept" first.
       this.takeBack(fromHost ? undefined : this.ctx.dataPath);
+      const before = this.before(name);
       const saved: Account = this.claude.save(
         this.ctx.dataPath,
         name,
         fromHost ? this.hostLogin() : null,
         fromHost ? { keyOnly, envKey: this.env.ANTHROPIC_API_KEY ?? null } : { keyOnly },
       );
-      this.shared(() => this.share.removed(saved.name));
+      this.replaced(before, saved);
       return claudeRef(saved);
     }
     const { store, stateDir, hostDir, hostFiles } = this.other(agent);
@@ -159,8 +160,9 @@ export class AccountsService {
   /** Saves an Anthropic API key you typed as a Claude account (it is checked, never shown). */
   saveApiKey(name: string, apiKey: string): AccountRef {
     this.takeBack();
+    const before = this.before(name);
     const saved = this.claude.saveApiKey(this.ctx.dataPath, name, apiKey);
-    this.shared(() => this.share.removed(saved.name));
+    this.replaced(before, saved);
     return claudeRef(saved);
   }
 
@@ -186,6 +188,25 @@ export class AccountsService {
     } catch {
       this.noted([NOT_FOLLOWED]);
     }
+  }
+
+  /** What `name` holds before it is saved again; null when nothing that can be opened. */
+  private before(name: string): Account | null {
+    try {
+      return this.claude.read(name);
+    } catch {
+      return null; // it cannot be told what it was, so it counts as replaced
+    }
+  }
+
+  /**
+   * A login saved over another one takes its folders' files with it. Saving the same account again keeps them: a
+   * renewal there may be newer than what was just saved.
+   */
+  private replaced(before: Account | null, saved: Account): void {
+    this.shared(() => {
+      if (!before || !this.claude.sameLogin(before, saved)) this.share.removed(saved.name);
+    });
   }
 
   /** After a change of the saved Claude logins: the shared folders follow, and a running sandbox is told. */
@@ -273,6 +294,8 @@ export class AccountsService {
   rename(name: string, to: string, agent = CLAUDE): void {
     if (agent !== CLAUDE) return this.other(agent).store.rename(name, to);
     this.takeBack();
+    // Not caught: without the record knowing both names, a rename cut off half way could lose a renewal.
+    this.share.renaming(name, to);
     this.claude.rename(name, to);
     this.shared(() => this.share.renamed(name, to));
   }

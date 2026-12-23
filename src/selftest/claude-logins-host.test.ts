@@ -122,7 +122,11 @@ export const claudeLoginsHostSuite: Suite = {
       pc.share().takeBack(pc.data());
       return pc.saved('alt');
     });
-    t.equal(after, bad.map(() => 'alt-2'), 'blank, older, half, malformed and oversized files never replace it');
+    t.equal(
+      after,
+      bad.map(() => 'alt-2'),
+      'blank, older, half, malformed and oversized files never replace it',
+    );
 
     const outside = t.dir('cl-outside');
     t.writeJson(path.join(outside, '.credentials.json'), credentials('alt', 50));
@@ -283,6 +287,39 @@ export const claudeLoginsHostSuite: Suite = {
     two.store().remove('alt-again');
     two.share().removed('alt-again');
     t.equal([two.live('alt', 'a'), two.live('alt', 'b')], [null, null], 'removed: its file goes in every data set');
+
+    t.section('a rename cut off half way');
+    const cut = new Pc(t, 'cl-cut').two();
+    cut.prepare();
+    cut.share().renaming('alt', 'spare');
+    cut.renew('alt', 'alt', 2);
+    cut.share().takeBack(cut.data());
+    t.equal(cut.saved('alt'), 'alt-2', 'before the store renamed: a renewal goes to the old name');
+    cut.store().rename('alt', 'spare');
+    // Cut off here: the record was not told that the rename happened.
+    cut.renew('alt', 'alt', 3);
+    cut.share().takeBack(cut.data());
+    const later = cut.prepare();
+    t.equal(
+      [cut.saved('spare'), folders(later), cut.live('alt')],
+      ['alt-3', ['main>main', 'spare>alt'], 'alt-3'],
+      'after it: the renewal goes to the new name, which keeps the folder',
+    );
+
+    t.section('the sandbox crashes before a renewed login is named');
+    const crash = new Pc(t, 'cl-crash').two();
+    crash.prepare();
+    crash.state = 'running';
+    crash.renew('alt', 'alt', 2, false);
+    crash.share().refresh(crash.data());
+    const waiting = crash.saved('alt');
+    crash.state = 'stopped';
+    const next = crash.prepare();
+    t.equal(
+      [waiting, crash.saved('alt'), crash.live('alt'), folders(next)],
+      ['alt-1', 'alt-2', 'alt-2', ['alt>alt', 'main>main']],
+      'the next launch takes it from the folder on this PC',
+    );
 
     t.section('telling a running sandbox');
     const run = new Pc(t, 'cl-run').two();

@@ -401,6 +401,17 @@ export class AccountStore {
     return owner;
   }
 
+  /**
+   * Whether `now` is the login `before` was (the same account or token), so a folder's renewed copy of `before` is
+   * still a copy of it.
+   */
+  sameLogin(before: Account, now: Account): boolean {
+    if (before.kind !== 'subscription' || now.kind !== 'subscription') return false;
+    const a = claudeMarks(before.credentials, before.oauthAccount);
+    const b = claudeMarks(now.credentials, now.oauthAccount);
+    return [...a.secrets].some((s) => b.secrets.has(s)) || compareClaude(a, b) === 'same';
+  }
+
   /** Saves a renewed copy of a subscription. False when nothing was saved. */
   renewed(name: string, credentials: unknown, oauthAccount: unknown): boolean {
     const saved = this.read(name);

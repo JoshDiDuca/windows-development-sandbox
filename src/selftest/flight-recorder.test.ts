@@ -206,9 +206,11 @@ export const flightRecorderSuite: Suite = {
 
       t.section('a heartbeat and a folder writer that stop answering');
       const stall = t.write(path.join(root, 'stall'), '');
+      // The snapshot comes with whichever beat is stuck for 5 s first, and the one read here may have hung later.
       const stuck = await t.waitFor<RecorderReply>(async () => {
         const reply = await askRecorder(endpoint, loopback);
-        return reply.kind === 'answer' && reply.answer.snapshot ? reply : null;
+        if (reply.kind !== 'answer' || !reply.answer.snapshot) return null;
+        return reply.answer.beats.some((b) => b.name === 'folder project' && b.pendingMs > 5000) ? reply : null;
       });
       const answer = stuck?.kind === 'answer' ? stuck.answer : null;
       const project = answer?.beats.find((b) => b.name === 'folder project');

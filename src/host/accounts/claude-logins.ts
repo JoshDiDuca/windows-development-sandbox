@@ -37,6 +37,7 @@ import {
   AccountStore,
   pairAt,
   readLive,
+  rightOwner,
   sandboxLogin,
   savedOwner,
   writeSandboxJson,
@@ -84,8 +85,11 @@ const RecordSchema = z.object({
     .object({ id: z.string().max(128), print: z.string().max(128) })
     .nullable()
     .default(null),
-  /** A switch of the main login under way: nothing else is sent while it lasts. */
-  switching: z.object({ pid: z.number().int(), at: z.number() }).nullable().default(null),
+  /** A switch of the main login under way: nothing else is sent while it lasts. `id`: which switch it is. */
+  switching: z
+    .object({ pid: z.number().int(), at: z.number(), id: z.string().max(32) })
+    .nullable()
+    .default(null),
 });
 type Shared = z.output<typeof RecordSchema>;
 type Entry = Shared['folders'][number];
@@ -110,6 +114,17 @@ const ANSWER_MS = 45 * 1000;
 /** A switch that has lasted longer is over, whatever became of its process. */
 const SWITCH_MS = 2 * 60 * 1000;
 const POLL_MS = 100;
+/** Claude's lock on a renewal, beside the token; one nobody touched for this long is left over (Claude's own rule). */
+const RENEWAL_LOCK = '.oauth_refresh.lock';
+const RENEWAL_STALE_MS = 60 * 1000;
+
+/** How long a switch waits for the sandbox, for Claude's lock, and keeps watching what it wrote. */
+export interface SwitchWaits {
+  readonly answerMs: number;
+  readonly lockMs: number;
+  readonly holdMs: number;
+}
+const WAITS: SwitchWaits = { answerMs: ANSWER_MS, lockMs: 15 * 1000, holdMs: CLAUDE_PAIR_SETTLE_MS };
 const MAIN = 'main';
 const NOT_LET_GO = 'The sandbox did not let go of the login in use, so nothing was switched.';
 const NOT_LET_GO_FIX = 'Run it again in a moment, or close the claude-<name> tabs and restart the sandbox.';
@@ -141,7 +156,7 @@ export class ClaudeLoginShare {
     private readonly sandbox: () => SandboxState = sandboxState,
     private readonly newFolder: (base: string, taken: ReadonlySet<string>) => string = uniqueFolder,
     private readonly now: () => number = Date.now,
-    private readonly answerMs: number = ANSWER_MS,
+    private readonly waits: SwitchWaits = WAITS,
   ) {}
 
   /** Before a launch, with no sandbox of this data set running. */
@@ -272,37 +287,144 @@ export class ClaudeLoginShare {
   }
 
   /**
-   * Makes `name` the main login through `change`, with no claude-<name> tab on the main folder while it does.
-   * `takeBack` saves what was renewed. Fails, with nothing switched, when the sandbox does not let go or a login is
-   * being renewed.
+   * Makes `name` the main login through `change`, with no claude-<name> tab on the main folder and no renewal under way
+   * in it while it does. `takeBack` saves what was renewed. Fails, with nothing switched, when the sandbox does not let
+   * go or a login is being renewed.
    */
   async switching<T>(dataPath: string, name: string, takeBack: () => void, change: () => T): Promise<T> {
-    if (this.busy(dataPath))
-      fail('Another command is switching the Claude login right now.', 'Run the command again in a moment.');
-    // Never two lists out at once: the one that is comes first.
-    const until = Date.now() + this.answerMs;
-    while (this.talks(dataPath) && this.heard(dataPath) === 'waiting') {
-      if (Date.now() >= until) fail(NOT_LET_GO, NOT_LET_GO_FIX);
+    const claim = this.claim(dataPath);
+    try {
+      // Never two lists out at once: the one that is comes first.
+      const until = Date.now() + this.waits.answerMs;
+      while (this.talks(dataPath) && this.heard(dataPath) === 'waiting') {
+        if (Date.now() >= until) fail(NOT_LET_GO, NOT_LET_GO_FIX);
+        await sleep(POLL_MS);
+      }
+      takeBack();
+      const unlock = await this.letGo(dataPath, name);
+      try {
+        // Again, now that nothing can renew it: what was too new before, or renewed while the tab let go.
+        takeBack();
+        const wait = this.unsettled(dataPath, name);
+        if (wait > 0) {
+          await sleep(wait);
+          takeBack();
+          if (this.unsettled(dataPath, name) > 0)
+            fail('The login "' + name + '" is being renewed right now.', 'Run it again in a moment.');
+        }
+        const result = change();
+        await this.watch(dataPath, name);
+        return result;
+      } finally {
+        unlock();
+      }
+    } finally {
+      this.locked(() => {
+        if (this.record(setNameOf(dataPath)).read()?.switching?.id === claim)
+          this.change(dataPath, { switching: null });
+      });
+    }
+  }
+
+  /** Marks this data set as switching, in one step; refused while another switch is. Returns the mark's id. */
+  private claim(dataPath: string): string {
+    const id = crypto.randomBytes(8).toString('hex');
+    this.locked(() => {
+      if (this.busy(dataPath))
+        fail('Another command is switching the Claude login right now.', 'Run the command again in a moment.');
+      this.change(dataPath, { switching: { pid: process.pid, at: this.now(), id } });
+    });
+    return id;
+  }
+
+  /**
+   * Has the tabs leave the main folder when one may be on it, then takes Claude's renewal lock there. A tab that
+   * started meanwhile is asked again: the lock is let go first, since the sandbox waits for it. Returns the unlock.
+   */
+  private async letGo(dataPath: string, name: string): Promise<() => void> {
+    const needed = (): boolean =>
+      name !== this.store.activeFor(dataPath) && this.store.meta(name) !== null && this.talks(dataPath);
+    for (let round = 0; round < 3; round++) {
+      if (needed() && this.mainTab(dataPath)) await this.release(dataPath);
+      const before = this.mainTab(dataPath);
+      const unlock = await this.renewalLock(dataPath, name);
+      if (before || !needed() || !this.mainTab(dataPath)) return unlock;
+      unlock();
+    }
+    return fail(NOT_LET_GO, NOT_LET_GO_FIX);
+  }
+
+  /**
+   * Holds Claude's lock on a renewal of the main login, the way Claude does: the folder is the lock, its time shows
+   * that it is held. With no sandbox running nothing renews, and none is taken. Returns the unlock.
+   */
+  private async renewalLock(dataPath: string, name: string): Promise<() => void> {
+    if (!this.running()) return () => undefined;
+    const dir = sandboxLogin(dataPath).claudeDir;
+    fs.mkdirSync(dir, { recursive: true });
+    const lock = path.join(dir, RENEWAL_LOCK);
+    const until = Date.now() + this.waits.lockMs;
+    for (;;) {
+      try {
+        fs.mkdirSync(lock);
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
+      const held = fs.lstatSync(lock, { throwIfNoEntry: false });
+      if (held && Date.now() - held.mtimeMs > RENEWAL_STALE_MS)
+        try {
+          fs.rmdirSync(lock);
+          continue;
+        } catch {
+          // Not empty, or gone by itself: the deadline decides.
+        }
+      if (Date.now() >= until)
+        fail('The login in use is being renewed, so "' + name + '" was not switched to.', 'Run it again in a moment.');
       await sleep(POLL_MS);
     }
-    takeBack();
-    const release =
-      name !== this.store.activeFor(dataPath) &&
-      this.store.meta(name) !== null &&
-      this.mainTab(dataPath) &&
-      this.talks(dataPath);
     try {
-      if (release) await this.release(dataPath);
-      const wait = this.unsettled(dataPath, name);
-      if (wait > 0) {
-        await sleep(wait);
-        takeBack();
-        if (this.unsettled(dataPath, name) > 0)
-          fail('The login "' + name + '" is being renewed right now.', 'Run it again in a moment.');
+      // Left by a Claude that ended: beside our lock it would make ours look like its own.
+      fs.rmSync(lock + '.owner', { force: true });
+    } catch {
+      // A folder planted there: Claude cannot read it as an owner either.
+    }
+    const beat = setInterval(() => {
+      try {
+        const now = new Date();
+        if (fs.lstatSync(lock).isDirectory()) fs.utimesSync(lock, now, now);
+      } catch {
+        // Gone: nothing to keep.
       }
-      return change();
-    } finally {
-      if (release) this.locked(() => this.change(dataPath, { switching: null }));
+    }, 1000);
+    return () => {
+      clearInterval(beat);
+      try {
+        fs.rmdirSync(lock);
+      } catch {
+        // Gone, or something was put into it: it goes stale.
+      }
+    };
+  }
+
+  /**
+   * After the main login was written: the Claude of before may still answer late and write its own account over it.
+   * Waits until the state file has named `name`'s account for a while, and puts it right until then.
+   */
+  private async watch(dataPath: string, name: string): Promise<void> {
+    const account = this.store.read(name);
+    if (!this.running() || account?.kind !== 'subscription') return;
+    const dir = sandboxLogin(dataPath).claudeDir;
+    const end = Date.now() + 6 * this.waits.holdMs;
+    for (let quiet = Date.now(); Date.now() - quiet < this.waits.holdMs && Date.now() < end;) {
+      await sleep(Math.min(500, this.waits.holdMs / 5));
+      try {
+        const token = pairAt(dir, () => this.running()).login?.refreshToken;
+        if (token !== tokenOf(account)) return; // signed in again meanwhile: that is another login
+        if (rightOwner(dir, account.oauthAccount, () => this.running())) quiet = Date.now();
+      } catch {
+        quiet = Date.now(); // half written: looked at again
+      }
     }
   }
 
@@ -511,8 +633,13 @@ export class ClaudeLoginShare {
       // The token decides. Only an identity that was not saved yet is learnt.
       for (const a of known) if (!savedOwner(a)) this.store.learn(a.name, pair);
       remember(record, token);
-      if (mine.length && !known.some((a) => entry.names.includes(a.name)))
-        this.give(dataPath, record, entry, known[0]!.name);
+      const right = known.find((a) => entry.names.includes(a.name)) ?? known[0]!;
+      if (mine.length && !entry.names.includes(right.name)) this.give(dataPath, record, entry, right.name);
+      // As for the main folder: a state file that names somebody else, or nobody, is put right.
+      if (pair.unsettledMs() === 0) {
+        const dir = path.dirname(this.file(dataPath, entry.folder, CLAUDE_STATE_FILE));
+        rightOwner(dir, right.oauthAccount, () => this.running());
+      }
       return false;
     }
     // An older copy the PC itself had there holds nothing to take.
@@ -557,6 +684,7 @@ export class ClaudeLoginShare {
           dataPath,
           () => this.running(),
           (token) => record.wrote.includes(tokenHash(token)),
+          (account) => this.holds(dataPath, record, account),
         );
         if (settled) this.rememberMain(dataPath, record);
         else held.main = true;
@@ -634,11 +762,23 @@ export class ClaudeLoginShare {
     return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
   }
 
+  /** Whether `account`'s own folder still holds its saved token. */
+  private holds(dataPath: string, record: Shared, account: Account): boolean {
+    const token = tokenOf(account);
+    return record.folders.some((f) => {
+      if (!token || !f.names.includes(account.name)) return false;
+      try {
+        return this.pair(dataPath, f.folder).login?.refreshToken === token;
+      } catch {
+        return false; // unreadable: it shows nothing
+      }
+    });
+  }
+
   /** Has the sandbox take every claude-<name> tab off the main folder, and waits until it says it has. */
   private async release(dataPath: string): Promise<void> {
     const channel = new SandboxChannel(dataPath);
     const sent = this.locked(() => {
-      this.change(dataPath, { switching: { pid: process.pid, at: this.now() } });
       const { payload } = this.lay(dataPath, new Set(), []);
       if (!payload) return null;
       const release: ClaudeLogins = { ...payload, active: null };
@@ -650,7 +790,7 @@ export class ClaudeLoginShare {
     if (!sent) return;
     let ok = false;
     try {
-      ok = (await channel.waitForResponse(sent.id, this.answerMs)).ok;
+      ok = (await channel.waitForResponse(sent.id, this.waits.answerMs)).ok;
     } catch {
       // No answer: the list stays out, so that no other one is sent before it was read.
       fail(NOT_LET_GO, NOT_LET_GO_FIX);

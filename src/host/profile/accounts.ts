@@ -42,6 +42,7 @@ import {
   writeSandboxJson,
   hasSubscription,
   pairAt,
+  rightOwner,
   MAX_LOGIN_BYTES,
   type CaptureOptions,
   type Login,
@@ -437,8 +438,14 @@ export class AccountStore {
    * is stored nowhere and stays where it is. `stale`: an old copy the PC put there itself. Throws while a file of the
    * pair is half written.
    */
-  settleMain(dataPath: string, running: () => boolean, stale: (refreshToken: string) => boolean): boolean {
-    const pair = pairAt(sandboxLogin(dataPath).claudeDir, running);
+  settleMain(
+    dataPath: string,
+    running: () => boolean,
+    stale: (refreshToken: string) => boolean,
+    holds: (account: Account) => boolean,
+  ): boolean {
+    const { claudeDir } = sandboxLogin(dataPath);
+    const pair = pairAt(claudeDir, running);
     if (!pair.login) return true;
     const token = pair.login.refreshToken;
     if (token === null) return false;
@@ -448,15 +455,21 @@ export class AccountStore {
     let owner = preferred(known, active)?.name;
     let signedIn = false;
     if (owner !== undefined) {
-      // The token decides. Only an identity that was not saved yet is learnt.
+      // The token decides: an identity not saved yet is learnt, and a state file that says otherwise is put right.
       for (const a of known) if (!savedOwner(a)) this.learn(a.name, pair);
+      if (pair.unsettledMs() === 0) rightOwner(claudeDir, preferred(known, active)!.oauthAccount, running);
     } else {
       const oauthAccount = pair.oauthAccount();
       if (pair.unsettledMs() > 0) return false;
       const named = claudeOwner({ oauthAccount });
       if (!named) return stale(token);
       const same = subscriptions.filter((a) => compareOwner(named, savedOwner(a)) === 'same');
-      owner = preferred(same, active)?.name;
+      // A login whose own folder still holds its saved token was not renewed here: another one's token under its
+      // name (a late answer to the Claude of before a switch) must not replace it.
+      owner = preferred(
+        same.filter((a) => a.name === active || !holds(a)),
+        active,
+      )?.name;
       if (owner !== undefined) this.renewGroup(owner, pair.credentials, oauthAccount);
       // The active login was removed: its main file stays signed in and is not saved again behind your back.
       else if (active !== null && this.meta(active) === null) return true;

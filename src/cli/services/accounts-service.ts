@@ -172,8 +172,7 @@ export class AccountsService {
       const a = await this.share.switching(
         this.ctx.dataPath,
         name,
-        // activate() saves this data set's main login itself, and says what it did with it.
-        () => this.takeBack(this.ctx.dataPath),
+        () => this.takeBack(),
         () => this.claude.activate(this.ctx.dataPath, name),
       );
       const shared = shareClaudeLogins(this.ctx.dataPath, this.share) ?? '';

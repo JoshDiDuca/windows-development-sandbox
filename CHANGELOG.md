@@ -19,7 +19,10 @@ The command is `sandbox`. Some older names stay on purpose so that existing inst
   `sandbox account list` show each command. While this is on, the sandbox's agent can read every saved Claude login;
   `claudeProfile.loginCommands: false` turns it off.
 - **Switching the main login** with `claude-<name>` tabs open first moves them off it. If the sandbox does not answer
-  within 45 seconds, the switch stops with a message and changes nothing.
+  within 45 seconds, or a login is being renewed at that moment, the switch stops with a message and changes nothing:
+  run it again.
+- **Another account signed in inside a `claude-<name>` tab** is not lost: it is saved to that account's own login, or
+  as a new one, `kept-1`.
 - A login whose sign-in has ended says `type /login` when its command starts.
 - `claude-<main login>` is the same sign-in as plain `claude`: after a `/login` there as another account, an open tab of
   it runs on that account for up to about a minute.

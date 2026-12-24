@@ -234,13 +234,42 @@ export class ClaudeLoginShare {
 
   /** Lays the folders and returns the payload when it differs from the one the sandbox has; else null. */
   refresh(dataPath: string): ClaudeLogins | null {
+    return this.locked(() => this.refreshNow(dataPath));
+  }
+
+  private refreshNow(dataPath: string): ClaudeLogins | null {
+    // No record: this data set's sandbox was not started by a version that hands the logins over.
+    const record = this.record(setNameOf(dataPath));
+    if (!record.read()) return null;
+    const { payload, held } = this.lay(dataPath, new Set(), []);
+    this.unsaved = held.main || held.folders.size > 0;
+    return payload && fingerprint(payload) !== record.read()?.sent ? payload : null;
+  }
+
+  /**
+   * The watcher's pass: takes the answer to the list that is out, takes back, and sends what changed. All under the
+   * record lock, so that no switch starts between the look and the send. Returns a note or null.
+   */
+  pass(dataPath: string): string | null {
     return this.locked(() => {
-      // No record: this data set's sandbox was not started by a version that hands the logins over.
-      const record = this.record(setNameOf(dataPath));
-      if (!record.read()) return null;
-      const { payload, held } = this.lay(dataPath, new Set(), []);
-      this.unsaved = held.main || held.folders.size > 0;
-      return payload && fingerprint(payload) !== record.read()?.sent ? payload : null;
+      // A switch sends its own lists, and this pass would give the main folder back in the middle of it.
+      if (this.busy(dataPath)) return null;
+      const answer = this.heardNow(dataPath);
+      const refused =
+        answer === 'refused' ? 'The sandbox did not take over your saved Claude logins. This is tried again.' : null;
+      const look = this.look(dataPath);
+      if (!look.changed) return refused;
+      const payload = this.refreshNow(dataPath);
+      if (payload) {
+        // Never two lists out at once: the sandbox reads its requests in no fixed order.
+        if (answer === 'waiting') return null;
+        // Nothing is sent to a sandbox that would not read it: no key may lie in a secrets file for good.
+        if (!this.talks(dataPath)) return refused;
+        const id = new SandboxChannel(dataPath).sendClaudeLogins(payload);
+        this.change(dataPath, { asked: { id, print: fingerprint(payload) } });
+      }
+      if (!this.unsaved && !this.settling(dataPath)) look.done();
+      return refused;
     });
   }
 
@@ -249,24 +278,23 @@ export class ClaudeLoginShare {
     return this.locked(() => this.tell(setNameOf(dataPath)));
   }
 
-  /** Records that `payload` was sent as request `id`: no other list goes out until it is answered. */
-  asked(dataPath: string, id: string, payload: ClaudeLogins): void {
-    this.locked(() => this.change(dataPath, { asked: { id, print: fingerprint(payload) } }));
-  }
-
   /**
    * Looks for the answer to the list that is out. 'waiting': none yet, and the sandbox has not read it. 'refused': it
    * did not take it over, so it is sent again. A request that is gone without an answer is sent again too.
    */
-  heard(dataPath: string): 'clear' | 'waiting' | 'refused' {
-    return this.locked(() => {
-      const asked = this.record(setNameOf(dataPath)).read()?.asked;
-      if (!asked) return 'clear';
-      const answer = new SandboxChannel(dataPath).takeResponse(asked.id);
-      if (!answer && fs.existsSync(new RunDir(dataPath).requestFile(asked.id))) return 'waiting';
-      this.change(dataPath, { asked: null, sent: answer?.ok ? asked.print : null });
-      return answer && !answer.ok ? 'refused' : 'clear';
-    });
+  private heard(dataPath: string): 'clear' | 'waiting' | 'refused' {
+    return this.locked(() => this.heardNow(dataPath));
+  }
+
+  private heardNow(dataPath: string): 'clear' | 'waiting' | 'refused' {
+    const asked = this.record(setNameOf(dataPath)).read()?.asked;
+    if (!asked) return 'clear';
+    const answer = new SandboxChannel(dataPath).takeResponse(asked.id);
+    if (!answer && fs.existsSync(new RunDir(dataPath).requestFile(asked.id))) return 'waiting';
+    this.change(dataPath, { asked: null, sent: answer?.ok ? asked.print : null });
+    // To be sent again: the record can get the size and time it had at the last complete pass, so nothing looks new.
+    if (!answer?.ok) ClaudeLoginShare.seen.delete(dataPath.toLowerCase());
+    return answer && !answer.ok ? 'refused' : 'clear';
   }
 
   /** Whether a switch of this data set's main login is under way in a process that still lives. */
@@ -307,7 +335,9 @@ export class ClaudeLoginShare {
         takeBack();
         const wait = this.unsettled(dataPath, name);
         if (wait > 0) {
-          await sleep(wait);
+          // A timer may end a moment early: the files are asked, not the clock.
+          const late = Date.now() + wait + 5 * POLL_MS;
+          while (this.unsettled(dataPath, name) > 0 && Date.now() < late) await sleep(POLL_MS);
           takeBack();
           if (this.unsettled(dataPath, name) > 0)
             fail('The login "' + name + '" is being renewed right now.', 'Run it again in a moment.');
@@ -345,8 +375,9 @@ export class ClaudeLoginShare {
     const needed = (): boolean =>
       name !== this.store.activeFor(dataPath) && this.store.meta(name) !== null && this.talks(dataPath);
     for (let round = 0; round < 3; round++) {
-      if (needed() && this.mainTab(dataPath)) await this.release(dataPath);
+      // Read once: a mark that lands between two reads must not count as one that was asked about.
       const before = this.mainTab(dataPath);
+      if (before && needed()) await this.release(dataPath);
       const unlock = await this.renewalLock(dataPath, name);
       if (before || !needed() || !this.mainTab(dataPath)) return unlock;
       unlock();
@@ -473,8 +504,10 @@ export class ClaudeLoginShare {
             continue;
           }
           record.removed = [...record.removed, entry.folder].slice(-256);
-          if (this.spent(this.dataPathOf(set), record, entry.folder)) this.drop(this.dataPathOf(set), entry.folder);
-          else folders.push({ ...entry, names });
+          const spent = this.spent(this.dataPathOf(set), record, entry.folder);
+          if (spent) this.drop(this.dataPathOf(set), entry.folder);
+          // A tab of a running sandbox may still use it, and sign in there again.
+          if (!spent || this.running()) folders.push({ ...entry, names });
         }
         this.record(set).write({ ...record, folders });
       }
@@ -758,7 +791,7 @@ export class ClaudeLoginShare {
   }
 
   private mainTab(dataPath: string): boolean {
-    const file = path.join(hostDataFolder(dataPath, 'state'), CLAUDE_LOGINS_FOLDER, CLAUDE_MAIN_TAB_FILE);
+    const file = this.file(dataPath, '', CLAUDE_MAIN_TAB_FILE);
     return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
   }
 
@@ -797,6 +830,22 @@ export class ClaudeLoginShare {
     }
     this.locked(() => this.change(dataPath, { asked: null, sent: ok ? sent.print : null }));
     if (!ok) fail(NOT_LET_GO, NOT_LET_GO_FIX);
+  }
+
+  /** Whether a pair is too new to be judged: a state file that is wrong there is put right by a later pass. */
+  private settling(dataPath: string): boolean {
+    const young = (pair: () => Pair): boolean => {
+      try {
+        return pair().unsettledMs() > 0;
+      } catch {
+        return true; // being written
+      }
+    };
+    const folders = this.record(setNameOf(dataPath)).read()?.folders ?? [];
+    return (
+      young(() => pairAt(sandboxLogin(dataPath).claudeDir, () => this.running())) ||
+      folders.some((f) => young(() => this.pair(dataPath, f.folder)))
+    );
   }
 
   /** How long until the main pair and `name`'s can be read for certain: 0 when every new token in them is settled. */
@@ -855,7 +904,8 @@ export class ClaudeLoginShare {
     const others = record.folders
       .filter((f) => !folders.has(f.folder))
       .map((f) => ({ ...f, names: f.names.filter((n) => names.includes(n) && !laid.has(n)) }))
-      .filter((f) => f.names.length || !this.spent(dataPath, record, f.folder));
+      // A tab of a running sandbox may still use a folder that lost its names, and sign in or renew there.
+      .filter((f) => f.names.length || this.running() || !this.spent(dataPath, record, f.folder));
     const entries = [...folders].map(([folder, members]) => ({
       folder,
       names: members.slice(0, 64),
@@ -1009,32 +1059,13 @@ function assignFolders(
   return folders;
 }
 
-/**
- * Takes the answer to the list that is out, then refresh(), and the request when the sandbox runs with this data set.
- * Never throws; returns a note or null.
- */
+/** The share's pass() as the watchers call it: it never throws; returns a note or null. */
 export function shareClaudeLogins(
   dataPath: string,
   share: ClaudeLoginShare = new ClaudeLoginShare(storageOf(dataPath)),
 ): string | null {
   try {
-    // A switch sends its own lists, and this pass would give the main folder back in the middle of it.
-    if (share.busy(dataPath)) return null;
-    const answer = share.heard(dataPath);
-    const refused =
-      answer === 'refused' ? 'The sandbox did not take over your saved Claude logins. This is tried again.' : null;
-    const look = share.look(dataPath);
-    if (!look.changed) return refused;
-    const payload = share.refresh(dataPath);
-    if (payload) {
-      // Never two lists out at once: the sandbox reads its requests in no fixed order.
-      if (answer === 'waiting') return null;
-      // Nothing is sent to a sandbox that would not read it: no key may lie in a secrets file for good.
-      if (!share.talks(dataPath)) return refused;
-      share.asked(dataPath, new SandboxChannel(dataPath).sendClaudeLogins(payload), payload);
-    }
-    if (!share.unsaved) look.done();
-    return refused;
+    return share.pass(dataPath);
   } catch {
     // Never the error's own text: it can quote what a login file holds.
     return 'Your saved Claude logins were not brought up to date in the sandbox. This is tried again.';

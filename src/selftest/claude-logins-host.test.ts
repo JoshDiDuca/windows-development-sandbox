@@ -18,6 +18,9 @@ class Pc {
   readonly storage: string;
   state: SandboxState = 'stopped';
   clock = 1000;
+  /** Never a folder name again, like the real ones; most tests read a folder by the name it had. */
+  fresh = false;
+  private readonly issued = new Set<string>();
 
   constructor(
     private readonly t: Harness,
@@ -46,7 +49,8 @@ class Pc {
       () => this.state,
       (base, taken) => {
         let folder = base;
-        for (let n = 2; taken.has(folder); n++) folder = base + '-' + n;
+        for (let n = 2; taken.has(folder) || (this.fresh && this.issued.has(folder)); n++) folder = base + '-' + n;
+        this.issued.add(folder);
         return folder;
       },
       () => this.clock,
@@ -138,6 +142,7 @@ export const claudeLoginsHostSuite: Suite = {
     lists(t);
     await switches(t);
     await guarded(t);
+    signedInElsewhere(t);
     pcLogin(t);
   },
 };
@@ -903,6 +908,7 @@ async function guarded(t: Harness): Promise<void> {
   t.section('a late owner beside the token of another login');
   const late = switched('cl-late');
   late.put(path.join(late.claude(), '.claude.json'), { oauthAccount: whose('main') });
+  late.put(path.join(late.claude(), '.credentials.json'), credentials('alt', 1)); // settled, like the state file
   late.share().takeBack(late.data());
   t.equal([owner(late), late.saved('main'), late.saved('alt')], [whose('alt'), 'main-1', 'alt-1'], 'it is put right');
   late.put(path.join(late.claude(), '.claude.json'), { oauthAccount: whose('main') });
@@ -944,6 +950,27 @@ async function guarded(t: Harness): Promise<void> {
     ['alt-2', 'alt-2', false],
     'the first one takes what was renewed before it switches, and lets the lock go',
   );
+}
+
+/** "main" is in use; in the tab of "alt" you sign in to "main", then to "alt" again, or the tab just renews. */
+function signedInElsewhere(t: Harness): void {
+  for (const after of ['alt', 'main']) {
+    t.section('/login as the account in use in the tab of another, then ' + (after === 'alt' ? 'back' : 'a renewal'));
+    const pc = new Pc(t, 'cl-else-' + after).two();
+    pc.fresh = true; // a folder the record forgot must not come back by its name
+    pc.prepare();
+    pc.state = 'running';
+
+    pc.signIn('alt', 'main', 'main', 10);
+    pc.share().refresh(pc.data());
+    pc.signIn('alt', after, after, 20);
+    pc.share().refresh(pc.data());
+    t.equal(pc.saved(after), after + '-20', 'what is signed in to or renewed there later is saved');
+    pc.state = 'stopped';
+    pc.share().takeBack(pc.data());
+    pc.prepare();
+    t.equal(pc.main(), after === 'main' ? 'main-20' : 'main-10', 'the next launch gives main no used-up token');
+  }
 }
 
 function pcLogin(t: Harness): void {

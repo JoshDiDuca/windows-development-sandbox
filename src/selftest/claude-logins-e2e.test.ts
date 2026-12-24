@@ -22,7 +22,7 @@ import { LastStartRecord } from '../host/life/index.js';
 import { AccountStore } from '../host/profile/index.js';
 import type { SandboxState } from '../host/sandbox/index.js';
 import { SecretStore } from '../host/secrets/index.js';
-import { ClaudeLoginsSchema, type ClaudeLogins } from '../shared/accounts/index.js';
+import { CLAUDE_PAIR_SETTLE_MS, ClaudeLoginsSchema, type ClaudeLogins } from '../shared/accounts/index.js';
 import { RunDir, SecretsFileSchema } from '../shared/channel/index.js';
 import type { Harness } from './support/harness.js';
 import type { Suite } from './support/suite.js';
@@ -141,7 +141,9 @@ class World {
   }
 
   private newShare(answerMs?: number): ClaudeLoginShare {
-    return new ClaudeLoginShare(this.storage, this.store, () => this.state, undefined, undefined, answerMs);
+    // A short wait for the answer only; Claude's lock and the watch keep the product's own times.
+    const waits = answerMs === undefined ? undefined : { answerMs, lockMs: 15_000, holdMs: CLAUDE_PAIR_SETTLE_MS };
+    return new ClaudeLoginShare(this.storage, this.store, () => this.state, undefined, undefined, waits);
   }
   private newPlaces(): LoginPlaces {
     return {

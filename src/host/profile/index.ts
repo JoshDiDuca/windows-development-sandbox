@@ -36,6 +36,7 @@ export {
   writeSandboxJson,
   pairAt,
   ownPcLogin,
+  rightOwner,
   readLive,
   sandboxLogin,
   type Pair,

@@ -50,7 +50,7 @@ class Pc {
         return folder;
       },
       () => this.clock,
-      answerMs,
+      { answerMs, lockMs: 500, holdMs: 50 },
     );
   }
   prepare(set = 'a', enabled = true): ClaudeLogins | null {
@@ -137,6 +137,7 @@ export const claudeLoginsHostSuite: Suite = {
     await launches(t);
     lists(t);
     await switches(t);
+    await guarded(t);
     pcLogin(t);
   },
 };
@@ -311,9 +312,9 @@ function mainLogin(t: Harness): void {
   none.login('home', 2);
   none.share().takeBack(none.data());
   t.equal(
-    [none.saved('anon'), none.identity('anon'), none.saved('home')],
-    ['anon-1', null, 'home-2'],
-    'it keeps its token and takes no identity; the account signed in to gets the new one',
+    [none.saved('anon'), none.identity('anon'), none.saved('home'), none.saved('kept-1')],
+    ['anon-1', null, 'home-1', 'home-2'],
+    'it keeps its token and takes no identity; the new one is kept beside the login that is whole in its own folder',
   );
 
   t.section('the main login');
@@ -883,6 +884,66 @@ async function switches(t: Harness): Promise<void> {
     () => busy.store().activate(busy.data(), 'alt'),
   );
   t.equal([busy.saved('alt'), busy.main()], ['alt-2', 'alt-2'], 'it waits until the pair is settled, then takes it');
+}
+
+async function guarded(t: Harness): Promise<void> {
+  /** A running PC whose main login was "main" and was just switched to "alt"; "main" is in its own folder. */
+  const switched = (name: string): Pc => {
+    const pc = new Pc(t, name).two();
+    pc.prepare();
+    pc.store().activate(pc.data(), 'alt');
+    pc.share().refresh(pc.data());
+    pc.state = 'running';
+    return pc;
+  };
+  const owner = (pc: Pc): unknown =>
+    (JSON.parse(fs.readFileSync(path.join(pc.claude(), '.claude.json'), 'utf8')) as { oauthAccount?: unknown })
+      .oauthAccount;
+
+  t.section('a late owner beside the token of another login');
+  const late = switched('cl-late');
+  late.put(path.join(late.claude(), '.claude.json'), { oauthAccount: whose('main') });
+  late.share().takeBack(late.data());
+  t.equal([owner(late), late.saved('main'), late.saved('alt')], [whose('alt'), 'main-1', 'alt-1'], 'it is put right');
+  late.put(path.join(late.claude(), '.claude.json'), { oauthAccount: whose('main') });
+  late.put(path.join(late.claude(), '.credentials.json'), credentials('alt', 2));
+  late.share().takeBack(late.data());
+  t.equal(
+    [late.saved('main'), late.saved('kept-1'), late.main()],
+    ['main-1', 'alt-2', 'alt-2'],
+    'a renewal under the wrong name does not replace that login: both are kept',
+  );
+
+  t.section('a switch while a renewal holds the lock');
+  const locked = new Pc(t, 'cl-lock').two();
+  locked.prepare();
+  locked.state = 'running';
+  const lock = path.join(locked.claude(), '.oauth_refresh.lock');
+  fs.mkdirSync(lock);
+  const share = locked.share();
+  const change = (): unknown => locked.store().activate(locked.data(), 'alt');
+  const go = (): Promise<unknown> => share.switching(locked.data(), 'alt', () => share.takeBackAll(), change);
+  await t.throws(go, 'being renewed', 'it waits, then gives up');
+  t.equal(
+    [locked.main(), locked.store().activeFor(locked.data()), fs.existsSync(lock)],
+    ['main-1', 'main', true],
+    "with nothing switched, and the other one's lock left alone",
+  );
+
+  t.section('two switches together');
+  const renewed = path.join(locked.folder('alt'), '.credentials.json');
+  t.writeJson(renewed, credentials('alt', 2)); // too new to be read at the first look
+  const first = go();
+  await t.throws(go, 'Another command is switching', 'the second is refused');
+  const then = new Date(Date.now() - 20_000);
+  fs.utimesSync(renewed, then, then); // settled by the time the lock is free
+  fs.rmdirSync(lock);
+  await first;
+  t.equal(
+    [locked.main(), locked.saved('alt'), fs.existsSync(lock)],
+    ['alt-2', 'alt-2', false],
+    'the first one takes what was renewed before it switches, and lets the lock go',
+  );
 }
 
 function pcLogin(t: Harness): void {

@@ -14,6 +14,8 @@ import {
   CLAUDE_LOGIN_FILE,
   CLAUDE_PAIR_SETTLE_MS,
   CLAUDE_STATE_FILE,
+  claudeOwner,
+  compareOwner,
   MAX_CLAUDE_LOGIN_BYTES,
   MAX_CLAUDE_STATE_BYTES,
   usableLogin,
@@ -268,6 +270,21 @@ export function ownPcLogin(dataPath: string, globalStateFile: string): boolean {
     const current = readUntrusted(target, MAX_STATE_BYTES) as { oauthAccount?: unknown } | null;
     return current !== null && current.oauthAccount === undefined;
   }
+}
+
+/**
+ * Makes the state file of `dir` name `oauthAccount` when it names nobody or somebody else; the rest of it stays. True
+ * when it was written. A file that is there and cannot be read is not replaced.
+ */
+export function rightOwner(dir: string, oauthAccount: unknown, running: () => boolean): boolean {
+  const owner = claudeOwner({ oauthAccount });
+  if (!owner) return false;
+  const file = path.join(dir, CLAUDE_STATE_FILE);
+  const current = readLive(file, running, MAX_STATE_BYTES) as Record<string, unknown> | null;
+  if (current === null && fs.existsSync(file) && !isLink(file)) return false;
+  if (compareOwner(claudeOwner(current), owner) === 'same') return false;
+  writeSandboxJson(file, { ...current, oauthAccount });
+  return true;
 }
 
 /** Replaces a file that may be a sandbox-planted link instead of writing through it. */

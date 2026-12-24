@@ -520,6 +520,8 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
   const env = loginEnv(process.env, login, loginPlaces);
   const shim = path.join(binDir, agentCommand('claude', harness) + '.cmd');
   if (login.kind === 'subscription') {
+    // Again: it can have become the main login while its view was made. Noted and waited for, like any tab on main.
+    await tabOnMain(loginPlaces, login.folder);
     const check = await startCheck(login, loginPlaces);
     if (check === 'different' || check === 'unknown') {
       console.error(

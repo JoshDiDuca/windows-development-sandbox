@@ -146,6 +146,18 @@ export async function leadsToMain(p: LoginPlaces, link: string): Promise<boolean
 const samePath = (a: string, b: string): boolean =>
   path.resolve(a.replace(/^\\\\\?\\/, '')).toLowerCase() === path.resolve(b).toLowerCase();
 
+/**
+ * Whether a tab of this login starting now uses the main folder. On it, the tab is noted first, and then any change of
+ * the main login under way is waited for: the PC holds Claude's renewal lock there meanwhile, and may move the tab.
+ */
+export async function tabOnMain(p: LoginPlaces, folder: string): Promise<boolean> {
+  const link = linkOf(p, folder);
+  if (!(await leadsToMain(p, link))) return false;
+  await markMainTab(p);
+  await noRenewal(p.mainDir);
+  return leadsToMain(p, link);
+}
+
 /** Notes that a claude-<name> tab may be using the main folder: a switch then asks the sandbox first. */
 export async function markMainTab(p: LoginPlaces): Promise<void> {
   await writeJsonAtomicAsync(mainTabFile(p), {});
@@ -220,19 +232,22 @@ async function copyOut(login: ClaudeLogin, p: LoginPlaces): Promise<string | nul
   return live.refreshToken;
 }
 
-/** Main stops being `login`'s: its pair goes to its own folder, and its tabs with it. */
-async function moveOut(login: ClaudeLogin, p: LoginPlaces): Promise<void> {
+/**
+ * Main stops being `login`'s: its pair goes to its own folder, and its tabs with it. A login you removed gets no copy:
+ * it would be a second live one of the token main still has.
+ */
+async function moveOut(login: ClaudeLogin, p: LoginPlaces, removed: boolean): Promise<void> {
   const own = ownFolder(p, login.folder);
   await fs.promises.mkdir(own, { recursive: true });
   await noRenewal(p.mainDir);
-  let copied = await copyOut(login, p);
+  let copied = removed ? null : await copyOut(login, p);
   const view = viewOf(p, login);
   await prepareView(view);
   await point(linkOf(p, login.folder), own);
   await point(configOf(p, login.folder), view.viewDir);
   await touchPair(own);
   // A tab can have renewed in the main folder until the junctions moved.
-  for (let round = 1; ; round++) {
+  for (let round = 1; !removed; round++) {
     await noRenewal(p.mainDir);
     const now = await mainTokenOf(login, p);
     if (now === null || now === copied) break;
@@ -264,6 +279,18 @@ async function mergeIn(login: ClaudeLogin, p: LoginPlaces): Promise<boolean> {
   return true;
 }
 
+/**
+ * Whether an own folder's token can go: main holds it, or it is older than main's. Any other was renewed or signed in
+ * since it was looked at, and stays.
+ */
+async function spent(p: LoginPlaces, credentials: unknown): Promise<boolean> {
+  const found = usableLogin(credentials);
+  if (!found) return true;
+  const current = await liveLogin(p.mainDir);
+  if (!current) return false;
+  return current.refreshToken === found.refreshToken || (found.expiresAt ?? 0) < (current.expiresAt ?? 0);
+}
+
 /** `login` becomes main (the PC has written the main folder first): its tabs go there, its own folder keeps none. */
 async function moveIn(login: ClaudeLogin, p: LoginPlaces): Promise<void> {
   const own = ownFolder(p, login.folder);
@@ -278,7 +305,7 @@ async function moveIn(login: ClaudeLogin, p: LoginPlaces): Promise<void> {
   await noRenewal(own);
   if (await mergeIn(login, p)) await touchPair(p.mainDir);
   const credentials = await readCredentials(own);
-  if (credentials !== undefined) {
+  if (credentials !== undefined && (await spent(p, credentials))) {
     const rest = withoutLogin(credentials);
     if (rest) await writeJsonAtomicAsync(loginFile(own), rest);
     else await fs.promises.rm(loginFile(own), { force: true });
@@ -304,7 +331,7 @@ async function apply(next: ClaudeLogins, p: LoginPlaces): Promise<void> {
   if (!prev) await fs.promises.rm(mainTabFile(p), { force: true });
   if (prev?.active && !next.active) {
     const main = prev.logins.find((l) => l.folder === prev.active);
-    if (main) await moveOut(main, p);
+    if (main) await moveOut(main, p, next.removed.includes(main.folder));
   }
   const logins = new Map(next.logins.map((l) => [l.folder, l] as const));
   const failed: string[] = [];

@@ -15,11 +15,11 @@ import {
   leadsToMain,
   linkOf,
   loginEnv,
-  markMainTab,
   otherSignIn,
   readClaudeLogins,
   saysLoggedIn,
   startCheck,
+  tabOnMain,
   viewOf,
   type LoginPlaces,
 } from './claude-logins.js';
@@ -501,14 +501,13 @@ async function runLogin(rawName: string, args: readonly string[]): Promise<numbe
     }
   }
   const view = viewOf(loginPlaces, login);
-  // The main login's tab is in the main folder itself: it has no view to make.
-  if (!(await leadsToMain(loginPlaces, link))) await prepareView(view);
+  // The main login's tab is in the main folder itself: it has no view to make. Looked at before anything else of the
+  // login is, so that a switch of the main login asks first, and one under way is over.
+  if (!(await tabOnMain(loginPlaces, login.folder))) await prepareView(view);
   // Claude would fall back to a login file in the view: there is never to be one. By the view's own path: the config
   // junction can lead to the main folder.
   await fs.promises.rm(path.join(view.viewDir, '.credentials.json'), { force: true });
   if (login.apiKey) await approveKey(view.viewDir, login.apiKey);
-  // Noted before anything is looked at, so that a switch of the main login asks first.
-  if (await leadsToMain(loginPlaces, link)) await markMainTab(loginPlaces);
   const settings = ['settings.json', 'settings.local.json'];
   const other = await otherSignIn(login, [
     path.join(configDir, 'settings.json'),

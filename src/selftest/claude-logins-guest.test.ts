@@ -15,6 +15,7 @@ import {
   readClaudeLogins,
   saysLoggedIn,
   startCheck,
+  tabOnMain,
   viewOf,
   type LoginPlaces,
 } from '../guest/agents/claude-logins.js';
@@ -146,6 +147,15 @@ async function takeOver(t: Harness): Promise<void> {
     'a later token of the same account goes into main; MCP sign-ins of main stay',
   );
 
+  // A token main does not hold, and not older: it was made since the look at it, and stays.
+  write(t, own(p, 'alt'), 'alt-sibling', 'alt', 300);
+  await applyClaudeLogins(list('alt', logins), p);
+  t.equal(
+    [tokenIn(t, p.mainDir), tokenIn(t, own(p, 'alt'))],
+    ['rt-alt-renewed', 'rt-alt-sibling'],
+    'it is not dropped',
+  );
+
   write(t, own(p, 'alt'), 'other', 'other', 900);
   const failed = await applyClaudeLogins(list('alt', logins), p).then(
     () => null,
@@ -179,6 +189,28 @@ async function release(t: Harness): Promise<void> {
   t.equal(touched(own(p, 'work')), [true, true], 'as new files');
   t.equal(contents(p.mainDir).includes(before), true, 'main is not changed');
   t.check(!fs.existsSync(tabFile(p)), 'no tab is noted on main any more');
+
+  const r = places(t, 'release-removed');
+  write(t, r.mainDir, 'work', 'work');
+  await applyClaudeLogins(list('work', [work]), r);
+  await applyClaudeLogins(list(null, [], ['work']), r);
+  t.equal(
+    [tokenIn(t, own(r, 'work')), await leadsToMain(r, linkOf(r, 'work'))],
+    [null, false],
+    'a removed login gets no copy of the token main still has, and leaves main',
+  );
+
+  // A tab starting while the PC changes main waits, and goes where the link leads then.
+  const s = places(t, 'release-start');
+  write(t, s.mainDir, 'work', 'work');
+  await applyClaudeLogins(list('work', [work]), s);
+  fs.mkdirSync(path.join(s.mainDir, '.oauth_refresh.lock'));
+  const starting = tabOnMain(s, 'work');
+  await t.waitFor(() => (fs.existsSync(tabFile(s)) ? true : null), 5000);
+  fs.unlinkSync(linkOf(s, 'work'));
+  fs.symlinkSync(own(s, 'work'), linkOf(s, 'work'), 'junction');
+  fs.rmdirSync(path.join(s.mainDir, '.oauth_refresh.lock'));
+  t.equal(await starting, false, 'a tab started during a switch is not taken for one on main');
 
   // Main is already another account: nothing of it is copied.
   const q = places(t, 'release-other');
